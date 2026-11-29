@@ -9,12 +9,14 @@
 
 module;
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <initializer_list>
 #include <iostream>
+#include <ranges>
 #include <set>
 #include <sstream>
 #include <string>
@@ -107,7 +109,7 @@ bool resolve_path(Reporter& reporter, const toml::Value& at, const fs::path& dir
         reporter.error(at, "a path cannot be empty");
         return false;
     }
-    if (text == "~" || text.rfind("~/", 0) == 0 || text.rfind("~\\", 0) == 0) {
+    if (text == "~" || text.starts_with("~/") || text.starts_with("~\\")) {
         const std::string home = home_folder();
         if (home.empty()) {
             reporter.error(at, "cannot expand '~' in '" + text + "': no home folder is set (HOME / USERPROFILE)");
@@ -135,10 +137,10 @@ bool string_field(Reporter& reporter, const toml::Value& table, const char* key,
 }
 
 void warn_unknown_keys(Reporter& reporter, const toml::Value& table, std::initializer_list<const char*> known, const std::string& where) {
-    for (size_t i = 0; i < table.m_keys.size(); ++i) {
-        bool ok = false;
-        for (const char* name : known) ok = ok || table.m_keys[i] == name;
-        if (!ok) reporter.warning(table.m_items[i], "unknown key '" + table.m_keys[i] + "' in " + where + " (ignored)");
+    for (const auto& [key, item] : std::views::zip(table.m_keys, table.m_items)) {
+        if (!std::ranges::any_of(known, [&](const char* name) { return key == name; })) {
+            reporter.warning(item, "unknown key '" + key + "' in " + where + " (ignored)");
+        }
     }
 }
 
@@ -269,10 +271,9 @@ Manifest load_manifest(const fs::path& dir, DiagnosticEngine& diag) {
     read_package(reporter, merged, manifest);
     read_packages(reporter, merged, manifest);
     read_dependencies(reporter, merged, manifest);
-    for (size_t i = 0; i < merged.m_keys.size(); ++i) {
-        const std::string& key = merged.m_keys[i];
+    for (const auto& [key, item] : std::views::zip(merged.m_keys, merged.m_items)) {
         if (key != "package" && key != "packages" && key != "dependencies") {
-            reporter.warning(merged.m_items[i], "unknown table '" + key + "' (ignored)");
+            reporter.warning(item, "unknown table '" + key + "' (ignored)");
         }
     }
     return manifest;
@@ -287,10 +288,7 @@ bool version_matches(std::string_view requirement, std::string_view actual) {
     const std::vector<std::string_view> wanted = split_version(requirement);
     const std::vector<std::string_view> have = split_version(actual);
     if (have.size() < wanted.size()) return false;
-    for (size_t i = 0; i < wanted.size(); ++i) {
-        if (wanted[i] != have[i]) return false;
-    }
-    return true;
+    return std::ranges::equal(wanted, have | std::views::take(wanted.size()));
 }
 
 PackageLocation locate_package(std::string_view name, const std::vector<const Manifest*>& projects,

@@ -904,14 +904,13 @@ namespace fool {
             push_scope();   // the payload names live in a scope around the arm's block
             if (variant != nullptr && arm.m_bindings.size() == variant->m_payload.size()) {
                 const bool generic = !arm_enum->m_type_params.empty();   // payload types name type parameters: left unknown
-                for (size_t i = 0; i < arm.m_bindings.size(); ++i) {
-                    const MatchBinding &binding = arm.m_bindings[i];
+                for (const auto& [binding, payload] : std::views::zip(arm.m_bindings, variant->m_payload)) {
                     if (binding.m_ignored) continue;
                     if (lookup_in_current_scope(binding.m_name) != nullptr) {
                         m_diag.error(binding.m_span, "'" + name_of(binding.m_name) + "' is bound twice in this pattern");
                         continue;
                     }
-                    declare(make_binding(binding.m_name, generic ? nullptr : variant->m_payload[i], BindingKind::Immutable, binding.m_span));
+                    declare(make_binding(binding.m_name, generic ? nullptr : payload, BindingKind::Immutable, binding.m_span));
                 }
             } else {
                 for (const MatchBinding &binding: arm.m_bindings) {   // arity error: still declare the names so the body is checked
@@ -927,7 +926,7 @@ namespace fool {
         if (!wildcard_seen && enum_decl != nullptr) {
             std::string missing;
             for (const EnumVariant &variant: enum_decl->m_variants) {
-                if (handled.count(variant.m_name) != 0) continue;
+                if (handled.contains(variant.m_name)) continue;
                 missing += (missing.empty() ? "" : ", ") + name_of(enum_name) + "::" + name_of(variant.m_name);
             }
             if (!missing.empty()) {
@@ -941,8 +940,7 @@ namespace fool {
         // literal) sets the type of the whole `match`, and every other arm must convert to it.
         using Kind = StaticType::Kind;
         const StaticType *result = nullptr;
-        for (const auto &entry: arm_types) {
-            const StaticType &type = entry.second;
+        for (const auto &[node, type]: arm_types) {
             if (!type.known() || type.m_kind == Kind::Null) continue;
             if (result == nullptr || (result->m_literal && !type.m_literal)) result = &type;
             if (!result->m_literal) break;

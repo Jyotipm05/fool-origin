@@ -8,6 +8,7 @@
 
 module;
 
+#include <ranges>
 #include <string_view>
 #include <algorithm>
 
@@ -32,7 +33,7 @@ namespace fool {
 
         SymbolID new_id = static_cast<SymbolID>(m_storage.size());
         auto* copy = static_cast<char*>(m_arena.allocate(str.size() + 1, 1));
-        std::copy(str.begin(), str.end(), copy);
+        std::ranges::copy(str, copy);
         copy[str.size()] = '\0';
         std::string_view stored_view(copy, str.size());
 

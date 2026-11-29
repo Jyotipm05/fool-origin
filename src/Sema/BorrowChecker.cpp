@@ -16,6 +16,7 @@ module;
 
 #include <algorithm>
 #include <cstddef>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -104,12 +105,7 @@ std::vector<SymbolID> BorrowCheckerPass::place_of(const ExprNode* expr) const {
 }
 
 std::string BorrowCheckerPass::place_text(const std::vector<SymbolID>& place) const {
-    std::string text;
-    for (size_t i = 0; i < place.size(); ++i) {
-        if (i != 0) text += ".";
-        text += name_of(place[i]);
-    }
-    return text;
+    return join(place, ".", [this](SymbolID name) { return name_of(name); });
 }
 
 bool BorrowCheckerPass::is_live(const BorrowRecord& record) const {
@@ -119,9 +115,7 @@ bool BorrowCheckerPass::is_live(const BorrowRecord& record) const {
 }
 
 void BorrowCheckerPass::prune() {
-    m_active.erase(std::remove_if(m_active.begin(), m_active.end(),
-                                  [this](const BorrowRecord& record) { return !is_live(record); }),
-                   m_active.end());
+    std::erase_if(m_active, [this](const BorrowRecord& record) { return !is_live(record); });
 }
 
 void BorrowCheckerPass::tick_use(SymbolID name) {
@@ -290,25 +284,23 @@ void BorrowCheckerPass::walk_call(const CallExpr* call) {
     refs.reserve(call->m_args.size());
     for (const CallArg& arg : call->m_args) refs.push_back(match_address_of(arg.m_expr));
     if (m_mode == Mode::Check) {
-        for (size_t i = 0; i < call->m_args.size(); ++i) {
-            if (refs[i].m_operand == nullptr) continue;
-            std::vector<SymbolID> place = place_of(refs[i].m_operand);
+        for (const auto& [arg, ref] : std::views::zip(call->m_args, refs)) {
+            if (ref.m_operand == nullptr) continue;
+            std::vector<SymbolID> place = place_of(ref.m_operand);
             if (place.empty()) continue;
-            SourceSpan span = call->m_args[i].m_expr->m_span;
-            if (check_borrow(place, refs[i].m_kind, span)) {
-                add_borrow(INVALID_SYMBOL_ID, std::move(place), refs[i].m_kind, span, call_id);
+            SourceSpan span = arg.m_expr->m_span;
+            if (check_borrow(place, ref.m_kind, span)) {
+                add_borrow(INVALID_SYMBOL_ID, std::move(place), ref.m_kind, span, call_id);
             }
         }
     }
-    for (size_t i = 0; i < call->m_args.size(); ++i) {
+    for (const auto& [arg, ref] : std::views::zip(call->m_args, refs)) {
         std::vector<SymbolID> place;
-        if (refs[i].m_operand != nullptr) walk_path(refs[i].m_operand, place);
-        else walk_expr(call->m_args[i].m_expr);
+        if (ref.m_operand != nullptr) walk_path(ref.m_operand, place);
+        else walk_expr(arg.m_expr);
     }
 
-    m_active.erase(std::remove_if(m_active.begin(), m_active.end(),
-                                  [call_id](const BorrowRecord& record) { return record.m_call_id == call_id; }),
-                   m_active.end());
+    std::erase_if(m_active, [call_id](const BorrowRecord& record) { return record.m_call_id == call_id; });
 }
 
 void BorrowCheckerPass::walk_var_decl(const VarDeclNode* var) {

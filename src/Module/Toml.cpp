@@ -9,10 +9,12 @@
 
 module;
 
+#include <algorithm>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <ranges>
 #include <set>
 #include <string>
 #include <string_view>
@@ -25,10 +27,8 @@ namespace fool::toml {
 
 const Value* Value::find(std::string_view key) const {
     if (m_kind != Kind::Table) return nullptr;
-    for (size_t i = 0; i < m_keys.size(); ++i) {
-        if (m_keys[i] == key) return &m_items[i];
-    }
-    return nullptr;
+    const auto found = std::ranges::find(m_keys, key);
+    return found != m_keys.end() ? &m_items[static_cast<size_t>(found - m_keys.begin())] : nullptr;
 }
 
 const Value* Value::find_path(std::string_view path) const {
@@ -431,7 +431,7 @@ private:
 
 ParseResult parse(std::string_view text) {
     // A leading byte-order mark is ignored.
-    if (text.size() >= 3 && text.substr(0, 3) == "\xEF\xBB\xBF") text.remove_prefix(3);
+    if (text.starts_with("\xEF\xBB\xBF")) text.remove_prefix(3);
     return Reader(text).run();
 }
 

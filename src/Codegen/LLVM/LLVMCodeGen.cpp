@@ -203,7 +203,7 @@ private:
         if (const hir::EnumInfo* en = m_module.find_enum(t.m_name)) {
             if (en->is_plain()) return tag_type(*en);
             const std::string name = "%" + quoted(qualified(en->m_decl, en->m_name));
-            if (m_type_defs.count(name) == 0) {
+            if (!m_type_defs.contains(name)) {
                 std::string body = "{ " + tag_type(*en);
                 for (const hir::EnumVariantInfo& variant : en->m_variants) {
                     for (const TypeId payload : variant.m_payload) body += ", " + type(payload);
@@ -215,10 +215,10 @@ private:
         if (const hir::ClassInfo* cls = m_module.find_class(t.m_name)) {
             if (!cls->m_problem.empty()) throw Unsupported("the type '" + m_module.m_types.text(id) + "' has a field that cannot be lowered: " + cls->m_problem);
             const std::string name = "%" + quoted(qualified(cls->m_decl, cls->m_name));
-            if (m_type_defs.count(name) == 0) {
+            if (!m_type_defs.contains(name)) {
                 std::string body = "{ ";
                 try {
-                    for (size_t i = 0; i < cls->m_fields.size(); ++i) body += (i != 0 ? ", " : "") + type(cls->m_fields[i].m_type);
+                    body += join(cls->m_fields, ", ", [this](const hir::ClassFieldInfo& field) { return type(field.m_type); });
                 } catch (const Unsupported& problem) {
                     throw Unsupported("the type '" + m_module.m_types.text(id) + "' has a field that is not emitted yet: " + problem.what());
                 }
@@ -521,12 +521,8 @@ private:
             }
         }
         std::vector<std::string> args;
-        std::string signature;
-        for (size_t i = 0; i < rv.m_operands.size(); ++i) {
-            const mir::Operand& operand = rv.m_operands[i];
-            args.push_back(type(operand.m_type) + " " + value(operand));
-            signature += (i != 0 ? ", " : "") + type(operand.m_type);
-        }
+        for (const mir::Operand& operand : rv.m_operands) args.push_back(type(operand.m_type) + " " + value(operand));
+        const std::string signature = join(rv.m_operands, ", ", [this](const mir::Operand& operand) { return type(operand.m_type); });
         const std::string ret = is_void(rv.m_type) ? "void" : type(rv.m_type);
         if (target.empty()) {
             if (rv.m_callee == nullptr || !has_attribute(rv.m_callee, "extern")) {
@@ -544,8 +540,7 @@ private:
             m_externs[symbol] = "declare " + ret + " @" + quoted(symbol) + "(" + signature + ")";
             target = "@" + quoted(symbol);
         }
-        std::string joined;
-        for (size_t i = 0; i < args.size(); ++i) joined += (i != 0 ? ", " : "") + args[i];
+        const std::string joined = join(args, ", ", std::identity{});
         if (ret == "void") {
             line("call void " + target + "(" + joined + ")");
             return {};

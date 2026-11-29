@@ -20,6 +20,7 @@ module;
 #include <vector>
 #include <filesystem>
 #include <new>
+#include <ranges>
 #include <type_traits>
 #include <utility>
 
@@ -32,6 +33,22 @@ export namespace fool {
  * @brief 32-bit compact handle representing an interned string token or identifier.
  */
 using SymbolID = uint32_t;
+
+/**
+ * @brief Renders every element of `range` with `render` and puts `separator` between the results.
+ * @details `join(types, ", ", [](TypeId t) { return text(t); })` replaces the loop that appends `i != 0 ? ", " : ""`.
+ */
+template <std::ranges::input_range Range, typename Render>
+[[nodiscard]] std::string join(Range&& range, std::string_view separator, Render&& render) {
+    std::string out;
+    bool first = true;
+    for (auto&& element : range) {
+        if (!first) out += separator;
+        first = false;
+        out += render(element);
+    }
+    return out;
+}
 
 /**
  * @def INVALID_SYMBOL_ID

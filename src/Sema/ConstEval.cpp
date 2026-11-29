@@ -44,11 +44,7 @@ std::optional<ConstValue> ConstEvaluator::evaluate(const ExprNode* expr, bool re
 
     if (const auto* path = dynamic_cast<const PathExpr*>(expr)) {
         // `ns::NAME`: a constant of a namespace, stored under its qualified name.
-        std::string joined;
-        for (size_t i = 0; i < path->m_segments.size(); ++i) {
-            if (i != 0) joined += "::";
-            joined += std::string(StringInterner::get().resolve(path->m_segments[i]));
-        }
+        const std::string joined = join(path->m_segments, "::", [](SymbolID segment) { return std::string(StringInterner::get().resolve(segment)); });
         auto it = m_table.find(StringInterner::get().intern(joined));
         if (it != m_table.end()) return it->second;
         return fail(expr, report, "'" + joined + "' is not a known compile-time constant");
@@ -80,7 +76,7 @@ std::optional<ConstValue> ConstEvaluator::evaluate(const ExprNode* expr, bool re
             }
             const auto* name = dynamic_cast<const IdentifierExpr*>(call->m_args[0].m_expr);
             if (name == nullptr) return fail(expr, report, "def(...) expects an identifier");
-            return ConstValue::from_bool(m_table.find(name->m_identifier) != m_table.end());
+            return ConstValue::from_bool(m_table.contains(name->m_identifier));
         }
     }
     return fail(expr, report, "expression is not a compile-time constant");

@@ -21,6 +21,7 @@ module;
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -319,7 +320,7 @@ private:
     /// `Maybe<i32>`: the instance's name, built the same way for classes and enums.
     [[nodiscard]] SymbolID instance_name(SymbolID base, const std::vector<TypeId>& args) {
         std::string text = name_of(base) + "<";
-        for (size_t i = 0; i < args.size(); ++i) text += (i != 0 ? ", " : "") + m_module.m_types.text(args[i]);
+        text += join(args, ", ", [this](TypeId arg) { return m_module.m_types.text(arg); });
         return StringInterner::get().intern(text + ">");
     }
 
@@ -331,7 +332,7 @@ private:
         }
         const SymbolID name = args.empty() ? en->m_name : instance_name(en->m_name, args);
         const TypeId type = named(name);
-        if (m_module.find_enum(name) != nullptr || m_registering.count(name) != 0) return type;
+        if (m_module.find_enum(name) != nullptr || m_registering.contains(name)) return type;
         m_registering.insert(name);   // a payload may mention the enum itself
         EnumInfo info;
         info.m_name = name;
@@ -341,7 +342,7 @@ private:
             const EnumValues values = evaluate_enum_values(*en, m_pass0.definitions(), m_pass0.target().m_pointer_width, m_pass0.diagnostics());
             if (!values.m_problems.empty()) fail(values.m_problems.front().m_message, values.m_problems.front().m_span);
             Bindings bindings;
-            for (size_t i = 0; i < args.size(); ++i) bindings[en->m_type_params[i].m_name] = args[i];
+            for (const auto& [param, arg] : std::views::zip(en->m_type_params, args)) bindings[param.m_name] = arg;
             const SubstScope scope(*this, std::move(bindings));   // the payload types name the enum's own type parameters
             if (en->m_underlying != nullptr) info.m_underlying = lower_type(en->m_underlying);
             info.m_valued = en->m_underlying != nullptr;
@@ -455,7 +456,7 @@ private:
     /// Records the class (once) with the resolved type of every field. A field type that cannot be lowered does not make
     /// the class unusable for the code that only passes it around: the reason is kept in ClassInfo::m_problem for the backend.
     void register_class(const ClassDeclNode* cls, SymbolID name, const std::vector<TypeId>& args) {
-        if (m_module.find_class(name) != nullptr || m_registering_classes.count(name) != 0) return;
+        if (m_module.find_class(name) != nullptr || m_registering_classes.contains(name)) return;
         m_registering_classes.insert(name);   // a field may point to the class itself
         ClassInfo info;
         info.m_name = name;
@@ -464,7 +465,7 @@ private:
         info.m_is_struct = cls->m_is_struct;
         try {
             Bindings bindings;
-            for (size_t i = 0; i < args.size() && i < cls->m_type_params.size(); ++i) bindings[cls->m_type_params[i].m_name] = args[i];
+            for (const auto& [param, arg] : std::views::zip(cls->m_type_params, args)) bindings[param.m_name] = arg;
             const SubstScope scope(*this, std::move(bindings));   // the field types name the class's own type parameters
             for (const ParameterDecl& field : cls->m_fields) info.m_fields.push_back(ClassFieldInfo{field.m_name, lower_type(field.m_type)});
         } catch (const NotLowerable& problem) {
@@ -484,9 +485,7 @@ private:
         if (const ClassInstance* instance = m_module.find_instance(type.m_name)) {
             result.m_decl = instance->m_decl;
             result.m_args = instance->m_args;
-            for (size_t i = 0; i < instance->m_decl->m_type_params.size() && i < instance->m_args.size(); ++i) {
-                result.m_bindings[instance->m_decl->m_type_params[i].m_name] = instance->m_args[i];
-            }
+            for (const auto& [param, arg] : std::views::zip(instance->m_decl->m_type_params, instance->m_args)) result.m_bindings[param.m_name] = arg;
             return result;
         }
         if (const ClassDeclNode* cls = m_pass0.find_class(type.m_name); cls != nullptr && cls->m_type_params.empty()) {
@@ -549,7 +548,7 @@ private:
                         instance->m_args.size() != pattern->m_generic_args.size()) {
                         return;
                     }
-                    for (size_t i = 0; i < instance->m_args.size(); ++i) infer(pattern->m_generic_args[i].m_type, instance->m_args[i], bound, generics);
+                    for (const auto& [generic, arg] : std::views::zip(pattern->m_generic_args, instance->m_args)) infer(generic.m_type, arg, bound, generics);
                 }
                 return;
             case TypeNodeKind::Pointer:
@@ -559,7 +558,7 @@ private:
             case TypeNodeKind::Optional: infer(pattern->m_inner, type.m_kind == TypeKind::Optional ? type.m_inner : actual, bound, generics); return;
             case TypeNodeKind::Function:
                 if (type.m_kind != TypeKind::Function || type.m_params.size() != pattern->m_param_types.size()) return;
-                for (size_t i = 0; i < type.m_params.size(); ++i) infer(pattern->m_param_types[i], type.m_params[i], bound, generics);
+                for (const auto& [param_pattern, param] : std::views::zip(pattern->m_param_types, type.m_params)) infer(param_pattern, param, bound, generics);
                 infer(pattern->m_inner, type.m_inner, bound, generics);
                 return;
             case TypeNodeKind::Never: return;
@@ -621,9 +620,9 @@ private:
 
     [[nodiscard]] std::optional<LocalId> find_local(SymbolID name) const {
         if (m_isolated) return std::nullopt;
-        for (auto scope = m_scopes.rbegin(); scope != m_scopes.rend(); ++scope) {
-            for (auto entry = scope->rbegin(); entry != scope->rend(); ++entry) {
-                if (entry->first == name) return entry->second;
+        for (const auto& scope : m_scopes | std::views::reverse) {
+            for (const auto& [local_name, id] : scope | std::views::reverse) {
+                if (local_name == name) return id;
             }
         }
         return std::nullopt;
@@ -766,12 +765,12 @@ private:
             if (owner != nullptr && !owner->m_type_params.empty()) {
                 name += "<";
                 if (!decl->m_owner_args.empty()) {
-                    for (size_t i = 0; i < decl->m_owner_args.size(); ++i) {
-                        const TypeNode* arg = decl->m_owner_args[i].m_type;
-                        name += (i != 0 ? ", " : "") + (arg != nullptr && !arg->m_path.empty() ? name_of(arg->m_path.back()) : std::string("?"));
-                    }
+                    name += join(decl->m_owner_args, ", ", [](const GenericArg& generic) {
+                        const TypeNode* arg = generic.m_type;
+                        return arg != nullptr && !arg->m_path.empty() ? name_of(arg->m_path.back()) : std::string("?");
+                    });
                 } else {
-                    for (size_t i = 0; i < owner->m_type_params.size(); ++i) name += (i != 0 ? ", " : "") + name_of(owner->m_type_params[i].m_name);
+                    name += join(owner->m_type_params, ", ", [](const GenericParam& param) { return name_of(param.m_name); });
                 }
                 name += ">";
             }
@@ -782,7 +781,7 @@ private:
         name += name_of(decl->m_name);
         if (!decl->m_type_params.empty()) {
             name += "<";
-            for (size_t i = 0; i < decl->m_type_params.size(); ++i) name += (i != 0 ? ", " : "") + name_of(decl->m_type_params[i].m_name);
+            name += join(decl->m_type_params, ", ", [](const GenericParam& param) { return name_of(param.m_name); });
             name += ">";
         }
         Function fn;
@@ -1408,13 +1407,12 @@ private:
             for (const SymbolID name : owner_params) generics.insert(name);
             const auto* path = dynamic_cast<const PathExpr*>(call->m_callee);
             if (receiver_class.has_value() && receiver_class->m_decl == owner && receiver_class->m_args.size() == owner_params.size()) {
-                for (size_t i = 0; i < owner_params.size(); ++i) bindings[owner_params[i]] = receiver_class->m_args[i];
+                for (const auto& [name, arg] : std::views::zip(owner_params, receiver_class->m_args)) bindings[name] = arg;
             } else if (path != nullptr && !path->m_generic_args.empty()) {
                 if (path->m_generic_args.size() != owner_params.size()) fail("wrong number of type arguments for '" + name_of(owner->m_name) + "'", call->m_span);
-                for (size_t i = 0; i < owner_params.size(); ++i) {
-                    const GenericArg& arg = path->m_generic_args[i];
+                for (const auto& [name, arg] : std::views::zip(owner_params, path->m_generic_args)) {
                     if (arg.m_type == nullptr || arg.m_name != INVALID_SYMBOL_ID) fail("constant generic arguments (not lowerable yet)", call->m_span);
-                    bindings[owner_params[i]] = lower_type(arg.m_type);
+                    bindings[name] = lower_type(arg.m_type);
                 }
             }
         }
@@ -1480,9 +1478,7 @@ private:
             display += name_of(callee->m_name);
             if (generic_fn) {
                 display += "<";
-                for (size_t i = 0; i < callee->m_type_params.size(); ++i) {
-                    display += (i != 0 ? ", " : "") + m_module.m_types.text(bindings.at(callee->m_type_params[i].m_name));
-                }
+                display += join(callee->m_type_params, ", ", [&](const GenericParam& param) { return m_module.m_types.text(bindings.at(param.m_name)); });
                 display += ">";
             }
             request_instance(callee, owner, bindings, self_type, display, call->m_span);

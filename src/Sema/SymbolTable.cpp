@@ -15,6 +15,7 @@ module;
 #include <cstdlib>
 #include <filesystem>
 #include <map>
+#include <ranges>
 #include <set>
 #include <string>
 #include <string_view>
@@ -81,7 +82,7 @@ std::string type_to_string(const TypeNode* type) {
             return type_to_string(type->m_inner) + "?";
         case TypeNodeKind::Function: {
             std::string text = "fn(";
-            for (size_t i = 0; i < type->m_param_types.size(); ++i) text += (i ? ", " : "") + type_to_string(type->m_param_types[i]);
+            text += join(type->m_param_types, ", ", [](const TypeNode* param) { return type_to_string(param); });
             text += ")";
             if (type->m_inner != nullptr) text += " -> " + type_to_string(type->m_inner);
             return text;
@@ -91,19 +92,12 @@ std::string type_to_string(const TypeNode* type) {
         case TypeNodeKind::Reference:
             return std::string(type->m_is_const ? "const& " : "&") + type_to_string(type->m_inner);
         case TypeNodeKind::Path: {
-            std::string out;
-            for (size_t i = 0; i < type->m_path.size(); ++i) {
-                if (i != 0) out += "::";
-                out += std::string(text_of(type->m_path[i]));
-            }
+            std::string out = join(type->m_path, "::", [](SymbolID segment) { return std::string(text_of(segment)); });
             if (!type->m_generic_args.empty()) {
                 out += "<";
-                for (size_t i = 0; i < type->m_generic_args.size(); ++i) {
-                    if (i != 0) out += ", ";
-                    const GenericArg& arg = type->m_generic_args[i];
-                    if (arg.m_type != nullptr) out += type_to_string(arg.m_type);
-                    else out += std::string(text_of(arg.m_name)) + "=_";
-                }
+                out += join(type->m_generic_args, ", ", [](const GenericArg& arg) {
+                    return arg.m_type != nullptr ? type_to_string(arg.m_type) : std::string(text_of(arg.m_name)) + "=_";
+                });
                 out += ">";
             }
             return out;
@@ -371,14 +365,14 @@ bool ImportedModule::admits_name(SymbolID key) const {
     if (!m_selective) return true;
     const std::string_view text = text_of(key);
     const size_t cut = text.find("::");
-    return m_only.find(cut == std::string_view::npos ? text : text.substr(0, cut)) != m_only.end();
+    return m_only.contains(cut == std::string_view::npos ? text : text.substr(0, cut));
 }
 
 bool ImportedModule::admits_file(std::string_view file) const {
     if (m_units.empty() || file.empty()) return true;
     auto cached = m_file_cache.find(file);
     if (cached != m_file_cache.end()) return cached->second;
-    const bool admitted = m_units.count(unit_key(file)) != 0;
+    const bool admitted = m_units.contains(unit_key(file));
     m_file_cache.emplace(file, admitted);
     return admitted;
 }
@@ -398,7 +392,7 @@ ImportedModule compose(const ImportedModule& outer, const ImportedModule& inner)
     if (outer.m_selective && inner.m_selective) {
         view.m_selective = true;
         for (const std::string& name : outer.m_only) {
-            if (inner.m_only.count(name) != 0) view.m_only.insert(name);
+            if (inner.m_only.contains(name)) view.m_only.insert(name);
         }
     } else if (outer.m_selective || inner.m_selective) {
         view.m_selective = true;
@@ -464,7 +458,7 @@ void SymbolTablePass0::check_selective_imports() const {
                     hit_exists = true;
                     hit_decl = other;
                 }
-                if (!hit_exists && table.m_namespaces.count(name) != 0) hit_exists = true;
+                if (!hit_exists && table.m_namespaces.contains(name)) hit_exists = true;
                 if (!hit_exists) continue;
                 exists = true;
                 if (hit_decl == nullptr || table.is_accessible(hit_decl, decl->m_file)) { usable = true; break; }
@@ -584,9 +578,9 @@ EnumDeclNode* SymbolTablePass0::find_enum(SymbolID name) const {
 
 bool SymbolTablePass0::is_known_global(SymbolID name) const {
     auto known_locally = [&](const SymbolTablePass0& t) {
-        return t.m_functions.count(name) != 0 || t.m_classes.count(name) != 0 || t.m_rulesets.count(name) != 0 ||
-               t.m_blueprints.count(name) != 0 || t.m_enums.count(name) != 0 || t.m_globals.count(name) != 0 ||
-               t.m_definitions.count(name) != 0;
+        return t.m_functions.contains(name) || t.m_classes.contains(name) || t.m_rulesets.contains(name) ||
+               t.m_blueprints.contains(name) || t.m_enums.contains(name) || t.m_globals.contains(name) ||
+               t.m_definitions.contains(name);
     };
     if (known_locally(*this)) return true;
     for (const ImportedModule& imp : m_views) {
@@ -617,9 +611,9 @@ FunctionDeclNode* SymbolTablePass0::find_function_in_import(SymbolID alias, Symb
 }
 
 bool SymbolTablePass0::is_namespace(SymbolID qualified) const {
-    if (m_namespaces.count(qualified) != 0) return true;
+    if (m_namespaces.contains(qualified)) return true;
     for (const ImportedModule& imp : m_views) {
-        if (imp.m_table != nullptr && imp.admits_name(qualified) && imp.m_table->m_namespaces.count(qualified) != 0) return true;
+        if (imp.m_table != nullptr && imp.admits_name(qualified) && imp.m_table->m_namespaces.contains(qualified)) return true;
     }
     return false;
 }
@@ -704,10 +698,10 @@ bool SymbolTablePass0::is_public(const DeclNode* decl) const {
             const SymbolID key = fn->m_owner != INVALID_SYMBOL_ID ? fn->m_name : qualify(fn->m_namespace, fn->m_name);
             const auto& group = fn->m_owner != INVALID_SYMBOL_ID ? table.m_methods : table.m_functions;
             const auto found = group.find(fn->m_owner != INVALID_SYMBOL_ID ? fn->m_owner : key);
-            if (found == group.end() || std::find(found->second.begin(), found->second.end(), fn) == found->second.end()) return false;
-            return table.m_pub_functions.count({fn->m_owner, key}) != 0;
+            if (found == group.end() || !std::ranges::contains(found->second, fn)) return false;
+            return table.m_pub_functions.contains({fn->m_owner, key});
         }
-        if (const auto* var = dynamic_cast<const VarDeclNode*>(decl)) return table.m_pub_globals.count(qualify(var->m_namespace, var->m_name)) != 0;
+        if (const auto* var = dynamic_cast<const VarDeclNode*>(decl)) return table.m_pub_globals.contains(qualify(var->m_namespace, var->m_name));
         return false;
     };
     if (twin(*this)) return true;

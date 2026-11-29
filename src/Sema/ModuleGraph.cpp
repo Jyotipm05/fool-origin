@@ -17,6 +17,7 @@ module;
 #include <fstream>
 #include <functional>
 #include <map>
+#include <ranges>
 #include <set>
 #include <sstream>
 #include <string>
@@ -86,7 +87,7 @@ void ModuleGraphPass1::index_search_paths() {
         for (const std::filesystem::recursive_directory_iterator end; it != end; it.increment(ec)) {
             const auto& entry = *it;
             if (entry.is_directory(ec)) {
-                if (installed.count(folder_key(entry.path())) != 0) it.disable_recursion_pending();
+                if (installed.contains(folder_key(entry.path()))) it.disable_recursion_pending();
                 continue;
             }
             FileRole role;
@@ -95,8 +96,9 @@ void ModuleGraphPass1::index_search_paths() {
             }
         }
     }
-    std::sort(files.begin(), files.end());
-    files.erase(std::unique(files.begin(), files.end()), files.end());
+    std::ranges::sort(files);
+    const auto [duplicates_begin, duplicates_end] = std::ranges::unique(files);
+    files.erase(duplicates_begin, duplicates_end);
     for (const auto& file : files) add_source_file(file);
 }
 
@@ -191,7 +193,7 @@ std::filesystem::path ModuleGraphPass1::project_root(const std::filesystem::path
     const std::string text = normal.generic_string();
     for (const fs::path& root : m_search_paths) {
         const std::string prefix = root.lexically_normal().generic_string();
-        if (text.rfind(prefix, 0) == 0) return root.lexically_normal();
+        if (text.starts_with(prefix)) return root.lexically_normal();
     }
     return normal.parent_path();
 }
@@ -337,7 +339,7 @@ bool ModuleGraphPass1::load_from_disk(const std::filesystem::path& base) {
     };
     scan(base.parent_path(), true);
     if (found.empty()) scan(base, false);
-    std::sort(found.begin(), found.end());
+    std::ranges::sort(found);
     for (const fs::path& file : found) add_source_file(file);
     return !found.empty();
 }
@@ -420,8 +422,7 @@ bool ModuleGraphPass1::resolve_imports() {
                 ConstEvaluator evaluator(empty, m_diag);
                 std::set<SymbolID> given;
                 for (const ImportArg& arg : imp->m_template_args) {
-                    bool known = std::any_of(dep.m_parameters.begin(), dep.m_parameters.end(),
-                                             [&](const ModuleParam& p) { return p.m_name == arg.m_name; });
+                    const bool known = std::ranges::any_of(dep.m_parameters, [&](const ModuleParam& p) { return p.m_name == arg.m_name; });
                     if (!known) {
                         m_diag.error(arg.m_span, "module '" + target_name + "' has no template parameter '" +
                                                  std::string(text_of(arg.m_name)) + "'");
@@ -440,15 +441,11 @@ bool ModuleGraphPass1::resolve_imports() {
                 for (const auto& [name, value] : overrides) {
                     rendered.emplace_back(std::string(text_of(name)), value.to_string());
                 }
-                std::sort(rendered.begin(), rendered.end());
-                std::string key = target_name + "<";
-                for (size_t i = 0; i < rendered.size(); ++i) {
-                    if (i != 0) key += ",";
-                    key += rendered[i].first + "=" + rendered[i].second;
-                }
-                key += ">@" + target.to_string();
-                bool exists = std::any_of(dep.m_instantiations.begin(), dep.m_instantiations.end(),
-                                          [&](const ModuleInstantiation& inst) { return inst.m_key == key; });
+                std::ranges::sort(rendered);
+                std::string key = target_name + "<" +
+                                  join(rendered, ",", [](const auto& entry) { return entry.first + "=" + entry.second; }) +
+                                  ">@" + target.to_string();
+                const bool exists = std::ranges::any_of(dep.m_instantiations, [&](const ModuleInstantiation& inst) { return inst.m_key == key; });
                 if (!exists) dep.m_instantiations.push_back(ModuleInstantiation{key, std::move(overrides)});
             }
         }
@@ -464,7 +461,7 @@ bool ModuleGraphPass1::resolve_imports() {
 bool ModuleGraphPass1::sort_topological() {
     enum class Mark { Unvisited, InProgress, Done };
     std::map<std::string, Mark> marks;
-    for (const auto& entry : m_modules) marks[entry.first] = Mark::Unvisited;
+    for (const auto& [name, node] : m_modules) marks[name] = Mark::Unvisited;
     std::vector<std::string> stack;
     bool ok = true;
     m_topological_order.clear();
@@ -483,12 +480,12 @@ bool ModuleGraphPass1::sort_topological() {
             const ModuleNode& node = m_graph.m_modules.at(name);
             for (SymbolID dep_id : node.m_dependencies) {
                 std::string dep(StringInterner::get().resolve(dep_id));
-                if (m_graph.m_modules.find(dep) == m_graph.m_modules.end()) continue;
+                if (!m_graph.m_modules.contains(dep)) continue;
                 if (m_marks[dep] == Mark::Unvisited) {
                     visit(dep);
                 } else if (m_marks[dep] == Mark::InProgress) {
                     std::string cycle;
-                    auto start = std::find(m_stack.begin(), m_stack.end(), dep);
+                    const auto start = std::ranges::find(m_stack, dep);
                     for (auto it = start; it != m_stack.end(); ++it) cycle += *it + " -> ";
                     cycle += dep;
                     m_graph.m_diag.error(SourceSpan{}, "circular module dependency: " + cycle);
@@ -502,8 +499,8 @@ bool ModuleGraphPass1::sort_topological() {
     };
 
     Visitor visitor{*this, marks, stack, ok};
-    for (const auto& entry : m_modules) {
-        if (marks[entry.first] == Mark::Unvisited) visitor.visit(entry.first);
+    for (const auto& [name, node] : m_modules) {
+        if (marks[name] == Mark::Unvisited) visitor.visit(name);
     }
     return ok;
 }

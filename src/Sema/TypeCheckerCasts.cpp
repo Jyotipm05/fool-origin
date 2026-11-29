@@ -19,6 +19,7 @@ module;
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -77,9 +78,9 @@ bool same_type(const StaticType& a, const StaticType& b) {
             return a.m_pointee && b.m_pointee && same_type(*a.m_pointee, *b.m_pointee);
         case StaticType::Kind::Function: {
             if (a.m_params.size() != b.m_params.size() || !a.m_pointee || !b.m_pointee) return false;
-            for (size_t i = 0; i < a.m_params.size(); ++i) {
+            for (const auto& [param_a, param_b] : std::views::zip(a.m_params, b.m_params)) {
                 // an unknown parameter type (generic, foreign) never makes two signatures differ
-                if (a.m_params[i].known() && b.m_params[i].known() && !same_type(a.m_params[i], b.m_params[i])) return false;
+                if (param_a.known() && param_b.known() && !same_type(param_a, param_b)) return false;
             }
             return !a.m_pointee->known() || !b.m_pointee->known() || same_type(*a.m_pointee, *b.m_pointee);
         }
@@ -359,7 +360,7 @@ std::string TypeCheckerPass2::describe(const StaticType& type) const {
         case StaticType::Kind::Null: return "null";
         case StaticType::Kind::Function: {
             std::string text = "fn(";
-            for (size_t i = 0; i < type.m_params.size(); ++i) text += (i ? ", " : "") + describe(type.m_params[i]);
+            text += join(type.m_params, ", ", [this](const StaticType& param) { return describe(param); });
             text += ")";
             if (type.m_pointee && type.m_pointee->m_kind != StaticType::Kind::Void) text += " -> " + describe(*type.m_pointee);
             return text;

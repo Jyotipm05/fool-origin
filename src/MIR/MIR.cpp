@@ -147,7 +147,7 @@ private:
 
     std::string operands_text(const std::vector<Operand>& operands, const char* open, const char* close) const {
         std::string text = open;
-        for (size_t i = 0; i < operands.size(); ++i) text += (i != 0 ? ", " : "") + operand_text(operands[i]);
+        text += join(operands, ", ", [this](const Operand& operand) { return operand_text(operand); });
         return text + close;
     }
 
@@ -181,11 +181,11 @@ private:
                 const hir::Type& enum_type = m_module.m_types.get(end.m_value.m_type);
                 const hir::EnumInfo* info = m_module.find_enum(enum_type.m_name);
                 std::string text = "switch " + operand_text(end.m_value) + " [";
-                for (size_t i = 0; i < end.m_cases.size(); ++i) {
-                    const size_t variant = end.m_cases[i].m_variant;
-                    text += (i != 0 ? ", " : "") + (info != nullptr && variant < info->m_variants.size() ? name_of(info->m_variants[variant].m_name) : std::to_string(variant)) +
-                            " -> bb" + std::to_string(end.m_cases[i].m_target);
-                }
+                text += join(end.m_cases, ", ", [&](const SwitchCase& arm) {
+                    const size_t variant = arm.m_variant;
+                    return (info != nullptr && variant < info->m_variants.size() ? name_of(info->m_variants[variant].m_name) : std::to_string(variant)) +
+                           " -> bb" + std::to_string(arm.m_target);
+                });
                 return text + "], else bb" + std::to_string(end.m_else);
             }
             case TerminatorKind::Unreachable: return "unreachable";

@@ -249,7 +249,7 @@ void TypeCheckerPass2::check_struct_literal(const StructLiteralExpr* lit) {
     for (const ParameterDecl& field : cls->m_fields) {
         // An optional field that is not mentioned starts out as `null`.
         const bool optional_field = field.m_type != nullptr && field.m_type->m_kind == TypeNodeKind::Optional;
-        if (provided.count(field.m_name) == 0 && !optional_field) {
+        if (!provided.contains(field.m_name) && !optional_field) {
             m_diag.error(lit->m_span, "missing initializer for field '" + name_of(field.m_name) + "' of '" + name_of(cls->m_name) + "'");
         }
     }
@@ -423,7 +423,7 @@ void TypeCheckerPass2::bind_arguments(const FunctionDeclNode* fn, const CallExpr
     }
 
     // Only a call that bound cleanly has a canonical form; erroneous calls never reach later stages.
-    if (m_diag.error_count() != errors_before || m_resolved_call_index.count(call) != 0) return;
+    if (m_diag.error_count() != errors_before || m_resolved_call_index.contains(call)) return;
     ResolvedCall resolved;
     resolved.m_call = call;
     resolved.m_callee = fn;

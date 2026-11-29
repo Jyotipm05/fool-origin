@@ -21,6 +21,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <ranges>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -85,9 +86,8 @@ void dump_resolved_calls(const fool::TypeCheckerPass2& checker) {
         const auto& start = call.m_call->m_span.m_start;
         std::cout << "call " << call.m_display << " (" << start.m_line << ":" << start.m_column << "):";
         if (call.m_receiver != nullptr) std::cout << " self=receiver";
-        for (size_t i = 0; i < call.m_slots.size(); ++i) {
-            const fool::ResolvedArgument& slot = call.m_slots[i];
-            std::cout << ' ' << interner.resolve(call.m_callee->m_params[i].m_name) << '=';
+        for (const auto& [slot, param] : std::views::zip(call.m_slots, call.m_callee->m_params)) {
+            std::cout << ' ' << interner.resolve(param.m_name) << '=';
             if (slot.m_is_default) std::cout << "default";
             else std::cout << "arg" << slot.m_source_index;
         }
@@ -101,7 +101,7 @@ void dump_expression_types(const fool::TypeCheckerPass2& checker) {
     struct Entry { const fool::ExprNode* m_expr; const fool::StaticType* m_type; };
     std::vector<Entry> entries;
     for (const auto& [expr, type] : checker.expression_types()) entries.push_back({expr, &type});
-    std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
+    std::ranges::sort(entries, [](const Entry& a, const Entry& b) {
         const auto& sa = a.m_expr->m_span;
         const auto& sb = b.m_expr->m_span;
         if (sa.m_start.m_offset != sb.m_start.m_offset) return sa.m_start.m_offset < sb.m_start.m_offset;
@@ -380,9 +380,7 @@ std::vector<Expectation> parse_expectations(const std::string& source) {
 bool verify_expectations(const fs::path& path, std::vector<Expectation>& expectations,
                          const fool::DiagnosticEngine& diag) {
     bool ok = true;
-    const bool tracks_warnings = std::any_of(expectations.begin(), expectations.end(), [](const Expectation& e) {
-        return e.m_severity == fool::Severity::Warning;
-    });
+    const bool tracks_warnings = std::ranges::any_of(expectations, [](const Expectation& e) { return e.m_severity == fool::Severity::Warning; });
     std::vector<bool> used(diag.diagnostics().size(), false);
     for (Expectation& expected : expectations) {
         for (size_t i = 0; i < diag.diagnostics().size(); ++i) {

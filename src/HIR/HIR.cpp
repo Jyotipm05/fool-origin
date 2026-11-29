@@ -20,7 +20,9 @@
 
 module;
 
+#include <algorithm>
 #include <cstdio>
+#include <ranges>
 #include <string>
 #include <utility>
 #include <vector>
@@ -88,7 +90,7 @@ public:
                 const std::vector<TypeId>& payload = info.m_variants[i].m_payload;
                 if (!payload.empty()) {
                     m_out += "(";
-                    for (size_t j = 0; j < payload.size(); ++j) m_out += (j != 0 ? ", " : "") + m_module.m_types.text(payload[j]);
+                    m_out += join(payload, ", ", [this](TypeId id) { return m_module.m_types.text(id); });
                     m_out += ")";
                 }
                 if (info.m_valued) m_out += " = " + std::to_string(info.m_variants[i].m_value);
@@ -96,9 +98,11 @@ public:
             m_out += " }\n";
         }
         if (!m_module.m_enums.empty()) m_out += "\n";
-        for (size_t i = 0; i < m_module.m_functions.size(); ++i) {
-            if (i != 0) m_out += "\n";
-            print_function(m_module.m_functions[i]);
+        bool first_function = true;
+        for (const Function& fn : m_module.m_functions) {
+            if (!first_function) m_out += "\n";
+            first_function = false;
+            print_function(fn);
         }
         const size_t templates = m_module.template_count();
         m_out += "// " + std::to_string(m_module.lowered_count()) + " of " + std::to_string(m_module.m_functions.size() - templates) +
@@ -120,9 +124,7 @@ private:
         std::string text = name_of(subject.m_name) + "::" + name_of(info->m_variants[arm.m_variant].m_name);
         if (!arm.m_bindings.empty()) {
             text += "(";
-            for (size_t i = 0; i < arm.m_bindings.size(); ++i) {
-                text += (i != 0 ? ", " : "") + (arm.m_bindings[i] == NO_LOCAL ? std::string("_") : local_text(arm.m_bindings[i]));
-            }
+            text += join(arm.m_bindings, ", ", [this](LocalId id) { return id == NO_LOCAL ? std::string("_") : local_text(id); });
             text += ")";
         }
         return text;
@@ -287,9 +289,7 @@ private:
 } // namespace
 
 TypeId TypeTable::intern(Type type) {
-    for (size_t i = 0; i < m_types.size(); ++i) {
-        if (m_types[i] == type) return static_cast<TypeId>(i);
-    }
+    if (const auto found = std::ranges::find(m_types, type); found != m_types.end()) return static_cast<TypeId>(found - m_types.begin());
     m_types.push_back(std::move(type));
     return static_cast<TypeId>(m_types.size() - 1);
 }
@@ -309,7 +309,7 @@ std::string TypeTable::text(TypeId id) const {
         case TypeKind::Optional: return text(type.m_inner) + "?";
         case TypeKind::Function: {
             std::string result = "fn(";
-            for (size_t i = 0; i < type.m_params.size(); ++i) result += (i ? ", " : "") + text(type.m_params[i]);
+            result += join(type.m_params, ", ", [this](TypeId param) { return text(param); });
             result += ")";
             if (type.m_inner != NO_TYPE && get(type.m_inner).m_kind != TypeKind::Void) result += " -> " + text(type.m_inner);
             return result;

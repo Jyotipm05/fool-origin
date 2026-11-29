@@ -278,7 +278,7 @@ std::string TypeCheckerPass2::reflection_report() const {
                 out += "  " + name_of(variant.m_name);
                 if (!variant.m_payload.empty()) {
                     out += "(";
-                    for (size_t i = 0; i < variant.m_payload.size(); ++i) out += (i ? ", " : "") + type_to_string(variant.m_payload[i]);
+                    out += join(variant.m_payload, ", ", [](const TypeNode* payload) { return type_to_string(payload); });
                     out += ")";
                 }
                 std::string problem;
