@@ -56,6 +56,40 @@ std::string quoted(const std::string& text) {
     return out + "\"";
 }
 
+/// The bytes a string literal stands for (its text still has the quotes): `\n \r \t \0 \\ \" \'` and `\xHH`.
+std::string decode_string(std::string_view literal) {
+    std::string bytes;
+    const std::string_view body = literal.size() >= 2 ? literal.substr(1, literal.size() - 2) : std::string_view();
+    for (size_t i = 0; i < body.size(); ++i) {
+        if (body[i] != '\\') {
+            bytes += body[i];
+            continue;
+        }
+        if (++i == body.size()) throw Unsupported("a string literal that ends in a backslash");
+        switch (body[i]) {
+            case 'n': bytes += '\n'; break;
+            case 'r': bytes += '\r'; break;
+            case 't': bytes += '\t'; break;
+            case '0': bytes += '\0'; break;
+            case '\\': bytes += '\\'; break;
+            case '"': bytes += '"'; break;
+            case '\'': bytes += '\''; break;
+            case 'x': {
+                const auto digit = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
+                if (i + 2 >= body.size()) throw Unsupported("a string literal with an incomplete \\x escape");
+                const int high = digit(body[i + 1]);
+                const int low = digit(body[i + 2]);
+                if (high < 0 || low < 0) throw Unsupported("a string literal with a bad \\x escape");
+                bytes += static_cast<char>(high * 16 + low);
+                i += 2;
+                break;
+            }
+            default: throw Unsupported(std::string("a string literal with the unknown escape '\\") + body[i] + "'");
+        }
+    }
+    return bytes;
+}
+
 /// LLVM spells a floating-point constant as the hex of its double-precision bits (a `float` constant is first rounded to float).
 std::string float_constant(double value, unsigned bits) {
     if (bits == 32) value = static_cast<double>(static_cast<float>(value));
@@ -90,7 +124,9 @@ class Emitter {
     std::map<std::string, std::string> m_externs;   ///< symbol -> `declare ...` line (sorted, so the output is stable)
     std::map<std::string, std::string> m_extern_signature;
     std::map<std::string, std::string> m_type_defs;     ///< `%"mod.Point"` -> its body `{ i32, i32 }` (sorted, so the output is stable)
-    std::map<TypeId, hir::Type> m_scalar_types;         ///< a payload-free enum seen as the integer type of its tag
+    std::map<TypeId, hir::Type> m_scalar_types;
+    std::map<std::string, size_t> m_string_index;       ///< the bytes of a string literal -> the number of its `@.str.N`
+    std::vector<std::string> m_string_defs;             ///< the definition line of each `@.str.N`         ///< a payload-free enum seen as the integer type of its tag
 
     // State of the function being emitted
     const mir::Function* m_fn{nullptr};
@@ -126,6 +162,8 @@ public:
         out += "\n";
         for (const auto& [name, body] : m_type_defs) out += name + " = type " + body + "\n";
         if (!m_type_defs.empty()) out += "\n";
+        for (const std::string& def : m_string_defs) out += def + "\n";
+        if (!m_string_defs.empty()) out += "\n";
         for (const auto& [symbol, line] : m_externs) out += line + "\n";
         if (!m_externs.empty()) out += "\n";
         out += functions;
@@ -226,7 +264,49 @@ private:
             }
             return name;
         }
-        throw Unsupported("the type '" + m_module.m_types.text(id) + "' (strings and the other library types are not emitted yet)");
+        if (name_of(t.m_name) == "StringView") {   // a string literal's type when the program does not import the library's own class
+            m_type_defs["%\"std:core.StringView\""] = "{ ptr, i64 }";
+            return "%\"std:core.StringView\"";
+        }
+        throw Unsupported("the type '" + m_module.m_types.text(id) + "' (the other library types are not emitted yet)");
+    }
+
+    /// The number of the constant `@.str.N` that holds `bytes` (and a terminating zero, so it can be a C string).
+    [[nodiscard]] size_t string_global(const std::string& bytes) {
+        const auto found = m_string_index.find(bytes);
+        if (found != m_string_index.end()) return found->second;
+        const size_t index = m_string_defs.size();
+        std::string encoded;
+        for (const unsigned char c : bytes) {
+            if (c >= 0x20 && c < 0x7f && c != '"' && c != '\\') {
+                encoded += static_cast<char>(c);
+            } else {
+                char escape[8];
+                std::snprintf(escape, sizeof escape, "\\%02X", static_cast<unsigned>(c));
+                encoded += escape;
+            }
+        }
+        m_string_defs.push_back("@.str." + std::to_string(index) + " = private unnamed_addr constant [" + std::to_string(bytes.size() + 1) +
+                                " x i8] c\"" + encoded + "\\00\"");
+        m_string_index.emplace(bytes, index);
+        return index;
+    }
+
+    /// A string literal: the address of its bytes for a `const* u8`, else a `StringView { bytes, length }`.
+    [[nodiscard]] std::string string_literal(const mir::Operand& operand) {
+        const std::string bytes = decode_string(operand.m_text);
+        const std::string global = "@.str." + std::to_string(string_global(bytes));
+        if (info(operand.m_type).m_kind == hir::TypeKind::Pointer) return global;
+        const hir::ClassInfo* cls = m_module.find_class(m_module.m_types.get(operand.m_type).m_name);
+        std::string length_type = "i64";
+        if (cls != nullptr) {
+            if (cls->m_fields.size() != 2 || info(cls->m_fields[0].m_type).m_kind != hir::TypeKind::Pointer || !is_int(cls->m_fields[1].m_type)) {
+                throw Unsupported("a string literal as '" + m_module.m_types.text(operand.m_type) + "' (a StringView holds a byte pointer and a length)");
+            }
+            length_type = type(cls->m_fields[1].m_type);
+        }
+        (void)type(operand.m_type);   // defines the struct
+        return "{ ptr " + global + ", " + length_type + " " + std::to_string(bytes.size()) + " }";
     }
 
     /// `*T?` and `&T?`: the pointer itself, with null as the empty value. Every other optional is `{ i1, T }`: whether it
@@ -341,7 +421,7 @@ private:
                 return loaded;
             }
             case mir::OperandKind::Null: return is_nullable_pointer(operand.m_type) ? "null" : "zeroinitializer";
-            case mir::OperandKind::Str: throw Unsupported("a string literal");
+            case mir::OperandKind::Str: return string_literal(operand);
             case mir::OperandKind::Unit: throw Unsupported("the value of a call that returns nothing");
         }
         throw Unsupported("an operand");

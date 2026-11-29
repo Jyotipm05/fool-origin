@@ -6,6 +6,8 @@
 
 module tests:llvm:unsupported;
 
+const LIMIT: i32 = 10;
+
 struct Callback {
     run: fn(i32) -> i32;
 }
@@ -14,9 +16,8 @@ fn call(c: Callback) -> i32 {
     return 2;
 }
 
-fn greeting() -> i32 {
-    const text = "hello";
-    return 1;
+fn limit() -> i32 {
+    return LIMIT;
 }
 
 fn fine(a: i32) -> i32 {

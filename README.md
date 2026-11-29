@@ -652,10 +652,13 @@ writes that IR to a `.ll` file and lets `clang` compile and link it, so the only
 - **Optionals.** A nullable pointer `*T?` is the pointer, with `null` as the empty value. Any other `T?` is `{ i1, T }`
   (whether it holds a value, then the value, all zero for `null`): wrapping fills both fields, unwrapping reads the second,
   and `== null` / `!= null` read the first.
+- **String literals** are private constants `@.str.N` holding the decoded bytes and a terminating zero (equal literals share
+  one). Where a `const* u8` is expected the literal is the address of its constant, so it can be passed to a C function such
+  as `puts`; with no expected type it is a `StringView`, the struct `{ ptr, i64 }` of the address and the length.
 - **Entry point.** A `fn main()` that takes no parameters and returns nothing or `i32` gets the C entry point `@main`
   (returning its value, or 0).
 - **C functions.** A body-less `fn` marked `@extern("C", link_name = "putchar")` becomes a `declare` of its link name.
-- **What is not emitted yet.** Strings, globals and constants, method and ruleset dispatch, lambdas and function values,
+- **What is not emitted yet.** Globals and constants, method and ruleset dispatch, lambdas and function values,
   passing a class, an enum with payloads or a value-holding optional to a C function (the C layout is not implemented), and
   calls into another module. A function that uses one is not dropped silently: the IR
   lists it as `; not emitted: <function>: <reason>`, and `--build` refuses the program (`cannot build: N function(s) cannot
@@ -679,7 +682,7 @@ writes that IR to a `.ll` file and lets `clang` compile and link it, so the only
 | `$serialize`, built-in `serialize(x)`, reflection intrinsics, `--dump-reflection` | Implemented (checks and metadata; no code generation yet) |
 | HIR v1 (`--dump-hir`): typed, resolved, desugared bodies, generics monomorphized | Implemented (see above; unsupported functions are reported, not skipped) |
 | MIR v1 (`--dump-mir`): control-flow graph of basic blocks built from the HIR, verified | Implemented (see above) |
-| LLVM backend (`--emit-llvm`, `--build`): integers, floats, bools, pointers, classes, structs, enums and `match`, optionals, control flow, calls, `@extern("C")`, `main` | Implemented (see above; strings, globals, other modules not yet) |
+| LLVM backend (`--emit-llvm`, `--build`): integers, floats, bools, pointers, classes, structs, enums and `match`, optionals, string literals, control flow, calls, `@extern("C")`, `main` | Implemented (see above; globals, other modules not yet) |
 | Native emitter (`FastEmitter`) | **Planned** |
 
 > Import-template instantiations are checked as separate runs of the importing module's dependency, but cross-module lookups currently use the default instantiation of the imported module.

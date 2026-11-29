@@ -1,0 +1,53 @@
+; ModuleID = 'tests:llvm:strings'
+source_filename = "tests:llvm:strings"
+
+%"std:core.StringView" = type { ptr, i64 }
+
+@.str.0 = private unnamed_addr constant [7 x i8] c"hello\0A\00"
+@.str.1 = private unnamed_addr constant [38 x i8] c"tab:\09 quote:\22 backslash:\5C nul:\00 hex:A\00"
+@.str.2 = private unnamed_addr constant [9 x i8] c"borrowed\00"
+
+declare i32 @"puts"(ptr)
+
+define i32 @"tests:llvm:strings.greet"() {
+entry:
+  %l0 = alloca i32
+  br label %bb0
+bb0:
+  %t0 = call i32 @"puts"(ptr @.str.0)
+  store i32 %t0, ptr %l0
+  %t1 = load i32, ptr %l0
+  ret i32 %t1
+}
+
+define i32 @"tests:llvm:strings.same_again"() {
+entry:
+  %l0 = alloca i32
+  br label %bb0
+bb0:
+  %t0 = call i32 @"puts"(ptr @.str.0)
+  store i32 %t0, ptr %l0
+  %t1 = load i32, ptr %l0
+  ret i32 %t1
+}
+
+define i32 @"tests:llvm:strings.escapes"() {
+entry:
+  %l0 = alloca i32
+  br label %bb0
+bb0:
+  %t0 = call i32 @"puts"(ptr @.str.1)
+  store i32 %t0, ptr %l0
+  %t1 = load i32, ptr %l0
+  ret i32 %t1
+}
+
+define i64 @"tests:llvm:strings.view"() {
+entry:
+  %l0 = alloca %"std:core.StringView"
+  br label %bb0
+bb0:
+  store %"std:core.StringView" { ptr @.str.2, i64 8 }, ptr %l0
+  ret i64 8
+}
+

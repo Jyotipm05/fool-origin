@@ -4,7 +4,7 @@
 #
 # The expectations are comments in the source:
 #   // expect-exit: <n>          the exit status of the program (default 0)
-#   // expect-output: <text>     one line of its output; `\n` stands for a newline. Several lines are joined in order.
+#   // expect-output: <text>     one line of its output; `\n` stands for a newline and `\t` for a tab. Several lines are joined in order.
 
 cmake_minimum_required(VERSION 3.20)
 
@@ -30,6 +30,7 @@ foreach(LINE ${LINES})
     endif()
 endforeach()
 string(REPLACE "\\n" "\n" WANT_OUTPUT "${WANT_OUTPUT}")
+string(REPLACE "\\t" "\t" WANT_OUTPUT "${WANT_OUTPUT}")
 
 set(CLANG_ARGS "")
 if(DEFINED CLANG AND NOT CLANG STREQUAL "")

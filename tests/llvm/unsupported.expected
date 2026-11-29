@@ -1,7 +1,7 @@
 ; ModuleID = 'tests:llvm:unsupported'
 source_filename = "tests:llvm:unsupported"
 ; not emitted: call: the type 'Callback' has a field that is not emitted yet: the type 'fn(i32) -> i32' (function values are not emitted yet)
-; not emitted: greeting: the type 'StringView' (strings and the other library types are not emitted yet)
+; not emitted: limit: a global variable
 
 define i32 @"tests:llvm:unsupported.fine"(i32 %p0) {
 entry:

@@ -33,7 +33,8 @@ the stem suffix: `memory_posix.fex`, `mutex_linux.fex`, `file_windows.fl`, `..._
 - **Identifiers:** letters, digits and `_`, not starting with a digit. Names are case-sensitive.
 - **Integer literals:** decimal (`4096`), hexadecimal (`0xFF`), binary (`0b1010`); `_` may separate digits (`5_000_000`).
 - **Float literals:** `2.5`, `1.0`.
-- **Strings:** `"text"`. A string literal has type `const* u8`.
+- **Strings:** `"text"`. A string literal has type `const* u8`. The escapes `\n \r \t \0 \\ \" \'` and `\xHH` stand for one
+  byte each (the LLVM backend decodes them; the checker does not validate them yet).
 - **Keywords:** `import module pub namespace class struct enum ruleset blueprint fn async await this var const constx ref
   return if else for in while break continue true false null as`. `in` and `ref` are reserved and not used by any construct yet.
 - **Marker characters:** `#import` (import directive), `@` (compile-time directive, never an operator),
@@ -623,8 +624,8 @@ missed error is possible but a wrong one should not be.
   requirements are a plain prefix match, with no ranges, resolution or lock file.
 - **Types inside namespaces.**
 - **Code generation beyond the first step.** `foolc --build` already compiles programs made of integers, floats, bools, pointers, classes,
-  structs, enums with `match`, optionals, control flow and calls through LLVM IR and clang (README, "LLVM backend"). Strings,
-  globals, lambdas and calls between modules are not emitted yet.
+  structs, enums with `match`, optionals, string literals, control flow and calls through LLVM IR and clang (README, "LLVM backend").
+  Globals, lambdas and calls between modules are not emitted yet.
 - **Optimization, linking.**
 - **More pattern matching.** `match` covers enum variants and their payload (see above). There are no nested patterns,
   no matching on integers or strings, and no guards.
