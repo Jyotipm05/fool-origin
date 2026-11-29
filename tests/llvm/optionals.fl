@@ -1,0 +1,43 @@
+/*
+   LLVM IR: an optional is `{ i1, T }`: whether it holds a value, then the value (all zero for `null`). Wrapping fills
+   both fields, unwrapping reads the second, and `== null` reads the first. A nullable pointer `*T?` is just `ptr`, with
+   `null` as the empty value.
+   Expected output: optionals.expected
+*/
+
+module tests:llvm:optionals;
+
+struct Settings {
+    width: i32;
+    height: i32?;
+}
+
+fn some(n: i32) -> i32? {
+    return n;
+}
+
+fn none() -> i32? {
+    return null;
+}
+
+fn or_default(v: i32?, fallback: i32) -> i32 {
+    if (v) {
+        return v;
+    }
+    return fallback;
+}
+
+fn is_empty(v: f64?) -> bool {
+    return v == null;
+}
+
+fn read_or(p: *i32?, fallback: i32) -> i32 {
+    if (p == null) {
+        return fallback;
+    }
+    return *p;
+}
+
+fn height(s: Settings) -> bool {
+    return s.height != null;
+}

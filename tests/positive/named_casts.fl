@@ -1,5 +1,5 @@
 // The four named casts, used the way they are meant to be.
-module tests::named_casts;
+module tests:named_casts;
 
 class Pair {
     left: u32;

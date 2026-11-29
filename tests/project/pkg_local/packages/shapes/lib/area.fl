@@ -1,4 +1,4 @@
-module shapes::area;
+module shapes:area;
 
 pub fn square_area(side: i32) -> i32 {
     return side * side;

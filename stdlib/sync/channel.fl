@@ -1,4 +1,4 @@
-module std::sync;
+module std:sync;
 
 fn Channel<T>::create(capacity: usize) -> Channel<T> {
     return Channel<T> { capacity: capacity };

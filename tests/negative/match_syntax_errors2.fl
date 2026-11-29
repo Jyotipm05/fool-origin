@@ -1,4 +1,4 @@
-module tests::match_syntax_errors2;
+module tests:match_syntax_errors2;
 
 enum Shape {
     Circle(f64),

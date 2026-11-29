@@ -1,0 +1,6 @@
+// A module name is written with single colons, like an import path: `module std:core;`; `::` is for names inside a module.
+// expect-error: write module names with single ':' separators
+module bad::name;
+
+fn nothing() {
+}

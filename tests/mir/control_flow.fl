@@ -2,7 +2,7 @@
 // `break`, `continue`, early `return`, `&&` / `||` (a branch that writes a bool temporary).
 // Expected output: control_flow.expected
 
-module tests::mir::control_flow;
+module tests:mir:control_flow;
 
 fn abs(x: i32) -> i32 {
     if (x < 0) {

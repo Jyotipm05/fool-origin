@@ -1,4 +1,4 @@
-module std::sync::ffi;
+module std:sync:ffi;
 #import @std:core;
 
 @target(os = "darwin")

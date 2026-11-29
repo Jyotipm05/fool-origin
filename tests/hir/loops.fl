@@ -1,7 +1,7 @@
 // HIR: `for (init; condition; step)` keeps the programmer's type, start and step. The initializer and the loop share
 // a scope (a Block), the step is evaluated after the body and after `continue`. Expected output: loops.expected
 
-module tests::hir::loops;
+module tests:hir:loops;
 
 fn sum(data: const* f32, length: usize) -> f32 {
     var total: f32 = 0.0;

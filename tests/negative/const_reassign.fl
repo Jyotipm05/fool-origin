@@ -1,5 +1,5 @@
 // A const binding can not be assigned after initialisation.
-module tests::const_reassign;
+module tests:const_reassign;
 
 fn run() {
     const limit = 10;

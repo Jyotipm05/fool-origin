@@ -1,6 +1,6 @@
 // A lambda body can only use its parameters, its own locals, its capture list and program-wide functions, types and constants.
 
-module tests::negative::lambda_captures;
+module tests:negative:lambda_captures;
 
 var shared: i32 = 0;
 var other_global: i32 = 0;

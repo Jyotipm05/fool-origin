@@ -1,4 +1,4 @@
-module pk::chain;
+module pk:chain;
 
 #import @pack:outer:wrap;
 

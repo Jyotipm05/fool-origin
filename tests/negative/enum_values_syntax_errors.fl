@@ -1,4 +1,4 @@
-module tests::enum_values_syntax_errors;
+module tests:enum_values_syntax_errors;
 
 enum Missing: u8 {
     A = 1,

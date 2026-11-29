@@ -1,6 +1,6 @@
 // Inferred expression types. Expected output: inference.expected
 
-module tests::types::inference;
+module tests:types:inference;
 
 class Point {
     x: i32;

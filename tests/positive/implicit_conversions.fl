@@ -1,6 +1,6 @@
 // Conversions that are allowed without a cast, and operators on mixed-but-compatible operands.
 
-module tests::positive::implicit_conversions;
+module tests:positive:implicit_conversions;
 
 class Point {
     x: i32;

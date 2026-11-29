@@ -1,0 +1,109 @@
+; ModuleID = 'tests:llvm:optionals'
+source_filename = "tests:llvm:optionals"
+
+%"tests:llvm:optionals.Settings" = type { i32, { i1, i32 } }
+
+define { i1, i32 } @"tests:llvm:optionals.some"(i32 %p0) {
+entry:
+  %l0 = alloca i32
+  %l1 = alloca { i1, i32 }
+  store i32 %p0, ptr %l0
+  br label %bb0
+bb0:
+  %t0 = load i32, ptr %l0
+  %t1 = insertvalue { i1, i32 } undef, i1 true, 0
+  %t2 = insertvalue { i1, i32 } %t1, i32 %t0, 1
+  store { i1, i32 } %t2, ptr %l1
+  %t3 = load { i1, i32 }, ptr %l1
+  ret { i1, i32 } %t3
+}
+
+define { i1, i32 } @"tests:llvm:optionals.none"() {
+entry:
+  br label %bb0
+bb0:
+  ret { i1, i32 } zeroinitializer
+}
+
+define i32 @"tests:llvm:optionals.or_default"({ i1, i32 } %p0, i32 %p1) {
+entry:
+  %l0 = alloca { i1, i32 }
+  %l1 = alloca i32
+  %l2 = alloca i1
+  %l3 = alloca i32
+  store { i1, i32 } %p0, ptr %l0
+  store i32 %p1, ptr %l1
+  br label %bb0
+bb0:
+  %t0 = load { i1, i32 }, ptr %l0
+  %t1 = extractvalue { i1, i32 } %t0, 0
+  store i1 %t1, ptr %l2
+  %t2 = load i1, ptr %l2
+  br i1 %t2, label %bb1, label %bb2
+bb1:
+  %t3 = load { i1, i32 }, ptr %l0
+  %t4 = extractvalue { i1, i32 } %t3, 1
+  store i32 %t4, ptr %l3
+  %t5 = load i32, ptr %l3
+  ret i32 %t5
+bb2:
+  %t6 = load i32, ptr %l1
+  ret i32 %t6
+}
+
+define i1 @"tests:llvm:optionals.is_empty"({ i1, double } %p0) {
+entry:
+  %l0 = alloca { i1, double }
+  %l1 = alloca i1
+  store { i1, double } %p0, ptr %l0
+  br label %bb0
+bb0:
+  %t0 = load { i1, double }, ptr %l0
+  %t1 = extractvalue { i1, double } %t0, 0
+  %t2 = xor i1 %t1, true
+  store i1 %t2, ptr %l1
+  %t3 = load i1, ptr %l1
+  ret i1 %t3
+}
+
+define i32 @"tests:llvm:optionals.read_or"(ptr %p0, i32 %p1) {
+entry:
+  %l0 = alloca ptr
+  %l1 = alloca i32
+  %l2 = alloca i1
+  %l3 = alloca ptr
+  store ptr %p0, ptr %l0
+  store i32 %p1, ptr %l1
+  br label %bb0
+bb0:
+  %t0 = load ptr, ptr %l0
+  %t1 = icmp eq ptr %t0, null
+  store i1 %t1, ptr %l2
+  %t2 = load i1, ptr %l2
+  br i1 %t2, label %bb1, label %bb2
+bb1:
+  %t3 = load i32, ptr %l1
+  ret i32 %t3
+bb2:
+  %t4 = load ptr, ptr %l0
+  store ptr %t4, ptr %l3
+  %t5 = load ptr, ptr %l3
+  %t6 = load i32, ptr %t5
+  ret i32 %t6
+}
+
+define i1 @"tests:llvm:optionals.height"(%"tests:llvm:optionals.Settings" %p0) {
+entry:
+  %l0 = alloca %"tests:llvm:optionals.Settings"
+  %l1 = alloca i1
+  store %"tests:llvm:optionals.Settings" %p0, ptr %l0
+  br label %bb0
+bb0:
+  %t0 = getelementptr %"tests:llvm:optionals.Settings", ptr %l0, i32 0, i32 1
+  %t1 = load { i1, i32 }, ptr %t0
+  %t2 = extractvalue { i1, i32 } %t1, 0
+  store i1 %t2, ptr %l1
+  %t3 = load i1, ptr %l1
+  ret i1 %t3
+}
+

@@ -1,4 +1,4 @@
-module outer::wrap;
+module outer:wrap;
 
 #import @pack:inner:core_value;
 

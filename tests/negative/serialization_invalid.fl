@@ -1,6 +1,6 @@
 // What $serialize refuses: types with no stable representation, and types that did not opt in.
 
-module tests::negative::serialization_invalid;
+module tests:negative:serialization_invalid;
 
 class Plain {
     value: i32;

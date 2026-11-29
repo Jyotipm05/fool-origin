@@ -1,5 +1,5 @@
 // Named casts fold at compile time inside constx initializers.
-module tests::const_casts;
+module tests:const_casts;
 
 constx BYTE: u8 = @static_cast<u8>(255);
 constx TRUNCATED: i32 = @static_cast<i32>(3.9);

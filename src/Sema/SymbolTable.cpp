@@ -31,8 +31,8 @@ namespace {
 std::string_view text_of(SymbolID id) { return StringInterner::get().resolve(id); }
 
 std::string_view last_segment(std::string_view module_path) {
-    size_t pos = module_path.rfind("::");
-    return pos == std::string_view::npos ? module_path : module_path.substr(pos + 2);
+    const size_t pos = module_path.rfind(':');
+    return pos == std::string_view::npos ? module_path : module_path.substr(pos + 1);
 }
 
 } // namespace

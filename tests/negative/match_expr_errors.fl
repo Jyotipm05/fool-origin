@@ -1,4 +1,4 @@
-module tests::match_expr_errors;
+module tests:match_expr_errors;
 
 enum Shape {
     Circle(f64),

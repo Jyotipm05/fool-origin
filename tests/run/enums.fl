@@ -5,7 +5,7 @@
 */
 // expect-exit: 90
 
-module tests::run::enums;
+module tests:run:enums;
 
 enum Mode: u8 {
     Read = 2,

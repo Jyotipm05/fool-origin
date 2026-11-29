@@ -1,4 +1,4 @@
-module lazy::main;
+module lazy:main;
 
 // util.fl is not under the search root (lazy/app): the import loads it from disk.
 #import @sup:shared:util;

@@ -5,7 +5,7 @@
    Expected output: match.expected
 */
 
-module tests::hir::match_stmt;
+module tests:hir:match_stmt;
 
 enum Shape {
     Circle(f64),

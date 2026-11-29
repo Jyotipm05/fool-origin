@@ -1,4 +1,4 @@
-module tests::namespace_errors;
+module tests:namespace_errors;
 
 namespace ok {
     fn f() -> i32 {

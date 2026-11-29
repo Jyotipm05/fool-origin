@@ -3,7 +3,7 @@
 // Demonstrates Fool variable bindings, constx constants, and basic statements.
 //
 
-module examples::basics;
+module examples:basics;
 
 // Compile-time constant (C++ constexpr / Rust const)
 constx BUFFER_CAPACITY: usize = 4096;

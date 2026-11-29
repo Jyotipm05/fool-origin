@@ -114,9 +114,10 @@ std::string Parser::parse_module_path() {
         return path;
     }
     path = std::string(advance().m_raw_lexeme);
-    while (check(TokenKind::DoubleColon) && is_name_token(peek())) {
+    while ((check(TokenKind::Colon) || check(TokenKind::DoubleColon)) && is_name_token(peek())) {
+        if (check(TokenKind::DoubleColon)) error_here("write module names with single ':' separators, e.g. 'std:core', not '::'");
         advance();
-        path += "::";
+        path += ":";
         path += std::string(advance().m_raw_lexeme);
     }
     return path;

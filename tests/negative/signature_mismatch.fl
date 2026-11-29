@@ -1,4 +1,4 @@
-module tests::signature_mismatch;
+module tests:signature_mismatch;
 
 fn scale(value: i32, factor: i32) -> i32;
 

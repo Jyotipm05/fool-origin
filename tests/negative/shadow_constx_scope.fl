@@ -1,5 +1,5 @@
 // A shadowing local hides the constant only inside its own block; afterwards the constant is back.
-module tests::shadow_constx_scope;
+module tests:shadow_constx_scope;
 
 constx K: u8 = 100;
 

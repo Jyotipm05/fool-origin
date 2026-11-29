@@ -1,4 +1,4 @@
-module std::io::posix_ffi;
+module std:io:posix_ffi;
 
 @target(os = "posix")
 @extern("C", link_name = "open")

@@ -1,6 +1,6 @@
 // `capture=[...]` lists what a block may use, so it needs the block that follows the call.
 
-module tests::negative::lambda_capture_no_block;
+module tests:negative:lambda_capture_no_block;
 
 fn run(task: fn()) {
     task();

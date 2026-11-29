@@ -1,6 +1,6 @@
 // A function or variable named `serialize` takes the place of the built-in.
 
-module tests::positive::serialize_shadowing;
+module tests:positive:serialize_shadowing;
 
 class Opaque {
     handle: *i32;

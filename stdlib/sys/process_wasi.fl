@@ -1,4 +1,4 @@
-module std::sys;
+module std:sys;
 
 @target(os = "wasi")
 @extern("wasi_snapshot_preview1", link_name = "proc_exit")

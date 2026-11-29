@@ -1,4 +1,4 @@
-module tests::mir_namespaces;
+module tests:mir_namespaces;
 
 // Namespace functions and constants are lowered under their qualified names.
 namespace math {

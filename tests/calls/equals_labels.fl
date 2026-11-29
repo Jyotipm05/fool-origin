@@ -1,7 +1,7 @@
 // `name = value` labels an argument exactly like `name: value`: `spawn_unit(x = 10, y = 20, team = 1)`.
 // Expected output: equals_labels.expected
 
-module tests::calls::equals_labels;
+module tests:calls:equals_labels;
 
 class Squad {
     size: i32;

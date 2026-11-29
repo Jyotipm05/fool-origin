@@ -4,17 +4,13 @@
    Expected output: unsupported.expected
 */
 
-module tests::llvm::unsupported;
+module tests:llvm:unsupported;
 
-struct Holder {
-    value: i32?;
+struct Callback {
+    run: fn(i32) -> i32;
 }
 
-fn maybe(n: i32?) -> i32 {
-    return 1;
-}
-
-fn holder(h: Holder) -> i32 {
+fn call(c: Callback) -> i32 {
     return 2;
 }
 

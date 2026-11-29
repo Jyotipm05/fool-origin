@@ -1,6 +1,6 @@
 // `match` as an expression: every arm gives a value, and the arms agree on one type.
 
-module tests::match_expr_ok;
+module tests:match_expr_ok;
 
 enum Shape {
     Circle(f64),

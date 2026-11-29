@@ -2,7 +2,7 @@
   "Module Declaration": {
     "prefix": "module",
     "body": [
-      "module ${1:std}::${2:subsystem};",
+      "module ${1:std}:${2:subsystem};",
       ""
     ],
     "description": "Declare a Fool module identifier"

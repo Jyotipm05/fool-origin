@@ -1,6 +1,6 @@
 // Member access looks through views, and the constness of the view still applies to every access.
 
-module tests::negative::auto_deref_const;
+module tests:negative:auto_deref_const;
 
 class Vec2 {
     x: i32;

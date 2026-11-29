@@ -1,6 +1,6 @@
 // A `name = value` argument is a label, never an assignment: it is bound by name and checked like `name: value`.
 
-module tests::negative::equals_label_errors;
+module tests:negative:equals_label_errors;
 
 fn spawn_unit(x: i32, y: i32, team: i32, hp: i32 = 100) -> i32 {
     return team;

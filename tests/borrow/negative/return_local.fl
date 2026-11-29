@@ -1,4 +1,4 @@
-module tests::borrow_return_local;
+module tests:borrow_return_local;
 
 fn first() -> &i32 {
     var v = 1;

@@ -1,5 +1,5 @@
 // An interface with no matching .fl: valid, the implementation may live elsewhere (or in a library).
-module tests::geometry;
+module tests:geometry;
 
 pub constx UNIT: i32 = 1;
 

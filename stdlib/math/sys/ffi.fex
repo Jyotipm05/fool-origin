@@ -1,4 +1,4 @@
-module std::math::simd_ffi;
+module std:math:simd_ffi;
 
 @target(arch = "x86_64")
 @extern("llvm", link_name = "llvm.x86.avx.dot")

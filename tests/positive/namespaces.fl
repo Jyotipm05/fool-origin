@@ -1,4 +1,4 @@
-module tests::namespaces;
+module tests:namespaces;
 
 // A namespace groups functions and constants. In a file, everything is visible anyway; `pub` only matters to other files.
 pub namespace math {

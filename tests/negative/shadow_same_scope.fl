@@ -1,6 +1,6 @@
 // Shadowing is only allowed in a nested scope: redeclaring a name in the scope that already
 // declares it (including a parameter at the top of the function body) is an error.
-module tests::shadow_same_scope;
+module tests:shadow_same_scope;
 
 fn run(count: i32) -> i32 {
     var a = 1;

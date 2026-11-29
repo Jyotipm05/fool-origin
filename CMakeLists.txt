@@ -450,7 +450,7 @@ if (BUILD_TESTING)
     endforeach()
     # `--build` refuses a program with functions the backend cannot emit, and a program without `fn main`.
     add_test(NAME foolc_llvm_build_unsupported
-             COMMAND ${CMAKE_COMMAND} "-DREGEX=3 function\\(s\\) cannot be compiled to LLVM yet"
+             COMMAND ${CMAKE_COMMAND} "-DREGEX=2 function\\(s\\) cannot be compiled to LLVM yet"
                      -P "${CMAKE_SOURCE_DIR}/tests/expect_failure.cmake"
                      $<TARGET_FILE:foolc> -q --build ${CMAKE_SOURCE_DIR}/tests/llvm/unsupported.fl
                      -o ${CMAKE_BINARY_DIR}/tests_llvm/unsupported${CMAKE_EXECUTABLE_SUFFIX})

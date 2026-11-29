@@ -1,6 +1,6 @@
 // $serialize is for classes, structs and enums, and takes only a known `format`.
 
-module tests::negative::serialize_attribute;
+module tests:negative:serialize_attribute;
 
 $serialize(format = "xml") // expect-error: unknown $serialize format 'xml' (expected json, binary or text)
 struct A {

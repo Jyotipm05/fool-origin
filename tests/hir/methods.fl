@@ -1,7 +1,7 @@
 // HIR v1: calls list their arguments in parameter order with defaults filled in, the receiver first;
 // member access goes through explicit dereferences. Expected output: methods.expected
 
-module tests::hir::methods;
+module tests:hir:methods;
 
 class Vec2 {
     x: f32;

@@ -1,4 +1,4 @@
-module tests::duplicate_field;
+module tests:duplicate_field;
 
 class Point {
     x: i32;

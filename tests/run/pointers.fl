@@ -3,7 +3,7 @@
 */
 // expect-exit: 42
 
-module tests::run::pointers;
+module tests:run:pointers;
 
 fn write_through(p: *i32, value: i32) {
     *p = value;

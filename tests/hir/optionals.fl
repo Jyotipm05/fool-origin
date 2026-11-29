@@ -1,7 +1,7 @@
 // HIR v1: `T` -> `T?` is a Wrap, a narrowed `T?` used as `T` is an Unwrap, `null` has its optional type,
 // and a condition on an optional is a test against null. Expected output: optionals.expected
 
-module tests::hir::optionals;
+module tests:hir:optionals;
 
 class Node {
     id: i32;

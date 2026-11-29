@@ -1,4 +1,4 @@
-module std::sync;
+module std:sync;
 
 pub class Channel<T> {
     pub capacity: usize;

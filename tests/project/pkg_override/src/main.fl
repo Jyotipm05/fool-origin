@@ -1,4 +1,4 @@
-module pk::override_app;
+module pk:override_app;
 
 #import @pack:tools:calc;
 

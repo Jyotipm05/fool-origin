@@ -1,7 +1,7 @@
 // What HIR v1 does not lower yet is kept with its reason instead of being skipped.
 // Expected output: unsupported.expected
 
-module tests::hir::unsupported;
+module tests:hir:unsupported;
 
 enum Shape {
     Circle(f64),

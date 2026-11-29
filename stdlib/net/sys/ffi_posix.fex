@@ -1,4 +1,4 @@
-module std::net::ffi;
+module std:net:ffi;
 
 @target(os = "posix")
 @extern("C", link_name = "socket")

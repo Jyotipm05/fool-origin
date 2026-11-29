@@ -5,7 +5,7 @@
    Expected output: scalars.expected
 */
 
-module tests::llvm::scalars;
+module tests:llvm:scalars;
 
 fn signed_ops(a: i32, b: i32) -> i32 {
     return (a + b) * (a - b) / (b + 1) % 7;

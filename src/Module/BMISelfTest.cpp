@@ -34,7 +34,7 @@ namespace {
 
 namespace fs = std::filesystem;
 
-constexpr std::string_view EMBEDDED_SAMPLE = R"(module selftest::sample;
+constexpr std::string_view EMBEDDED_SAMPLE = R"(module selftest:sample;
 
 class Pair {
     left: u32;
@@ -278,7 +278,7 @@ void test_disk(Report& r) {
         DiagnosticEngine diag_a, diag_b;
         diag_a.set_echo(false);
         diag_b.set_echo(false);
-        const std::string broken = "module selftest::broken;\nfn (((\n";
+        const std::string broken = "module selftest:broken;\nfn (((\n";
         parse_with(cache, broken, "linux-x86_64", diag_a, arena_a);
         parse_with(cache, broken, "linux-x86_64", diag_b, arena_b);
         r.check(diag_a.has_errors() && diag_b.has_errors() && cache.stats().m_stores == 0,

@@ -1,4 +1,4 @@
-module vis::lib;
+module vis:lib;
 
 pub class Box {
     pub open: i32;

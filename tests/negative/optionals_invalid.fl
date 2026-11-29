@@ -1,6 +1,6 @@
 // Using an optional where a value is needed, and everything the narrowing rules refuse.
 
-module tests::negative::optionals_invalid;
+module tests:negative:optionals_invalid;
 
 class Entity {
     id: i32;

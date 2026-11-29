@@ -1,4 +1,4 @@
-module std::core;
+module std:core;
 
 /// Nominal contract for types supporting equality comparisons
 pub ruleset Equatable<T> {

@@ -1,4 +1,4 @@
-module std::math;
+module std:math;
 
 // Parameterized module blueprint (monomorphized at compile time into .flbmi)
 pub blueprint Math<SIMD: bool = false> {

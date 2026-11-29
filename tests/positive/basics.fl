@@ -1,5 +1,5 @@
 // Constructs that must be accepted without diagnostics.
-module tests::basics;
+module tests:basics;
 
 constx LIMIT: u8 = 200 + 55;
 constx FLAG: bool = LIMIT == 255 && !(1 > 2);

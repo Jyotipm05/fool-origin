@@ -1,6 +1,6 @@
 // Function-local constx values are visible to later range checks (regression test for a
 // dangling-reference bug in the constant table handed to the evaluator).
-module tests::local_constx_range;
+module tests:local_constx_range;
 
 constx GLOBAL_BASE: u8 = 200;
 

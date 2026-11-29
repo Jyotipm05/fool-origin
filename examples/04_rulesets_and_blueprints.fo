@@ -3,7 +3,7 @@
 // Interface blueprint: nominal capability bounds (ruleset) and templates (blueprint).
 //
 
-module examples::rulesets_and_blueprints;
+module examples:rulesets_and_blueprints;
 
 // Nominal capability contract (concept / trait equivalent, no class inheritance)
 pub ruleset Equatable<T> {

@@ -1,7 +1,7 @@
 // Types the checker records for optional expressions: `T?`, `null`, and a narrowed variable read as plain `T`.
 // Expected output: optionals.expected
 
-module tests::types::optionals;
+module tests:types:optionals;
 
 class Entity {
     id: i32;

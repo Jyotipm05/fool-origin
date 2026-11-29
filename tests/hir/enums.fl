@@ -2,7 +2,7 @@
 // convert to the declared payload types, and `==` / `!=` work on enums whose variants carry no payload.
 // Expected output: enums.expected
 
-module tests::hir::enums;
+module tests:hir:enums;
 
 enum Mode {
     Read,

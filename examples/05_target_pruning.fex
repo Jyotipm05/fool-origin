@@ -3,7 +3,7 @@
 // Foreign ABI bindings and platform overlays evaluated in Pass 0.
 //
 
-module examples::target_pruning;
+module examples:target_pruning;
 
 // Directives (@) are strictly compile-time attributes, never expressions
 

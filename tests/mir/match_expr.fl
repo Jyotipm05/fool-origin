@@ -4,7 +4,7 @@
    Expected output: match_expr.expected
 */
 
-module tests::mir::match_expr;
+module tests:mir:match_expr;
 
 enum Shape {
     Circle(f64),

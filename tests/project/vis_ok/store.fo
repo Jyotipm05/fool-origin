@@ -1,6 +1,6 @@
 // Interface of a module whose implementation (store.fl) and platform overlay (store_linux.fex) share one privacy unit:
 // they can use the private declarations below; other files cannot.
-module vis::store;
+module vis:store;
 
 pub class Counter {
     pub n: i32;

@@ -1,4 +1,4 @@
-module imp_names::reexport;
+module imp_names:reexport;
 
 #import prelude;
 

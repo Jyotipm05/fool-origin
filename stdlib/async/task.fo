@@ -1,4 +1,4 @@
-module std::async;
+module std:async;
 
 pub class TaskHandle {
     pub id: u64;

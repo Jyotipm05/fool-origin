@@ -2,7 +2,7 @@
    Generic enums: `Option<T>`, `Result<T, E>` and a pair type, built, passed around and taken apart with `match`.
 */
 
-module tests::generic_enum_ok;
+module tests:generic_enum_ok;
 
 enum Option<T> {
     Some(T),

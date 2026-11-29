@@ -1,4 +1,4 @@
-module std::io;
+module std:io;
 #import @std:core;
 
 pub ruleset Reader {

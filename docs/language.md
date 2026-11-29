@@ -22,7 +22,7 @@ A module is spread over up to three kinds of file, each with a fixed job:
 | `.fex` | overlay | foreign and platform-specific bindings, gated by `@target(...)`. |
 
 A `.fo` does not need a `.fl` (a pure interface module is valid) and a `.fl` does not need a `.fo`. Every file starts with
-`module a::b::c;`, and all files that name the same module form one module. Platform variants of a file are picked by
+`module a:b:c;` (a module name uses single colons, like an import path; `::` is only for names inside a module), and all files that name the same module form one module. Platform variants of a file are picked by
 the stem suffix: `memory_posix.fex`, `mutex_linux.fex`, `file_windows.fl`, `..._wasm`, `..._wasi`, `..._darwin`.
 
 ---
@@ -47,7 +47,7 @@ Statements end with `;`. Blocks are `{ ... }`.
 ## 3. Modules and imports
 
 ```fool
-module net::http<TLS = 0, PORT = 80>;      // optional template parameters with default values
+module net:http<TLS = 0, PORT = 80>;      // optional template parameters with default values
 
 #import @std:core;                         // everything public in the standard library's core folder
 #import @src:net:http<TLS = 1>;            // override compile-time parameters at the import site
@@ -56,7 +56,7 @@ pub #import @lib:shared:clock;             // import and re-export: importers of
 ```
 
 An import names **files by path**. Segments are separated by single colons (`a:b:c` is the file `a/b/c`); `::` is for
-names inside a module and is not accepted in an import path.
+names inside a module and is not accepted in an import path or in a module name (`module a::b;` is an error).
 
 | Path starts with | Meaning |
 | :--- | :--- |
@@ -78,7 +78,7 @@ The project root is the nearest folder above the file that holds a `fool.toml`, 
 - **`{a, b} from path`** brings in only those names. Each must exist in the named files and be usable from here
   (`'x' is not declared in 'path'`, `'x' is private to 'file'`). A namespace can be selected by its name.
 - **`pub #import`** re-exports: whoever imports this file also gets what it imported, narrowed by `{...}` if given.
-- **Modules.** `module a::b;` still names the module a file belongs to and owns its template parameters; a path can reach files
+- **Modules.** `module a:b;` still names the module a file belongs to and owns its template parameters; a path can reach files
   of several modules. Template arguments (`<A = 1>`) need a path that names exactly one module.
 - A module template parameter is a compile-time integer. Code can test it with `@if def(NAME) && (NAME == 1)`.
   Every distinct set of arguments an importer uses is checked as its own instantiation.
@@ -623,7 +623,7 @@ missed error is possible but a wrong one should not be.
   requirements are a plain prefix match, with no ranges, resolution or lock file.
 - **Types inside namespaces.**
 - **Code generation beyond the first step.** `foolc --build` already compiles programs made of integers, floats, bools, pointers, classes,
-  structs, enums with `match`, control flow and calls through LLVM IR and clang (README, "LLVM backend"). Optionals, strings,
+  structs, enums with `match`, optionals, control flow and calls through LLVM IR and clang (README, "LLVM backend"). Strings,
   globals, lambdas and calls between modules are not emitted yet.
 - **Optimization, linking.**
 - **More pattern matching.** `match` covers enum variants and their payload (see above). There are no nested patterns,

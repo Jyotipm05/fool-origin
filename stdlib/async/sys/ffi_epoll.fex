@@ -1,4 +1,4 @@
-module std::async::epoll_ffi;
+module std:async:epoll_ffi;
 
 @target(os = "linux")
 @extern("C", link_name = "epoll_create1")

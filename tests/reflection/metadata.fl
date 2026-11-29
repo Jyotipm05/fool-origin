@@ -1,7 +1,7 @@
 // Metadata the compiler records for every type: serialization attribute, fields, and what blocks serialization.
 // Expected output: metadata.expected
 
-module tests::reflection::metadata;
+module tests:reflection:metadata;
 
 $serialize(format = "json")
 struct Player {

@@ -1,6 +1,6 @@
 // Serialization is written `$serialize` and reflection `&name(...)`; the old '@' spellings are parse errors.
 
-module tests::negative::serialize_old_syntax;
+module tests:negative:serialize_old_syntax;
 
 @serialize // expect-error: serialization is written '$serialize', not '@serialize'
 struct A {

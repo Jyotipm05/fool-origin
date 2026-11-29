@@ -1,4 +1,4 @@
-module vis::user;
+module vis:user;
 
 #import lib;
 

@@ -1,6 +1,6 @@
 // Function types: signatures must match, results are checked, and calls through a function value are checked.
 
-module tests::negative::lambda_types;
+module tests:negative:lambda_types;
 
 fn apply(f: fn(i32) -> i32, v: i32) -> i32 {
     return f(v);

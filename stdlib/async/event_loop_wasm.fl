@@ -1,4 +1,4 @@
-module std::async;
+module std:async;
 
 fn EventLoop::init() -> EventLoop {
     return EventLoop { loop_fd: 0 };

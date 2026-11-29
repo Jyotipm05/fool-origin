@@ -5,7 +5,7 @@
    Expected output: structs.expected
 */
 
-module tests::llvm::structs;
+module tests:llvm:structs;
 
 struct Point {
     x: i32;

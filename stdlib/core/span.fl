@@ -1,4 +1,4 @@
-module std::core;
+module std:core;
 
 fn Span<T>::from_parts(data: *T, count: usize) -> Span<T> {
     return Span<T> { ptr: data, length: count };

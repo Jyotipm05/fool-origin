@@ -1,4 +1,4 @@
-module std::io::wasi_ffi;
+module std:io:wasi_ffi;
 
 @target(os = "wasi")
 @extern("wasi_snapshot_preview1", link_name = "fd_write")

@@ -1,4 +1,4 @@
-module pk::ver;
+module pk:ver;
 
 #import @pack:shapes:area;
 

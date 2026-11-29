@@ -1,4 +1,4 @@
-module pk::missing;
+module pk:missing;
 
 #import @pack:remote:thing;
 #import @pack:nopath:thing;

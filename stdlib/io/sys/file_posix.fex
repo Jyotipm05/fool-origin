@@ -1,4 +1,4 @@
-module std::io::sys_file;
+module std:io:sys_file;
 #import ffi;
 
 @target(os = "posix")

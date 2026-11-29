@@ -1,6 +1,6 @@
 // `enum Name: type { Variant = value, .. }`: variants with numbers, and the cast to the number.
 
-module tests::enum_values_ok;
+module tests:enum_values_ok;
 
 constx BASE = 100;
 

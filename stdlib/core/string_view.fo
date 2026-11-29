@@ -1,4 +1,4 @@
-module std::core;
+module std:core;
 
 pub class StringView {
     pub bytes: const* u8;

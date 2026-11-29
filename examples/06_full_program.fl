@@ -3,7 +3,7 @@
 // End-to-end sample application written in idiomatic Fool.
 //
 
-module examples::full_program;
+module examples:full_program;
 
 #import @std:core;
 #import @std:io;

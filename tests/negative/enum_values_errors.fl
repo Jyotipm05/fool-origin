@@ -1,4 +1,4 @@
-module tests::enum_values_errors;
+module tests:enum_values_errors;
 
 constx WIDE = 300;
 

@@ -1,7 +1,7 @@
 // HIR v1: literals take their context's type, conversions are explicit, names are resolved.
 // Expected output: basics.expected
 
-module tests::hir::basics;
+module tests:hir:basics;
 
 constx LIMIT: u8 = 200 + 55;
 var counter: i32 = 0;

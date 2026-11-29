@@ -3,7 +3,7 @@
    Expected output: enum_values.expected
 */
 
-module tests::mir::enum_values;
+module tests:mir:enum_values;
 
 enum Mode: u8 {
     Read = 2,

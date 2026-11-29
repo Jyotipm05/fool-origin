@@ -1,6 +1,6 @@
 // Lambdas, function types and explicit captures.
 
-module tests::positive::lambdas;
+module tests:positive:lambdas;
 
 var shared: i32 = 0;
 const LIMIT: i32 = 10;

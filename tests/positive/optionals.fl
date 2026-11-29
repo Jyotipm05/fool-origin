@@ -1,6 +1,6 @@
 // Optional types: `T?`, `null`, and narrowing by checks.
 
-module tests::positive::optionals;
+module tests:positive:optionals;
 
 class Entity {
     id: i32;

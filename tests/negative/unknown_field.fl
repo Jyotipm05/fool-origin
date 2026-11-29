@@ -1,4 +1,4 @@
-module tests::unknown_field;
+module tests:unknown_field;
 
 class Point {
     x: i32;

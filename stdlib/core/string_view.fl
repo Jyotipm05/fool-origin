@@ -1,4 +1,4 @@
-module std::core;
+module std:core;
 
 fn StringView::from_raw(raw: const* u8, len: usize) -> StringView {
     return StringView { bytes: raw, length: len };

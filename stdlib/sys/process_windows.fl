@@ -1,4 +1,4 @@
-module std::sys;
+module std:sys;
 
 @target(os = "windows")
 @extern("C", link_name = "ExitProcess")

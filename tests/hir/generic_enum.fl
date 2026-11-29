@@ -5,7 +5,7 @@
    Expected output: generic_enum.expected
 */
 
-module tests::hir::generic_enum;
+module tests:hir:generic_enum;
 
 enum Option<T> {
     Some(T),

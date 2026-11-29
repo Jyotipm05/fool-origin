@@ -1,4 +1,4 @@
-module imp::main;
+module imp:main;
 
 #import @src:util:prelude;                  // from the src folder; brings in what prelude re-exports
 #import {now} from @lib:shared:clock;       // only `now` from the lib folder

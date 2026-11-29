@@ -5,7 +5,7 @@
 //
 
 // Module template declaration with default parameter values
-module examples::import_templates<ASIO_IOURING_ON = 1, INIT = 0>;
+module examples:import_templates<ASIO_IOURING_ON = 1, INIT = 0>;
 
 // Conditional declaration gated by @if def(...) compile-time directive
 @if def(ASIO_IOURING_ON) && (ASIO_IOURING_ON == 1)

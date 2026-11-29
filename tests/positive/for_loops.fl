@@ -1,7 +1,7 @@
 // `for (init; condition; step)`: the type, the starting value and the step are all written by the programmer, so
 // integers, floats and counting down need no special cases.
 
-module tests::for_loops;
+module tests:for_loops;
 
 fn up(n: usize) -> usize {
     var total: usize = 0;

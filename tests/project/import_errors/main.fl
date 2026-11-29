@@ -1,4 +1,4 @@
-module imp_err::main;
+module imp_err:main;
 
 #import @pack:nothere:x;
 #import nowhere:file;

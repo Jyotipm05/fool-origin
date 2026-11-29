@@ -1,4 +1,4 @@
-module tests::hir_namespaces;
+module tests:hir_namespaces;
 
 // Namespace functions and constants are lowered under their qualified names.
 namespace math {

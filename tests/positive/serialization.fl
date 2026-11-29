@@ -1,6 +1,6 @@
 // $serialize, the built-in serialize(value), and compile-time reflection.
 
-module tests::positive::serialization;
+module tests:positive:serialization;
 
 $serialize
 struct Vec2 {

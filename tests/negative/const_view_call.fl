@@ -1,5 +1,5 @@
 // A mutating method can not be called through a const reference.
-module tests::const_view_call;
+module tests:const_view_call;
 
 class Counter {
     value: i32;

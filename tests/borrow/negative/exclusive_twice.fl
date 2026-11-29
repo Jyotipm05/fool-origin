@@ -1,5 +1,5 @@
 // Two live exclusive borrows of the same variable.
-module tests::borrow_exclusive_twice;
+module tests:borrow_exclusive_twice;
 
 fn use2(a: &i32, b: &i32) {
     return;

@@ -629,7 +629,7 @@ fn sum(data: const* f32, length: usize) -> f32 {
 Functions HIR could not lower stay "not lowerable yet" with the same reason, and generic templates are represented by their
 instantiations only. There is no optimization and no SSA.
 
-### LLVM backend (M1, M2)
+### LLVM backend
 
 `foolc --emit-llvm file.fl` turns the MIR into **textual LLVM IR** (`src/Codegen/LLVM/`), and `foolc --build file.fl -o prog`
 writes that IR to a `.ll` file and lets `clang` compile and link it, so the only run-time dependency is a `clang`
@@ -649,11 +649,15 @@ writes that IR to a `.ll` file and lets `clang` compile and link it, so the only
   declared number, so `==`, `!=` and `as i32` are integer operations. An enum with payloads is a struct holding the tag
   followed by the payload values of every variant (variants do not share storage yet). `match` is an LLVM `switch` on
   the tag, and a binding reads its slot of the struct.
+- **Optionals.** A nullable pointer `*T?` is the pointer, with `null` as the empty value. Any other `T?` is `{ i1, T }`
+  (whether it holds a value, then the value, all zero for `null`): wrapping fills both fields, unwrapping reads the second,
+  and `== null` / `!= null` read the first.
 - **Entry point.** A `fn main()` that takes no parameters and returns nothing or `i32` gets the C entry point `@main`
   (returning its value, or 0).
 - **C functions.** A body-less `fn` marked `@extern("C", link_name = "putchar")` becomes a `declare` of its link name.
-- **What is not emitted yet.** Optionals, strings, globals and constants, method and ruleset dispatch, lambdas, passing a
-  class or an enum with payloads to a C function (the C layout is not implemented), and calls into another module. A function that uses one is not dropped silently: the IR
+- **What is not emitted yet.** Strings, globals and constants, method and ruleset dispatch, lambdas and function values,
+  passing a class, an enum with payloads or a value-holding optional to a C function (the C layout is not implemented), and
+  calls into another module. A function that uses one is not dropped silently: the IR
   lists it as `; not emitted: <function>: <reason>`, and `--build` refuses the program (`cannot build: N function(s) cannot
   be compiled to LLVM yet`). Only a single file is built so far; there is no project-mode build.
 
@@ -675,7 +679,7 @@ writes that IR to a `.ll` file and lets `clang` compile and link it, so the only
 | `$serialize`, built-in `serialize(x)`, reflection intrinsics, `--dump-reflection` | Implemented (checks and metadata; no code generation yet) |
 | HIR v1 (`--dump-hir`): typed, resolved, desugared bodies, generics monomorphized | Implemented (see above; unsupported functions are reported, not skipped) |
 | MIR v1 (`--dump-mir`): control-flow graph of basic blocks built from the HIR, verified | Implemented (see above) |
-| LLVM backend (`--emit-llvm`, `--build`): integers, floats, bools, pointers, classes, structs, enums and `match`, control flow, calls, `@extern("C")`, `main` | Implemented (see above; optionals, strings, globals, other modules not yet) |
+| LLVM backend (`--emit-llvm`, `--build`): integers, floats, bools, pointers, classes, structs, enums and `match`, optionals, control flow, calls, `@extern("C")`, `main` | Implemented (see above; strings, globals, other modules not yet) |
 | Native emitter (`FastEmitter`) | **Planned** |
 
 > Import-template instantiations are checked as separate runs of the importing module's dependency, but cross-module lookups currently use the default instantiation of the imported module.

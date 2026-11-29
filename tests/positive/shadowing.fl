@@ -1,6 +1,6 @@
 // Nested scopes may shadow outer names (like C++ blocks); the inner name hides the outer one
 // until the end of its block, and the outer one is untouched afterwards.
-module tests::shadowing;
+module tests:shadowing;
 
 constx LIMIT: u8 = 100;
 

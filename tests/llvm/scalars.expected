@@ -1,7 +1,7 @@
-; ModuleID = 'tests::llvm::scalars'
-source_filename = "tests::llvm::scalars"
+; ModuleID = 'tests:llvm:scalars'
+source_filename = "tests:llvm:scalars"
 
-define i32 @"tests::llvm::scalars.signed_ops"(i32 %p0, i32 %p1) {
+define i32 @"tests:llvm:scalars.signed_ops"(i32 %p0, i32 %p1) {
 entry:
   %l0 = alloca i32
   %l1 = alloca i32
@@ -41,7 +41,7 @@ bb0:
   ret i32 %t16
 }
 
-define i32 @"tests::llvm::scalars.unsigned_ops"(i32 %p0, i32 %p1) {
+define i32 @"tests:llvm:scalars.unsigned_ops"(i32 %p0, i32 %p1) {
 entry:
   %l0 = alloca i32
   %l1 = alloca i32
@@ -66,7 +66,7 @@ bb0:
   ret i32 %t7
 }
 
-define i8 @"tests::llvm::scalars.bits"(i8 %p0, i8 %p1) {
+define i8 @"tests:llvm:scalars.bits"(i8 %p0, i8 %p1) {
 entry:
   %l0 = alloca i8
   %l1 = alloca i8
@@ -93,7 +93,7 @@ bb0:
   ret i8 %t9
 }
 
-define i1 @"tests::llvm::scalars.compare"(i64 %p0, i64 %p1, i64 %p2, i64 %p3) {
+define i1 @"tests:llvm:scalars.compare"(i64 %p0, i64 %p1, i64 %p2, i64 %p3) {
 entry:
   %l0 = alloca i64
   %l1 = alloca i64
@@ -124,7 +124,7 @@ bb0:
   ret i1 %t9
 }
 
-define double @"tests::llvm::scalars.floats"(double %p0, double %p1) {
+define double @"tests:llvm:scalars.floats"(double %p0, double %p1) {
 entry:
   %l0 = alloca double
   %l1 = alloca double
@@ -159,7 +159,7 @@ bb0:
   ret double %t13
 }
 
-define float @"tests::llvm::scalars.single"(float %p0) {
+define float @"tests:llvm:scalars.single"(float %p0) {
 entry:
   %l0 = alloca float
   %l1 = alloca float
@@ -173,7 +173,7 @@ bb0:
   ret float %t2
 }
 
-define i1 @"tests::llvm::scalars.float_compare"(double %p0, double %p1) {
+define i1 @"tests:llvm:scalars.float_compare"(double %p0, double %p1) {
 entry:
   %l0 = alloca double
   %l1 = alloca double
@@ -190,7 +190,7 @@ bb0:
   ret i1 %t3
 }
 
-define i1 @"tests::llvm::scalars.negate"(i1 %p0) {
+define i1 @"tests:llvm:scalars.negate"(i1 %p0) {
 entry:
   %l0 = alloca i1
   %l1 = alloca i1
@@ -204,7 +204,7 @@ bb0:
   ret i1 %t2
 }
 
-define i64 @"tests::llvm::scalars.widen"(i8 %p0, i8 %p1) {
+define i64 @"tests:llvm:scalars.widen"(i8 %p0, i8 %p1) {
 entry:
   %l0 = alloca i8
   %l1 = alloca i8
@@ -229,7 +229,7 @@ bb0:
   ret i64 %t7
 }
 
-define i8 @"tests::llvm::scalars.narrow"(i64 %p0) {
+define i8 @"tests:llvm:scalars.narrow"(i64 %p0) {
 entry:
   %l0 = alloca i64
   %l1 = alloca i8
@@ -243,7 +243,7 @@ bb0:
   ret i8 %t2
 }
 
-define double @"tests::llvm::scalars.to_float"(i32 %p0, i32 %p1) {
+define double @"tests:llvm:scalars.to_float"(i32 %p0, i32 %p1) {
 entry:
   %l0 = alloca i32
   %l1 = alloca i32
@@ -268,7 +268,7 @@ bb0:
   ret double %t7
 }
 
-define i32 @"tests::llvm::scalars.to_int"(double %p0) {
+define i32 @"tests:llvm:scalars.to_int"(double %p0) {
 entry:
   %l0 = alloca double
   %l1 = alloca i32
@@ -282,7 +282,7 @@ bb0:
   ret i32 %t2
 }
 
-define i1 @"tests::llvm::scalars.to_bool"(i32 %p0) {
+define i1 @"tests:llvm:scalars.to_bool"(i32 %p0) {
 entry:
   %l0 = alloca i32
   %l1 = alloca i1

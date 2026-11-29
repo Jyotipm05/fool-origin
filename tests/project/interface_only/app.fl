@@ -1,4 +1,4 @@
-module tests::app;
+module tests:app;
 
 #import geometry;
 

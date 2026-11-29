@@ -170,10 +170,10 @@ private:
             case hir::TypeKind::Pointer:
             case hir::TypeKind::Reference: return "ptr";
             case hir::TypeKind::Named: return named_type(id);
-            case hir::TypeKind::Optional:
+            case hir::TypeKind::Optional: return is_nullable_pointer(id) ? "ptr" : "{ i1, " + type(t.m_inner) + " }";
             case hir::TypeKind::Function: break;
         }
-        throw Unsupported("the type '" + m_module.m_types.text(id) + "' (optionals and function values are not emitted yet)");
+        throw Unsupported("the type '" + m_module.m_types.text(id) + "' (function values are not emitted yet)");
     }
 
     /// The qualified spelling of a class or enum: `<module>.<name>`.
@@ -229,9 +229,19 @@ private:
         throw Unsupported("the type '" + m_module.m_types.text(id) + "' (strings and the other library types are not emitted yet)");
     }
 
-    /// A class or an enum with payloads: held as an LLVM struct, so it is neither an integer nor a pointer.
+    /// `*T?` and `&T?`: the pointer itself, with null as the empty value. Every other optional is `{ i1, T }`: whether it
+    /// holds a value, then the value (zero when it does not).
+    [[nodiscard]] bool is_nullable_pointer(TypeId id) const {
+        const hir::Type& t = m_module.m_types.get(id);
+        if (t.m_kind != hir::TypeKind::Optional) return false;
+        const hir::TypeKind inner = m_module.m_types.get(t.m_inner).m_kind;
+        return inner == hir::TypeKind::Pointer || inner == hir::TypeKind::Reference;
+    }
+
+    /// A class, an enum with payloads or a value-holding optional: held as an LLVM struct, so it is neither an integer nor a pointer.
     [[nodiscard]] bool is_aggregate(TypeId id) const {
         const hir::Type& t = m_module.m_types.get(id);
+        if (t.m_kind == hir::TypeKind::Optional) return !is_nullable_pointer(id);
         if (t.m_kind != hir::TypeKind::Named) return false;
         const hir::EnumInfo* en = m_module.find_enum(t.m_name);
         return en == nullptr || !en->is_plain();
@@ -330,7 +340,7 @@ private:
                 line(loaded + " = load " + type(operand.m_place.type()) + ", ptr " + slot);
                 return loaded;
             }
-            case mir::OperandKind::Null: throw Unsupported("a null optional");
+            case mir::OperandKind::Null: return is_nullable_pointer(operand.m_type) ? "null" : "zeroinitializer";
             case mir::OperandKind::Str: throw Unsupported("a string literal");
             case mir::OperandKind::Unit: throw Unsupported("the value of a call that returns nothing");
         }
@@ -352,12 +362,59 @@ private:
             case mir::RvalueKind::Cast: return convert(rv);
             case mir::RvalueKind::AddrOf: return {address(rv.m_place)};
             case mir::RvalueKind::Call: return call(rv);
-            case mir::RvalueKind::Unwrap:
-            case mir::RvalueKind::Wrap: throw Unsupported("an optional value");
+            case mir::RvalueKind::Unwrap: return unwrap(rv);
+            case mir::RvalueKind::Wrap: return wrap(rv);
             case mir::RvalueKind::Aggregate: return aggregate(rv);
             case mir::RvalueKind::Variant: return variant(rv);
         }
         throw Unsupported("an rvalue");
+    }
+
+    /// `T` to `T?`: a nullable pointer is the pointer; otherwise `{ true, value }`.
+    Value wrap(const mir::Rvalue& rv) {
+        const std::string v = value(rv.m_operands[0]);
+        if (is_nullable_pointer(rv.m_type)) return {v};
+        const std::string optional_type = type(rv.m_type);
+        const std::string flagged = temp();
+        line(flagged + " = insertvalue " + optional_type + " undef, i1 true, 0");
+        const std::string wrapped = temp();
+        line(wrapped + " = insertvalue " + optional_type + " " + flagged + ", " + type(rv.m_operands[0].m_type) + " " + v + ", 1");
+        return {wrapped};
+    }
+
+    /// `T?` to `T`: the checker proved a value is there, so this is the pointer itself or the second field.
+    Value unwrap(const mir::Rvalue& rv) {
+        const mir::Operand& operand = rv.m_operands[0];
+        const std::string v = value(operand);
+        if (is_nullable_pointer(operand.m_type)) return {v};
+        const std::string inner = temp();
+        line(inner + " = extractvalue " + type(operand.m_type) + " " + v + ", 1");
+        return {inner};
+    }
+
+    /// `==` and `!=` on optionals: the checker only allows them against `null`, so only the flag matters.
+    Value optional_compare(const mir::Rvalue& rv) {
+        if (rv.m_op != TokenKind::EqualEqual && rv.m_op != TokenKind::ExclaimEqual) {
+            throw Unsupported("a binary operator on '" + m_module.m_types.text(rv.m_operands[0].m_type) + "'");
+        }
+        const bool equal = rv.m_op == TokenKind::EqualEqual;
+        const TypeId optional_type = rv.m_operands[0].m_type;
+        const bool lhs_null = rv.m_operands[0].m_kind == mir::OperandKind::Null;
+        const bool rhs_null = rv.m_operands[1].m_kind == mir::OperandKind::Null;
+        if (!lhs_null && !rhs_null) throw Unsupported("comparing two optionals (only a comparison with null is emitted)");
+        if (lhs_null && rhs_null) return {equal ? "true" : "false"};
+        const std::string other = value(rv.m_operands[lhs_null ? 1 : 0]);
+        if (is_nullable_pointer(optional_type)) {
+            const std::string result = temp();
+            line(result + " = icmp " + (equal ? "eq" : "ne") + " ptr " + other + ", null");
+            return {result};
+        }
+        const std::string present = temp();
+        line(present + " = extractvalue " + type(optional_type) + " " + other + ", 0");
+        if (!equal) return {present};
+        const std::string empty = temp();
+        line(empty + " = xor i1 " + present + ", true");
+        return {empty};
     }
 
     /// `Point { x, y }`: an undefined struct with each field inserted in declaration order.
@@ -411,6 +468,7 @@ private:
     Value binary(const mir::Rvalue& rv) {
         const mir::Operand& lhs = rv.m_operands[0];
         const TypeId operand_type = lhs.m_type;
+        if (m_module.m_types.get(operand_type).m_kind == hir::TypeKind::Optional) return optional_compare(rv);
         const std::string a = value(lhs);
         const std::string b = value(rv.m_operands[1]);
         const std::string t = type(operand_type);

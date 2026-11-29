@@ -1,4 +1,4 @@
-module tests::borrow_assign_while_borrowed;
+module tests:borrow_assign_while_borrowed;
 
 fn touch(a: &i32) {
     return;

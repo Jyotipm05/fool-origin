@@ -5,7 +5,7 @@
    Expected output: enum_values.expected
 */
 
-module tests::hir::enum_values;
+module tests:hir:enum_values;
 
 enum Mode: u8 {
     Read = 2,

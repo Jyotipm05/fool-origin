@@ -1,4 +1,4 @@
-module std::sync;
+module std:sync;
 #import @std:core;
 
 pub ruleset Lockable<T> {

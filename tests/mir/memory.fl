@@ -1,7 +1,7 @@
 // MIR: places and evaluation order. Pointers, fields, optionals, calls with side effects, enums and aggregates.
 // Expected output: memory.expected
 
-module tests::mir::memory;
+module tests:mir:memory;
 
 struct Point {
     x: i32;

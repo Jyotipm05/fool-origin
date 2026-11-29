@@ -4,7 +4,7 @@
    Expected output: pointers.expected
 */
 
-module tests::llvm::pointers;
+module tests:llvm:pointers;
 
 fn fill(dst: *u8, value: u8, bytes: usize) {
     for (var i: usize = 0; i < bytes; i = i + 1) {

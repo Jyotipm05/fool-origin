@@ -1,5 +1,5 @@
 // Run with --warn-shadow: declarations that hide an outer variable or a global are reported.
-module tests::shadow_warnings;
+module tests:shadow_warnings;
 
 var counter: i32 = 0;
 

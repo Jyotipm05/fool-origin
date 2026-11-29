@@ -1,0 +1,71 @@
+/*
+   Run test: optionals. `T?` holds a value or `null`; a plain value converts to it, a test with `if` or `== null` narrows
+   it, a nullable pointer is the pointer itself, a missing struct field starts as `null`, and `== null` / `!= null` test
+   whether a value is there. The exit status adds up the results, so any wrong branch shows.
+*/
+// expect-exit: 67
+
+module tests:run:optionals;
+
+struct Settings {
+    width: i32;
+    height: i32?;
+}
+
+fn pick(flag: bool) -> i32? {
+    if (flag) {
+        return 40;
+    }
+    return null;
+}
+
+fn or_default(value: i32?, fallback: i32) -> i32 {
+    if (value) {
+        return value;
+    }
+    return fallback;
+}
+
+fn first_positive(a: i32, b: i32) -> i32? {
+    if (a > 0) {
+        return a;
+    }
+    if (b > 0) {
+        return b;
+    }
+    return null;
+}
+
+fn read_or(p: *i32?, fallback: i32) -> i32 {
+    if (p == null) {
+        return fallback;
+    }
+    return *p;
+}
+
+fn main() -> i32 {
+    var total: i32 = 0;
+    total = total + or_default(pick(true), 0);
+    total = total + or_default(pick(false), 2);
+    total = total + or_default(first_positive(-1, 7), 0);
+    total = total + or_default(first_positive(-1, -1), 1);
+
+    var x: i32 = 50;
+    total = total + read_or(&x, 0) + read_or(null, 5) - 50;
+
+    const settings: Settings = Settings { width: 3 };
+    if (settings.height == null) {
+        total = total + 1;
+    }
+    var maybe: i32? = 4;
+    maybe = null;
+    if (!maybe) {
+        total = total + 1;
+    }
+
+    const missing: i32? = null;
+    if (missing == null && pick(true) != null) {
+        total = total + 10;
+    }
+    return total;
+}

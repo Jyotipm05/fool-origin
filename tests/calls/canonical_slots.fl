@@ -1,7 +1,7 @@
 // Calls are bound into canonical (declaration-order) slots: named arguments move into place and
 // defaults, including middle defaults, are filled in. Expected output: canonical_slots.expected
 
-module tests::calls::canonical_slots;
+module tests:calls:canonical_slots;
 
 class Counter {
     value: i32;

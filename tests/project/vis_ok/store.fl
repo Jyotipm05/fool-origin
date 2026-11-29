@@ -1,4 +1,4 @@
-module vis::store;
+module vis:store;
 
 fn helper() -> i32 {
     return SECRET + 1;

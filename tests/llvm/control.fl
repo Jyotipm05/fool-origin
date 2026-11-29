@@ -5,7 +5,7 @@
    Expected output: control.expected
 */
 
-module tests::llvm::control;
+module tests:llvm:control;
 
 @extern("C", link_name = "putchar")
 fn put_char(c: i32) -> i32;

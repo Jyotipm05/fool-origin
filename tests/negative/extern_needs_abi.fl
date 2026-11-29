@@ -1,4 +1,4 @@
-module tests::extern_needs_abi;
+module tests:extern_needs_abi;
 
 // expect-error: extern
 @extern

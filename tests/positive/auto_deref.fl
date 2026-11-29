@@ -1,7 +1,7 @@
 // `.` reaches a member whether the left side is a value, a reference or a pointer, so changing a
 // variable from `T` to `&T` or `*T` does not touch the code that uses it.
 
-module tests::positive::auto_deref;
+module tests:positive:auto_deref;
 
 class Vec2 {
     x: i32;

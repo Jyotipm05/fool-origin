@@ -3,7 +3,7 @@
 // Implementation unit corresponding to examples/04_rulesets_and_blueprints.fo
 //
 
-module examples::rulesets_and_blueprints;
+module examples:rulesets_and_blueprints;
 
 // Point2D method implementations
 fn Point2D::equals(this const& self, other: const& Point2D) -> bool {

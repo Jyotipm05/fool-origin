@@ -1,4 +1,4 @@
-module std::io;
+module std:io;
 #import @std:io:sys:ffi;
 
 fn File::open(path: StringView, mode: FileMode) -> File {

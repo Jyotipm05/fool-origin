@@ -2,7 +2,7 @@
 // call or a type mentions, starting from the non-generic functions; the generic declaration stays as a template.
 // Expected output: generics.expected
 
-module tests::hir::generics;
+module tests:hir:generics;
 
 fn identity<T>(x: T) -> T {
     return x;

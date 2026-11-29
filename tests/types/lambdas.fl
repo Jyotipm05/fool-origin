@@ -1,7 +1,7 @@
 // Types the checker records for lambdas and calls through function values.
 // Expected output: lambdas.expected
 
-module tests::types::lambdas;
+module tests:types:lambdas;
 
 fn apply(f: fn(i32) -> i32, v: i32) -> i32 {
     return f(v);

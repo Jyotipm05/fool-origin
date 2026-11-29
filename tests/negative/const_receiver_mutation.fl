@@ -1,5 +1,5 @@
 // A `this const& self` receiver can not be used to mutate the object.
-module tests::const_receiver_mutation;
+module tests:const_receiver_mutation;
 
 class Counter {
     value: i32;

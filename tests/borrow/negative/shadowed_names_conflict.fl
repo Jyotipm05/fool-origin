@@ -1,4 +1,4 @@
-module tests::borrow_shadowed_names_neg;
+module tests:borrow_shadowed_names_neg;
 
 fn touch(a: &i32) {
     return;

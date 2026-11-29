@@ -3,7 +3,7 @@
 // Implementation unit corresponding to examples/07_import_templates.fo
 //
 
-module examples::import_templates<ASIO_IOURING_ON = 1, INIT = 0>;
+module examples:import_templates<ASIO_IOURING_ON = 1, INIT = 0>;
 
 @if def(ASIO_IOURING_ON) && (ASIO_IOURING_ON == 1)
 fn iouring_setup() -> bool {

@@ -1,7 +1,7 @@
-; ModuleID = 'tests::llvm::pointers'
-source_filename = "tests::llvm::pointers"
+; ModuleID = 'tests:llvm:pointers'
+source_filename = "tests:llvm:pointers"
 
-define void @"tests::llvm::pointers.fill"(ptr %p0, i8 %p1, i64 %p2) {
+define void @"tests:llvm:pointers.fill"(ptr %p0, i8 %p1, i64 %p2) {
 entry:
   %l0 = alloca ptr
   %l1 = alloca i8
@@ -38,7 +38,7 @@ bb4:
   ret void
 }
 
-define i32 @"tests::llvm::pointers.read_through"(ptr %p0) {
+define i32 @"tests:llvm:pointers.read_through"(ptr %p0) {
 entry:
   %l0 = alloca ptr
   store ptr %p0, ptr %l0
@@ -49,7 +49,7 @@ bb0:
   ret i32 %t1
 }
 
-define void @"tests::llvm::pointers.write_through"(ptr %p0, i32 %p1) {
+define void @"tests:llvm:pointers.write_through"(ptr %p0, i32 %p1) {
 entry:
   %l0 = alloca ptr
   %l1 = alloca i32
@@ -63,7 +63,7 @@ bb0:
   ret void
 }
 
-define i32 @"tests::llvm::pointers.through_local"() {
+define i32 @"tests:llvm:pointers.through_local"() {
 entry:
   %l0 = alloca i32
   %l1 = alloca ptr
@@ -78,12 +78,12 @@ bb0:
   %t0 = load ptr, ptr %l1
   store ptr %t0, ptr %l2
   %t2 = load ptr, ptr %l2
-  call void @"tests::llvm::pointers.write_through"(ptr %t2, i32 9)
+  call void @"tests:llvm:pointers.write_through"(ptr %t2, i32 9)
   store ptr %l0, ptr %l3
   %t3 = load ptr, ptr %l3
   store ptr %t3, ptr %l4
   %t5 = load ptr, ptr %l4
-  %t6 = call i32 @"tests::llvm::pointers.read_through"(ptr %t5)
+  %t6 = call i32 @"tests:llvm:pointers.read_through"(ptr %t5)
   store i32 %t6, ptr %l5
   %t7 = load i32, ptr %l5
   ret i32 %t7

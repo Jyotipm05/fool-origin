@@ -1,4 +1,4 @@
-module imp_names::main;
+module imp_names:main;
 
 #import {nothing} from math;
 #import {hidden} from math;

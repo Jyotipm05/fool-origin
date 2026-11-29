@@ -1,4 +1,4 @@
-module vis::app;
+module vis:app;
 
 #import store;
 #import shapes;

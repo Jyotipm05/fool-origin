@@ -1,4 +1,4 @@
-module std::io::win32_ffi;
+module std:io:win32_ffi;
 
 @target(os = "windows")
 @extern("C", link_name = "CreateFileA")

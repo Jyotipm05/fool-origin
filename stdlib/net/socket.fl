@@ -1,4 +1,4 @@
-module std::net;
+module std:net;
 #import @std:net:sys:ffi;
 
 fn TcpSocket::open() -> TcpSocket {

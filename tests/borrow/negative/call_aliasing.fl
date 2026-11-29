@@ -1,5 +1,5 @@
 // Aliasing XOR mutability also applies between the arguments of one call.
-module tests::borrow_call_aliasing;
+module tests:borrow_call_aliasing;
 
 fn swap(a: &i32, b: &i32) {
     return;
