@@ -1,0 +1,64 @@
+/*
+   LLVM IR: a payload-free enum is the integer of its tag (the declared underlying type, else `i32`) and a variant is its
+   number. An enum with payloads is a struct holding the tag followed by every variant's payload values. `match` is a
+   `switch` on the tag; a payload binding reads the variant's slot of the struct.
+   Expected output: enums.expected
+*/
+
+module tests::llvm::enums;
+
+enum Mode: u8 {
+    Read = 2,
+    Write = 5,
+    Rec = 1
+}
+
+enum Shape {
+    Circle(f64),
+    Rect(f64, f64),
+    Empty
+}
+
+enum Option<T> {
+    Some(T),
+    None
+}
+
+fn code(m: Mode) -> i32 {
+    return match m {
+        Mode::Read => 10,
+        Mode::Write => 20,
+        Mode::Rec => 30,
+    };
+}
+
+fn is_read(m: Mode) -> bool {
+    return m == Mode::Read;
+}
+
+fn default_mode() -> Mode {
+    return Mode::Write;
+}
+
+fn area(s: Shape) -> f64 {
+    return match s {
+        Shape::Circle(r) => r * r * 3.0,
+        Shape::Rect(w, h) => w * h,
+        Shape::Empty => 0.0,
+    };
+}
+
+fn unit_square() -> Shape {
+    return Shape::Rect(1.0, 1.0);
+}
+
+fn or_zero(o: Option<i32>) -> i32 {
+    return match o {
+        Option::Some(v) => v,
+        Option::None => 0,
+    };
+}
+
+fn mode_number(m: Mode) -> i32 {
+    return m as i32;
+}

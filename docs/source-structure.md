@@ -240,6 +240,12 @@ Example: explicit enum values touched `EnumDeclNode::m_underlying` and `EnumVari
 (version 8 → 9), `evaluate_enum_values` (`Sema/ConstEval.cpp`, used by both the checker and HIR lowering, so they cannot
 disagree), `check_enum_cast`, and HIR's `EnumInfo::m_underlying` / `EnumVariantInfo::m_value` with the dump.
 
+Example: the LLVM backend needs the field types of every class a function mentions, which HIR did not keep. `ClassInfo`
+(`Module::m_classes`, name, fields in declaration order with resolved types, and `m_problem` when a field type cannot be
+lowered) is recorded by `Lowerer::register_class` the first time a class type is written, and MIR copies the list
+(`mir::Module::m_classes`). A new kind of type in the backend then needs a case in `Emitter::type` / `named_type`, in
+`Emitter::address` if it has projections, and in `rvalue`.
+
 Example: `match` as an expression touched `MatchExpr` and `MatchArm::m_value` (AST), `parse_match_expression` / `parse_match_pattern`
 (parser; a primary expression starting with `match`), `ExprMatch` in the codec (version 7 → 8), `check_match_arms` (shared with
 the statement, plus the common arm type, recorded in `m_expr_types`), `kill_assigned_in` and the borrow checker's `walk_expr`, HIR's

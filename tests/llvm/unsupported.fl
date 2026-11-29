@@ -6,22 +6,16 @@
 
 module tests::llvm::unsupported;
 
-struct Point {
-    x: i32;
-    y: i32;
+struct Holder {
+    value: i32?;
 }
 
-enum Mode {
-    Read,
-    Write,
+fn maybe(n: i32?) -> i32 {
+    return 1;
 }
 
-fn sum(p: Point) -> i32 {
-    return p.x + p.y;
-}
-
-fn first_mode() -> Mode {
-    return Mode::Read;
+fn holder(h: Holder) -> i32 {
+    return 2;
 }
 
 fn greeting() -> i32 {

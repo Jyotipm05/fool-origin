@@ -192,12 +192,14 @@ struct Module {
     // 1. Member variables
     hir::TypeTable m_types;               ///< a copy of the HIR table: type ids are the same
     std::vector<hir::EnumInfo> m_enums;
+    std::vector<hir::ClassInfo> m_classes;   ///< the classes and structs of the HIR module, with their field types
     std::vector<Function> m_functions;    ///< the lowered and not-lowerable functions of the HIR module; generic templates are omitted
     size_t m_templates{0};                ///< how many generic templates the HIR module had
 
     // 2. Member functions
     [[nodiscard]] size_t lowered_count() const;
     [[nodiscard]] const hir::EnumInfo* find_enum(SymbolID name) const;
+    [[nodiscard]] const hir::ClassInfo* find_class(SymbolID name) const;
 };
 
 /// Builds the control-flow graph of every function HIR lowered.

@@ -344,6 +344,13 @@ const EnumInfo* Module::find_enum(SymbolID name) const {
     return nullptr;
 }
 
+const ClassInfo* Module::find_class(SymbolID name) const {
+    for (const ClassInfo& info : m_classes) {
+        if (info.m_name == name) return &info;
+    }
+    return nullptr;
+}
+
 std::string dump(const Module& module) { return Printer(module).run(); }
 
 } // namespace fool::hir

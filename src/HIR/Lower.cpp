@@ -126,6 +126,7 @@ class Lowerer {
     std::vector<Instantiation> m_queue;              ///< instantiations requested so far; lowered after the non-generic functions
     std::unordered_map<const FunctionDeclNode*, const ClassDeclNode*> m_method_owner;   ///< methods declared inside a class body -> that class
     std::unordered_set<SymbolID> m_registering;      ///< enums whose payload types are being lowered right now
+    std::unordered_set<SymbolID> m_registering_classes;   ///< classes whose field types are being lowered right now
 
     /// Swaps in other type arguments for the duration of a scope (the callee's signature, a class's field types).
     class SubstScope {
@@ -283,6 +284,7 @@ private:
         if (const ClassDeclNode* cls = m_pass0.find_class(last)) {
             if (cls->m_type_params.empty()) {
                 if (!node->m_generic_args.empty()) fail("type '" + text + "' is not generic", node->m_span);
+                register_class(cls, last, {});
                 return named(last);
             }
             if (node->m_generic_args.size() != cls->m_type_params.size()) {
@@ -446,7 +448,33 @@ private:
             instance.m_args = args;
             m_module.m_instances.push_back(std::move(instance));
         }
+        register_class(cls, name, args);
         return named(name);
+    }
+
+    /// Records the class (once) with the resolved type of every field. A field type that cannot be lowered does not make
+    /// the class unusable for the code that only passes it around: the reason is kept in ClassInfo::m_problem for the backend.
+    void register_class(const ClassDeclNode* cls, SymbolID name, const std::vector<TypeId>& args) {
+        if (m_module.find_class(name) != nullptr || m_registering_classes.count(name) != 0) return;
+        m_registering_classes.insert(name);   // a field may point to the class itself
+        ClassInfo info;
+        info.m_name = name;
+        info.m_decl = cls;
+        info.m_args = args;
+        info.m_is_struct = cls->m_is_struct;
+        try {
+            Bindings bindings;
+            for (size_t i = 0; i < args.size() && i < cls->m_type_params.size(); ++i) bindings[cls->m_type_params[i].m_name] = args[i];
+            const SubstScope scope(*this, std::move(bindings));   // the field types name the class's own type parameters
+            for (const ParameterDecl& field : cls->m_fields) info.m_fields.push_back(ClassFieldInfo{field.m_name, lower_type(field.m_type)});
+        } catch (const NotLowerable& problem) {
+            info.m_problem = problem.m_reason;
+        } catch (...) {
+            m_registering_classes.erase(name);
+            throw;
+        }
+        m_registering_classes.erase(name);
+        m_module.m_classes.push_back(std::move(info));
     }
 
     [[nodiscard]] std::optional<ClassView> lookup_class(TypeId value_type) const {

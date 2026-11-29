@@ -661,10 +661,18 @@ const hir::EnumInfo* Module::find_enum(SymbolID name) const {
     return nullptr;
 }
 
+const hir::ClassInfo* Module::find_class(SymbolID name) const {
+    for (const hir::ClassInfo& info : m_classes) {
+        if (info.m_name == name) return &info;
+    }
+    return nullptr;
+}
+
 Module lower(const hir::Module& module) {
     Module out;
     out.m_types = module.m_types;
     out.m_enums = module.m_enums;
+    out.m_classes = module.m_classes;
     for (const hir::Function& source : module.m_functions) {
         if (source.m_is_template) {
             ++out.m_templates;

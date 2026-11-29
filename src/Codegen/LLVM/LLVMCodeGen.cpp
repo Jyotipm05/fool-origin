@@ -89,6 +89,8 @@ class Emitter {
     EmitResult m_result;
     std::map<std::string, std::string> m_externs;   ///< symbol -> `declare ...` line (sorted, so the output is stable)
     std::map<std::string, std::string> m_extern_signature;
+    std::map<std::string, std::string> m_type_defs;     ///< `%"mod.Point"` -> its body `{ i32, i32 }` (sorted, so the output is stable)
+    std::map<TypeId, hir::Type> m_scalar_types;         ///< a payload-free enum seen as the integer type of its tag
 
     // State of the function being emitted
     const mir::Function* m_fn{nullptr};
@@ -122,6 +124,8 @@ public:
             out += "; not emitted: " + one_line(skipped.m_name) + ": " + one_line(skipped.m_reason) + "\n";
         }
         out += "\n";
+        for (const auto& [name, body] : m_type_defs) out += name + " = type " + body + "\n";
+        if (!m_type_defs.empty()) out += "\n";
         for (const auto& [symbol, line] : m_externs) out += line + "\n";
         if (!m_externs.empty()) out += "\n";
         out += functions;
@@ -152,7 +156,7 @@ private:
 
     // ---- types ----------------------------------------------------------------------------------
 
-    [[nodiscard]] std::string type(TypeId id) const {
+    [[nodiscard]] std::string type(TypeId id) {
         const hir::Type& t = m_module.m_types.get(id);
         switch (t.m_kind) {
             case hir::TypeKind::Void:
@@ -165,23 +169,97 @@ private:
                 break;
             case hir::TypeKind::Pointer:
             case hir::TypeKind::Reference: return "ptr";
-            case hir::TypeKind::Named:
+            case hir::TypeKind::Named: return named_type(id);
             case hir::TypeKind::Optional:
             case hir::TypeKind::Function: break;
         }
-        throw Unsupported("the type '" + m_module.m_types.text(id) + "' (only integers, floats, bools and pointers are emitted so far)");
+        throw Unsupported("the type '" + m_module.m_types.text(id) + "' (optionals and function values are not emitted yet)");
     }
 
-    [[nodiscard]] const hir::Type& info(TypeId id) const { return m_module.m_types.get(id); }
-    [[nodiscard]] bool is_float(TypeId id) const { return info(id).m_kind == hir::TypeKind::Float; }
-    [[nodiscard]] bool is_int(TypeId id) const { return info(id).m_kind == hir::TypeKind::Int; }
-    [[nodiscard]] bool is_bool(TypeId id) const { return info(id).m_kind == hir::TypeKind::Bool; }
-    [[nodiscard]] bool is_signed(TypeId id) const { return info(id).m_signed; }
-    [[nodiscard]] bool is_view(TypeId id) const {
+    /// The qualified spelling of a class or enum: `<module>.<name>`.
+    [[nodiscard]] std::string qualified(const DeclNode* decl, SymbolID name) const {
+        std::string module = decl != nullptr ? name_of(decl->m_module) : std::string();
+        if (module.empty()) module = m_options.m_module_name;
+        return module + "." + name_of(name);
+    }
+
+    /// The LLVM integer type of an enum's tag: the written underlying type, else `i32`.
+    [[nodiscard]] std::string tag_type(const hir::EnumInfo& en) const {
+        return en.m_underlying != hir::NO_TYPE ? "i" + std::to_string(m_module.m_types.get(en.m_underlying).m_bits) : std::string("i32");
+    }
+
+    /// Where the payload values of `variant` start in an enum's struct: the tag is field 0, then each variant's payload
+    /// values in declaration order. Variants do not share storage yet.
+    [[nodiscard]] static size_t payload_start(const hir::EnumInfo& en, size_t variant) {
+        size_t index = 1;
+        for (size_t v = 0; v < variant; ++v) index += en.m_variants[v].m_payload.size();
+        return index;
+    }
+
+    /// A class or enum type. A payload-free enum is just its tag; a class is `%"mod.Name" = type { field types }`;
+    /// an enum with payloads is `{ tag, every variant's payload values }`.
+    [[nodiscard]] std::string named_type(TypeId id) {
+        const hir::Type& t = m_module.m_types.get(id);
+        if (const hir::EnumInfo* en = m_module.find_enum(t.m_name)) {
+            if (en->is_plain()) return tag_type(*en);
+            const std::string name = "%" + quoted(qualified(en->m_decl, en->m_name));
+            if (m_type_defs.count(name) == 0) {
+                std::string body = "{ " + tag_type(*en);
+                for (const hir::EnumVariantInfo& variant : en->m_variants) {
+                    for (const TypeId payload : variant.m_payload) body += ", " + type(payload);
+                }
+                m_type_defs[name] = body + " }";
+            }
+            return name;
+        }
+        if (const hir::ClassInfo* cls = m_module.find_class(t.m_name)) {
+            if (!cls->m_problem.empty()) throw Unsupported("the type '" + m_module.m_types.text(id) + "' has a field that cannot be lowered: " + cls->m_problem);
+            const std::string name = "%" + quoted(qualified(cls->m_decl, cls->m_name));
+            if (m_type_defs.count(name) == 0) {
+                std::string body = "{ ";
+                try {
+                    for (size_t i = 0; i < cls->m_fields.size(); ++i) body += (i != 0 ? ", " : "") + type(cls->m_fields[i].m_type);
+                } catch (const Unsupported& problem) {
+                    throw Unsupported("the type '" + m_module.m_types.text(id) + "' has a field that is not emitted yet: " + problem.what());
+                }
+                m_type_defs[name] = body + (cls->m_fields.empty() ? "}" : " }");
+            }
+            return name;
+        }
+        throw Unsupported("the type '" + m_module.m_types.text(id) + "' (strings and the other library types are not emitted yet)");
+    }
+
+    /// A class or an enum with payloads: held as an LLVM struct, so it is neither an integer nor a pointer.
+    [[nodiscard]] bool is_aggregate(TypeId id) const {
+        const hir::Type& t = m_module.m_types.get(id);
+        if (t.m_kind != hir::TypeKind::Named) return false;
+        const hir::EnumInfo* en = m_module.find_enum(t.m_name);
+        return en == nullptr || !en->is_plain();
+    }
+
+    /// The type as arithmetic and comparisons see it: a payload-free enum is the integer of its tag.
+    [[nodiscard]] const hir::Type& info(TypeId id) {
+        const hir::Type& t = m_module.m_types.get(id);
+        if (t.m_kind != hir::TypeKind::Named) return t;
+        const hir::EnumInfo* en = m_module.find_enum(t.m_name);
+        if (en == nullptr || !en->is_plain()) return t;
+        const auto found = m_scalar_types.find(id);
+        if (found != m_scalar_types.end()) return found->second;
+        hir::Type scalar;
+        scalar.m_kind = hir::TypeKind::Int;
+        scalar.m_bits = en->m_underlying != hir::NO_TYPE ? m_module.m_types.get(en->m_underlying).m_bits : 32;
+        scalar.m_signed = en->m_underlying != hir::NO_TYPE ? m_module.m_types.get(en->m_underlying).m_signed : true;
+        return m_scalar_types.emplace(id, std::move(scalar)).first->second;
+    }
+    [[nodiscard]] bool is_float(TypeId id) { return info(id).m_kind == hir::TypeKind::Float; }
+    [[nodiscard]] bool is_int(TypeId id) { return info(id).m_kind == hir::TypeKind::Int; }
+    [[nodiscard]] bool is_bool(TypeId id) { return info(id).m_kind == hir::TypeKind::Bool; }
+    [[nodiscard]] bool is_signed(TypeId id) { return info(id).m_signed; }
+    [[nodiscard]] bool is_view(TypeId id) {
         const hir::TypeKind kind = info(id).m_kind;
         return kind == hir::TypeKind::Pointer || kind == hir::TypeKind::Reference;
     }
-    [[nodiscard]] bool is_void(TypeId id) const {
+    [[nodiscard]] bool is_void(TypeId id) {
         const hir::TypeKind kind = info(id).m_kind;
         return kind == hir::TypeKind::Void || kind == hir::TypeKind::Never;
     }
@@ -199,6 +277,7 @@ private:
     std::string address(const mir::Place& place) {
         if (place.is_global()) throw Unsupported("a global variable");
         std::string current = local_slot(place.m_local);
+        TypeId current_type = place.m_base_type;   // the type of what `current` points to, before the projection
         for (const mir::Projection& projection : place.m_projections) {
             switch (projection.m_kind) {
                 case mir::ProjectionKind::Deref: {
@@ -218,9 +297,23 @@ private:
                     current = element;
                     break;
                 }
-                case mir::ProjectionKind::Field: throw Unsupported("a field access (classes are not emitted yet)");
-                case mir::ProjectionKind::Payload: throw Unsupported("an enum payload (enums are not emitted yet)");
+                case mir::ProjectionKind::Field: {
+                    const std::string element = temp();
+                    line(element + " = getelementptr " + type(current_type) + ", ptr " + current + ", i32 0, i32 " + std::to_string(projection.m_index));
+                    current = element;
+                    break;
+                }
+                case mir::ProjectionKind::Payload: {
+                    const hir::EnumInfo* en = m_module.find_enum(m_module.m_types.get(current_type).m_name);
+                    if (en == nullptr) throw Unsupported("an enum payload of '" + m_module.m_types.text(current_type) + "'");
+                    const std::string element = temp();
+                    line(element + " = getelementptr " + type(current_type) + ", ptr " + current + ", i32 0, i32 " +
+                         std::to_string(payload_start(*en, projection.m_variant) + projection.m_index));
+                    current = element;
+                    break;
+                }
             }
+            current_type = projection.m_type;
         }
         return current;
     }
@@ -261,10 +354,42 @@ private:
             case mir::RvalueKind::Call: return call(rv);
             case mir::RvalueKind::Unwrap:
             case mir::RvalueKind::Wrap: throw Unsupported("an optional value");
-            case mir::RvalueKind::Aggregate: throw Unsupported("a class value");
-            case mir::RvalueKind::Variant: throw Unsupported("an enum value");
+            case mir::RvalueKind::Aggregate: return aggregate(rv);
+            case mir::RvalueKind::Variant: return variant(rv);
         }
         throw Unsupported("an rvalue");
+    }
+
+    /// `Point { x, y }`: an undefined struct with each field inserted in declaration order.
+    Value aggregate(const mir::Rvalue& rv) {
+        const std::string struct_type = type(rv.m_type);
+        std::string current = "undef";
+        for (size_t i = 0; i < rv.m_operands.size(); ++i) {
+            const std::string v = value(rv.m_operands[i]);
+            const std::string next = temp();
+            line(next + " = insertvalue " + struct_type + " " + current + ", " + type(rv.m_operands[i].m_type) + " " + v + ", " + std::to_string(i));
+            current = next;
+        }
+        return {current};
+    }
+
+    /// `Mode::Read` is its number; `Shape::Circle(2.0)` is a struct holding the tag and the payload values.
+    Value variant(const mir::Rvalue& rv) {
+        const hir::EnumInfo* en = m_module.find_enum(m_module.m_types.get(rv.m_type).m_name);
+        if (en == nullptr) throw Unsupported("an enum value of '" + m_module.m_types.text(rv.m_type) + "'");
+        const std::string tag = std::to_string(en->m_variants[rv.m_index].m_value);
+        if (en->is_plain()) return {tag};
+        const std::string struct_type = type(rv.m_type);
+        std::string current = temp();
+        line(current + " = insertvalue " + struct_type + " undef, " + tag_type(*en) + " " + tag + ", 0");
+        const size_t start = payload_start(*en, rv.m_index);
+        for (size_t i = 0; i < rv.m_operands.size(); ++i) {
+            const std::string v = value(rv.m_operands[i]);
+            const std::string next = temp();
+            line(next + " = insertvalue " + struct_type + " " + current + ", " + type(rv.m_operands[i].m_type) + " " + v + ", " + std::to_string(start + i));
+            current = next;
+        }
+        return {current};
     }
 
     Value unary(const mir::Rvalue& rv) {
@@ -407,6 +532,9 @@ private:
             if (rv.m_callee == nullptr || !has_attribute(rv.m_callee, "extern")) {
                 throw Unsupported("a call to '" + rv.m_text + "', which is not a function of this module (calls into other modules are not emitted yet)");
             }
+            bool by_value = is_aggregate(rv.m_type);
+            for (const mir::Operand& operand : rv.m_operands) by_value = by_value || is_aggregate(operand.m_type);
+            if (by_value) throw Unsupported("a class or enum passed to or returned from the C function '" + rv.m_text + "' (the C layout is not implemented yet)");
             const std::string symbol = extern_symbol(rv.m_callee);
             const std::string full = ret + " (" + signature + ")";
             const auto [at, inserted] = m_extern_signature.emplace(symbol, full);
@@ -442,6 +570,30 @@ private:
         line("store " + type(place_type) + " " + v.m_text + ", ptr " + destination);
     }
 
+    /// `match`: the tag is the value itself for a payload-free enum, else field 0 of the struct (read through its address).
+    void switch_on_tag(const mir::Terminator& t) {
+        const TypeId enum_type = t.m_value.m_type;
+        const hir::EnumInfo* en = m_module.find_enum(m_module.m_types.get(enum_type).m_name);
+        if (en == nullptr) throw Unsupported("a match on '" + m_module.m_types.text(enum_type) + "'");
+        const std::string tag_t = tag_type(*en);
+        std::string tag;
+        if (en->is_plain()) {
+            tag = value(t.m_value);
+        } else {
+            if (t.m_value.m_kind != mir::OperandKind::Read) throw Unsupported("a match on a value that is not held in a variable");
+            const std::string slot = address(t.m_value.m_place);
+            const std::string field = temp();
+            line(field + " = getelementptr " + type(enum_type) + ", ptr " + slot + ", i32 0, i32 0");
+            tag = temp();
+            line(tag + " = load " + tag_t + ", ptr " + field);
+        }
+        std::string cases;
+        for (const mir::SwitchCase& arm : t.m_cases) {
+            cases += " " + tag_t + " " + std::to_string(en->m_variants[arm.m_variant].m_value) + ", label %" + block_label(arm.m_target);
+        }
+        line("switch " + tag_t + " " + tag + ", label %" + block_label(t.m_else) + " [" + cases + " ]");
+    }
+
     void terminator(const mir::Terminator& t) {
         switch (t.m_kind) {
             case mir::TerminatorKind::Goto: line("br label %" + block_label(t.m_target)); break;
@@ -458,7 +610,7 @@ private:
                     line("ret void");
                 }
                 break;
-            case mir::TerminatorKind::Switch: throw Unsupported("a match (enums are not emitted yet)");
+            case mir::TerminatorKind::Switch: switch_on_tag(t); break;
             case mir::TerminatorKind::Unreachable: line("unreachable"); break;
         }
     }

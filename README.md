@@ -435,7 +435,7 @@ fool-origin/
 │   ├── Sema/                  # Pass 0 pruning + const-eval, Pass 1 module graph, Pass 2 checker, borrow checker
 │   ├── HIR/                   # HIR v1: typed, resolved, desugared function bodies lowered from the checked AST
 │   ├── MIR/                   # MIR v1: control-flow graph of basic blocks built from the HIR, with a verifier
-│   ├── Codegen/               # LLVM backend M1: MIR -> textual LLVM IR (`--emit-llvm`), linked by clang (`--build`)
+│   ├── Codegen/               # LLVM backend: MIR -> textual LLVM IR (`--emit-llvm`), linked by clang (`--build`)
 │   ├── Module/                # `.flbmi` cache: SHA-256, binary parse-tree codec, on-disk cache manager
 │   └── main.cpp               # Driver CLI (file / project / expect-error test modes)
 ├── docs/                      # language.md (the language) and source-structure.md (the compiler's source tree)
@@ -629,7 +629,7 @@ fn sum(data: const* f32, length: usize) -> f32 {
 Functions HIR could not lower stay "not lowerable yet" with the same reason, and generic templates are represented by their
 instantiations only. There is no optimization and no SSA.
 
-### LLVM backend (M1)
+### LLVM backend (M1, M2)
 
 `foolc --emit-llvm file.fl` turns the MIR into **textual LLVM IR** (`src/Codegen/LLVM/`), and `foolc --build file.fl -o prog`
 writes that IR to a `.ll` file and lets `clang` compile and link it, so the only run-time dependency is a `clang`
@@ -642,11 +642,18 @@ writes that IR to a `.ll` file and lets `clang` compile and link it, so the only
 - **Arithmetic.** Signed and unsigned types pick `sdiv`/`udiv`, `srem`/`urem`, `slt`/`ult` and `sext`/`zext`; floats use
   `fadd`, `fdiv`, `fcmp o...`. Integer arithmetic wraps; dividing by zero is undefined behaviour.
 - **Pointers and references** are opaque `ptr`; `*p`, `p[i]` (`getelementptr`) and `&x` work on stack slots.
+- **Classes and structs** are named LLVM structs, `%"<module>.<name>"`, with the fields in declaration order (a generic class
+  gets one type per instance, `%"m.Box<i64>"`). They are values: `insertvalue` builds one, `load` / `store` move it,
+  functions take and return them by value, and `p.x` (also through a pointer) is a `getelementptr` of the field's index.
+- **Enums.** A payload-free enum is the integer of its tag, the declared underlying type or `i32`, and a variant is its
+  declared number, so `==`, `!=` and `as i32` are integer operations. An enum with payloads is a struct holding the tag
+  followed by the payload values of every variant (variants do not share storage yet). `match` is an LLVM `switch` on
+  the tag, and a binding reads its slot of the struct.
 - **Entry point.** A `fn main()` that takes no parameters and returns nothing or `i32` gets the C entry point `@main`
   (returning its value, or 0).
 - **C functions.** A body-less `fn` marked `@extern("C", link_name = "putchar")` becomes a `declare` of its link name.
-- **What is not emitted yet.** Classes, structs, enums and `match`, optionals, strings, globals and constants, method
-  and ruleset dispatch, lambdas, and calls into another module. A function that uses one is not dropped silently: the IR
+- **What is not emitted yet.** Optionals, strings, globals and constants, method and ruleset dispatch, lambdas, passing a
+  class or an enum with payloads to a C function (the C layout is not implemented), and calls into another module. A function that uses one is not dropped silently: the IR
   lists it as `; not emitted: <function>: <reason>`, and `--build` refuses the program (`cannot build: N function(s) cannot
   be compiled to LLVM yet`). Only a single file is built so far; there is no project-mode build.
 
@@ -668,7 +675,7 @@ writes that IR to a `.ll` file and lets `clang` compile and link it, so the only
 | `$serialize`, built-in `serialize(x)`, reflection intrinsics, `--dump-reflection` | Implemented (checks and metadata; no code generation yet) |
 | HIR v1 (`--dump-hir`): typed, resolved, desugared bodies, generics monomorphized | Implemented (see above; unsupported functions are reported, not skipped) |
 | MIR v1 (`--dump-mir`): control-flow graph of basic blocks built from the HIR, verified | Implemented (see above) |
-| LLVM backend M1 (`--emit-llvm`, `--build`): integers, floats, bools, pointers, control flow, calls, `@extern("C")`, `main` | Implemented (see above; aggregates, strings, globals, other modules not yet) |
+| LLVM backend (`--emit-llvm`, `--build`): integers, floats, bools, pointers, classes, structs, enums and `match`, control flow, calls, `@extern("C")`, `main` | Implemented (see above; optionals, strings, globals, other modules not yet) |
 | Native emitter (`FastEmitter`) | **Planned** |
 
 > Import-template instantiations are checked as separate runs of the importing module's dependency, but cross-module lookups currently use the default instantiation of the imported module.

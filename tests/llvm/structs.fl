@@ -1,0 +1,45 @@
+/*
+   LLVM IR: a class or struct is a named LLVM struct (`%"<module>.<name>"`) whose fields are in declaration order. It is
+   held and passed by value (`insertvalue` builds one, `load` / `store` move it), and `p.x` is a `getelementptr` of the
+   field's index; a generic class gets one type per instance.
+   Expected output: structs.expected
+*/
+
+module tests::llvm::structs;
+
+struct Point {
+    x: i32;
+    y: i32;
+}
+
+class Line {
+    from: Point;
+    to: Point;
+    width: f32;
+}
+
+class Box<T> {
+    value: T;
+    tag: u8;
+}
+
+fn make(x: i32, y: i32) -> Point {
+    return Point { x: x, y: y };
+}
+
+fn sum(p: Point) -> i32 {
+    return p.x + p.y;
+}
+
+fn shift(p: *Point, by: i32) {
+    p.x = p.x + by;
+}
+
+fn end_x(l: Line) -> i32 {
+    return l.to.x;
+}
+
+fn boxed(v: i64) -> i64 {
+    const b: Box<i64> = Box<i64> { value: v, tag: 1 };
+    return b.value;
+}

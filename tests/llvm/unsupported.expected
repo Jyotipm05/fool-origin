@@ -1,8 +1,8 @@
 ; ModuleID = 'tests::llvm::unsupported'
 source_filename = "tests::llvm::unsupported"
-; not emitted: sum: the type 'Point' (only integers, floats, bools and pointers are emitted so far)
-; not emitted: first_mode: the type 'Mode' (only integers, floats, bools and pointers are emitted so far)
-; not emitted: greeting: the type 'StringView' (only integers, floats, bools and pointers are emitted so far)
+; not emitted: maybe: the type 'i32?' (optionals and function values are not emitted yet)
+; not emitted: holder: the type 'Holder' has a field that is not emitted yet: the type 'i32?' (optionals and function values are not emitted yet)
+; not emitted: greeting: the type 'StringView' (strings and the other library types are not emitted yet)
 
 define i32 @"tests::llvm::unsupported.fine"(i32 %p0) {
 entry:

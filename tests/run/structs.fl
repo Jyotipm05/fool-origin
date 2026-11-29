@@ -1,0 +1,79 @@
+/*
+   Run test: structs and classes held by value, passed to and returned from functions, read and written field by field
+   (also through a pointer), and nested in each other.
+*/
+// expect-exit: 0
+// expect-output: 3 4\n17\n
+
+module tests::run::structs;
+
+@extern("C", link_name = "putchar")
+fn put_char(c: i32) -> i32;
+
+struct Point {
+    x: i32;
+    y: i32;
+}
+
+struct Segment {
+    from: Point;
+    to: Point;
+    weight: u8;
+}
+
+class Counter {
+    count: i64;
+    step: i64;
+}
+
+fn make(x: i32, y: i32) -> Point {
+    return Point { x: x, y: y };
+}
+
+fn manhattan(a: Point, b: Point) -> i32 {
+    var dx: i32 = a.x - b.x;
+    var dy: i32 = a.y - b.y;
+    if (dx < 0) {
+        dx = -dx;
+    }
+    if (dy < 0) {
+        dy = -dy;
+    }
+    return dx + dy;
+}
+
+fn move_right(p: *Point, by: i32) {
+    p.x = p.x + by;
+}
+
+fn length(s: Segment) -> i32 {
+    return manhattan(s.from, s.to) * @static_cast<i32>(s.weight);
+}
+
+fn bump(c: *Counter) {
+    c.count = c.count + c.step;
+}
+
+fn put_number(n: i32) {
+    if (n >= 10) {
+        put_number(n / 10);
+    }
+    put_char(48 + n % 10);
+}
+
+fn main() -> i32 {
+    var p: Point = make(1, 4);
+    move_right(&p, 2);
+    put_number(p.x);
+    put_char(32);
+    put_number(p.y);
+    put_char(10);
+
+    const seg: Segment = Segment { from: make(0, 0), to: make(2, 3), weight: 3 };
+    var counter: Counter = Counter { count: 2, step: 5 };
+    bump(&counter);
+    bump(&counter);
+    put_number(length(seg) + @static_cast<i32>(counter.count) - 12 + 2);
+    put_char(10);
+    return 0;
+}

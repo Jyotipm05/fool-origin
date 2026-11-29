@@ -1,0 +1,89 @@
+; ModuleID = 'tests::llvm::structs'
+source_filename = "tests::llvm::structs"
+
+%"tests::llvm::structs.Box<i64>" = type { i64, i8 }
+%"tests::llvm::structs.Line" = type { %"tests::llvm::structs.Point", %"tests::llvm::structs.Point", float }
+%"tests::llvm::structs.Point" = type { i32, i32 }
+
+define %"tests::llvm::structs.Point" @"tests::llvm::structs.make"(i32 %p0, i32 %p1) {
+entry:
+  %l0 = alloca i32
+  %l1 = alloca i32
+  %l2 = alloca %"tests::llvm::structs.Point"
+  store i32 %p0, ptr %l0
+  store i32 %p1, ptr %l1
+  br label %bb0
+bb0:
+  %t0 = load i32, ptr %l0
+  %t1 = insertvalue %"tests::llvm::structs.Point" undef, i32 %t0, 0
+  %t2 = load i32, ptr %l1
+  %t3 = insertvalue %"tests::llvm::structs.Point" %t1, i32 %t2, 1
+  store %"tests::llvm::structs.Point" %t3, ptr %l2
+  %t4 = load %"tests::llvm::structs.Point", ptr %l2
+  ret %"tests::llvm::structs.Point" %t4
+}
+
+define i32 @"tests::llvm::structs.sum"(%"tests::llvm::structs.Point" %p0) {
+entry:
+  %l0 = alloca %"tests::llvm::structs.Point"
+  %l1 = alloca i32
+  store %"tests::llvm::structs.Point" %p0, ptr %l0
+  br label %bb0
+bb0:
+  %t0 = getelementptr %"tests::llvm::structs.Point", ptr %l0, i32 0, i32 0
+  %t1 = load i32, ptr %t0
+  %t2 = getelementptr %"tests::llvm::structs.Point", ptr %l0, i32 0, i32 1
+  %t3 = load i32, ptr %t2
+  %t4 = add i32 %t1, %t3
+  store i32 %t4, ptr %l1
+  %t5 = load i32, ptr %l1
+  ret i32 %t5
+}
+
+define void @"tests::llvm::structs.shift"(ptr %p0, i32 %p1) {
+entry:
+  %l0 = alloca ptr
+  %l1 = alloca i32
+  store ptr %p0, ptr %l0
+  store i32 %p1, ptr %l1
+  br label %bb0
+bb0:
+  %t0 = load ptr, ptr %l0
+  %t1 = getelementptr %"tests::llvm::structs.Point", ptr %t0, i32 0, i32 0
+  %t2 = load i32, ptr %t1
+  %t3 = load i32, ptr %l1
+  %t4 = add i32 %t2, %t3
+  %t5 = load ptr, ptr %l0
+  %t6 = getelementptr %"tests::llvm::structs.Point", ptr %t5, i32 0, i32 0
+  store i32 %t4, ptr %t6
+  ret void
+}
+
+define i32 @"tests::llvm::structs.end_x"(%"tests::llvm::structs.Line" %p0) {
+entry:
+  %l0 = alloca %"tests::llvm::structs.Line"
+  store %"tests::llvm::structs.Line" %p0, ptr %l0
+  br label %bb0
+bb0:
+  %t0 = getelementptr %"tests::llvm::structs.Line", ptr %l0, i32 0, i32 1
+  %t1 = getelementptr %"tests::llvm::structs.Point", ptr %t0, i32 0, i32 0
+  %t2 = load i32, ptr %t1
+  ret i32 %t2
+}
+
+define i64 @"tests::llvm::structs.boxed"(i64 %p0) {
+entry:
+  %l0 = alloca i64
+  %l1 = alloca %"tests::llvm::structs.Box<i64>"
+  store i64 %p0, ptr %l0
+  br label %bb0
+bb0:
+  %t0 = load i64, ptr %l0
+  %t1 = insertvalue %"tests::llvm::structs.Box<i64>" undef, i64 %t0, 0
+  %t2 = insertvalue %"tests::llvm::structs.Box<i64>" %t1, i8 1, 1
+  store %"tests::llvm::structs.Box<i64>" %t2, ptr %l1
+  %t3 = getelementptr %"tests::llvm::structs.Box<i64>", ptr %l1, i32 0, i32 0
+  %t4 = load i64, ptr %t3
+  ret i64 %t4
+}
+

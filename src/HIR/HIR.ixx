@@ -173,6 +173,25 @@ struct ClassInstance {
     std::vector<TypeId> m_args;                  ///< one per type parameter of m_decl, in order
 };
 
+/// One field of a class or struct, in declaration order, with its type already resolved (for an instance, with the type arguments applied).
+struct ClassFieldInfo {
+    // 1. Member variables
+    SymbolID m_name{INVALID_SYMBOL_ID};
+    TypeId m_type{NO_TYPE};
+};
+
+/// A class or struct that some lowered code mentions (an instance, for a generic class): a Named type whose fields are listed in declaration order.
+/// A backend needs the field types to lay a value out; a field whose type HIR cannot lower leaves m_problem set and m_fields incomplete.
+struct ClassInfo {
+    // 1. Member variables
+    SymbolID m_name{INVALID_SYMBOL_ID};          ///< `Point`, or `Box<i32>` for an instance of a generic class
+    const ClassDeclNode* m_decl{nullptr};
+    std::vector<TypeId> m_args;                  ///< type arguments of an instance, one per type parameter
+    bool m_is_struct{false};
+    std::vector<ClassFieldInfo> m_fields;
+    std::string m_problem;                       ///< why the fields could not all be resolved (empty when they could)
+};
+
 /// One variant of an enum and the types of its payload (empty for `Mode::Read`).
 struct EnumVariantInfo {
     // 1. Member variables
@@ -221,12 +240,14 @@ struct Module {
     std::vector<Function> m_functions;         ///< the non-generic functions in declaration order, then the instantiations in the order they were requested
     std::vector<ClassInstance> m_instances;
     std::vector<EnumInfo> m_enums;             ///< the enums that the lowered code mentions, in order of first use
+    std::vector<ClassInfo> m_classes;          ///< the classes and structs that the lowered code mentions, a class after the classes its fields hold
 
     // 2. Member functions
     [[nodiscard]] size_t lowered_count() const;
     [[nodiscard]] size_t template_count() const;
     [[nodiscard]] const ClassInstance* find_instance(SymbolID name) const;
     [[nodiscard]] const EnumInfo* find_enum(SymbolID name) const;
+    [[nodiscard]] const ClassInfo* find_class(SymbolID name) const;
 };
 
 /// Lowers every function with a body that the checker accepted. Call only after `checker.check_module()` succeeded.
