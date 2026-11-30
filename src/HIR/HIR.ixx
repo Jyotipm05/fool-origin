@@ -192,6 +192,23 @@ struct ClassInfo {
     std::string m_problem;                       ///< why the fields could not all be resolved (empty when they could)
 };
 
+/// A module-level `var`, `const` or `constx` that some lowered code reads or writes. The backend defines it with its initial value,
+/// which HIR keeps only when it is a literal (a number, a bool, a string, `null`, or a negated number): m_problem says why not.
+struct GlobalInfo {
+    // 1. Member variables
+    SymbolID m_name{INVALID_SYMBOL_ID};          ///< the key HIR expressions use: `LIMIT`, or `ns::LIMIT` inside a namespace
+    const VarDeclNode* m_decl{nullptr};
+    TypeId m_type{NO_TYPE};
+    bool m_constant{false};                      ///< `const` / `constx`: never written after its definition
+    bool m_has_value{false};                     ///< the initial value below is known
+    ExprKind m_value_kind{ExprKind::IntLit};     ///< IntLit, FloatLit, BoolLit, StrLit or NullLit
+    TypeId m_value_type{NO_TYPE};
+    int64_t m_int{0};
+    double m_float{0.0};
+    std::string m_text;
+    std::string m_problem;                       ///< why the initial value is not known (empty when it is, or when there is none)
+};
+
 /// One variant of an enum and the types of its payload (empty for `Mode::Read`).
 struct EnumVariantInfo {
     // 1. Member variables
@@ -241,6 +258,7 @@ struct Module {
     std::vector<ClassInstance> m_instances;
     std::vector<EnumInfo> m_enums;             ///< the enums that the lowered code mentions, in order of first use
     std::vector<ClassInfo> m_classes;          ///< the classes and structs that the lowered code mentions, a class after the classes its fields hold
+    std::vector<GlobalInfo> m_globals;         ///< the module-level variables that the lowered code mentions, in order of first use
 
     // 2. Member functions
     [[nodiscard]] size_t lowered_count() const;
@@ -248,6 +266,7 @@ struct Module {
     [[nodiscard]] const ClassInstance* find_instance(SymbolID name) const;
     [[nodiscard]] const EnumInfo* find_enum(SymbolID name) const;
     [[nodiscard]] const ClassInfo* find_class(SymbolID name) const;
+    [[nodiscard]] const GlobalInfo* find_global(SymbolID name) const;
 };
 
 /// Lowers every function with a body that the checker accepted. Call only after `checker.check_module()` succeeded.

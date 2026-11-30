@@ -1160,14 +1160,63 @@ private:
             size_t index = 0;
             if (const EnumDeclNode* en = variant_path(path, index)) return lower_enum_value(en, index, {}, e->m_span, path, expected);
             if (const VarDeclNode* global = m_pass0.find_namespace_global({path->m_segments.begin(), path->m_segments.end()}, current_namespace())) {
-                if (global->m_type == nullptr) fail("global '" + name_of(global->m_name) + "' has no declared type", e->m_span);
-                ExprPtr out = node(ExprKind::Global, lower_type(global->m_type), e->m_span);
-                out->m_name = global_key(global);
-                return out;
+                return lower_global(global, e->m_span);
             }
             fail("qualified paths other than enum variants and namespace constants (not lowerable yet)", e->m_span);
         }
         fail("unsupported expression", e->m_span);
+    }
+
+    /// A read of a module-level variable; the variable is recorded (once) for the backend.
+    [[nodiscard]] ExprPtr lower_global(const VarDeclNode* global, SourceSpan span) {
+        if (global->m_type == nullptr) fail("global '" + name_of(global->m_name) + "' has no declared type", span);
+        const TypeId type = lower_type(global->m_type);
+        ExprPtr out = node(ExprKind::Global, type, span);
+        out->m_name = global_key(global);
+        register_global(global, out->m_name, type);
+        return out;
+    }
+
+    /// Records the global (once) with its initial value when that is a literal.
+    void register_global(const VarDeclNode* global, SymbolID key, TypeId type) {
+        if (m_module.find_global(key) != nullptr) return;
+        GlobalInfo info;
+        info.m_name = key;
+        info.m_decl = global;
+        info.m_type = type;
+        info.m_constant = global->m_kind != BindingKind::Mutable;
+        if (global->m_initializer != nullptr) {
+            try {
+                ExprPtr value = lower_expr(global->m_initializer, type);
+                bool negate = false;
+                if (value->m_kind == ExprKind::Unary && value->m_op == TokenKind::Minus && value->m_operands[0]->m_kind != ExprKind::Unary) {
+                    negate = true;
+                    value = std::move(value->m_operands[0]);
+                }
+                switch (value->m_kind) {
+                    case ExprKind::IntLit:
+                    case ExprKind::FloatLit:
+                    case ExprKind::BoolLit:
+                    case ExprKind::StrLit:
+                    case ExprKind::NullLit:
+                        if (negate && (value->m_kind == ExprKind::BoolLit || value->m_kind == ExprKind::StrLit || value->m_kind == ExprKind::NullLit)) {
+                            info.m_problem = "an initial value that is not a literal";
+                            break;
+                        }
+                        info.m_has_value = true;
+                        info.m_value_kind = value->m_kind;
+                        info.m_value_type = value->m_type;
+                        info.m_int = negate ? -value->m_int : value->m_int;
+                        info.m_float = negate ? -value->m_float : value->m_float;
+                        info.m_text = value->m_text;
+                        break;
+                    default: info.m_problem = "an initial value that is not a literal"; break;
+                }
+            } catch (const NotLowerable& problem) {
+                info.m_problem = problem.m_reason;
+            }
+        }
+        m_module.m_globals.push_back(std::move(info));
     }
 
     [[nodiscard]] ExprPtr lower_identifier(const IdentifierExpr* id) {
@@ -1177,10 +1226,7 @@ private:
             return out;
         }
         if (const VarDeclNode* global = m_pass0.find_global_from(current_namespace(), id->m_identifier)) {
-            if (global->m_type == nullptr) fail("global '" + name_of(id->m_identifier) + "' has no declared type", id->m_span);
-            ExprPtr out = node(ExprKind::Global, lower_type(global->m_type), id->m_span);
-            out->m_name = global_key(global);
-            return out;
+            return lower_global(global, id->m_span);
         }
         if (m_pass0.find_function_from(current_namespace(), id->m_identifier) != nullptr) fail("function '" + name_of(id->m_identifier) + "' used as a value (function values are not lowerable yet)", id->m_span);
         fail("unresolved name '" + name_of(id->m_identifier) + "'", id->m_span);
@@ -1386,6 +1432,10 @@ private:
         if (generic_owner || generic_fn) {
             callee = find_definition(declaration);
             if (callee == nullptr) fail("definition of generic '" + resolved->m_display + "' is not visible in this module (cross-module instantiation is not implemented)", call->m_span);
+        }
+        else if (!declaration->m_has_body) {
+            // A method declared in its class body is defined outside it: the call names the definition, the function that is lowered.
+            if (const FunctionDeclNode* definition = find_definition(declaration)) callee = definition;
         }
 
         // Type arguments the callee's signature may mention; bound from the receiver, written arguments and the call's arguments.

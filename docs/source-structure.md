@@ -246,6 +246,12 @@ lowered) is recorded by `Lowerer::register_class` the first time a class type is
 (`mir::Module::m_classes`). A new kind of type in the backend then needs a case in `Emitter::type` / `named_type`, in
 `Emitter::address` if it has projections, and in `rvalue`.
 
+Example: a module-level variable is named in MIR only by its symbol, so `hir::GlobalInfo` (`Module::m_globals`: key, declaration,
+type, `const`-ness, and the initial value when it is a literal, else `m_problem`) is recorded by `Lowerer::register_global` the first
+time one is read, and MIR copies the list. `Emitter::global_symbol` hands out the address and notes the variable as used;
+`global_definitions` writes the definitions after the functions are emitted. A call to a method declared in its class body names the
+out-of-class definition (`find_definition`), which is the function HIR lowers and the emitter matches.
+
 Example: `match` as an expression touched `MatchExpr` and `MatchArm::m_value` (AST), `parse_match_expression` / `parse_match_pattern`
 (parser; a primary expression starting with `match`), `ExprMatch` in the codec (version 7 → 8), `check_match_arms` (shared with
 the statement, plus the common arm type, recorded in `m_expr_types`), `kill_assigned_in` and the borrow checker's `walk_expr`, HIR's
@@ -304,7 +310,6 @@ ctest --test-dir build -j
 
 - `src/Codegen/BackendInterface`, `Native/FastEmitter`, `src/Module/ModuleGraph.ixx` and `src/Module/PatchOverlay.ixx` are empty
   placeholders and are not part of the build.
-- Backend work beyond M1: layout of classes, structs and enums, optionals, strings and static data, globals, method and
-  ruleset dispatch, lambdas, cross-module symbols and project-mode builds, a runtime, and the native emitter.
+- Backend work beyond M5: globals with computed initial values, ruleset and blueprint dispatch, lambdas, cross-module symbols and project-mode builds, a runtime, and the native emitter.
 - Optimization passes and SSA.
 - A language server; the editor extensions are syntax highlighting only.

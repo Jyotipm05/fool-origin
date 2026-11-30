@@ -1,0 +1,37 @@
+/*
+   Run test: methods. A method declared in its class body and defined outside it is called with the receiver first; a method
+   may call another method of the same class and may change the receiver through `this &self`.
+*/
+// expect-exit: 29
+
+module tests:run:methods;
+
+struct Counter {
+    value: i32;
+    step: i32;
+
+    fn bump(this &self);
+    fn read(this const& self) -> i32;
+    fn bumped_twice(this &self) -> i32;
+}
+
+fn Counter::bump(this &self) {
+    self.value = self.value + self.step;
+}
+
+fn Counter::read(this const& self) -> i32 {
+    return self.value;
+}
+
+fn Counter::bumped_twice(this &self) -> i32 {
+    self.bump();
+    self.bump();
+    return self.read();
+}
+
+fn main() -> i32 {
+    var c: Counter = Counter { value: 5, step: 4 };
+    c.bump();
+    var after: i32 = c.bumped_twice();   /* 5 + 4 + 4 + 4 = 17 */
+    return after + c.read() - 5;         /* 17 + 17 - 5 = 29 */
+}

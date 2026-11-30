@@ -1,0 +1,35 @@
+/*
+   Run test: module-level variables. Constants and variables keep their literal initial values, a variable written by one
+   function is seen by the next, and a namespace constant is reached by its qualified name.
+*/
+// expect-exit: 78
+
+module tests:run:globals;
+
+const BASE: i32 = 40;
+const SHIFT: i32 = -3;
+const HALF: f64 = 0.5;
+const ON: bool = true;
+var hits: i32 = 0;
+var wide: i64 = 1000;
+
+namespace limits {
+    const DEPTH: i32 = 6;
+}
+
+fn touch() -> i32 {
+    hits = hits + 1;
+    return hits;
+}
+
+fn main() -> i32 {
+    touch();
+    touch();
+    touch();
+    wide = wide + 5;
+    var total: i32 = BASE + SHIFT + hits + limits::DEPTH;   /* 40 - 3 + 3 + 6 = 46 */
+    if (ON && wide == 1005) {
+        total = total + 32;
+    }
+    return total;
+}

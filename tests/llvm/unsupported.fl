@@ -6,7 +6,7 @@
 
 module tests:llvm:unsupported;
 
-const LIMIT: i32 = 10;
+const LIMIT: i32 = 2 + 3;
 
 struct Callback {
     run: fn(i32) -> i32;

@@ -655,10 +655,18 @@ writes that IR to a `.ll` file and lets `clang` compile and link it, so the only
 - **String literals** are private constants `@.str.N` holding the decoded bytes and a terminating zero (equal literals share
   one). Where a `const* u8` is expected the literal is the address of its constant, so it can be passed to a C function such
   as `puts`; with no expected type it is a `StringView`, the struct `{ ptr, i64 }` of the address and the length.
+- **Globals.** A module-level `const` / `constx` is an LLVM `constant`, a `var` a `global`, named `@"<module>.<name>"` (`@"<module>.<ns>::<name>"`
+  inside a namespace); functions read and write them through that address. The initial value must be a literal (a number,
+  a negated number, a bool, a string or `null`); only the variables an emitted function touches are defined, in order of
+  first use.
+- **Methods.** A method is a function named `<Class>::<name>` whose first parameter is the receiver (a pointer for
+  `this &self` / `this const& self`); a call passes the receiver first. A method declared in its class body and defined
+  outside it is emitted once, from its definition.
 - **Entry point.** A `fn main()` that takes no parameters and returns nothing or `i32` gets the C entry point `@main`
   (returning its value, or 0).
 - **C functions.** A body-less `fn` marked `@extern("C", link_name = "putchar")` becomes a `declare` of its link name.
-- **What is not emitted yet.** Globals and constants, method and ruleset dispatch, lambdas and function values,
+- **What is not emitted yet.** Globals whose initial value is not a literal (`constx N: i32 = 2 + 3;`), ruleset and
+  blueprint dispatch, lambdas and function values,
   passing a class, an enum with payloads or a value-holding optional to a C function (the C layout is not implemented), and
   calls into another module. A function that uses one is not dropped silently: the IR
   lists it as `; not emitted: <function>: <reason>`, and `--build` refuses the program (`cannot build: N function(s) cannot
@@ -682,7 +690,7 @@ writes that IR to a `.ll` file and lets `clang` compile and link it, so the only
 | `$serialize`, built-in `serialize(x)`, reflection intrinsics, `--dump-reflection` | Implemented (checks and metadata; no code generation yet) |
 | HIR v1 (`--dump-hir`): typed, resolved, desugared bodies, generics monomorphized | Implemented (see above; unsupported functions are reported, not skipped) |
 | MIR v1 (`--dump-mir`): control-flow graph of basic blocks built from the HIR, verified | Implemented (see above) |
-| LLVM backend (`--emit-llvm`, `--build`): integers, floats, bools, pointers, classes, structs, enums and `match`, optionals, string literals, control flow, calls, `@extern("C")`, `main` | Implemented (see above; globals, other modules not yet) |
+| LLVM backend (`--emit-llvm`, `--build`): integers, floats, bools, pointers, classes, structs, enums and `match`, optionals, string literals, globals with literal values, methods, control flow, calls, `@extern("C")`, `main` | Implemented (see above; other modules not yet) |
 | Native emitter (`FastEmitter`) | **Planned** |
 
 > Import-template instantiations are checked as separate runs of the importing module's dependency, but cross-module lookups currently use the default instantiation of the imported module.

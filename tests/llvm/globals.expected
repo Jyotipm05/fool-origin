@@ -1,0 +1,95 @@
+; ModuleID = 'tests:llvm:globals'
+source_filename = "tests:llvm:globals"
+
+@.str.0 = private unnamed_addr constant [3 x i8] c"hi\00"
+
+@"tests:llvm:globals.counter" = global i32 0
+@"tests:llvm:globals.SCALE" = constant double 0x4004000000000000
+@"tests:llvm:globals.MAX" = constant i32 100
+@"tests:llvm:globals.OFFSET" = constant i32 -5
+@"tests:llvm:globals.READY" = constant i1 true
+@"tests:llvm:globals.GREETING" = constant ptr @.str.0
+@"tests:llvm:globals.total" = global i64 7
+@"tests:llvm:globals.cursor" = global ptr null
+
+define i32 @"tests:llvm:globals.bump"() {
+entry:
+  br label %bb0
+bb0:
+  %t0 = load i32, ptr @"tests:llvm:globals.counter"
+  %t1 = add i32 %t0, 1
+  store i32 %t1, ptr @"tests:llvm:globals.counter"
+  %t2 = load i32, ptr @"tests:llvm:globals.counter"
+  ret i32 %t2
+}
+
+define double @"tests:llvm:globals.scaled"(double %p0) {
+entry:
+  %l0 = alloca double
+  %l1 = alloca double
+  store double %p0, ptr %l0
+  br label %bb0
+bb0:
+  %t0 = load double, ptr %l0
+  %t1 = load double, ptr @"tests:llvm:globals.SCALE"
+  %t2 = fmul double %t0, %t1
+  store double %t2, ptr %l1
+  %t3 = load double, ptr %l1
+  ret double %t3
+}
+
+define i32 @"tests:llvm:globals.limit"() {
+entry:
+  %l0 = alloca i32
+  br label %bb0
+bb0:
+  %t0 = load i32, ptr @"tests:llvm:globals.MAX"
+  %t1 = load i32, ptr @"tests:llvm:globals.OFFSET"
+  %t2 = add i32 %t0, %t1
+  store i32 %t2, ptr %l0
+  %t3 = load i32, ptr %l0
+  ret i32 %t3
+}
+
+define i1 @"tests:llvm:globals.ready"() {
+entry:
+  br label %bb0
+bb0:
+  %t0 = load i1, ptr @"tests:llvm:globals.READY"
+  ret i1 %t0
+}
+
+define ptr @"tests:llvm:globals.greeting"() {
+entry:
+  br label %bb0
+bb0:
+  %t0 = load ptr, ptr @"tests:llvm:globals.GREETING"
+  ret ptr %t0
+}
+
+define i64 @"tests:llvm:globals.add_total"(i64 %p0) {
+entry:
+  %l0 = alloca i64
+  store i64 %p0, ptr %l0
+  br label %bb0
+bb0:
+  %t0 = load i64, ptr @"tests:llvm:globals.total"
+  %t1 = load i64, ptr %l0
+  %t2 = add i64 %t0, %t1
+  store i64 %t2, ptr @"tests:llvm:globals.total"
+  %t3 = load i64, ptr @"tests:llvm:globals.total"
+  ret i64 %t3
+}
+
+define i1 @"tests:llvm:globals.has_cursor"() {
+entry:
+  %l0 = alloca i1
+  br label %bb0
+bb0:
+  %t0 = load ptr, ptr @"tests:llvm:globals.cursor"
+  %t1 = icmp ne ptr %t0, null
+  store i1 %t1, ptr %l0
+  %t2 = load i1, ptr %l0
+  ret i1 %t2
+}
+

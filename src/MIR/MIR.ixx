@@ -193,6 +193,7 @@ struct Module {
     hir::TypeTable m_types;               ///< a copy of the HIR table: type ids are the same
     std::vector<hir::EnumInfo> m_enums;
     std::vector<hir::ClassInfo> m_classes;   ///< the classes and structs of the HIR module, with their field types
+    std::vector<hir::GlobalInfo> m_globals;  ///< the module-level variables the functions mention, with their initial values
     std::vector<Function> m_functions;    ///< the lowered and not-lowerable functions of the HIR module; generic templates are omitted
     size_t m_templates{0};                ///< how many generic templates the HIR module had
 

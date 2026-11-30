@@ -351,6 +351,11 @@ const ClassInfo* Module::find_class(SymbolID name) const {
     return nullptr;
 }
 
+const GlobalInfo* Module::find_global(SymbolID name) const {
+    const auto it = std::ranges::find(m_globals, name, &GlobalInfo::m_name);
+    return it == m_globals.end() ? nullptr : &*it;
+}
+
 std::string dump(const Module& module) { return Printer(module).run(); }
 
 } // namespace fool::hir

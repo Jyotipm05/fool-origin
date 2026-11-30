@@ -9,6 +9,7 @@
 
 module;
 
+#include <algorithm>
 #include <bit>
 #include <cstdint>
 #include <cstdio>
@@ -126,7 +127,8 @@ class Emitter {
     std::map<std::string, std::string> m_type_defs;     ///< `%"mod.Point"` -> its body `{ i32, i32 }` (sorted, so the output is stable)
     std::map<TypeId, hir::Type> m_scalar_types;
     std::map<std::string, size_t> m_string_index;       ///< the bytes of a string literal -> the number of its `@.str.N`
-    std::vector<std::string> m_string_defs;             ///< the definition line of each `@.str.N`         ///< a payload-free enum seen as the integer type of its tag
+    std::vector<std::string> m_string_defs;             ///< the definition line of each `@.str.N`
+    std::set<SymbolID> m_used_globals;                  ///< the module-level variables the emitted functions touch (the ones to define)
 
     // State of the function being emitted
     const mir::Function* m_fn{nullptr};
@@ -153,6 +155,7 @@ public:
             }
         }
 
+        const std::string globals = global_definitions();   // before the string constants are written: an initial value may be a string
         std::string out = "; ModuleID = '" + m_options.m_module_name + "'\n";
         out += "source_filename = " + quoted(m_options.m_module_name) + "\n";
         if (!m_options.m_target_triple.empty()) out += "target triple = " + quoted(m_options.m_target_triple) + "\n";
@@ -164,6 +167,7 @@ public:
         if (!m_type_defs.empty()) out += "\n";
         for (const std::string& def : m_string_defs) out += def + "\n";
         if (!m_string_defs.empty()) out += "\n";
+        if (!globals.empty()) out += globals + "\n";
         for (const auto& [symbol, line] : m_externs) out += line + "\n";
         if (!m_externs.empty()) out += "\n";
         out += functions;
@@ -363,10 +367,51 @@ private:
     static std::string local_slot(mir::LocalId id) { return "%l" + std::to_string(id); }
     static std::string block_label(mir::BlockId id) { return "bb" + std::to_string(id); }
 
+    /// The symbol of a module-level variable: `@"<module>.<name>"`. The variable is defined once the functions are emitted.
+    std::string global_symbol(SymbolID key) {
+        const hir::GlobalInfo* info = find_global(key);
+        if (info == nullptr) throw Unsupported("the global '" + name_of(key) + "' (not recorded by HIR)");
+        if (!info->m_problem.empty()) throw Unsupported("the global '" + name_of(key) + "': " + info->m_problem);
+        (void)type(info->m_type);   // an unsupported type stops the function here
+        m_used_globals.insert(key);
+        return "@" + quoted(qualified(info->m_decl, key));
+    }
+
+    [[nodiscard]] const hir::GlobalInfo* find_global(SymbolID key) const {
+        const auto it = std::ranges::find(m_module.m_globals, key, &hir::GlobalInfo::m_name);
+        return it == m_module.m_globals.end() ? nullptr : &*it;
+    }
+
+    /// One definition per global that an emitted function touches: `constant` when it is never written, with its literal initial
+    /// value, or zeros when it has none.
+    std::string global_definitions() {
+        std::string out;
+        for (const hir::GlobalInfo& info : m_module.m_globals) {
+            if (!m_used_globals.contains(info.m_name)) continue;
+            std::string initial = "zeroinitializer";
+            if (info.m_has_value) {
+                mir::Operand operand;
+                operand.m_type = info.m_value_type;
+                operand.m_int = info.m_int;
+                operand.m_float = info.m_float;
+                operand.m_text = info.m_text;
+                switch (info.m_value_kind) {
+                    case hir::ExprKind::IntLit: operand.m_kind = mir::OperandKind::Int; break;
+                    case hir::ExprKind::FloatLit: operand.m_kind = mir::OperandKind::Float; break;
+                    case hir::ExprKind::BoolLit: operand.m_kind = mir::OperandKind::Bool; break;
+                    case hir::ExprKind::StrLit: operand.m_kind = mir::OperandKind::Str; break;
+                    default: operand.m_kind = mir::OperandKind::Null; break;
+                }
+                initial = value(operand);
+            }
+            out += "@" + quoted(qualified(info.m_decl, info.m_name)) + " = " + (info.m_constant ? "constant " : "global ") + type(info.m_type) + " " + initial + "\n";
+        }
+        return out;
+    }
+
     /// The address of a place: its local's slot, followed through the place's projections.
     std::string address(const mir::Place& place) {
-        if (place.is_global()) throw Unsupported("a global variable");
-        std::string current = local_slot(place.m_local);
+        std::string current = place.is_global() ? global_symbol(place.m_global) : local_slot(place.m_local);
         TypeId current_type = place.m_base_type;   // the type of what `current` points to, before the projection
         for (const mir::Projection& projection : place.m_projections) {
             switch (projection.m_kind) {

@@ -1,0 +1,83 @@
+; ModuleID = 'tests:llvm:methods'
+source_filename = "tests:llvm:methods"
+
+%"tests:llvm:methods.Acc" = type { i32 }
+
+define void @"tests:llvm:methods.Acc::add"(ptr %p0, i32 %p1) {
+entry:
+  %l0 = alloca ptr
+  %l1 = alloca i32
+  store ptr %p0, ptr %l0
+  store i32 %p1, ptr %l1
+  br label %bb0
+bb0:
+  %t0 = load ptr, ptr %l0
+  %t1 = getelementptr %"tests:llvm:methods.Acc", ptr %t0, i32 0, i32 0
+  %t2 = load i32, ptr %t1
+  %t3 = load i32, ptr %l1
+  %t4 = add i32 %t2, %t3
+  %t5 = load ptr, ptr %l0
+  %t6 = getelementptr %"tests:llvm:methods.Acc", ptr %t5, i32 0, i32 0
+  store i32 %t4, ptr %t6
+  ret void
+}
+
+define i32 @"tests:llvm:methods.Acc::get"(ptr %p0) {
+entry:
+  %l0 = alloca ptr
+  store ptr %p0, ptr %l0
+  br label %bb0
+bb0:
+  %t0 = load ptr, ptr %l0
+  %t1 = getelementptr %"tests:llvm:methods.Acc", ptr %t0, i32 0, i32 0
+  %t2 = load i32, ptr %t1
+  ret i32 %t2
+}
+
+define i32 @"tests:llvm:methods.Acc::doubled"(ptr %p0) {
+entry:
+  %l0 = alloca ptr
+  %l1 = alloca i32
+  %l2 = alloca i32
+  %l3 = alloca i32
+  store ptr %p0, ptr %l0
+  br label %bb0
+bb0:
+  %t0 = load ptr, ptr %l0
+  %t1 = call i32 @"tests:llvm:methods.Acc::get"(ptr %t0)
+  store i32 %t1, ptr %l1
+  %t2 = load ptr, ptr %l0
+  %t3 = call i32 @"tests:llvm:methods.Acc::get"(ptr %t2)
+  store i32 %t3, ptr %l2
+  %t4 = load i32, ptr %l1
+  %t5 = load i32, ptr %l2
+  %t6 = add i32 %t4, %t5
+  store i32 %t6, ptr %l3
+  %t7 = load i32, ptr %l3
+  ret i32 %t7
+}
+
+define i32 @"tests:llvm:methods.run"() {
+entry:
+  %l0 = alloca %"tests:llvm:methods.Acc"
+  %l1 = alloca ptr
+  %l2 = alloca ptr
+  %l3 = alloca ptr
+  %l4 = alloca i32
+  br label %bb0
+bb0:
+  %t0 = insertvalue %"tests:llvm:methods.Acc" undef, i32 1, 0
+  store %"tests:llvm:methods.Acc" %t0, ptr %l0
+  store ptr %l0, ptr %l1
+  %t1 = load ptr, ptr %l1
+  call void @"tests:llvm:methods.Acc::add"(ptr %t1, i32 4)
+  store ptr %l0, ptr %l2
+  %t2 = load ptr, ptr %l2
+  store ptr %t2, ptr %l3
+  %t4 = load ptr, ptr %l3
+  %t5 = call i32 @"tests:llvm:methods.Acc::doubled"(ptr %t4)
+  store i32 %t5, ptr %l4
+  %t6 = load i32, ptr %l4
+  ret i32 %t6
+}
+

@@ -1,0 +1,33 @@
+/*
+   LLVM IR: methods. A method is a function whose first parameter is the receiver (`this &self` is a pointer), and a call
+   passes the receiver first. A method declared in its class body and defined outside it is emitted once, as `<Class>::<name>`.
+   Expected output: methods.expected
+*/
+
+module tests:llvm:methods;
+
+class Acc {
+    total: i32;
+
+    fn add(this &self, n: i32);
+    fn get(this const& self) -> i32;
+    fn doubled(this const& self) -> i32;
+}
+
+fn Acc::add(this &self, n: i32) {
+    self.total = self.total + n;
+}
+
+fn Acc::get(this const& self) -> i32 {
+    return self.total;
+}
+
+fn Acc::doubled(this const& self) -> i32 {
+    return self.get() + self.get();
+}
+
+fn run() -> i32 {
+    var a: Acc = Acc { total: 1 };
+    a.add(4);
+    return a.doubled();
+}

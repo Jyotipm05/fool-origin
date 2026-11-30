@@ -1,0 +1,47 @@
+/*
+   LLVM IR: module-level variables. A `const` / `constx` becomes a `constant`, a `var` a `global`; the initial value is the
+   literal that was written (a negated number counts), else zeros. Only the variables that emitted functions touch are defined.
+   Expected output: globals.expected
+*/
+
+module tests:llvm:globals;
+
+const MAX: i32 = 100;
+const OFFSET: i32 = -5;
+const SCALE: f64 = 2.5;
+const READY: bool = true;
+const GREETING: const* u8 = "hi";
+var counter: i32 = 0;
+var total: i64 = 7;
+var cursor: *u8? = null;
+const UNUSED: i32 = 1;
+
+fn bump() -> i32 {
+    counter = counter + 1;
+    return counter;
+}
+
+fn scaled(x: f64) -> f64 {
+    return x * SCALE;
+}
+
+fn limit() -> i32 {
+    return MAX + OFFSET;
+}
+
+fn ready() -> bool {
+    return READY;
+}
+
+fn greeting() -> const* u8 {
+    return GREETING;
+}
+
+fn add_total(n: i64) -> i64 {
+    total = total + n;
+    return total;
+}
+
+fn has_cursor() -> bool {
+    return cursor != null;
+}

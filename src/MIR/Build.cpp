@@ -673,6 +673,7 @@ Module lower(const hir::Module& module) {
     out.m_types = module.m_types;
     out.m_enums = module.m_enums;
     out.m_classes = module.m_classes;
+    out.m_globals = module.m_globals;
     for (const hir::Function& source : module.m_functions) {
         if (source.m_is_template) {
             ++out.m_templates;
