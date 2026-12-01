@@ -71,7 +71,7 @@ public:
     [[nodiscard]] TypeId intern(Type type);
     [[nodiscard]] const Type& get(TypeId id) const { return m_types[id]; }
     [[nodiscard]] size_t size() const { return m_types.size(); }
-    /// Source-like spelling: `i32`, `*u8`, `const& Buffer`, `Player?`, `fn(i32) -> bool`.
+    /// Source-like spelling: `i32`, `*u8`, `&const Buffer`, `Player?`, `fn(i32) -> bool`.
     [[nodiscard]] std::string text(TypeId id) const;
 };
 

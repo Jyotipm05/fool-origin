@@ -1070,14 +1070,6 @@ private:
     }
 
     void lower_expression_statement(const ExprStmt* expr_stmt, std::vector<Stmt>& out) {
-        // `x = value;` with no `x` in scope declares it: a mutable local of the value's type.
-        if (const auto* assign = dynamic_cast<const BinaryExpr*>(expr_stmt->m_expr); assign != nullptr && assign->m_op == TokenKind::Equal) {
-            if (const auto* id = dynamic_cast<const IdentifierExpr*>(assign->m_lhs);
-                id != nullptr && !find_local(id->m_identifier) && m_pass0.find_global_from(current_namespace(), id->m_identifier) == nullptr) {
-                out.push_back(lower_inferred_let(id->m_identifier, assign->m_rhs, true, expr_stmt->m_span));
-                return;
-            }
-        }
         Stmt s = make_stmt(StmtKind::Expr, expr_stmt->m_span);
         s.m_expr = lower_expr(expr_stmt->m_expr, NO_TYPE);
         out.push_back(std::move(s));
@@ -1122,7 +1114,7 @@ private:
             TypeId text_type = named(StringInterner::get().intern("StringView"));
             if (expected != NO_TYPE && ty(expected).m_kind == TypeKind::Pointer) {
                 const Type& pointee = ty(ty(expected).m_inner);
-                if (pointee.m_kind == TypeKind::Int && pointee.m_bits == 8) text_type = expected;   // a literal doubles as `const* u8`
+                if (pointee.m_kind == TypeKind::Int && pointee.m_bits == 8) text_type = expected;   // a literal doubles as `*const u8`
             }
             ExprPtr out = node(ExprKind::StrLit, text_type, e->m_span);
             out->m_text = std::string(literal->m_value);

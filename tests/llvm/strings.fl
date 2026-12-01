@@ -1,6 +1,6 @@
 /*
    LLVM IR: a string literal is a private constant `@.str.N` of its decoded bytes plus a terminating zero (equal literals
-   share one). Passed as `const* u8` it is the address of the constant; with no expected type it is a `StringView`, the
+   share one). Passed as `*const u8` it is the address of the constant; with no expected type it is a `StringView`, the
    struct `{ ptr, i64 }` of the address and the length without the zero.
    Expected output: strings.expected
 */
@@ -8,7 +8,7 @@
 module tests:llvm:strings;
 
 @extern("C", link_name = "puts")
-fn puts(text: const* u8) -> i32;
+fn puts(text: *const u8) -> i32;
 
 fn greet() -> i32 {
     return puts("hello\n");

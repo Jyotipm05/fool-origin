@@ -1,0 +1,13 @@
+// `const* T`, `const& T` and `this const& self` were the old spellings: `const` follows the `*` or `&` it makes read-only.
+module tests:const_view_old_syntax;
+
+// expect-error: 'const*' is not a type: write '*const T'
+fn a(p: const* i32) -> i32 { return 0; }
+
+// expect-error: 'const&' is not a type: write '&const T'
+fn b(p: const& i32) -> i32 { return 0; }
+
+struct S { v: i32; fn get(this &const self) -> i32; }
+
+// expect-error: 'this const& self' is not a receiver: write 'this &const self'
+fn S::get(this const& self) -> i32 { return self.v; }

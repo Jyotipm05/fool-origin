@@ -42,7 +42,7 @@ class Pair {
 }
 
 ruleset Shape {
-    fn area(this const& self) -> i32;
+    fn area(this &const self) -> i32;
 }
 
 @target(os = linux)

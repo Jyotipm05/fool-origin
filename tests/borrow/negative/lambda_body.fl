@@ -20,7 +20,7 @@ fn outer() {
 }
 
 fn lambda_value() {
-    f = () {
+    var f = () {
         var y = 1;
         var s = &y;
         // expect-error: cannot assign to 'y' because it is borrowed by 's'

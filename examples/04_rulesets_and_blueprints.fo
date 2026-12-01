@@ -7,16 +7,16 @@ module examples:rulesets_and_blueprints;
 
 // Nominal capability contract (concept / trait equivalent, no class inheritance)
 pub ruleset Equatable<T> {
-    fn equals(this const& self, other: const& T) -> bool;
+    fn equals(this &const self, other: &const T) -> bool;
 }
 
 pub ruleset Printable<T: Equatable> {
-    fn to_string(this const& self) -> StringView;
+    fn to_string(this &const self) -> StringView;
 }
 
 // Compile-time monomorphized blueprint
 pub blueprint VectorMath<SIMD: bool = false> {
-    fn dot_product(a: const* f32, b: const* f32, len: usize) -> f32;
+    fn dot_product(a: *const f32, b: *const f32, len: usize) -> f32;
     fn scale_vector(data: *f32, len: usize, factor: f32);
 }
 
@@ -24,7 +24,7 @@ pub class Point2D {
     pub x: f32;
     pub y: f32;
 
-    pub fn equals(this const& self, other: const& Point2D) -> bool;
+    pub fn equals(this &const self, other: &const Point2D) -> bool;
     pub fn translate(this &self, dx: f32, dy: f32);
 }
 

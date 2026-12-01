@@ -317,22 +317,8 @@ void TypeCheckerPass2::check_assignment(const BinaryExpr* assign) {
             return;
         }
 
-        // First assignment to an unknown name declares a mutable variable in the current scope.
-        SymbolBinding declared;
-        declared.m_name = name;
-        declared.m_binding_kind = BindingKind::Mutable;
-        declared.m_span = lhs->m_span;
-        declared.m_static_type = infer_type(assign->m_rhs);
-        declared.m_lambda = dynamic_cast<const LambdaExpr*>(assign->m_rhs);
-        if (const auto* lit = dynamic_cast<const StructLiteralExpr*>(assign->m_rhs)) {
-            declared.m_type_name = nominal_name(lit->m_type);
-        } else if (const auto* cast = dynamic_cast<const CastExpr*>(assign->m_rhs)) {
-            declared.m_type_name = nominal_name(cast->m_target);
-            declared.m_is_const_view = cast->m_target != nullptr && cast->m_target->is_const_view();
-            declared.m_is_pointer = cast->m_target != nullptr && cast->m_target->m_kind == TypeNodeKind::Pointer;
-            declared.m_is_view = cast->m_target != nullptr && cast->m_target->is_view();
-        }
-        declare(declared);
+        // A variable is declared with `var` (or `const`); assigning to a name that is not declared is an error.
+        m_diag.error(lhs->m_span, "'" + name_of(name) + "' is not declared; declare it with `var " + name_of(name) + " = ...;`");
         return;
     }
 

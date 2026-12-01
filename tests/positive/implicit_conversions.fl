@@ -15,7 +15,7 @@ fn takes_f64(v: f64) {
     return;
 }
 
-fn takes_const_view(p: const* i32) {
+fn takes_const_view(p: *const i32) {
     return;
 }
 
@@ -63,7 +63,7 @@ fn conversions() {
 
     var target: i32 = 1;
     var view: *i32 = &target;
-    var read_only: const* i32 = view;
+    var read_only: *const i32 = view;
     takes_const_view(view);
     takes_const_view(&target);
     bump(&target);

@@ -54,7 +54,7 @@ fn mismatches() -> i32 {
 
     var address: *i32 = &n;
     var wrong_pointee: *u8 = address; // expect-error: use @reinterpret_cast to change the pointee type
-    var read_only: const* i32 = address;
+    var read_only: *const i32 = address;
     var writable: *i32 = read_only; // expect-error: (discards const)
 
     return small; // expect-error: cannot convert 'f32' to 'i32'

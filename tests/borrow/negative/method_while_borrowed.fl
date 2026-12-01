@@ -12,13 +12,13 @@ fn Counter::bump(this &self) {
     return;
 }
 
-fn read(c: const& Counter) {
+fn read(c: &const Counter) {
     return;
 }
 
 fn run() {
     var c = Counter { value: 0 };
-    const r: const& Counter = &c;
+    const r: &const Counter = &c;
     // expect-error: cannot borrow 'c' as mutable because it is also borrowed as immutable
     c.bump();
     read(r);

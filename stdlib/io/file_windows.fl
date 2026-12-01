@@ -19,7 +19,7 @@ fn File::read(this &self, buffer: &Span<u8>) -> isize {
     return read_bytes as isize;
 }
 
-fn File::write(this &self, data: const& Span<u8>) -> isize {
+fn File::write(this &self, data: &const Span<u8>) -> isize {
     if !self.is_open { return -1; }
     var written: u32 = 0;
     win32_ffi::WriteFile(self.handle as *void, data.ptr, data.length as u32, &written, 0 as*void);

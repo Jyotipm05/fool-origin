@@ -13,6 +13,6 @@ pub class File {
 
     pub fn open(path: StringView, mode: FileMode = FileMode::Read) -> File;
     pub fn read(this &self, buffer: &Span<u8>) -> isize;
-    pub fn write(this &self, data: const& Span<u8>) -> isize;
+    pub fn write(this &self, data: &const Span<u8>) -> isize;
     pub fn close(this &self);
 }

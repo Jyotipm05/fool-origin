@@ -5,7 +5,7 @@ fn Atomic<T>::new(initial: T) -> Atomic<T> {
     return Atomic<T> { value: initial };
 }
 
-fn Atomic<T>::load(this const& self, order: MemoryOrder) -> T {
+fn Atomic<T>::load(this &const self, order: MemoryOrder) -> T {
     return intrinsics::atomic_load(&self.value, order as i32);
 }
 

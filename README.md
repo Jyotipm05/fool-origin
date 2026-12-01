@@ -74,16 +74,17 @@ Fool eliminates the verbose `mut` keyword in favor of clean, predictable mutabil
 
 - **No `mut` keyword exists in Fool**:
 - **Mutable by Default**:
-  - **Variables**: `counter = 0;` (or `var count: i32 = 0;`). In-place mutation is valid.
+  - **Variables**: `var count: i32 = 0;` (or `var count = 0;`). A variable is always declared with `var` (or `const`); `count = 0;` with no `count` in scope is an error. In-place mutation is valid.
   - **References**: `&T` (e.g. `fn write(buffer: &Span<u8>)`).
   - **Pointers**: `*T` (e.g. `data: *u8`).
   - **Receivers**: `this &self` (e.g. `fn append(this &self, byte: u8) -> bool`).
 - **Rust-like Strict Transitive Immutability with `const`**:
-  - **Immutable Bindings**: `const val = 42;` (or `const val: i32 = 42;`). Reassignment is a compile-time error.
-  - **Immutable References**: `const& T` (e.g. `fn read(data: const& Span<u8>)`).
-  - **Immutable Pointers**: `const* T` (e.g. `bytes: const* u8`).
-  - **Immutable Receivers**: `this const& self` (e.g. `fn len(this const& self) -> usize`).
-  - *Semantics*: Complete transitive read-only protection. Calling `this &self` methods on a `const&` instance is prohibited.
+  - **Immutable Bindings**: `const val = 42;` (or `const val: i32 = 42;`). Reassignment is a compile-time error. A parameter is written `const p: *T` for the same effect.
+  - **Immutable References**: `&const T` (e.g. `fn read(data: &const Span<u8>)`).
+  - **Immutable Pointers**: `*const T` (e.g. `bytes: *const u8`).
+  - **Immutable Receivers**: `this &const self` (e.g. `fn len(this &const self) -> usize`).
+  - *Semantics*: Complete transitive read-only protection. Calling `this &self` methods on a `&const` instance is prohibited.
+  - **Where `const` goes** (the Rust model with `mut` dropped; the full rules are in [docs/language.md](docs/language.md)): after the `*` or `&` it restricts (`*const T`, `&const T`, `this &const self`, never `const* T`). A pointer has two independent constnesses: the pointee (`*T` / `*const T`) and the address (`var p` / `const p`). So `const p: *T` writes through `p` but never repoints it, and `var p: *const T` repoints `p` but never writes through it.
 - **Compile-Time Constants with `constx`**:
   - C++ `constexpr` / Rust `const` equivalent: `constx BUFFER_CAPACITY: usize = 4096;`. Evaluated strictly at compile time.
 
@@ -184,7 +185,7 @@ fn tick(a: Entity?) {
 ### 2e. Refactor-friendly member access
 
 `.` reaches a member whether the left side is a value, a reference or a pointer, so `p.x` keeps working when a
-variable changes from `T` to `&T` or `*T`. The constness of the view still applies (`const& T` is read-only).
+variable changes from `T` to `&T` or `*T`. The constness of the view still applies (`&const T` is read-only).
 
 ### 2f. Lambdas, Function Types and Explicit Captures
 
@@ -194,7 +195,7 @@ Functions and lambdas share one syntax, `(params) -> result { body }`; giving it
 double_it = (x: i32) -> i32 { return x * 2; };           // module level: same as `fn double_it(x: i32) -> i32 { ... }`
 
 fn demo() {
-    twice = (x: i32) -> i32 { return x * 2; };            // inside a function: a variable holding a lambda
+    var twice = (x: i32) -> i32 { return x * 2; };            // inside a function: a variable holding a lambda
     twice(3);  twice(x = 3);                              // parameter names (and defaults) work like a function's
     var f: fn(i32) -> i32 = twice;                        // `fn(A, B) -> R` is the type of a function value
 }
@@ -208,7 +209,7 @@ error that names the variable and suggests the capture list:
 ```fool
 fn scale(factor: i32) -> i32 {
     var total: i32 = 0;
-    add = (n: i32) -> i32 capture=[total, factor] { total = total + n * factor; return total; };
+    var add = (n: i32) -> i32 capture=[total, factor] { total = total + n * factor; return total; };
 
     // A block after a call is a lambda with no parameters, passed as the last argument:
     thread_task(capture=[data1, data2]) {
@@ -297,7 +298,7 @@ Methods in Fool do not rely on implicit, hidden `this` pointers. The receiver is
 
 ```fool
 // 1. Immutable Borrow (Read-only query)
-fn ByteBuffer::length(this const& self) -> usize {
+fn ByteBuffer::length(this &const self) -> usize {
     return self.len;
 }
 
@@ -342,16 +343,16 @@ Fool deliberately rejects class inheritance in favor of pure data structures and
 ```fool
 // ruleset definition (C++ concept / Rust trait equivalent)
 ruleset Equatable<T> {
-    fn equals(this const& self, other: const& T) -> bool;
+    fn equals(this &const self, other: &const T) -> bool;
 }
 
 ruleset Printable<T: Equatable> {
-    fn to_string(this const& self) -> StringView;
+    fn to_string(this &const self) -> StringView;
 }
 
 // Monomorphized compile-time template
 blueprint VectorMath<SIMD: bool = false> {
-    fn dot_product(a: const* f32, b: const* f32, len: usize) -> f32;
+    fn dot_product(a: *const f32, b: *const f32, len: usize) -> f32;
 }
 ```
 
@@ -474,7 +475,7 @@ The `foolc` compiler is written in modern C++23 using C++ modules (`.ixx` interf
 4. **Multi-Pass Compilation Pipeline**:
    - **Pass 0 (Target Pruning)**: Evaluates `@target(os, arch, pointer_width)` attributes (several `@target`s are OR'd, keys inside one are AND'd; `os = "posix"` matches linux/darwin/BSDs), top-level and statement-level `@if` conditions, module parameters and `constx` values. Platform files are selected by stem suffix (`_linux`, `_posix`, `_windows`, `_wasm`, `_wasi`, ...). The AST is never mutated, so one tree can be checked under several instantiations.
    - **Pass 1 (Module Graph)**: Indexes files by their declared module name, resolves `#import`s (including template arguments), reports unresolved/self/cyclic imports and produces a topological compilation order.
-   - **Pass 2 (Type Checking)**: Declaration consistency between `.fo` and `.fl`, duplicate fields/variants/definitions, `const`/`const&`/`const*` immutability, `this` receiver rules, use-after-move for consuming receivers, named/default argument binding, expression types and implicit-conversion rules, struct-literal field checks, `constx` evaluation with integer range and overflow checks, return-path analysis, `break`/`continue` placement.
+   - **Pass 2 (Type Checking)**: Declaration consistency between `.fo` and `.fl`, duplicate fields/variants/definitions, `const`/`&const`/`*const` immutability, `this` receiver rules, use-after-move for consuming receivers, named/default argument binding, expression types and implicit-conversion rules, struct-literal field checks, `constx` evaluation with integer range and overflow checks, return-path analysis, `break`/`continue` placement.
 
 ### Expression types and implicit conversions
 
@@ -506,7 +507,7 @@ is decided by HIR lowering (see "HIR v1" below).
 - **One concrete type per expression.** A literal takes the type of its context (`x: u8 = 7`, `scale: f32 = 3`,
   `n + 1` with `n: i64`) and defaults to `i32` / `f64`; a local such as `sum = 0;` that a later use needs as another
   numeric type (`return sum;` in a function returning `f32`) gets that type. A string literal is a `StringView`,
-  or `const* u8` where one is expected.
+  or `*const u8` where one is expected.
 - **Names are resolved:** locals by index (`x#2`, shadowing is gone), globals (`::counter`), callees.
 - **Conversions are explicit:** widening, `&T` <-> `*T`, adding `const`, `T` -> `T?` (`wrap`), a narrowed `T?` used as `T`
   (`unwrap`), `a != null` for a condition on an optional, and the four cast spellings.
@@ -539,9 +540,9 @@ itself request further instances (a generic function calling `Box<T>::make`). At
 ```text
 let a#3: i32 = (call identity<i32> 3:i32);
 let wide_box#11: Box<i64> = (call Box<i64>::make 6:i64);
-let value#10: i32 = (call Box<i32>::get (convert:const& Box<i32> (addr boxed#9)));
+let value#10: i32 = (call Box<i32>::get (convert:&const Box<i32> (addr boxed#9)));
 ...
-fn Box<i32>::get(self: const& Box<i32>) -> i32 {
+fn Box<i32>::get(self: &const Box<i32>) -> i32 {
   return (field (deref self#0) .item);
 }
 ```
@@ -583,7 +584,7 @@ HIR is still a tree, the MIR is a **control-flow graph**: each function is a lis
 each block is straight-line statements and one terminator, and every statement does exactly one thing.
 
 ```text
-fn sum(data: const* f32, length: usize) -> f32 {
+fn sum(data: *const f32, length: usize) -> f32 {
   let total#2: f32;
   let i#3: usize;
   let _4: bool;
@@ -653,14 +654,14 @@ writes that IR to a `.ll` file and lets `clang` compile and link it, so the only
   (whether it holds a value, then the value, all zero for `null`): wrapping fills both fields, unwrapping reads the second,
   and `== null` / `!= null` read the first.
 - **String literals** are private constants `@.str.N` holding the decoded bytes and a terminating zero (equal literals share
-  one). Where a `const* u8` is expected the literal is the address of its constant, so it can be passed to a C function such
+  one). Where a `*const u8` is expected the literal is the address of its constant, so it can be passed to a C function such
   as `puts`; with no expected type it is a `StringView`, the struct `{ ptr, i64 }` of the address and the length.
 - **Globals.** A module-level `const` / `constx` is an LLVM `constant`, a `var` a `global`, named `@"<module>.<name>"` (`@"<module>.<ns>::<name>"`
   inside a namespace); functions read and write them through that address. The initial value must be a literal (a number,
   a negated number, a bool, a string or `null`); only the variables an emitted function touches are defined, in order of
   first use.
 - **Methods.** A method is a function named `<Class>::<name>` whose first parameter is the receiver (a pointer for
-  `this &self` / `this const& self`); a call passes the receiver first. A method declared in its class body and defined
+  `this &self` / `this &const self`); a call passes the receiver first. A method declared in its class body and defined
   outside it is emitted once, from its definition.
 - **Entry point.** A `fn main()` that takes no parameters and returns nothing or `i32` gets the C entry point `@main`
   (returning its value, or 0).
@@ -719,7 +720,7 @@ The `examples/` directory contains verified test cases:
 | Example | Tested Capabilities |
 | :--- | :--- |
 | [`01_basics`](examples/01_basics.fo) | `constx`, `const` immutable variables, `=` mutable variables, control flow. |
-| [`02_receivers_and_mutability`](examples/02_receivers_and_mutability.fo) | `this const& self`, `this &self`, `this self`, `*T` vs `const* T`. |
+| [`02_receivers_and_mutability`](examples/02_receivers_and_mutability.fo) | `this &const self`, `this &self`, `this self`, `*T` vs `*const T`. |
 | [`03_middle_defaults`](examples/03_middle_defaults.fo) | Middle and trailing default parameters in functions and `async fn`. |
 | [`04_rulesets_and_blueprints`](examples/04_rulesets_and_blueprints.fo) | Nominal contracts (`ruleset`), monomorphized templates (`blueprint`). |
 | [`05_target_pruning`](examples/05_target_pruning.fex) | Foreign ABI bindings and Pass 0 `@target(...)` pruning. |
@@ -850,7 +851,7 @@ Caveat for compiler developers: when you add a field to an AST node, add it to `
 ### Opt-in borrow checker
 
 `--check-borrow` runs after the type checker, on code that already type-checks. A borrow starts at
-`var r = &x;` (exclusive) or `const r: const& T = &x;` / `&x as const* T` (shared) and ends at the last use of `r`
+`var r = &x;` (exclusive) or `const r: &const T = &x;` / `&x as *const T` (shared) and ends at the last use of `r`
 (non-lexical lifetimes; borrows declared outside a loop and used inside it live for the whole loop). Calls borrow
 temporarily: `f(&x)` and `x.method()` with a `this &self` receiver. Reported errors:
 

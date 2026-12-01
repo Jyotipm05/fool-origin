@@ -1,7 +1,7 @@
 module std:core:intrinsics;
 
 @extern("llvm", link_name = "llvm.atomic.load")
-pub fn atomic_load(ptr: const* void, order: i32) -> usize;
+pub fn atomic_load(ptr: *const void, order: i32) -> usize;
 
 @extern("llvm", link_name = "llvm.atomic.store")
 pub fn atomic_store(ptr: *void, val: usize, order: i32);

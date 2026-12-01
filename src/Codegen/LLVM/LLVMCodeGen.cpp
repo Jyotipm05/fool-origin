@@ -296,7 +296,7 @@ private:
         return index;
     }
 
-    /// A string literal: the address of its bytes for a `const* u8`, else a `StringView { bytes, length }`.
+    /// A string literal: the address of its bytes for a `*const u8`, else a `StringView { bytes, length }`.
     [[nodiscard]] std::string string_literal(const mir::Operand& operand) {
         const std::string bytes = decode_string(operand.m_text);
         const std::string global = "@.str." + std::to_string(string_global(bytes));

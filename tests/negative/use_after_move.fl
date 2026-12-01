@@ -5,14 +5,14 @@ class Handle {
     id: i32;
 
     fn close(this self);
-    fn id_of(this const& self) -> i32;
+    fn id_of(this &const self) -> i32;
 }
 
 fn Handle::close(this self) {
     return;
 }
 
-fn Handle::id_of(this const& self) -> i32 {
+fn Handle::id_of(this &const self) -> i32 {
     return self.id;
 }
 

@@ -35,7 +35,7 @@ struct AddressOf {
     BorrowKind m_kind{BorrowKind::Exclusive};
 };
 
-/// Matches `&place`, optionally wrapped in casts; a cast to `const*` / `const&` makes it a shared borrow.
+/// Matches `&place`, optionally wrapped in casts; a cast to `*const` / `&const` makes it a shared borrow.
 AddressOf match_address_of(const ExprNode* expr) {
     bool shared = false;
     while (const auto* cast = dynamic_cast<const CastExpr*>(expr)) {

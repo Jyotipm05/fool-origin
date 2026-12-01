@@ -1,0 +1,84 @@
+// Pointers and references: what `const` means in each place it can be written. There is no `mut` keyword: a view is writable
+// unless it is marked `const`, and a binding is reassignable unless it is declared with `const`.
+module tests:pointer_rules;
+
+struct Pt { x: i32; y: i32; }
+
+struct Holder {
+    p: *i32;
+}
+
+// The pointee: `*T` / `&T` are writable views, `*const T` / `&const T` are read-only views.
+fn pointee(w: *i32, r: *const i32, wr: &Pt, rr: &const Pt) -> i32 {
+    *w = *r + 1;
+    wr.x = rr.x + rr.y;
+    return *r + rr.x;
+}
+
+// The address: a `var` pointer can be pointed elsewhere, a `const` one cannot, and that is independent of the pointee.
+fn address() -> i32 {
+    var a: i32 = 1;
+    var b: i32 = 2;
+    var general: *i32 = &a;           // writable pointee, rebindable
+    *general = 3;
+    general = &b;
+    const fixed: *i32 = &a;           // writable pointee, fixed address
+    *fixed = 4;
+    var reader: *const i32 = &a;      // read-only pointee, rebindable
+    reader = &b;
+    const fixed_reader: *const i32 = &a;   // read-only pointee, fixed address
+    var seen: i32 = *reader + *fixed_reader + *general + *fixed;
+    return seen;
+}
+
+// A parameter is a `var` unless it is written `const`.
+fn parameters(const fixed: *i32, moved: *i32, other: *i32) {
+    *fixed = 1;
+    moved = other;
+    *moved = 2;
+}
+
+// `const` can be added to a view, never removed; `&T` and `*T` convert to each other.
+fn conversions(p: *i32, r: &Pt) -> i32 {
+    var ro: *const i32 = p;
+    var shared: &const Pt = r;
+    var raw: *Pt = r;
+    var also: &Pt = raw;
+    also.y = 1;
+    return *ro + shared.x;
+}
+
+// A pointer to a pointer: the outer `const` makes everything reached through it read-only.
+fn nested() -> i32 {
+    var a: i32 = 1;
+    var p: *i32 = &a;
+    var pp: **i32 = &p;
+    **pp = 5;
+    var guarded: *const *i32 = &p;
+    var deep: **const i32 = @reinterpret_cast<**const i32>(&p);   // the pointee type changes, so it is a cast
+    return **guarded + **deep;
+}
+
+// A nullable pointer: the `?` covers the whole view.
+fn optional(a: *const i32?) -> i32 {
+    if (a != null) {
+        return *a;
+    }
+    return 0;
+}
+
+// A field is reached through the holder's own constness.
+fn fields(h: &Holder, c: &const Holder) -> i32 {
+    *h.p = 1;
+    h.p = h.p;
+    return *c.p;
+}
+
+// A `const` value binding is read-only all the way down, like an immutable `let` in Rust.
+fn values() -> i32 {
+    const v: Pt = Pt { x: 1, y: 2 };
+    var w: Pt = Pt { x: 3, y: 4 };
+    const r: &Pt = &w;
+    r.x = 9;
+    return v.x + r.x;
+}

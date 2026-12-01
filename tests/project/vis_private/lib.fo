@@ -4,8 +4,8 @@ pub class Box {
     pub open: i32;
     closed: i32;
 
-    pub fn show(this const& self) -> i32;
-    fn peek(this const& self) -> i32;
+    pub fn show(this &const self) -> i32;
+    fn peek(this &const self) -> i32;
 }
 
 class Hidden {

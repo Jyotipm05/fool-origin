@@ -304,8 +304,8 @@ std::string TypeTable::text(TypeId id) const {
         case TypeKind::Int:
         case TypeKind::Float:
         case TypeKind::Named: return name_of(type.m_name);
-        case TypeKind::Pointer: return std::string(type.m_const ? "const* " : "*") + text(type.m_inner);
-        case TypeKind::Reference: return std::string(type.m_const ? "const& " : "&") + text(type.m_inner);
+        case TypeKind::Pointer: return std::string(type.m_const ? "*const " : "*") + text(type.m_inner);
+        case TypeKind::Reference: return std::string(type.m_const ? "&const " : "&") + text(type.m_inner);
         case TypeKind::Optional: return text(type.m_inner) + "?";
         case TypeKind::Function: {
             std::string result = "fn(";

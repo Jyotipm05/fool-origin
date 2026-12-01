@@ -18,12 +18,12 @@ fn larger<T>(a: T, b: T) -> T {
 class Box<T> {
     item: T;
 
-    fn get(this const& self) -> T;
+    fn get(this &const self) -> T;
     fn put(this &self, item: T);
     fn make(item: T) -> Box<T>;
 }
 
-fn Box<T>::get(this const& self) -> T {
+fn Box<T>::get(this &const self) -> T {
     return self.item;
 }
 
@@ -39,10 +39,10 @@ class Pair<A, B> {
     first: A;
     second: B;
 
-    fn swap(this const& self) -> Pair<B, A>;
+    fn swap(this &const self) -> Pair<B, A>;
 }
 
-fn Pair<A, B>::swap(this const& self) -> Pair<B, A> {
+fn Pair<A, B>::swap(this &const self) -> Pair<B, A> {
     return Pair<B, A> { first: self.second, second: self.first };
 }
 

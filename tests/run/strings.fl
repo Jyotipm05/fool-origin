@@ -1,5 +1,5 @@
 /*
-   Run test: string literals. A literal passed where `const* u8` is expected is the address of its bytes (zero-terminated,
+   Run test: string literals. A literal passed where `*const u8` is expected is the address of its bytes (zero-terminated,
    so it is also a C string); a literal with no expected type is a `StringView { bytes, length }`. The escapes
    `\n \r \t \0 \\ \" \'` and `\xHH` are decoded, and equal literals share one constant.
 */
@@ -9,16 +9,16 @@
 module tests:run:strings;
 
 @extern("C", link_name = "puts")
-fn puts(text: const* u8) -> i32;
+fn puts(text: *const u8) -> i32;
 
-fn byte_at(text: const* u8, index: usize) -> u8 {
+fn byte_at(text: *const u8, index: usize) -> u8 {
     return text[index];
 }
 
 fn main() -> i32 {
     puts("Hello, Fool!");
     const view = "hello";
-    const same: const* u8 = "Hello, Fool!";
+    const same: *const u8 = "Hello, Fool!";
     puts("ab:\there \"quoted\" \\ \x41");
     puts("second line");
     return @static_cast<i32>(byte_at("a\0b", 1)) + @static_cast<i32>(byte_at(same, 2)) - 109 + 4;

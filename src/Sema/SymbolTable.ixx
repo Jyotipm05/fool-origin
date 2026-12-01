@@ -167,7 +167,7 @@ struct EnumValues {
 EnumValues evaluate_enum_values(const EnumDeclNode& en, const ConstTable& constants, unsigned pointer_width, DiagnosticEngine& diag,
                                 SymbolID qualified_namespace = INVALID_SYMBOL_ID);
 
-/// Renders a type for diagnostics and signature comparison, e.g. `const& Span<u8>`.
+/// Renders a type for diagnostics and signature comparison, e.g. `&const Span<u8>`.
 std::string type_to_string(const TypeNode* type);
 
 /// The privacy unit of a source file: directory plus stem, without a platform suffix. `a/mutex.fo`, `a/mutex.fl` and
@@ -475,7 +475,7 @@ struct SymbolBinding {
     SymbolID m_name{INVALID_SYMBOL_ID};
     SymbolID m_type_name{INVALID_SYMBOL_ID}; ///< Class/struct name when known (through views)
     BindingKind m_binding_kind{BindingKind::Mutable};
-    bool m_is_const_view{false};  ///< Declared as const& / const* (transitive immutability)
+    bool m_is_const_view{false};  ///< Declared as &const / *const (transitive immutability)
     bool m_is_pointer{false};
     bool m_is_view{false};        ///< Reference or pointer: cannot be moved out of
     bool m_is_moved{false};       ///< Tracked for destructive move invalidation
@@ -559,7 +559,7 @@ public:
     /// Metadata of every class, struct and enum of the module: serialization attribute, fields, and whether each can be serialized.
     [[nodiscard]] std::string reflection_report() const;
     [[nodiscard]] const StaticType* type_of(const ExprNode* expr) const;
-    /// Source-like spelling of a type (`i32`, `const& Buffer`, `integer literal`).
+    /// Source-like spelling of a type (`i32`, `&const Buffer`, `integer literal`).
     [[nodiscard]] std::string type_text(const StaticType& type) const { return describe(type); }
 
 private:

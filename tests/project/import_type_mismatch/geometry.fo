@@ -7,7 +7,7 @@ pub class Vec2 {
     pub x: i32;
     pub y: i32;
 
-    pub fn length_squared(this const& self) -> i32;
+    pub fn length_squared(this &const self) -> i32;
 }
 
-pub fn dot(a: const& Vec2, b: const& Vec2, scale: i32 = 1) -> i32;
+pub fn dot(a: &const Vec2, b: &const Vec2, scale: i32 = 1) -> i32;

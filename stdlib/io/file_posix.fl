@@ -16,7 +16,7 @@ fn File::read(this &self, buffer: &Span<u8>) -> isize {
     return posix_ffi::c_read(self.handle as i32, buffer.ptr, buffer.length);
 }
 
-fn File::write(this &self, data: const& Span<u8>) -> isize {
+fn File::write(this &self, data: &const Span<u8>) -> isize {
     if !self.is_open { return -1; }
     return posix_ffi::c_write(self.handle as i32, data.ptr, data.length);
 }

@@ -10,19 +10,19 @@ class Acc {
     total: i32;
 
     fn add(this &self, n: i32);
-    fn get(this const& self) -> i32;
-    fn doubled(this const& self) -> i32;
+    fn get(this &const self) -> i32;
+    fn doubled(this &const self) -> i32;
 }
 
 fn Acc::add(this &self, n: i32) {
     self.total = self.total + n;
 }
 
-fn Acc::get(this const& self) -> i32 {
+fn Acc::get(this &const self) -> i32 {
     return self.total;
 }
 
-fn Acc::doubled(this const& self) -> i32 {
+fn Acc::doubled(this &const self) -> i32 {
     return self.get() + self.get();
 }
 

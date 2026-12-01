@@ -6,7 +6,7 @@
 module examples:rulesets_and_blueprints;
 
 // Point2D method implementations
-fn Point2D::equals(this const& self, other: const& Point2D) -> bool {
+fn Point2D::equals(this &const self, other: &const Point2D) -> bool {
     if (self.x != other.x) {
         return false;
     }
@@ -23,8 +23,8 @@ fn Point2D::translate(this &self, dx: f32, dy: f32) {
 }
 
 // Blueprint specialization for scalar math (SIMD = false)
-fn VectorMath<SIMD = false>::dot_product(a: const* f32, b: const* f32, len: usize) -> f32 {
-    sum = 0;
+fn VectorMath<SIMD = false>::dot_product(a: *const f32, b: *const f32, len: usize) -> f32 {
+    var sum = 0;
     return sum;
 }
 

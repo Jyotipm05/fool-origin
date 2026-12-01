@@ -5,10 +5,10 @@ class Square {
 }
 
 ruleset Shape {
-    fn area(this const& self) -> i32;
+    fn area(this &const self) -> i32;
 }
 
-fn run(count: i32, ratio: f32, raw: *void, bytes: *u8, view: const* u8, shape: &Shape, plain: *i32) {
+fn run(count: i32, ratio: f32, raw: *void, bytes: *u8, view: *const u8, shape: &Shape, plain: *i32) {
     // expect-error: does not fit in 'u8'
     var a = @static_cast<u8>(300);
     // expect-error: does not convert between pointers and integers
@@ -36,6 +36,6 @@ fn run(count: i32, ratio: f32, raw: *void, bytes: *u8, view: const* u8, shape: &
     // expect-error: needs a view of a ruleset
     var m = @dynamic_cast<*Square>(plain);
     // expect-error: would discard 'const'
-    var n = @dynamic_cast<*Square>(@static_cast<const& Shape>(shape));
+    var n = @dynamic_cast<*Square>(@static_cast<&const Shape>(shape));
     return;
 }

@@ -42,7 +42,7 @@ fn immutable_global_is_fine() -> i32 {
 }
 
 fn uncaptured_function_value() {
-    f = (x: i32) -> i32 { return x; };
+    var f = (x: i32) -> i32 { return x; };
     run() {
         f(1); // expect-error: 'f' belongs to the enclosing code and is not captured
     }
@@ -76,7 +76,7 @@ fn nested_needs_its_own_capture() {
 }
 
 fn lambda_form(base: i32) {
-    g = (n: i32) -> i32 {
+    var g = (n: i32) -> i32 {
         return n + base; // expect-error: 'base' belongs to the enclosing code and is not captured
     };
 }

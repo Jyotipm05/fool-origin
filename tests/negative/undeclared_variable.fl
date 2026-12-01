@@ -1,0 +1,14 @@
+// A variable is declared with `var` or `const`; assigning to a name that was never declared is an error, not a declaration.
+module tests:undeclared_variable;
+
+fn run() -> i32 {
+    // expect-error: 'total' is not declared; declare it with `var total = ...;`
+    total = 1;
+    var seen = 2;
+    seen = seen + 1;
+    for (var i = 0; i < 3; i = i + 1) {
+        // expect-error: 'step' is not declared
+        step = i;
+    }
+    return seen;
+}

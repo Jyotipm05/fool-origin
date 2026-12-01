@@ -84,11 +84,11 @@
   "Method (Immutable Receiver)": {
     "prefix": "method_const",
     "body": [
-      "fn ${1:Class}::${2:method}(this const& self${3:, params}) -> ${4:usize} {",
+      "fn ${1:Class}::${2:method}(this &const self${3:, params}) -> ${4:usize} {",
       "\t${0:return self.len;}",
       "}"
     ],
-    "description": "Declare a method with explicit immutable receiver (this const& self)"
+    "description": "Declare a method with explicit immutable receiver (this &const self)"
   },
   "Method (Consuming Receiver)": {
     "prefix": "method_move",
@@ -103,7 +103,7 @@
     "prefix": "ruleset",
     "body": [
       "ruleset ${1:Equatable}<T> {",
-      "\tfn ${2:equals}(this const& self, other: const& T) -> bool;",
+      "\tfn ${2:equals}(this &const self, other: &const T) -> bool;",
       "}"
     ],
     "description": "Declare a nominal capability contract (ruleset)"

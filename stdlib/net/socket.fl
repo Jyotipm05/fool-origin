@@ -12,7 +12,7 @@ fn TcpSocket::connect(this &self, ip: StringView, port: u16) -> bool {
     return self.connected;
 }
 
-fn TcpSocket::send(this &self, data: const& Span<u8>) -> isize {
+fn TcpSocket::send(this &self, data: &const Span<u8>) -> isize {
     if !self.connected { return -1; }
     return ffi::sys_send(self.fd, data.ptr, data.length);
 }

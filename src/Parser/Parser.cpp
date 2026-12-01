@@ -656,17 +656,20 @@ TypeNode* Parser::parse_type_without_optional(bool allow_generic_args) {
         return fn_type;
     }
 
-    bool is_const = false;
-    if (check(TokenKind::KwConst) &&
-        (peek().m_kind == TokenKind::Star || peek().m_kind == TokenKind::Ampersand)) {
+    if (check(TokenKind::KwConst) && (peek().m_kind == TokenKind::Star || peek().m_kind == TokenKind::Ampersand)) {
+        // `const* T` / `const& T` was the old spelling: `const` now follows the `*` or `&` it makes read-only.
+        const bool pointer = peek().m_kind == TokenKind::Star;
+        error_here(std::string("'const") + (pointer ? "*" : "&") + "' is not a type: write '" + (pointer ? "*" : "&") + "const T' (the pointee is read-only)");
         advance();
-        is_const = true;
+        advance();
+        parse_type_without_optional(allow_generic_args);
+        return nullptr;
     }
     if (check(TokenKind::Star) || check(TokenKind::Ampersand)) {
         TypeNodeKind kind = check(TokenKind::Star) ? TypeNodeKind::Pointer : TypeNodeKind::Reference;
         advance();
         auto* view = m_arena.create<TypeNode>(kind);
-        view->m_is_const = is_const;
+        view->m_is_const = match(TokenKind::KwConst);   // `*const T` / `&const T`: nothing reachable through the view can be modified
         view->m_inner = parse_type_without_optional(allow_generic_args);
         view->m_span = span_from(start);
         return view->m_inner ? view : nullptr;

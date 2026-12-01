@@ -521,11 +521,12 @@ void Parser::parse_parameters(FunctionDeclNode* fn) {
         advance();
         ReceiverKind kind = ReceiverKind::ByValue;
         if (check(TokenKind::KwConst) && peek().m_kind == TokenKind::Ampersand) {
+            error_here("'this const& self' is not a receiver: write 'this &const self' (a read-only borrow)");
             advance();
             advance();
             kind = ReceiverKind::ByConstRef;
         } else if (match(TokenKind::Ampersand)) {
-            kind = ReceiverKind::ByMutRef;
+            kind = match(TokenKind::KwConst) ? ReceiverKind::ByConstRef : ReceiverKind::ByMutRef;
         }
         Token self_name = consume(TokenKind::Identifier, "Expected receiver name after 'this'");
         fn->m_receiver = ReceiverDecl{kind, self_name.m_symbol_id};
@@ -535,6 +536,7 @@ void Parser::parse_parameters(FunctionDeclNode* fn) {
     while (!check(TokenKind::CloseParen) && !is_at_end()) {
         ParameterDecl param;
         param.m_span.m_start = current().m_span.m_start;
+        param.m_is_const = match(TokenKind::KwConst);   // `const p: *T`: the parameter itself (its address) cannot be reassigned
         Token name = consume(TokenKind::Identifier, "Expected parameter name");
         if (name.m_kind == TokenKind::Invalid) break;
         param.m_name = name.m_symbol_id;

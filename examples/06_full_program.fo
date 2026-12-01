@@ -16,7 +16,7 @@ pub class SessionManager {
     pub is_running: bool;
 
     pub fn start(this &self) -> bool;
-    pub fn get_active_sessions(this const& self) -> usize;
+    pub fn get_active_sessions(this &const self) -> usize;
     pub fn stop(this self);
 }
 

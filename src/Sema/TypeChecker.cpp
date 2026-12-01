@@ -52,7 +52,7 @@ namespace fool {
             switch (kind) {
                 case ReceiverKind::None: return "";
                 case ReceiverKind::ByValue: return "this self";
-                case ReceiverKind::ByConstRef: return "this const& self";
+                case ReceiverKind::ByConstRef: return "this &const self";
                 case ReceiverKind::ByMutRef: return "this &self";
             }
             return "";
@@ -593,7 +593,7 @@ namespace fool {
                 m_diag.error(param.m_span, "duplicate parameter name '" + name_of(param.m_name) + "'");
                 continue;
             }
-            declare(make_binding(param.m_name, param.m_type, BindingKind::Mutable, param.m_span));
+            declare(make_binding(param.m_name, param.m_type, param.m_is_const ? BindingKind::Immutable : BindingKind::Mutable, param.m_span));
             if (param.m_default_value != nullptr) {
                 ConstEvaluator evaluator(m_pass0.definitions(), m_diag, m_pass0.target().m_pointer_width, m_namespace);
                 if (auto value = evaluator.evaluate(param.m_default_value, /*report=*/false)) {

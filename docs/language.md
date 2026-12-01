@@ -33,7 +33,7 @@ the stem suffix: `memory_posix.fex`, `mutex_linux.fex`, `file_windows.fl`, `..._
 - **Identifiers:** letters, digits and `_`, not starting with a digit. Names are case-sensitive.
 - **Integer literals:** decimal (`4096`), hexadecimal (`0xFF`), binary (`0b1010`); `_` may separate digits (`5_000_000`).
 - **Float literals:** `2.5`, `1.0`.
-- **Strings:** `"text"`. A string literal has type `const* u8`. The escapes `\n \r \t \0 \\ \" \'` and `\xHH` stand for one
+- **Strings:** `"text"`. A string literal has type `*const u8`. The escapes `\n \r \t \0 \\ \" \'` and `\xHH` stand for one
   byte each (the LLVM backend decodes them; the checker does not validate them yet).
 - **Keywords:** `import module pub namespace class struct enum ruleset blueprint fn async await this var const constx ref
   return if else for in while break continue true false null as`. `in` and `ref` are reserved and not used by any construct yet.
@@ -214,13 +214,37 @@ the type its context asks for (`var byte: u8 = 7;`, `scale: f32 = 3`).
 
 | Spelling | Meaning |
 | :--- | :--- |
-| `*T` / `const* T` | pointer to `T`, writable / read-only |
-| `&T` / `const& T` | reference to `T`, writable / read-only |
+| `*T` / `*const T` | pointer to `T`, writable / read-only |
+| `&T` / `&const T` | reference to `T`, writable / read-only |
+| `this &self` / `this &const self` | receiver that may / may not change the object |
 
-`const` is transitive: nothing reachable through a `const&` can be modified, and a `this &self` method cannot be
-called on a `const&`. `.` reaches a member through a value, a reference or a pointer alike (`p.x`), so changing a
-variable from `T` to `&T` does not change the code using it. `*p` dereferences, `&x` takes an address. `&T` and `*T`
-convert to each other, and `const` can be added but never removed implicitly.
+Fool follows Rust's model with `mut` dropped: everything is writable unless `const` says otherwise, and `const` is
+written **after** the `*` or `&` it restricts (`*const T`, `&const T`; the C++ order `const* T` / `const& T` is a syntax
+error that names the fix). `.` reaches a member through a value, a reference or a pointer alike (`p.x`), so changing a
+variable from `T` to `&T` does not change the code using it. `*p` dereferences, `&x` takes an address.
+
+A pointer has two independent constnesses, and each is written where it belongs:
+
+| Declaration | `*p = ..` (write the pointee) | `p = ..` (repoint) |
+| :--- | :--- | :--- |
+| `var p: *T` | allowed | allowed |
+| `const p: *T` (const address) | allowed | error |
+| `var p: *const T` (const pointee) | error | allowed |
+| `const p: *const T` | error | error |
+
+The pointee's `const` belongs to the type; the address's `const` belongs to the binding, because the address is the
+variable's own value. A parameter is a `var` unless it is written `const p: *T`. The same holds for references and
+for values: `const v: Point` makes `v` and every field of it read-only, `const r: &Point` writes through `r` but
+never rebinds it, and `var r: &const Point` does the opposite.
+
+- **Transitive.** `const` covers everything reachable through the view: with `c: &const Holder`, neither `c.n = ..` nor
+  `*c.p = ..` is allowed, and a `this &self` method cannot be called on a `&const`. Because of that `*const *T` and
+  `*const *const T` mean the same thing: a pointer to a pointer is read-only all the way down.
+- **Conversions.** `const` can be added to a view (`*T` to `*const T`) but never removed implicitly, and `&T` and `*T`
+  convert to each other. Only the outermost view changes implicitly: `*T` to `*const T` is fine, but `**T` to
+  `**const T` needs `@reinterpret_cast<**const T>(x)`, because the pointee type changes.
+- **Nullable.** `*const T?` is a nullable read-only pointer: the `?` covers the whole type.
+- **Error messages** print types in this spelling (`cannot convert '*const i32' to '*i32' (discards const)`).
 
 ### Optionals: `T?`
 
@@ -301,9 +325,9 @@ fn identity<T>(x: T) -> T { return x; }
 
 class Box<T> {
     item: T;
-    fn get(this const& self) -> T;
+    fn get(this &const self) -> T;
 }
-fn Box<T>::get(this const& self) -> T { return self.item; }
+fn Box<T>::get(this &const self) -> T { return self.item; }
 
 var a = identity(3);                  // identity<i32>
 var b: Box<i64> = Box<i64> { item: 6 };
@@ -323,14 +347,14 @@ variant like `Option::None` with nothing to tell `T` is "not lowerable yet" and 
 
 ```fool
 ruleset Equatable<T> {                // nominal capability: what a type must offer
-    fn equals(this const& self, other: const& T) -> bool;
+    fn equals(this &const self, other: &const T) -> bool;
 }
 ruleset Printable<T: Equatable> {     // a bound on a parameter
-    fn to_string(this const& self) -> StringView;
+    fn to_string(this &const self) -> StringView;
 }
 
 blueprint VectorMath<SIMD: bool = false> {   // a compile-time template of functions
-    fn dot_product(a: const* f32, b: const* f32, len: usize) -> f32;
+    fn dot_product(a: *const f32, b: *const f32, len: usize) -> f32;
 }
 ```
 
@@ -357,8 +381,8 @@ A `const` / `constx` binding must have an initializer. A variable needs a type o
 
 ```fool
 fn add(a: i32, b: i32) -> i32 { return a + b; }
-fn log(message: const* u8);                         // signature only, in a .fo
-async fn fetch(url: const* u8) -> i32;              // async functions are parsed and checked, not lowered yet
+fn log(message: *const u8);                         // signature only, in a .fo
+async fn fetch(url: *const u8) -> i32;              // async functions are parsed and checked, not lowered yet
 ```
 
 Functions and lambdas share one syntax, `(params) -> result { body }`; giving it a name makes a function:
@@ -370,7 +394,7 @@ Methods have no hidden `this`; the receiver is the first parameter and says how 
 
 | Receiver | Meaning |
 | :--- | :--- |
-| `this const& self` | read-only borrow |
+| `this &const self` | read-only borrow |
 | `this &self` | mutable borrow |
 | `this self` | consumes the object; it cannot be used afterwards (checked) |
 
@@ -393,7 +417,7 @@ after a labelled one, missing arguments and type mismatches are errors. Evaluati
 ```fool
 fn scale(factor: i32) -> i32 {
     var total: i32 = 0;
-    add = (n: i32) -> i32 capture=[total, factor] { total = total + n * factor; return total; };
+    var add = (n: i32) -> i32 capture=[total, factor] { total = total + n * factor; return total; };
     run_task(capture=[total]) { /* a block after a call is a lambda passed as the last argument */ }
 }
 ```
@@ -412,8 +436,10 @@ capture list. Captures are shared with the enclosing code (by reference).
 var count: i32 = 0;       // mutable, explicit type
 var total = 1.5;          // mutable, type from the initializer (f64)
 const name = 42;          // immutable: assignment is an error
-limit = 100;              // `x = value;` with no `x` in scope declares a mutable variable
+limit = 100;              // error: 'limit' is not declared (a variable always starts with `var` or `const`)
 ```
+
+A name must be declared before it is assigned: `x = value;` with no `x` in scope is an error, never a declaration.
 
 An initializer is evaluated before the new name enters scope.
 

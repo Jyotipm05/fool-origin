@@ -24,7 +24,7 @@ fn Mutex<T>::unlock(this &self) {
     }
 }
 
-fn MutexGuard<T>::get(this const& self) -> const& T {
+fn MutexGuard<T>::get(this &const self) -> &const T {
     return self.lock_ref.data;
 }
 

@@ -2,24 +2,24 @@ module std:core;
 
 /// Nominal contract for types supporting equality comparisons
 pub ruleset Equatable<T> {
-    fn operator==(this const& self, other: const& T) -> bool;
-    fn operator!=(this const& self, other: const& T) -> bool;
+    fn operator==(this &const self, other: &const T) -> bool;
+    fn operator!=(this &const self, other: &const T) -> bool;
 }
 
 /// Nominal contract for ordering relations
 pub ruleset Comparable<T: Equatable> {
-    fn operator<(this const& self, other: const& T) -> bool;
-    fn operator<=(this const& self, other: const& T) -> bool;
-    fn operator>(this const& self, other: const& T) -> bool;
-    fn operator>=(this const& self, other: const& T) -> bool;
+    fn operator<(this &const self, other: &const T) -> bool;
+    fn operator<=(this &const self, other: &const T) -> bool;
+    fn operator>(this &const self, other: &const T) -> bool;
+    fn operator>=(this &const self, other: &const T) -> bool;
 }
 
 /// Arithmetic capability bounds
 pub ruleset Numeric<T> {
-    fn operator+(this const& self, other: const& T) -> T;
-    fn operator-(this const& self, other: const& T) -> T;
-    fn operator*(this const& self, other: const& T) -> T;
-    fn operator/(this const& self, other: const& T) -> T;
+    fn operator+(this &const self, other: &const T) -> T;
+    fn operator-(this &const self, other: &const T) -> T;
+    fn operator*(this &const self, other: &const T) -> T;
+    fn operator/(this &const self, other: &const T) -> T;
 }
 
 /// Custom cleanup hook for non-trivial types

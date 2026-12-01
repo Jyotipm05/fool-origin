@@ -13,7 +13,7 @@ class Counter {
     origin: Vec2;
 
     fn bump(this &self, by: i32 = 1, times: i32) -> i32;
-    fn get(this const& self) -> i32;
+    fn get(this &const self) -> i32;
     fn consume(this self) -> i32;
 }
 
@@ -22,7 +22,7 @@ fn Counter::bump(this &self, by: i32 = 1, times: i32) -> i32 {
     return self.value;
 }
 
-fn Counter::get(this const& self) -> i32 {
+fn Counter::get(this &const self) -> i32 {
     return self.value;
 }
 

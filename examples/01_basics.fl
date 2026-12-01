@@ -19,7 +19,7 @@ fn calculate_area(radius: f64) -> f64 {
     const scale: f64 = 1.0;
 
     // Mutable variable (mutable by default, '=' or 'var')
-    total = radius * radius * PI;
+    var total = radius * radius * PI;
     var iterations: i32 = 0;
 
     iterations = iterations + 1;
@@ -30,7 +30,7 @@ fn calculate_area(radius: f64) -> f64 {
 
 fn entry() -> i32 {
     const limit = 100;
-    count = 0;
+    var count = 0;
     count = count + 10;
 
     if (count > limit) {

@@ -7,11 +7,11 @@ class Vec2 {
     x: i32;
     y: i32;
 
-    fn length_sq(this const& self) -> i32;
+    fn length_sq(this &const self) -> i32;
     fn scale(this &self, k: i32);
 }
 
-fn Vec2::length_sq(this const& self) -> i32 {
+fn Vec2::length_sq(this &const self) -> i32 {
     return self.x * self.x + self.y * self.y;
 }
 
@@ -33,7 +33,7 @@ fn by_reference(v: &Vec2) -> i32 {
     return v.x + v.length_sq();
 }
 
-fn by_const_reference(v: const& Vec2) -> i32 {
+fn by_const_reference(v: &const Vec2) -> i32 {
     return v.x + v.length_sq();
 }
 
@@ -43,6 +43,6 @@ fn by_pointer(v: *Vec2) -> i32 {
     return v.x + v.length_sq();
 }
 
-fn by_const_pointer(v: const* Vec2) -> i32 {
+fn by_const_pointer(v: *const Vec2) -> i32 {
     return v.x + v.length_sq();
 }

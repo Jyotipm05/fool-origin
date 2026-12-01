@@ -94,7 +94,7 @@ fn retyped(flag: bool) -> f32 {
   return sum#1;
 }
 
-fn takes_bytes(p: const* u8, n: usize) -> i32 {
+fn takes_bytes(p: *const u8, n: usize) -> i32 {
   return 0:i32;
 }
 

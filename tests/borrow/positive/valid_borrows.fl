@@ -17,7 +17,7 @@ fn touch(a: &i32) {
     return;
 }
 
-fn read2(a: const& i32, b: const& i32) {
+fn read2(a: &const i32, b: &const i32) {
     return;
 }
 
@@ -38,8 +38,8 @@ fn run() -> i32 {
     x = 2;
 
     // Any number of shared borrows may coexist.
-    const s1: const& i32 = &x;
-    const s2: const& i32 = &x;
+    const s1: &const i32 = &x;
+    const s2: &const i32 = &x;
     read2(s1, s2);
 
     // Disjoint fields can be borrowed mutably at the same time.

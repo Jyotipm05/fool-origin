@@ -13,12 +13,12 @@ fn Vec2::scale(this &self, k: i32) {
     self.x = self.x * k;
 }
 
-fn through_const_reference(v: const& Vec2) {
+fn through_const_reference(v: &const Vec2) {
     v.x = 1; // expect-error: cannot assign through 'v'
     v.scale(2); // expect-error: cannot call 'Vec2::scale'
 }
 
-fn through_const_pointer(v: const* Vec2) {
+fn through_const_pointer(v: *const Vec2) {
     v.y = 1; // expect-error: cannot assign through 'v'
 }
 

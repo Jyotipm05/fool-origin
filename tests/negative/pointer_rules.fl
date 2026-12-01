@@ -1,0 +1,61 @@
+// What `const` forbids on pointers and references: writing through a read-only view, reassigning a `const` binding or
+// parameter, removing `const`, and anything below a read-only view.
+module tests:pointer_rules_negative;
+
+struct Pt { x: i32; y: i32; }
+struct Holder { p: *i32; q: *const i32; }
+
+fn pointee(r: *const i32, rr: &const Pt) {
+    // expect-error: cannot assign through 'r'
+    *r = 1;
+    // expect-error: cannot assign through 'rr'
+    rr.x = 1;
+}
+
+fn address() {
+    var a: i32 = 1;
+    var b: i32 = 2;
+    const fixed: *i32 = &a;
+    // expect-error: cannot assign twice to immutable binding 'fixed'
+    fixed = &b;
+    const fixed_reader: *const i32 = &a;
+    // expect-error: cannot assign twice to immutable binding 'fixed_reader'
+    fixed_reader = &b;
+    // expect-error: cannot assign through 'fixed_reader'
+    *fixed_reader = 2;
+}
+
+fn parameters(const fixed: *i32, other: *i32) {
+    // expect-error: cannot assign twice to immutable binding 'fixed'
+    fixed = other;
+}
+
+fn removing_const(r: *const i32, rr: &const Pt) {
+    // expect-error: discards const
+    var w: *i32 = r;
+    // expect-error: discards const
+    var wr: &Pt = rr;
+}
+
+fn nested() {
+    var a: i32 = 1;
+    var p: *i32 = &a;
+    var guarded: *const *i32 = &p;
+    // expect-error: cannot assign through 'guarded'
+    **guarded = 2;
+    // expect-error: cannot assign through 'guarded'
+    *guarded = &a;
+}
+
+fn fields(c: &const Holder, g: &Holder) {
+    // expect-error: cannot assign through 'c'
+    *c.p = 1;
+    // expect-error: discards const
+    g.p = g.q;
+}
+
+fn values() {
+    const v: Pt = Pt { x: 1, y: 2 };
+    // expect-error: cannot assign through 'v'
+    v.x = 3;
+}

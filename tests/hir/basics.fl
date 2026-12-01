@@ -22,7 +22,7 @@ fn defaults() {
     var big = 5000000000;       // too large for i32: i64
     var byte: u8 = 7;           // the declared type wins
     var scaled: f32 = 3;        // an integer literal adapts to a floating-point type
-    implicit = small + 41;      // `x = value;` declares a mutable local
+    var implicit = small + 41;      // `x = value;` declares a mutable local
     const frozen = 9;
     return;
 }
@@ -94,18 +94,18 @@ fn pointers(p: *i32, q: &i32, i: usize) -> i32 {
 }
 
 fn retyped(flag: bool) -> f32 {
-    sum = 0;                    // typed f32 by the `return` below: the literal becomes 0.0
+    var sum = 0;                    // typed f32 by the `return` below: the literal becomes 0.0
     if (flag) {
-        total = 1;
+        var total = 1;
         total = total + 2;      // stays i32
     }
     return sum;
 }
 
-fn takes_bytes(p: const* u8, n: usize) -> i32 {
+fn takes_bytes(p: *const u8, n: usize) -> i32 {
     return 0;
 }
 
 fn literal_text() -> i32 {
-    return takes_bytes("hello", 5);     // a string literal doubles as `const* u8`
+    return takes_bytes("hello", 5);     // a string literal doubles as `*const u8`
 }

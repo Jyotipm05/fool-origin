@@ -11,23 +11,24 @@ Every module in Fool is organized across a compiler-enforced file triad:
 ## 2. Mutability & Reference Model
 - **No `mut` keyword**: The `mut` keyword does not exist in Fool.
 - **Mutable by Default**:
-  - Variables: `counter = 0;` (or `var count: i32 = 0;`).
+  - Variables: `var count: i32 = 0;` (a variable always starts with `var` or `const`; `count = 0;` with no `count` in scope is an error).
   - References: `&T` (e.g. `fn write(buffer: &Span<u8>)`).
   - Pointers: `*T` (e.g. `data: *u8`).
   - Receivers: `this &self` (e.g. `fn append(this &self, slice: StringView)`).
 - **Rust-like Strict Immutability with `const`**:
   - Immutable Bindings: `const val = 42;` (or `const val: i32 = 42;`). Re-assignment is a compile-time error.
-  - Immutable References: `const& T` (e.g. `fn read(data: const& Span<u8>)`).
-  - Immutable Pointers: `const* T` (e.g. `bytes: const* u8`).
-  - Immutable Receivers: `this const& self` (e.g. `fn len(this const& self) -> usize`).
-  - *Semantics*: Strict transitive read-only protection. Mutating fields, reassigning, calling `this &self` methods on a `const&` instance, or casting away `const` is prohibited.
+  - Immutable References: `&const T` (e.g. `fn read(data: &const Span<u8>)`).
+  - Immutable Pointers: `*const T` (e.g. `bytes: *const u8`).
+  - Immutable Receivers: `this &const self` (e.g. `fn len(this &const self) -> usize`).
+  - `const` is written after the `*` or `&` it restricts (`*const T`, `&const T`, `this &const self`); `const* T` / `const& T` are rejected. The pointee (`*T` / `*const T`) and the address (`var p` / `const p`, or `const p: *T` as a parameter) are independent.
+  - *Semantics*: Strict transitive read-only protection. Mutating fields, reassigning, calling `this &self` methods on a `&const` instance, or casting away `const` is prohibited.
 - **Compile-Time Constants with `constx`**:
   - C++ `constexpr` / Rust `const` equivalent: `constx BUFFER_SIZE: usize = 4096;`. Evaluated strictly at compile time.
 
 ## 3. Explicit `this` Receivers
 Method declarations do not use implicit hidden `this` pointers. The receiver is explicitly bound as the first parameter:
 - **Value Receiver (Move / Consuming)**: `fn destroy(this self)`
-- **Immutable Borrow Receiver**: `fn len(this const& self) -> usize`
+- **Immutable Borrow Receiver**: `fn len(this &const self) -> usize`
 - **Mutable Borrow Receiver**: `fn append(this &self, slice: StringView) -> bool`
 
 ## 4. Parameter Defaults
@@ -39,8 +40,8 @@ Method declarations do not use implicit hidden `this` pointers. The receiver is 
 - Fool rejects class inheritance in favor of nominal `ruleset` capability bounds (equivalent to C++20 concepts and Rust traits):
   ```fool
   ruleset Equatable<T> {
-      fn operator==(this const& self, other: const& T) -> bool;
-      fn operator!=(this const& self, other: const& T) -> bool;
+      fn operator==(this &const self, other: &const T) -> bool;
+      fn operator!=(this &const self, other: &const T) -> bool;
   }
   ```
 
@@ -48,7 +49,7 @@ Method declarations do not use implicit hidden `this` pointers. The receiver is 
 - Parameterized compile-time templates use `blueprint`:
   ```fool
   blueprint Math<SIMD: bool = false> {
-      fn dot_product(a: const* f32, b: const* f32, length: usize) -> f32;
+      fn dot_product(a: *const f32, b: *const f32, length: usize) -> f32;
   }
   ```
 

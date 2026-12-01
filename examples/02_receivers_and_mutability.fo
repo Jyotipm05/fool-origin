@@ -12,11 +12,11 @@ pub class ByteBuffer {
     pub capacity: usize;
     pub len: usize;
 
-    pub fn length(this const& self) -> usize;
+    pub fn length(this &const self) -> usize;
     pub fn append(this &self, byte: u8) -> bool;
     pub fn destroy(this self);
 }
 
-pub fn copy_memory(dst: *u8, src: const* u8, length: usize);
-pub fn mutate_span(target: &Span<u8>, source: const& Span<u8>);
+pub fn copy_memory(dst: *u8, src: *const u8, length: usize);
+pub fn mutate_span(target: &Span<u8>, source: &const Span<u8>);
 

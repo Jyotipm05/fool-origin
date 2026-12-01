@@ -17,7 +17,7 @@ fn SessionManager::start(this &self) -> bool {
     return true;
 }
 
-fn SessionManager::get_active_sessions(this const& self) -> usize {
+fn SessionManager::get_active_sessions(this &const self) -> usize {
     return self.active_count;
 }
 
@@ -28,9 +28,9 @@ fn SessionManager::stop(this self) {
 
 fn main() -> i32 {
     const max_retries = 3;
-    current_try = 0;
+    var current_try = 0;
 
-    while_active = true;
+    var while_active = true;
     current_try = current_try + 1;
 
     if (current_try > max_retries) {

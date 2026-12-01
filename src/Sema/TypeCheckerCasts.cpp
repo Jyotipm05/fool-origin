@@ -369,7 +369,7 @@ std::string TypeCheckerPass2::describe(const StaticType& type) const {
         case StaticType::Kind::Pointer:
         case StaticType::Kind::Reference: {
             std::string text = type.m_kind == StaticType::Kind::Pointer ? "*" : "&";
-            if (type.m_const) text = "const" + text + " ";
+            text += type.m_const ? "const " : "";
             return text + (type.m_pointee ? describe(*type.m_pointee) : "?");
         }
         default: return "<unknown>";

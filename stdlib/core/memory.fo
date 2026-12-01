@@ -1,7 +1,7 @@
 module std:core;
 
 pub class RawMemory {
-    pub fn copy(dest: *u8, src: const* u8, bytes: usize);
+    pub fn copy(dest: *u8, src: *const u8, bytes: usize);
     pub fn set(dest: *u8, value: u8, bytes: usize);
 }
 

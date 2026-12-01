@@ -158,6 +158,7 @@ private:
             expr(p.m_default_value);
             span(p.m_span);
             boolean(p.m_is_pub);
+            boolean(p.m_is_const);
         }
     }
 
@@ -567,6 +568,7 @@ private:
             p.m_default_value = expr();
             p.m_span = span();
             p.m_is_pub = boolean();
+            p.m_is_const = boolean();
             out.push_back(p);
         }
         return out;

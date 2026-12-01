@@ -13,7 +13,7 @@ When creating or modifying a Fool module named `<name>` in a subsystem directory
    - Module declaration: `module <full::module::name>;`
    - Ruleset definitions with nominal bounds.
    - Class declarations (fields and layout).
-   - Method signatures with explicit receivers (`this const& self` for query/read, `this &self` for mutation, `this self` for consuming).
+   - Method signatures with explicit receivers (`this &const self` for query/read, `this &self` for mutation, `this self` for consuming).
 2. **`<name>.fl`**: Implement algorithmic logic. Include:
    - Method bodies: `fn ClassName::method(this &self, ...) -> Ret { ... }`
 3. **`<name>_<target>.fex`** (if platform/ABI specific):
@@ -22,7 +22,7 @@ When creating or modifying a Fool module named `<name>` in a subsystem directory
 
 ## 2. Mutability Syntax Reference
 - Use `const` for immutable bindings: `const max_limit = 1024;`
-- Use `const` for immutable types: `const& T`, `const* T`, `this const& self`
+- Use `const` for immutable types: `&const T`, `*const T`, `this &const self`
 - Use `constx` for compile-time constants: `constx BUFFER_SIZE: usize = 4096;`
 - Use `=` for mutable state: `count = 0;` (or `var count: i32 = 0;`)
 - Use `&T` for mutable references (no `mut` keyword!).

@@ -4,12 +4,10 @@
 11:5-11 call ?
 11:5-9 ident fn()
 15:22-23 int integer literal
-16:5-46 binary ?
-16:5-10 ident fn(i32) -> i32
-16:13-46 lambda fn(i32) -> i32
-16:38-43 binary i32
-16:38-39 ident i32
-16:42-43 int integer literal
+16:17-50 lambda fn(i32) -> i32
+16:42-47 binary i32
+16:42-43 ident i32
+16:46-47 int integer literal
 17:18-26 call i32
 17:18-23 ident fn(i32) -> i32
 17:24-25 int integer literal

@@ -2,6 +2,6 @@ module std:io:sys_file;
 #import ffi;
 
 @target(os = "posix")
-pub fn stdout_write(buf: const* u8, len: usize) {
+pub fn stdout_write(buf: *const u8, len: usize) {
     posix_ffi::c_write(1, buf, len);
 }

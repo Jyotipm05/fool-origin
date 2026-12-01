@@ -70,7 +70,7 @@ Provide a detailed specification covering the semantics, grammar, and runtime ch
 
 1. **Core Language Features**:
 
-* **Explicit Object Parameters (`this`)**: Eliminates the hidden `this` pointer. Supports `this self` (by-value/move), `this const& self` (immutable borrow), and `this mut& self` (mutable borrow).
+* **Explicit Object Parameters (`this`)**: Eliminates the hidden `this` pointer. Supports `this self` (by-value/move), `this &const self` (immutable borrow), and `this mut& self` (mutable borrow).
 
 * **Named & Default Arguments Everywhere**: Eliminate the need for signature permutation aliases by supporting labels and defaults in the middle or end of signatures: `fn render(x: f32, y: f32, scale: f32 = 1.0, width: f32, height: f32)`.
 * **Compile-Time Directives (`@`)**: Strictly non-operator. Reserved for `@target(...)`, `@inline(...)`, `@align_as(...)`, and `@extern(...)`.

@@ -13,9 +13,9 @@ Official syntax highlighting, code snippets, and IntelliSense configuration for 
   - Compile-time constants: `constx`
   - Strict immutability bindings: `const`
   - Mutable state: `=` and `var`
-  - Explicit receivers: `this &self` (mutable borrow), `this const& self` (immutable borrow), `this self` (consuming move)
-  - Raw pointers: `*T`, `const* T`
-  - References: `&T`, `const& T`
+  - Explicit receivers: `this &self` (mutable borrow), `this &const self` (immutable borrow), `this self` (consuming move)
+  - Raw pointers: `*T`, `*const T`
+  - References: `&T`, `&const T`
   - Nominal capabilities: `ruleset`
   - Monomorphized templates: `blueprint`
   - Directives: `@target(...)`, `@extern(...)`, `@inline(...)`, `@align_as(...)`

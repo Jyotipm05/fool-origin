@@ -12,7 +12,7 @@ fn Counter::bump(this &self) {
     return;
 }
 
-fn run(c: const& Counter) {
+fn run(c: &const Counter) {
     // expect-error: immutable
     c.bump();
     return;

@@ -6,7 +6,7 @@ pub ruleset Reader {
 }
 
 pub ruleset Writer {
-    fn write(this &self, data: const& Span<u8>) -> isize;
+    fn write(this &self, data: &const Span<u8>) -> isize;
     fn flush(this &self);
 }
 

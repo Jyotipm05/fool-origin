@@ -11,7 +11,7 @@ fn File::read(this &self, buffer: &Span<u8>) -> isize {
     return -1;
 }
 
-fn File::write(this &self, data: const& Span<u8>) -> isize {
+fn File::write(this &self, data: &const Span<u8>) -> isize {
     return -1;
 }
 

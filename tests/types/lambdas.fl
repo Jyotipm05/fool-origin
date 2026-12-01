@@ -13,7 +13,7 @@ fn run(task: fn()) {
 
 fn sample() -> i32 {
     var count: i32 = 0;
-    twice = (x: i32) -> i32 { return x * 2; };
+    var twice = (x: i32) -> i32 { return x * 2; };
     var r: i32 = twice(4);
     run(capture=[count]) {
         count = count + 1;

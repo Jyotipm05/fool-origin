@@ -13,7 +13,7 @@ class Counter {
     last: Point?;
 
     fn bump(this &self, by: i32) -> i32;
-    fn peek(this const& self) -> i32;
+    fn peek(this &const self) -> i32;
 }
 
 enum Mode {
@@ -31,7 +31,7 @@ fn Counter::bump(this &self, by: i32) -> i32 {
     return self.count;
 }
 
-fn Counter::peek(this const& self) -> i32 {
+fn Counter::peek(this &const self) -> i32 {
     return self.count;
 }
 

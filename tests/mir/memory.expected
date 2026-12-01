@@ -4,7 +4,7 @@ fn Counter::bump(self: &Counter, by: i32) -> i32 {
     return (*self#0).count
 }
 
-fn Counter::peek(self: const& Counter) -> i32 {
+fn Counter::peek(self: &const Counter) -> i32 {
   bb0:
     return (*self#0).count
 }
@@ -56,12 +56,12 @@ fn sum_points(a: Point, b: Point) -> i32 {
 }
 
 fn order(c: &Counter) -> i32 {
-  let _1: const& Counter;
+  let _1: &const Counter;
   let _2: i32;
   let _3: i32;
   let _4: i32;
   bb0:
-    _1 = convert:const& Counter c#0
+    _1 = convert:&const Counter c#0
     _2 = call Counter::peek(_1)
     _3 = call Counter::bump(c#0, 5:i32)
     _4 = _2 + _3

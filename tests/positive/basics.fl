@@ -7,12 +7,12 @@ constx FLAG: bool = LIMIT == 255 && !(1 > 2);
 class Counter {
     value: i32;
 
-    fn peek(this const& self) -> i32;
+    fn peek(this &const self) -> i32;
     fn bump(this &self);
     fn finish(this self);
 }
 
-fn Counter::peek(this const& self) -> i32 {
+fn Counter::peek(this &const self) -> i32 {
     return self.value;
 }
 

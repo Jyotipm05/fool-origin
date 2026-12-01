@@ -30,7 +30,7 @@ export namespace fool {
 enum class ReceiverKind {
     None,       ///< Free function
     ByValue,    ///< Consuming move receiver: 'this self'
-    ByConstRef, ///< Read-only borrowed receiver: 'this const& self'
+    ByConstRef, ///< Read-only borrowed receiver: 'this &const self'
     ByMutRef    ///< Mutable borrowed receiver: 'this &self' (default)
 };
 
@@ -124,8 +124,8 @@ struct GenericParam {
 
 enum class TypeNodeKind : uint8_t {
     Path,      ///< u32, std::core::Span<T>
-    Pointer,   ///< *T / const* T
-    Reference, ///< &T / const& T
+    Pointer,   ///< *T / *const T
+    Reference, ///< &T / &const T
     Never,     ///< !
     Optional,  ///< T? (m_inner = T): a value that may be `null`
     Function   ///< fn(A, B) -> R (m_param_types, m_inner = R; nullptr means void): a function or lambda value
@@ -139,7 +139,7 @@ class TypeNode : public ASTNode {
 public:
     // 1. Member variables
     TypeNodeKind m_kind{TypeNodeKind::Path};
-    bool m_is_const{false};              ///< 'const*' / 'const&'
+    bool m_is_const{false};              ///< '*const' / '&const'
     std::vector<SymbolID> m_path;        ///< Path segments (Path only)
     std::vector<GenericArg> m_generic_args;
     TypeNode* m_inner{nullptr};          ///< Pointee / referent (Pointer, Reference), wrapped type (Optional), result (Function)
@@ -634,6 +634,7 @@ struct ParameterDecl {
     ExprNode* m_default_value{nullptr}; ///< Supports middle and trailing defaults
     SourceSpan m_span;
     bool m_is_pub{false};               ///< class / struct fields: written `pub`
+    bool m_is_const{false};             ///< function parameters: written `const name: T` (the parameter cannot be assigned)
 
     // 2. Constructors
     ParameterDecl() = default;

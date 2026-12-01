@@ -8,7 +8,7 @@
  *
  * Text form:
  *
- *     fn sum(data: const* f32, length: usize) -> f32 {
+ *     fn sum(data: *const f32, length: usize) -> f32 {
  *       let total#2: f32;
  *       let i#3: usize;
  *       let _4: bool;

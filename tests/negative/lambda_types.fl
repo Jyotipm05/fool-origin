@@ -43,25 +43,25 @@ fn call_through_value(f: fn(i32) -> i32) -> i32 {
 }
 
 fn call_known_lambda() -> i32 {
-    twice = (x: i32) -> i32 { return x * 2; };
+    var twice = (x: i32) -> i32 { return x * 2; };
     var a: i32 = twice(true); // expect-error: cannot convert 'bool' to 'i32'
     var b: i32 = twice(x = 1, y = 2); // expect-error: has no parameter named 'y'
     return a + b;
 }
 
 fn body_checks() {
-    bad = (x: i32) -> i32 { // expect-error: lambda does not return a value on all paths
+    var bad = (x: i32) -> i32 { // expect-error: lambda does not return a value on all paths
         var y: i32 = x;
     };
-    worse = (x: i32) -> i32 {
+    var worse = (x: i32) -> i32 {
         return true; // expect-error: cannot
     };
-    unit = () {
+    var unit = () {
         return 1; // expect-error: cannot return a value
     };
 }
 
 fn result_type() -> bool {
-    twice = (x: i32) -> i32 { return x * 2; };
+    var twice = (x: i32) -> i32 { return x * 2; };
     return twice(2); // expect-error: cannot
 }

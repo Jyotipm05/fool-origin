@@ -9,8 +9,8 @@
  * Enabled with `foolc --check-borrow`; it runs after the type checker and only on code that already
  * type-checks. The analysis is intra-procedural and name based:
  *
- *  - `var r = &x;` / `const r: const& T = &x;` creates a borrow of the root variable of `x`
- *    (exclusive for `&`, shared for `const&` / `const*`). It stays live until the last use of `r`
+ *  - `var r = &x;` / `const r: &const T = &x;` creates a borrow of the root variable of `x`
+ *    (exclusive for `&`, shared for `&const` / `*const`). It stays live until the last use of `r`
  *    (extended to the end of an enclosing loop when `r` is declared outside of it).
  *  - `f(&x, ...)` and `x.method()` with a `this &self` receiver borrow temporarily for the call.
  *  - Errors: second exclusive borrow, shared + exclusive overlap, reading or assigning a variable
@@ -44,7 +44,7 @@ import fool.sema;
 export namespace fool {
 
 enum class BorrowKind {
-    Shared,   ///< const& T / const* T (any number of concurrent readers)
+    Shared,   ///< &const T / *const T (any number of concurrent readers)
     Exclusive ///< &T (exactly one active writer, no concurrent readers)
 };
 

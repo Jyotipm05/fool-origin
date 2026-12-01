@@ -10,7 +10,7 @@ const MAX: i32 = 100;
 const OFFSET: i32 = -5;
 const SCALE: f64 = 2.5;
 const READY: bool = true;
-const GREETING: const* u8 = "hi";
+const GREETING: *const u8 = "hi";
 var counter: i32 = 0;
 var total: i64 = 7;
 var cursor: *u8? = null;
@@ -33,7 +33,7 @@ fn ready() -> bool {
     return READY;
 }
 
-fn greeting() -> const* u8 {
+fn greeting() -> *const u8 {
     return GREETING;
 }
 
