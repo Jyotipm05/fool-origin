@@ -1,0 +1,18 @@
+/* The middle of the chain: uses `base`, and is used by `main`, which does not import `base` itself. */
+module tests:programs:chain:middle;
+
+#import base;
+
+pub fn total_of(start: i32, step: i32, times: i32) -> i32 {
+    var acc: Acc = fresh(start);
+    var i: i32 = 0;
+    while (i < times) {
+        acc.add(step);
+        i = i + 1;
+    }
+    return acc.get();
+}
+
+pub fn made() -> i32 {
+    return created;
+}

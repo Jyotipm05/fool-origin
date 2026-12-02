@@ -1,0 +1,7 @@
+module tests:programs:shared:left;
+
+#import store;
+
+pub fn tap() -> i32 {
+    return drop(1) + level;
+}

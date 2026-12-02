@@ -448,12 +448,12 @@ if (BUILD_TESTING)
             set_tests_properties("foolc_llvm_${LLVM_NAME}${TEST_SUFFIX}" PROPERTIES LABELS "${TEST_LABELS}")
         endforeach()
     endforeach()
-    # `--build` refuses a program with functions the backend cannot emit, and a program without `fn main`.
+    # `--build` refuses a program whose `main` reaches functions the backend cannot emit, and a program without `fn main`.
     add_test(NAME foolc_llvm_build_unsupported
-             COMMAND ${CMAKE_COMMAND} "-DREGEX=2 function\\(s\\) cannot be compiled to LLVM yet"
+             COMMAND ${CMAKE_COMMAND} "-DREGEX=1 function\\(s\\) that 'main' reaches cannot be compiled to LLVM yet"
                      -P "${CMAKE_SOURCE_DIR}/tests/expect_failure.cmake"
-                     $<TARGET_FILE:foolc> -q --build ${CMAKE_SOURCE_DIR}/tests/llvm/unsupported.fl
-                     -o ${CMAKE_BINARY_DIR}/tests_llvm/unsupported${CMAKE_EXECUTABLE_SUFFIX})
+                     $<TARGET_FILE:foolc> -q --build ${CMAKE_SOURCE_DIR}/tests/build_fail/reached_unsupported.fl
+                     -o ${CMAKE_BINARY_DIR}/tests_llvm/reached_unsupported${CMAKE_EXECUTABLE_SUFFIX})
     add_test(NAME foolc_llvm_build_no_main
              COMMAND ${CMAKE_COMMAND} "-DREGEX=the program has no 'fn main\\(\\)'"
                      -P "${CMAKE_SOURCE_DIR}/tests/expect_failure.cmake"
@@ -471,6 +471,16 @@ if (BUILD_TESTING)
                      COMMAND ${CMAKE_COMMAND} -DFOOLC=$<TARGET_FILE:foolc> -DINPUT=${RUN_FILE} -DCLANG=${FOOL_CLANG}
                              -DWORK=${CMAKE_BINARY_DIR}/tests_run -P ${CMAKE_SOURCE_DIR}/tests/run_program.cmake)
             set_tests_properties("foolc_run_${RUN_NAME}" PROPERTIES LABELS "llvm;run")
+        endforeach()
+        # Programs of several modules: tests/programs/<name>/main.fl is the entry, the other files are found through its imports.
+        file(GLOB FOOL_PROGRAM_ENTRIES LIST_DIRECTORIES false CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tests/programs/*/main.fl")
+        foreach(PROGRAM_ENTRY ${FOOL_PROGRAM_ENTRIES})
+            get_filename_component(PROGRAM_DIR "${PROGRAM_ENTRY}" DIRECTORY)
+            get_filename_component(PROGRAM_NAME "${PROGRAM_DIR}" NAME)
+            add_test(NAME "foolc_program_${PROGRAM_NAME}"
+                     COMMAND ${CMAKE_COMMAND} -DFOOLC=$<TARGET_FILE:foolc> -DINPUT=${PROGRAM_ENTRY} -DNAME=${PROGRAM_NAME}
+                             -DCLANG=${FOOL_CLANG} -DWORK=${CMAKE_BINARY_DIR}/tests_run -P ${CMAKE_SOURCE_DIR}/tests/run_program.cmake)
+            set_tests_properties("foolc_program_${PROGRAM_NAME}" PROPERTIES LABELS "llvm;run;program")
         endforeach()
     else()
         message(STATUS "clang not found: the tests that build and run programs (tests/run) are not registered")

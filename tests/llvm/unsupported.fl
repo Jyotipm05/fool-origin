@@ -1,6 +1,6 @@
 /*
    LLVM IR: what the backend cannot emit yet is not dropped silently. The IR starts with a `; not emitted: <function>: <reason>`
-   comment for each such function, and `--build` refuses to link a program that has any.
+   comment for each such function, and `--build` refuses a program whose `main` reaches any.
    Expected output: unsupported.expected
 */
 

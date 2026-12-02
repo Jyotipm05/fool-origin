@@ -160,6 +160,14 @@ public:
                 for (const FunctionDeclNode* method : cls->m_methods) {
                     if (method->m_has_body) add_function(method, cls);
                 }
+            } else if (const auto* var = dynamic_cast<const VarDeclNode*>(decl)) {
+                // Every module-level variable of this module is recorded, used here or not: other modules may use it.
+                if (var->m_type != nullptr) {
+                    try {
+                        register_global(var, global_key(var), lower_type(var->m_type));
+                    } catch (const NotLowerable&) {   // a type the backend cannot describe: the functions that use the variable fail
+                    }
+                }
             }
         }
         // Instantiations requested by the code above, and by the instantiations themselves, in request order.
@@ -792,11 +800,18 @@ private:
         m_module.m_functions.push_back(std::move(fn));
     }
 
+    /// The name a function has in the program, however a call spells it (`alias::f`): `f`, `ns::f` or `Class::method`.
+    [[nodiscard]] static std::string canonical_name(const FunctionDeclNode* decl, const ClassDeclNode* owner) {
+        const SymbolID owner_name = decl->m_owner != INVALID_SYMBOL_ID ? decl->m_owner : (owner != nullptr ? owner->m_name : INVALID_SYMBOL_ID);
+        if (owner_name != INVALID_SYMBOL_ID) return name_of(owner_name) + "::" + name_of(decl->m_name);
+        if (decl->m_namespace != INVALID_SYMBOL_ID) return name_of(decl->m_namespace) + "::" + name_of(decl->m_name);
+        return name_of(decl->m_name);
+    }
+
     void lower_function(const FunctionDeclNode* decl, const ClassDeclNode* owner, const Instantiation* instantiation) {
         Function fn;
         const SymbolID owner_name = decl->m_owner != INVALID_SYMBOL_ID ? decl->m_owner : (owner != nullptr ? owner->m_name : INVALID_SYMBOL_ID);
-        fn.m_name = instantiation != nullptr ? instantiation->m_name
-                                             : (owner_name != INVALID_SYMBOL_ID ? name_of(owner_name) + "::" : (decl->m_namespace == INVALID_SYMBOL_ID ? std::string() : name_of(decl->m_namespace) + "::")) + name_of(decl->m_name);
+        fn.m_name = instantiation != nullptr ? instantiation->m_name : canonical_name(decl, owner);
         fn.m_decl = decl;
         fn.m_reason_span = decl->m_span;
         m_module.m_functions.push_back(std::move(fn));
@@ -1169,6 +1184,18 @@ private:
         return out;
     }
 
+    /// A number, bool, string or `null` as written, or a number with a sign: what a global's initial value may be.
+    [[nodiscard]] static bool is_literal_text(const ExprNode* node) {
+        if (dynamic_cast<const IntegerLiteralExpr*>(node) != nullptr || dynamic_cast<const FloatLiteralExpr*>(node) != nullptr ||
+            dynamic_cast<const BooleanLiteralExpr*>(node) != nullptr || dynamic_cast<const StringLiteralExpr*>(node) != nullptr ||
+            dynamic_cast<const NullLiteralExpr*>(node) != nullptr) {
+            return true;
+        }
+        const auto* unary = dynamic_cast<const UnaryExpr*>(node);
+        return unary != nullptr && unary->m_op == TokenKind::Minus && unary->m_operand != nullptr &&
+               (dynamic_cast<const IntegerLiteralExpr*>(unary->m_operand) != nullptr || dynamic_cast<const FloatLiteralExpr*>(unary->m_operand) != nullptr);
+    }
+
     /// Records the global (once) with its initial value when that is a literal.
     void register_global(const VarDeclNode* global, SymbolID key, TypeId type) {
         if (m_module.find_global(key) != nullptr) return;
@@ -1177,7 +1204,9 @@ private:
         info.m_decl = global;
         info.m_type = type;
         info.m_constant = global->m_kind != BindingKind::Mutable;
-        if (global->m_initializer != nullptr) {
+        if (global->m_initializer != nullptr && !is_literal_text(global->m_initializer)) {
+            info.m_problem = "an initial value that is not a literal";
+        } else if (global->m_initializer != nullptr) {
             try {
                 ExprPtr value = lower_expr(global->m_initializer, type);
                 bool negate = false;
@@ -1500,7 +1529,7 @@ private:
         }
 
         // A generic callee is lowered once per set of type arguments: name the instance and queue it.
-        std::string display = resolved->m_display;
+        std::string display = canonical_name(callee, owner);
         if (generic_owner || generic_fn) {
             TypeId self_type = NO_TYPE;
             display.clear();

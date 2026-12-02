@@ -1,0 +1,17 @@
+/*
+   Program test: a diamond. `left` and `right` both import `store` and both use its variable; the program links without a
+   duplicate definition and every module sees the same variable.
+*/
+// expect-exit: 80
+
+module tests:programs:shared:main;
+
+#import left;
+#import right;
+#import store;
+
+fn main() -> i32 {
+    var a: i32 = left::tap();    /* level 99, 99 + 99 = 198 */
+    var b: i32 = right::tap();   /* level 89 */
+    return level - 9;            /* 89 - 9 = 80, and a and b are not needed */
+}

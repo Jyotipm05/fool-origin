@@ -278,7 +278,8 @@ passes in ctest, CLion and CI (not as a failing command rescued by `PASS_REGULAR
 | `tests/reflection/` | `--dump-reflection` golden files | `reflection` |
 | `tests/hir/` | `--dump-hir` golden files | `hir` |
 | `tests/mir/` | `--dump-mir` golden files; the verifier runs on each dump. Also `foolc_mir_selftest` and `foolc_mir_project` (every function of `stdlib/` + `examples/`) | `mir` |
-| `tests/llvm/` | `--emit-llvm` golden IR files (also with `--bmi-roundtrip`) and the two `--build` refusals (unsupported functions, no `fn main`) | `llvm` |
+| `tests/llvm/` | `--emit-llvm` golden IR files (also with `--bmi-roundtrip`) and the `--build` refusals (`tests/build_fail/`: a reached unsupported function; no `fn main`) | `llvm` |
+| `tests/programs/` | programs of several modules: `<name>/main.fl` is the entry (with the `// expect-exit` / `// expect-output` comments), the other files are found through its `#import`s | `llvm;run;program` |
 | `tests/run/` | programs built with `--build`, run, and checked against `// expect-exit: N` and `// expect-output: text` (`tests/run_program.cmake`); registered only when a `clang` is found | `llvm;run` |
 | `tests/project/` | multi-file module graphs (ok, cycle, unresolved, bad template, interface-only, ...) and visibility (`vis_ok`, `vis_private`: one run per expected message) | `project` |
 | `tests/project/pkg_*` | `fool.toml` / `overwrite.toml`: local and shared packages, overrides, renamed folders, version and git-source errors, broken manifests; run with `--show-packages`. Also `foolc_toml_selftest` (the TOML reader and version matching) | `packages` |
@@ -310,6 +311,6 @@ ctest --test-dir build -j
 
 - `src/Codegen/BackendInterface`, `Native/FastEmitter`, `src/Module/ModuleGraph.ixx` and `src/Module/PatchOverlay.ixx` are empty
   placeholders and are not part of the build.
-- Backend work beyond M5: globals with computed initial values, ruleset and blueprint dispatch, lambdas, cross-module symbols and project-mode builds, a runtime, and the native emitter.
+- Backend work beyond M6: globals with computed initial values, ruleset and blueprint dispatch, lambdas, generic functions of other modules, a runtime, and the native emitter.
 - Optimization passes and SSA.
 - A language server; the editor extensions are syntax highlighting only.

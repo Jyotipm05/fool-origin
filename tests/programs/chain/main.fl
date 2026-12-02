@@ -1,0 +1,15 @@
+/*
+   Program test: a chain of three modules (main -> middle -> base). A class defined in the bottom module is used through its
+   methods by the middle one; a variable of the bottom module is changed there and read through the middle one.
+*/
+// expect-exit: 47
+
+module tests:programs:chain:main;
+
+#import middle;
+
+fn main() -> i32 {
+    var first: i32 = total_of(5, 4, 3);    /* 5 + 4 + 4 + 4 = 17 */
+    var second: i32 = total_of(10, 2, 5);  /* 10 + 2 * 5 = 20 */
+    return first + second + made() * 5 + 0; /* 17 + 20 + 2 * 5 = 47 */
+}

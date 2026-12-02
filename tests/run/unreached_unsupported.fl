@@ -1,0 +1,17 @@
+/*
+   Run test: a function the backend cannot emit yet (a global whose initial value is computed) does not stop a build when
+   `main` never reaches it.
+*/
+// expect-exit: 9
+
+module tests:run:unreached_unsupported;
+
+const COMPUTED: i32 = 2 + 3;
+
+fn not_yet() -> i32 {
+    return COMPUTED;
+}
+
+fn main() -> i32 {
+    return 9;
+}

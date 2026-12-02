@@ -42,6 +42,14 @@ struct SkippedFunction {
     // 1. Member variables FIRST
     std::string m_name;
     std::string m_reason;
+    std::string m_symbol;                     ///< its symbol, `<module>.<name>`, as another module would call it
+};
+
+/// A function that is in the IR and the functions it calls (symbols as written in the IR, without the `@` and the quotes).
+struct EmittedFunction {
+    // 1. Member variables FIRST
+    std::string m_symbol;
+    std::vector<std::string> m_calls;         ///< Fool functions only (sorted, no duplicates): this module's and other modules'
 };
 
 struct EmitResult {
@@ -50,6 +58,8 @@ struct EmitResult {
     std::vector<SkippedFunction> m_skipped;   ///< functions MIR did not lower, or the backend does not support yet
     bool m_has_main{false};                   ///< a `fn main` was emitted, together with the C entry point that calls it
     size_t m_emitted{0};                      ///< how many Fool functions are in the IR
+    std::vector<EmittedFunction> m_functions; ///< the emitted functions with their callees: what a build follows from `main`
+    std::string m_main_symbol;                ///< the Fool `main` that the C entry point calls (empty without one)
     std::vector<std::string> m_problems;      ///< inconsistencies (an extern declared twice with different types, an unsupported entry type)
 };
 

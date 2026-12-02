@@ -3,14 +3,15 @@ source_filename = "tests:llvm:globals"
 
 @.str.0 = private unnamed_addr constant [3 x i8] c"hi\00"
 
-@"tests:llvm:globals.counter" = global i32 0
-@"tests:llvm:globals.SCALE" = constant double 0x4004000000000000
 @"tests:llvm:globals.MAX" = constant i32 100
 @"tests:llvm:globals.OFFSET" = constant i32 -5
+@"tests:llvm:globals.SCALE" = constant double 0x4004000000000000
 @"tests:llvm:globals.READY" = constant i1 true
 @"tests:llvm:globals.GREETING" = constant ptr @.str.0
+@"tests:llvm:globals.counter" = global i32 0
 @"tests:llvm:globals.total" = global i64 7
 @"tests:llvm:globals.cursor" = global ptr null
+@"tests:llvm:globals.UNUSED" = constant i32 1
 
 define i32 @"tests:llvm:globals.bump"() {
 entry:

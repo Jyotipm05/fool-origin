@@ -1,0 +1,24 @@
+/* The bottom of a chain of imports: a class with methods, and a counter that every layer above reaches. */
+module tests:programs:chain:base;
+
+pub class Acc {
+    total: i32;
+
+    pub fn add(this &self, n: i32);
+    pub fn get(this &const self) -> i32;
+}
+
+pub var created: i32 = 0;
+
+fn Acc::add(this &self, n: i32) {
+    self.total = self.total + n;
+}
+
+fn Acc::get(this &const self) -> i32 {
+    return self.total;
+}
+
+pub fn fresh(start: i32) -> Acc {
+    created = created + 1;
+    return Acc { total: start };
+}

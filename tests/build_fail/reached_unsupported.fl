@@ -1,0 +1,16 @@
+// A build stops when `main` reaches a function the backend cannot emit yet: here a global with a computed initial value.
+module tests:build_fail:reached_unsupported;
+
+const COMPUTED: i32 = 2 + 3;
+
+fn not_yet() -> i32 {
+    return COMPUTED;
+}
+
+fn helper() -> i32 {
+    return not_yet() + 1;
+}
+
+fn main() -> i32 {
+    return helper();
+}

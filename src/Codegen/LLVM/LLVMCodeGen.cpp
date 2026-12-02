@@ -128,7 +128,8 @@ class Emitter {
     std::map<TypeId, hir::Type> m_scalar_types;
     std::map<std::string, size_t> m_string_index;       ///< the bytes of a string literal -> the number of its `@.str.N`
     std::vector<std::string> m_string_defs;             ///< the definition line of each `@.str.N`
-    std::set<SymbolID> m_used_globals;                  ///< the module-level variables the emitted functions touch (the ones to define)
+    std::map<std::string, std::string> m_foreign_globals;   ///< symbol -> `external` declaration of a variable another module defines
+    std::set<std::string> m_calls;                      ///< the Fool functions the function being emitted calls
 
     // State of the function being emitted
     const mir::Function* m_fn{nullptr};
@@ -144,14 +145,16 @@ public:
         std::string functions;
         for (const mir::Function& fn : m_module.m_functions) {
             if (!fn.m_lowered) {
-                m_result.m_skipped.push_back({fn.m_name, fn.m_reason});
+                m_result.m_skipped.push_back({fn.m_name, fn.m_reason, raw_symbol(fn.m_decl, fn.m_name)});
                 continue;
             }
             try {
+                m_calls.clear();
                 functions += emit_function(fn);
                 ++m_result.m_emitted;
+                m_result.m_functions.push_back({raw_symbol(fn.m_decl, fn.m_name), {m_calls.begin(), m_calls.end()}});
             } catch (const Unsupported& problem) {
-                m_result.m_skipped.push_back({fn.m_name, problem.what()});
+                m_result.m_skipped.push_back({fn.m_name, problem.what(), raw_symbol(fn.m_decl, fn.m_name)});
             }
         }
 
@@ -168,6 +171,8 @@ public:
         for (const std::string& def : m_string_defs) out += def + "\n";
         if (!m_string_defs.empty()) out += "\n";
         if (!globals.empty()) out += globals + "\n";
+        for (const auto& [symbol, line] : m_foreign_globals) out += line + "\n";
+        if (!m_foreign_globals.empty()) out += "\n";
         for (const auto& [symbol, line] : m_externs) out += line + "\n";
         if (!m_externs.empty()) out += "\n";
         out += functions;
@@ -187,9 +192,20 @@ private:
 
     /// The symbol of a Fool function: `<module>.<name>`.
     [[nodiscard]] std::string symbol_of(const FunctionDeclNode* decl, const std::string& display) const {
+        return "@" + quoted(raw_symbol(decl, display));
+    }
+
+    /// `<module>.<name>` without the `@` and the quotes: the module is the declaration's own, which is not always this one.
+    [[nodiscard]] std::string raw_symbol(const DeclNode* decl, const std::string& display) const {
         std::string module = decl != nullptr ? name_of(decl->m_module) : std::string();
         if (module.empty()) module = m_options.m_module_name;
-        return "@" + quoted(module + "." + display);
+        return module + "." + display;
+    }
+
+    /// Does this declaration belong to another module than the one being emitted?
+    [[nodiscard]] bool is_foreign(const DeclNode* decl) const {
+        const std::string module = decl != nullptr ? name_of(decl->m_module) : std::string();
+        return !module.empty() && module != m_options.m_module_name;
     }
 
     [[nodiscard]] static bool is_entry(const mir::Function& fn) {
@@ -372,9 +388,12 @@ private:
         const hir::GlobalInfo* info = find_global(key);
         if (info == nullptr) throw Unsupported("the global '" + name_of(key) + "' (not recorded by HIR)");
         if (!info->m_problem.empty()) throw Unsupported("the global '" + name_of(key) + "': " + info->m_problem);
-        (void)type(info->m_type);   // an unsupported type stops the function here
-        m_used_globals.insert(key);
-        return "@" + quoted(qualified(info->m_decl, key));
+        const std::string spelled = type(info->m_type);   // an unsupported type stops the function here
+        const std::string symbol = "@" + quoted(qualified(info->m_decl, key));
+        if (is_foreign(info->m_decl)) {
+            m_foreign_globals[symbol] = symbol + " = external " + (info->m_constant ? "constant " : "global ") + spelled;
+        }
+        return symbol;
     }
 
     [[nodiscard]] const hir::GlobalInfo* find_global(SymbolID key) const {
@@ -382,12 +401,19 @@ private:
         return it == m_module.m_globals.end() ? nullptr : &*it;
     }
 
-    /// One definition per global that an emitted function touches: `constant` when it is never written, with its literal initial
-    /// value, or zeros when it has none.
+    /// One definition per global this module declares (the other modules only declare them `external`): `constant` when it is
+    /// never written, with its literal initial value, or zeros when it has none. A global whose initial value is not a literal, or
+    /// whose type is not emitted yet, is left out: the functions that use it are not emitted either.
     std::string global_definitions() {
         std::string out;
         for (const hir::GlobalInfo& info : m_module.m_globals) {
-            if (!m_used_globals.contains(info.m_name)) continue;
+            if (is_foreign(info.m_decl) || !info.m_problem.empty()) continue;
+            std::string spelled;
+            try {
+                spelled = type(info.m_type);
+            } catch (const Unsupported&) {
+                continue;
+            }
             std::string initial = "zeroinitializer";
             if (info.m_has_value) {
                 mir::Operand operand;
@@ -404,7 +430,7 @@ private:
                 }
                 initial = value(operand);
             }
-            out += "@" + quoted(qualified(info.m_decl, info.m_name)) + " = " + (info.m_constant ? "constant " : "global ") + type(info.m_type) + " " + initial + "\n";
+            out += "@" + quoted(qualified(info.m_decl, info.m_name)) + " = " + (info.m_constant ? "constant " : "global ") + spelled + " " + initial + "\n";
         }
         return out;
     }
@@ -700,6 +726,7 @@ private:
         for (const mir::Function& candidate : m_module.m_functions) {
             if (candidate.m_lowered && candidate.m_decl == rv.m_callee && candidate.m_name == rv.m_text) {
                 target = symbol_of(candidate.m_decl, candidate.m_name);
+                m_calls.insert(raw_symbol(candidate.m_decl, candidate.m_name));
                 break;
             }
         }
@@ -708,20 +735,32 @@ private:
         const std::string signature = join(rv.m_operands, ", ", [this](const mir::Operand& operand) { return type(operand.m_type); });
         const std::string ret = is_void(rv.m_type) ? "void" : type(rv.m_type);
         if (target.empty()) {
-            if (rv.m_callee == nullptr || !has_attribute(rv.m_callee, "extern")) {
-                throw Unsupported("a call to '" + rv.m_text + "', which is not a function of this module (calls into other modules are not emitted yet)");
+            if (rv.m_callee != nullptr && !has_attribute(rv.m_callee, "extern") && is_foreign(rv.m_callee)) {
+                // A function another module defines: declared from this call's own operand and result types.
+                const std::string symbol = symbol_of(rv.m_callee, rv.m_text);
+                const std::string full = ret + " (" + signature + ")";
+                const auto [at, inserted] = m_extern_signature.emplace(symbol, full);
+                if (!inserted && at->second != full) {
+                    m_result.m_problems.push_back("'" + symbol + "' is called with two different signatures: " + at->second + " and " + full);
+                }
+                m_externs[symbol] = "declare " + ret + " " + symbol + "(" + signature + ")";
+                m_calls.insert(raw_symbol(rv.m_callee, rv.m_text));
+                target = symbol;
+            } else if (rv.m_callee == nullptr || !has_attribute(rv.m_callee, "extern")) {
+                throw Unsupported("a call to '" + rv.m_text + "', which was not emitted (this module has no such function that the backend can emit)");
+            } else {
+                bool by_value = is_aggregate(rv.m_type);
+                for (const mir::Operand& operand : rv.m_operands) by_value = by_value || is_aggregate(operand.m_type);
+                if (by_value) throw Unsupported("a class or enum passed to or returned from the C function '" + rv.m_text + "' (the C layout is not implemented yet)");
+                const std::string symbol = extern_symbol(rv.m_callee);
+                const std::string full = ret + " (" + signature + ")";
+                const auto [at, inserted] = m_extern_signature.emplace(symbol, full);
+                if (!inserted && at->second != full) {
+                    m_result.m_problems.push_back("'" + symbol + "' is called with two different signatures: " + at->second + " and " + full);
+                }
+                m_externs[symbol] = "declare " + ret + " @" + quoted(symbol) + "(" + signature + ")";
+                target = "@" + quoted(symbol);
             }
-            bool by_value = is_aggregate(rv.m_type);
-            for (const mir::Operand& operand : rv.m_operands) by_value = by_value || is_aggregate(operand.m_type);
-            if (by_value) throw Unsupported("a class or enum passed to or returned from the C function '" + rv.m_text + "' (the C layout is not implemented yet)");
-            const std::string symbol = extern_symbol(rv.m_callee);
-            const std::string full = ret + " (" + signature + ")";
-            const auto [at, inserted] = m_extern_signature.emplace(symbol, full);
-            if (!inserted && at->second != full) {
-                m_result.m_problems.push_back("'" + symbol + "' is called with two different signatures: " + at->second + " and " + full);
-            }
-            m_externs[symbol] = "declare " + ret + " @" + quoted(symbol) + "(" + signature + ")";
-            target = "@" + quoted(symbol);
         }
         const std::string joined = join(args, ", ", std::identity{});
         if (ret == "void") {
@@ -833,6 +872,7 @@ private:
             return {};
         }
         m_result.m_has_main = true;
+        m_result.m_main_symbol = raw_symbol(fn.m_decl, fn.m_name);
         std::string out = "define i32 @main() {\nentry:\n";
         if (ret == "void") {
             out += "  call void " + symbol + "()\n  ret i32 0\n";

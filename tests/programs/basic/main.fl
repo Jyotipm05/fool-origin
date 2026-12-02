@@ -1,0 +1,16 @@
+/*
+   Program test: two modules. `--build main.fl` finds `util` through the import, emits one IR file per module and links them:
+   calls, a struct returned by value, a constant and a variable cross the module boundary.
+*/
+// expect-exit: 8
+
+module tests:programs:basic:main;
+
+#import util;
+
+fn main() -> i32 {
+    var p: Pair = make(add(1, 2), SCALE);   /* 3 and 3 */
+    counted();
+    counted();
+    return p.a + p.b + calls;               /* 3 + 3 + 2 */
+}

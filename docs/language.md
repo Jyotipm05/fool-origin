@@ -651,7 +651,8 @@ missed error is possible but a wrong one should not be.
 - **Types inside namespaces.**
 - **Code generation beyond the first step.** `foolc --build` already compiles programs made of integers, floats, bools, pointers, classes,
   structs, enums with `match`, optionals, string literals, control flow and calls through LLVM IR and clang (README, "LLVM backend").
-  Globals, lambdas and calls between modules are not emitted yet.
+  Globals with literal values and calls between modules work (a program of several modules builds from its entry file); computed
+  global values, lambdas and generic functions of another module are not emitted yet.
 - **Optimization, linking.**
 - **More pattern matching.** `match` covers enum variants and their payload (see above). There are no nested patterns,
   no matching on integers or strings, and no guards.

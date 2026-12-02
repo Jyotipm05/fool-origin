@@ -1,6 +1,8 @@
 # Builds a Fool program with `foolc --build`, runs it and checks its exit status and output.
 #
-#   cmake -DFOOLC=<foolc> -DINPUT=<file.fl> -DWORK=<dir> [-DCLANG=<clang>] -P run_program.cmake
+#   cmake -DFOOLC=<foolc> -DINPUT=<file.fl> -DWORK=<dir> [-DCLANG=<clang>] [-DNAME=<executable name>] -P run_program.cmake
+#
+# INPUT is the entry file: the modules it imports are built with it.
 #
 # The expectations are comments in the source:
 #   // expect-exit: <n>          the exit status of the program (default 0)
@@ -14,7 +16,9 @@ foreach(REQUIRED FOOLC INPUT WORK)
     endif()
 endforeach()
 
-get_filename_component(NAME "${INPUT}" NAME_WE)
+if(NOT DEFINED NAME)
+    get_filename_component(NAME "${INPUT}" NAME_WE)
+endif()
 file(MAKE_DIRECTORY "${WORK}")
 set(EXE "${WORK}/${NAME}${CMAKE_EXECUTABLE_SUFFIX}")
 file(REMOVE "${EXE}")

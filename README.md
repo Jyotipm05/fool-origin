@@ -632,9 +632,9 @@ instantiations only. There is no optimization and no SSA.
 
 ### LLVM backend
 
-`foolc --emit-llvm file.fl` turns the MIR into **textual LLVM IR** (`src/Codegen/LLVM/`), and `foolc --build file.fl -o prog`
-writes that IR to a `.ll` file and lets `clang` compile and link it, so the only run-time dependency is a `clang`
-(`--clang <path>`, else `$FOOL_CLANG`, else `clang` on the PATH; `--keep-ll` keeps the `.ll`). The native emitter
+`foolc --emit-llvm file.fl` turns the MIR into **textual LLVM IR** (`src/Codegen/LLVM/`), and `foolc --build main.fl -o prog`
+writes the IR of the program's modules to `.ll` files and lets `clang` compile and link them, so the only run-time dependency
+is a `clang` (`--clang <path>`, else `$FOOL_CLANG`, else `clang` on the PATH; `--keep-ll` keeps the `.ll` files). The native emitter
 (`FastEmitter`) is not rejected, only postponed: the compiler has to run real programs first.
 
 - **Shape of the IR.** Every MIR local is an `alloca`, read with `load` and written with `store`; clang's `-O1` turns them
@@ -666,12 +666,19 @@ writes that IR to a `.ll` file and lets `clang` compile and link it, so the only
 - **Entry point.** A `fn main()` that takes no parameters and returns nothing or `i32` gets the C entry point `@main`
   (returning its value, or 0).
 - **C functions.** A body-less `fn` marked `@extern("C", link_name = "putchar")` becomes a `declare` of its link name.
+- **Programs of several modules.** `--build main.fl [-I root]... -o prog` takes the entry file, finds the modules it imports
+  (through `#import`, `@std:` and the `-I` roots) and the modules those import, checks them in dependency order and emits one
+  IR file per module (`prog.0.ll`, `prog.1.ll`, ...; a single module writes `prog.ll`), then links them. Only the entry's
+  imports are loaded, never a whole directory. A function in another module is called through a `declare` written from the
+  call's own types, a variable of another module through an `external` declaration; the module that declares a function or
+  variable defines it (every variable of a module is defined, used there or not), so the program links without duplicates.
+  Exactly one module may have `fn main`.
 - **What is not emitted yet.** Globals whose initial value is not a literal (`constx N: i32 = 2 + 3;`), ruleset and
-  blueprint dispatch, lambdas and function values,
-  passing a class, an enum with payloads or a value-holding optional to a C function (the C layout is not implemented), and
-  calls into another module. A function that uses one is not dropped silently: the IR
-  lists it as `; not emitted: <function>: <reason>`, and `--build` refuses the program (`cannot build: N function(s) cannot
-  be compiled to LLVM yet`). Only a single file is built so far; there is no project-mode build.
+  blueprint dispatch, lambdas and function values, generic functions defined in another module,
+  and passing a class, an enum with payloads or a value-holding optional to a C function (the C layout is not implemented).
+  A function that uses one is not dropped silently: the IR lists it as `; not emitted: <function>: <reason>`. A build
+  follows the calls from `main` and refuses only what `main` can reach (`cannot build: N function(s) that 'main' reaches
+  cannot be compiled to LLVM yet`, or a callee no module defines); an unreachable function that is not emitted is harmless.
 
 ### Implementation status
 
@@ -691,7 +698,7 @@ writes that IR to a `.ll` file and lets `clang` compile and link it, so the only
 | `$serialize`, built-in `serialize(x)`, reflection intrinsics, `--dump-reflection` | Implemented (checks and metadata; no code generation yet) |
 | HIR v1 (`--dump-hir`): typed, resolved, desugared bodies, generics monomorphized | Implemented (see above; unsupported functions are reported, not skipped) |
 | MIR v1 (`--dump-mir`): control-flow graph of basic blocks built from the HIR, verified | Implemented (see above) |
-| LLVM backend (`--emit-llvm`, `--build`): integers, floats, bools, pointers, classes, structs, enums and `match`, optionals, string literals, globals with literal values, methods, control flow, calls, `@extern("C")`, `main` | Implemented (see above; other modules not yet) |
+| LLVM backend (`--emit-llvm`, `--build`): integers, floats, bools, pointers, classes, structs, enums and `match`, optionals, string literals, globals with literal values, methods, control flow, calls, `@extern("C")`, `main`, programs of several modules | Implemented (see above; generics across modules not yet) |
 | Native emitter (`FastEmitter`) | **Planned** |
 
 > Import-template instantiations are checked as separate runs of the importing module's dependency, but cross-module lookups currently use the default instantiation of the imported module.
@@ -794,7 +801,7 @@ foolc --dump-types file.fl              # inferred type of every expression
 foolc --dump-hir file.fl                # lowered HIR of every function (or why it is not lowerable yet)
 foolc --dump-mir file.fl                # MIR control-flow graph of every lowered function (verified before printing)
 foolc --emit-llvm file.fl               # LLVM IR text of every function the backend can emit (the others are listed as comments)
-foolc --build prog.fl -o prog           # compile one program with clang (needs a clang; --clang <path>, --keep-ll)
+foolc --build main.fl -o prog           # compile a program (main.fl and the modules it imports) with clang (--clang <path>, --keep-ll, -I root)
 foolc --dump-reflection file.fl         # $serialize metadata: fields and why a field is not serializable
 foolc --cache                           # reuse parsed files from .fool_cache/bmi (see "The .flbmi cache")
 foolc --target windows-x86_64 --project # check a different target (default: linux-x86_64)

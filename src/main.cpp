@@ -20,7 +20,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <memory>
+#include <set>
 #include <ranges>
 #include <sstream>
 #include <string>
@@ -46,6 +48,12 @@ namespace {
 
 namespace fs = std::filesystem;
 
+/// The LLVM IR of one module, with what the backend could and could not emit.
+struct ModuleIR {
+    std::string m_name;
+    fool::llvm::EmitResult m_result;
+};
+
 struct Options {
     fool::TargetConfig m_target;
     std::vector<fs::path> m_files;
@@ -66,6 +74,7 @@ struct Options {
     bool m_emit_llvm{false};          ///< --emit-llvm: print the LLVM IR
     bool m_build{false};              ///< --build: write the IR, let clang produce the executable
     bool m_keep_ll{false};            ///< --keep-ll: keep `<output>.ll` after a build
+    std::vector<ModuleIR>* m_ir_sink{nullptr};   ///< set by a build: every checked module's IR is collected here instead of printed
     fs::path m_output;                ///< -o
     std::string m_clang;              ///< --clang (else $FOOL_CLANG, else `clang`)
     bool m_mir_selftest{false};
@@ -157,21 +166,71 @@ bool is_plain_argument(const std::string& text) {
     return text.find_first_of("\"\r\n") == std::string::npos && !text.empty();
 }
 
-/// `--build`: writes the IR next to the output and lets clang compile and link it. Reports why it cannot, and returns success.
-bool build_executable(const Options& options, const fs::path& source, const fool::llvm::EmitResult& result, fool::DiagnosticEngine& diag) {
-    if (!result.m_skipped.empty()) {
-        std::string list;
-        for (const fool::llvm::SkippedFunction& skipped : result.m_skipped) list += "\n  " + skipped.m_name + ": " + skipped.m_reason;
-        diag.error(fool::SourceSpan{}, "cannot build: " + std::to_string(result.m_skipped.size()) +
-                                           " function(s) cannot be compiled to LLVM yet:" + list);
-        return false;
+/// The program's functions that `main` can reach and the backend did not emit, and the callees nobody defines: what stops a build.
+/// Functions that nothing reaches are fine to leave out.
+std::vector<std::string> unreachable_problems(const std::vector<ModuleIR>& modules, const std::string& main_symbol) {
+    std::map<std::string, const std::vector<std::string>*> calls;
+    std::map<std::string, const fool::llvm::SkippedFunction*> skipped;
+    for (const ModuleIR& module : modules) {
+        for (const fool::llvm::EmittedFunction& fn : module.m_result.m_functions) calls[fn.m_symbol] = &fn.m_calls;
+        for (const fool::llvm::SkippedFunction& fn : module.m_result.m_skipped) skipped[fn.m_symbol] = &fn;
     }
-    for (const std::string& problem : result.m_problems) diag.error(fool::SourceSpan{}, "cannot build: " + problem);
-    if (!result.m_problems.empty()) return false;
-    if (!result.m_has_main) {
+    std::set<std::string> seen{main_symbol};
+    std::vector<std::string> pending{main_symbol};
+    std::vector<std::string> not_emitted;
+    std::vector<std::string> undefined;
+    while (!pending.empty()) {
+        const std::string symbol = pending.back();
+        pending.pop_back();
+        const auto defined = calls.find(symbol);
+        if (defined == calls.end()) continue;
+        for (const std::string& callee : *defined->second) {
+            if (!seen.insert(callee).second) continue;
+            if (calls.contains(callee)) {
+                pending.push_back(callee);
+            } else if (const auto it = skipped.find(callee); it != skipped.end()) {
+                not_emitted.push_back("\n  " + callee + ": " + it->second->m_reason);
+            } else {
+                undefined.push_back("'" + callee + "' is called but no module of the program defines it");
+            }
+        }
+    }
+    std::ranges::sort(not_emitted);
+    std::ranges::sort(undefined);
+    std::vector<std::string> problems;
+    if (!not_emitted.empty()) {
+        std::string list;
+        for (const std::string& entry : not_emitted) list += entry;
+        problems.push_back(std::to_string(not_emitted.size()) + " function(s) that 'main' reaches cannot be compiled to LLVM yet:" + list);
+    }
+    for (std::string& problem : undefined) problems.push_back(std::move(problem));
+    return problems;
+}
+
+/// `--build`: checks that the program can be built, writes each module's IR next to the output and lets clang compile and link
+/// them. Reports why it cannot, and returns success.
+bool build_program(const Options& options, const fs::path& source, const std::vector<ModuleIR>& modules, fool::DiagnosticEngine& diag) {
+    std::string main_symbol;
+    size_t mains = 0;
+    for (const ModuleIR& module : modules) {
+        for (const std::string& problem : module.m_result.m_problems) diag.error(fool::SourceSpan{}, "cannot build: " + problem);
+        if (module.m_result.m_has_main) {
+            ++mains;
+            if (main_symbol.empty()) main_symbol = module.m_result.m_main_symbol;
+        }
+    }
+    if (diag.has_errors()) return false;
+    if (mains == 0) {
         diag.error(fool::SourceSpan{}, "cannot build: the program has no 'fn main()' (it takes no parameters and returns nothing or i32)");
         return false;
     }
+    if (mains > 1) {
+        diag.error(fool::SourceSpan{}, "cannot build: " + std::to_string(mains) + " modules of the program define 'fn main()'");
+        return false;
+    }
+    const std::vector<std::string> problems = unreachable_problems(modules, main_symbol);
+    for (const std::string& problem : problems) diag.error(fool::SourceSpan{}, "cannot build: " + problem);
+    if (!problems.empty()) return false;
 
     fs::path output = options.m_output;
     if (output.empty()) {
@@ -180,7 +239,10 @@ bool build_executable(const Options& options, const fs::path& source, const fool
         output.replace_extension(".exe");
 #endif
     }
-    const fs::path ll_path = fs::path(output.string() + ".ll");
+    std::vector<fs::path> ll_paths;
+    for (size_t i = 0; i < modules.size(); ++i) {
+        ll_paths.emplace_back(output.string() + (modules.size() == 1 ? std::string() : "." + std::to_string(i)) + ".ll");
+    }
     std::string clang = !options.m_clang.empty() ? options.m_clang : std::string();
     if (clang.empty()) {
         // std::getenv is flagged as unsafe by the MSVC runtime (-Wdeprecated-declarations); _dupenv_s is its replacement.
@@ -198,28 +260,32 @@ bool build_executable(const Options& options, const fs::path& source, const fool
         diag.error(fool::SourceSpan{}, "cannot build: the clang or output path contains a quote or a line break");
         return false;
     }
-    {
-        std::ofstream file(ll_path, std::ios::binary);
-        file << result.m_ir;
+    std::string command = "\"" + clang + "\" -O1 -Wno-override-module";
+    for (size_t i = 0; i < modules.size(); ++i) {
+        std::ofstream file(ll_paths[i], std::ios::binary);
+        file << modules[i].m_result.m_ir;
         if (!file) {
-            diag.error(fool::SourceSpan{}, "cannot build: cannot write '" + ll_path.string() + "'");
+            diag.error(fool::SourceSpan{}, "cannot build: cannot write '" + ll_paths[i].string() + "'");
             return false;
         }
+        command += " -x ir \"" + ll_paths[i].string() + "\"";
     }
-    std::string command = "\"" + clang + "\" -O1 -Wno-override-module -x ir \"" + ll_path.string() + "\" -o \"" + output.string() + "\"";
+    command += " -o \"" + output.string() + "\"";
 #ifdef _WIN32
     command = "\"" + command + "\"";   // cmd.exe strips one pair of outer quotes
 #endif
     const int status = std::system(command.c_str());
     if (!options.m_keep_ll) {
-        std::error_code ignored;
-        fs::remove(ll_path, ignored);
+        for (const fs::path& ll_path : ll_paths) {
+            std::error_code ignored;
+            fs::remove(ll_path, ignored);
+        }
     }
     if (status != 0) {
         diag.error(fool::SourceSpan{}, "cannot build: '" + clang + "' failed (status " + std::to_string(status) + "); is clang installed? use --clang <path> or FOOL_CLANG");
         return false;
     }
-    if (!options.m_quiet) std::cout << "foolc: built '" << output.string() << "'\n";
+    if (!options.m_quiet) std::cout << "foolc: built '" << output.string() << "' from " << modules.size() << " module(s)\n";
     return true;
 }
 
@@ -256,7 +322,8 @@ void print_usage() {
         "  --mir-selftest         check that the MIR verifier reports hand-built broken graphs\n"
         "  --dump-mir             build the MIR control-flow graph from the HIR, verify it, and print it\n"
         "  --emit-llvm            compile the MIR to LLVM IR text and print it (functions it cannot emit yet are listed as comments)\n"
-        "  --build                compile one file to an executable through clang: foolc --build prog.fl -o prog\n"
+        "  --build                compile a program to an executable through clang: foolc --build main.fl [-I root] -o prog\n"
+        "                         (main.fl and every module it imports are compiled; -I adds import roots)\n"
         "  -o <path>              output of --build (default: the file's name)\n"
         "  --clang <path>         the clang used by --build (default: $FOOL_CLANG, else `clang` on the PATH)\n"
         "  --keep-ll              keep <output>.ll after --build\n"
@@ -323,10 +390,9 @@ void check_single_file(const fs::path& path, const std::string& source, const fo
     if (options.m_dump_reflection && !diag.has_errors()) std::cout << checker.reflection_report();
     if (options.m_dump_hir && !diag.has_errors()) std::cout << fool::hir::dump(fool::hir::lower_module(checker, pass0));
     if (options.m_dump_mir && !diag.has_errors()) std::cout << build_mir(checker, pass0, diag);
-    if ((options.m_emit_llvm || options.m_build) && !diag.has_errors()) {
+    if (options.m_emit_llvm && !diag.has_errors()) {
         const fool::llvm::EmitResult result = emit_llvm(checker, pass0, diag, std::string(fool::StringInterner::get().resolve(module->m_module_name)));
-        if (options.m_emit_llvm && !diag.has_errors()) std::cout << result.m_ir;
-        if (options.m_build && !diag.has_errors()) (void)build_executable(options, path, result, diag);
+        if (!diag.has_errors()) std::cout << result.m_ir;
     }
 }
 
@@ -488,6 +554,11 @@ check_module_group(const fool::ModuleGraphPass1& graph, const fool::ModuleNode& 
         std::cout << "module " << fool::StringInterner::get().resolve(node.m_name) << " mir:\n";
         std::cout << build_mir(checker, *table, diag);
     }
+    if (options.m_ir_sink != nullptr && !diag.has_errors()) {
+        std::string name(fool::StringInterner::get().resolve(node.m_name));
+        fool::llvm::EmitResult result = emit_llvm(checker, *table, diag, name);
+        if (!diag.has_errors()) options.m_ir_sink->push_back({std::move(name), std::move(result)});
+    }
     if (options.m_emit_llvm && !diag.has_errors()) {
         const fool::llvm::EmitResult result = emit_llvm(checker, *table, diag, std::string(fool::StringInterner::get().resolve(node.m_name)));
         if (!diag.has_errors()) {
@@ -554,6 +625,69 @@ int run_project_mode(const Options& options) {
     }
     print_cache_stats(options);
     return (diag.has_errors() || (options.m_werror && diag.warning_count() > 0)) ? 1 : 0;
+}
+
+/// `--build entry.fl`: loads the entry's module with everything it imports (through `#import` and the `-I` roots), checks each
+/// module in dependency order, emits one IR file per module and links them. Only the entry file is read unless it imports.
+int run_build_mode(Options& options) {
+    const fs::path entry = options.m_files.front();
+    fool::Arena arena;
+    fool::DiagnosticEngine diag;
+    fool::ModuleGraphPass1 graph(arena, diag, options.m_target);
+    for (const fs::path& root : options.m_roots) graph.add_search_path(root);
+    graph.set_cache(options.m_cache.get());
+    graph.set_std_root(options.m_std_root);
+    graph.index_search_paths();
+    // The entry is one privacy unit with the files that share its stem (`app.fo` declares what `app.fl` defines).
+    for (const char* extension : {".fo", ".fl"}) {
+        fs::path partner = entry;
+        partner.replace_extension(extension);
+        std::error_code ignored;
+        if (fs::exists(partner, ignored)) graph.add_source_file(partner);
+    }
+    graph.add_source_file(entry);
+    bool graph_ok = !diag.has_errors();
+    graph_ok = graph.resolve_imports() && graph_ok;
+    graph_ok = graph.sort_topological() && graph_ok;
+    if (!graph_ok) {
+        std::cerr << "foolc: module graph has errors; skipping semantic checks\n";
+        return 1;
+    }
+
+    // The entry's module, and the modules it needs.
+    const fool::ModuleNode* entry_module = nullptr;
+    for (fool::SymbolID id : graph.get_compilation_order()) {
+        const fool::ModuleNode* node = graph.get_module(id);
+        for (const fool::ModuleFile& file : node->m_files) {
+            std::error_code ignored;
+            if (fs::equivalent(file.m_path, entry, ignored)) entry_module = node;
+        }
+    }
+    if (entry_module == nullptr) {
+        std::cerr << "foolc: '" << entry.string() << "' declares no module\n";
+        return 1;
+    }
+    std::set<fool::SymbolID> needed{entry_module->m_name};
+    std::vector<fool::SymbolID> pending{entry_module->m_name};
+    while (!pending.empty()) {
+        const fool::ModuleNode* node = graph.get_module(pending.back());
+        pending.pop_back();
+        for (fool::SymbolID dependency : node->m_dependencies) {
+            if (needed.insert(dependency).second) pending.push_back(dependency);
+        }
+    }
+
+    std::vector<ModuleIR> modules;
+    options.m_ir_sink = &modules;
+    std::vector<std::unique_ptr<fool::SymbolTablePass0>> owned;
+    std::unordered_map<fool::SymbolID, const fool::SymbolTablePass0*> built;
+    for (fool::SymbolID id : graph.get_compilation_order()) {
+        if (!needed.contains(id)) continue;
+        owned.push_back(check_module_group(graph, *graph.get_module(id), {}, options.m_target, diag, options, built));
+        built[id] = owned.back().get();
+    }
+    if (diag.has_errors() || (options.m_werror && diag.warning_count() > 0)) return 1;
+    return build_program(options, entry, modules, diag) && !diag.has_errors() ? 0 : 1;
 }
 
 } // namespace
@@ -644,9 +778,12 @@ int main(const int argc, char** argv) {
         options.m_cache = std::make_shared<fool::BMICacheManager>(dir, options.m_bmi_roundtrip);
     }
 
-    if (options.m_build && (options.m_project || options.m_files.size() != 1)) {
-        std::cerr << "foolc: --build takes exactly one source file (project builds are not available yet)\n";
-        return 2;
+    if (options.m_build) {
+        if (options.m_project || options.m_files.size() != 1) {
+            std::cerr << "foolc: --build takes exactly one source file, the program's entry: foolc --build main.fl [-I root] -o prog\n";
+            return 2;
+        }
+        return run_build_mode(options);
     }
     if (options.m_files.empty()) options.m_project = true; // default: check the whole workspace
     if (options.m_project) {

@@ -1,0 +1,23 @@
+/* A module another module imports: a struct, a constant, a variable, and functions that use them. */
+module tests:programs:basic:util;
+
+pub struct Pair {
+    pub a: i32;
+    pub b: i32;
+}
+
+pub const SCALE: i32 = 3;
+pub var calls: i32 = 0;
+
+pub fn add(x: i32, y: i32) -> i32 {
+    return x + y;
+}
+
+pub fn make(a: i32, b: i32) -> Pair {
+    return Pair { a: a, b: b };
+}
+
+pub fn counted() -> i32 {
+    calls = calls + 1;
+    return calls;
+}
