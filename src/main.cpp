@@ -43,6 +43,7 @@ import fool.mir;
 import fool.llvm;
 import fool.bmi;
 import fool.manifest;
+import fool.buildscript;
 
 namespace {
 
@@ -74,6 +75,7 @@ struct Options {
     bool m_emit_llvm{false};          ///< --emit-llvm: print the LLVM IR
     bool m_build{false};              ///< --build: write the IR, let clang produce the executable
     bool m_keep_ll{false};            ///< --keep-ll: keep `<output>.ll` after a build
+    bool m_no_steps{false};           ///< --no-build-steps: do not run the `[build.steps]` of fool.toml before a build
     std::vector<ModuleIR>* m_ir_sink{nullptr};   ///< set by a build: every checked module's IR is collected here instead of printed
     fs::path m_output;                ///< -o
     std::string m_clang;              ///< --clang (else $FOOL_CLANG, else `clang`)
@@ -161,11 +163,6 @@ fool::llvm::EmitResult emit_llvm(const fool::TypeCheckerPass2& checker, const fo
     return fool::llvm::emit(module, emit_options);
 }
 
-/// True when `text` can be put between double quotes on a command line as it is.
-bool is_plain_argument(const std::string& text) {
-    return text.find_first_of("\"\r\n") == std::string::npos && !text.empty();
-}
-
 /// The program's functions that `main` can reach and the backend did not emit, and the callees nobody defines: what stops a build.
 /// Functions that nothing reaches are fine to leave out.
 std::vector<std::string> unreachable_problems(const std::vector<ModuleIR>& modules, const std::string& main_symbol) {
@@ -207,9 +204,28 @@ std::vector<std::string> unreachable_problems(const std::vector<ModuleIR>& modul
     return problems;
 }
 
+/// The clang that links a build: `--clang`, else `$FOOL_CLANG`, else `clang` on the PATH.
+std::string resolve_clang(const Options& options) {
+    std::string clang = !options.m_clang.empty() ? options.m_clang : std::string();
+    if (clang.empty()) {
+        // std::getenv is flagged as unsafe by the MSVC runtime (-Wdeprecated-declarations); _dupenv_s is its replacement.
+#ifdef _MSC_VER
+        char* env = nullptr;
+        size_t env_size = 0;
+        if (_dupenv_s(&env, &env_size, "FOOL_CLANG") == 0 && env != nullptr && *env != '\0') clang = env;
+        std::free(env);
+#else
+        if (const char* env = std::getenv("FOOL_CLANG"); env != nullptr && *env != '\0') clang = env;
+#endif
+        if (clang.empty()) clang = "clang";
+    }
+    return clang;
+}
+
 /// `--build`: checks that the program can be built, writes each module's IR next to the output and lets clang compile and link
 /// them. Reports why it cannot, and returns success.
-bool build_program(const Options& options, const fs::path& source, const std::vector<ModuleIR>& modules, fool::DiagnosticEngine& diag) {
+bool build_program(const Options& options, const fs::path& source, const std::vector<ModuleIR>& modules, const fool::LinkConfig& link,
+                   fool::DiagnosticEngine& diag) {
     std::string main_symbol;
     size_t mains = 0;
     for (const ModuleIR& module : modules) {
@@ -243,24 +259,9 @@ bool build_program(const Options& options, const fs::path& source, const std::ve
     for (size_t i = 0; i < modules.size(); ++i) {
         ll_paths.emplace_back(output.string() + (modules.size() == 1 ? std::string() : "." + std::to_string(i)) + ".ll");
     }
-    std::string clang = !options.m_clang.empty() ? options.m_clang : std::string();
-    if (clang.empty()) {
-        // std::getenv is flagged as unsafe by the MSVC runtime (-Wdeprecated-declarations); _dupenv_s is its replacement.
-#ifdef _MSC_VER
-        char* env = nullptr;
-        size_t env_size = 0;
-        if (_dupenv_s(&env, &env_size, "FOOL_CLANG") == 0 && env != nullptr && *env != '\0') clang = env;
-        std::free(env);
-#else
-        if (const char* env = std::getenv("FOOL_CLANG"); env != nullptr && *env != '\0') clang = env;
-#endif
-        if (clang.empty()) clang = "clang";
-    }
-    if (!is_plain_argument(clang) || !is_plain_argument(output.string())) {
-        diag.error(fool::SourceSpan{}, "cannot build: the clang or output path contains a quote or a line break");
-        return false;
-    }
-    std::string command = "\"" + clang + "\" -O1 -Wno-override-module";
+    const std::string clang = resolve_clang(options);
+    // The IR of the modules, then (outside `-x ir`) the C sources and objects, the search folders, the libraries and other arguments.
+    std::vector<std::string> arguments{clang, "-O1", "-Wno-override-module"};
     for (size_t i = 0; i < modules.size(); ++i) {
         std::ofstream file(ll_paths[i], std::ios::binary);
         file << modules[i].m_result.m_ir;
@@ -268,9 +269,24 @@ bool build_program(const Options& options, const fs::path& source, const std::ve
             diag.error(fool::SourceSpan{}, "cannot build: cannot write '" + ll_paths[i].string() + "'");
             return false;
         }
-        command += " -x ir \"" + ll_paths[i].string() + "\"";
+        arguments.insert(arguments.end(), {"-x", "ir", ll_paths[i].string()});
     }
-    command += " -o \"" + output.string() + "\"";
+    arguments.insert(arguments.end(), {"-x", "none"});
+    arguments.insert(arguments.end(), link.m_c_sources.begin(), link.m_c_sources.end());
+    arguments.insert(arguments.end(), link.m_objects.begin(), link.m_objects.end());
+    for (const std::string& folder : link.m_search) arguments.push_back("-L" + folder);
+    for (const std::string& library : link.m_libs) arguments.push_back("-l" + library);
+    arguments.insert(arguments.end(), link.m_args.begin(), link.m_args.end());
+    arguments.insert(arguments.end(), {"-o", output.string()});
+
+    std::string command;
+    for (const std::string& argument : arguments) {
+        if (!command.empty()) command += " ";
+        if (!fool::quote_argument(argument, command)) {
+            diag.error(fool::SourceSpan{}, "cannot build: the argument '" + argument + "' cannot be passed to clang (a line break, or a double quote on Windows)");
+            return false;
+        }
+    }
 #ifdef _WIN32
     command = "\"" + command + "\"";   // cmd.exe strips one pair of outer quotes
 #endif
@@ -327,6 +343,7 @@ void print_usage() {
         "  -o <path>              output of --build (default: the file's name)\n"
         "  --clang <path>         the clang used by --build (default: $FOOL_CLANG, else `clang` on the PATH)\n"
         "  --keep-ll              keep <output>.ll after --build\n"
+        "  --no-build-steps       do not run the [build.steps] of fool.toml (and its dependencies') before --build\n"
         "  --cache                reuse parsed files from the .flbmi cache in .fool_cache/bmi\n"
         "  --cache-dir <dir>      like --cache, with an explicit cache directory\n"
         "  --bmi-roundtrip        debug: check every file on the tree decoded from its encoded .flbmi form\n"
@@ -627,6 +644,48 @@ int run_project_mode(const Options& options) {
     return (diag.has_errors() || (options.m_werror && diag.warning_count() > 0)) ? 1 : 0;
 }
 
+/// Runs the `[build.steps]` and gathers the `[link]` of the project the entry file belongs to and of its dependencies (a package
+/// is built before the projects that use it). Dependencies that cannot be found are left to the import resolution to report.
+bool run_project_build_steps(const fool::ModuleGraphPass1& graph, const Options& options, const fs::path& entry, fool::DiagnosticEngine& diag,
+                             fool::LinkConfig& link) {
+    std::error_code ignored;
+    const fs::path entry_dir = fs::absolute(entry, ignored).parent_path();
+    const fs::path project_dir = graph.project_dir_of(entry_dir);
+    if (project_dir.empty()) return true;   // no fool.toml: nothing to run
+
+    std::map<fs::path, fool::Manifest> manifests;   // node-stable: references stay valid
+    auto manifest_of = [&](const fs::path& dir) -> const fool::Manifest& {
+        const fs::path key = fs::weakly_canonical(dir, ignored);
+        const auto found = manifests.find(key);
+        if (found != manifests.end()) return found->second;
+        return manifests.emplace(key, fool::load_manifest(dir, diag)).first->second;
+    };
+
+    std::vector<const fool::Manifest*> order;   // dependencies first
+    std::set<const fool::Manifest*> visited;
+    auto visit = [&](auto&& self, const fool::Manifest& manifest, std::vector<const fool::Manifest*> chain) -> void {
+        if (!visited.insert(&manifest).second) return;
+        chain.insert(chain.begin(), &manifest);
+        for (const fool::Dependency& dependency : manifest.m_dependencies) {
+            const fool::PackageLocation location = fool::locate_package(dependency.m_name, chain, manifest_of);
+            if (!location.m_root.empty()) self(self, manifest_of(location.m_root), chain);
+        }
+        order.push_back(&manifest);
+    };
+    visit(visit, manifest_of(project_dir), {});
+    if (diag.has_errors()) return false;
+
+    fool::BuildEnvironment environment;
+    environment.m_clang = resolve_clang(options);
+    environment.m_os = options.m_target.m_os;
+    environment.m_arch = options.m_target.m_arch;
+    environment.m_quiet = options.m_quiet;
+    for (const fool::Manifest* manifest : order) {
+        if (!fool::run_build_steps(*manifest, environment, diag, link)) return false;
+    }
+    return true;
+}
+
 /// `--build entry.fl`: loads the entry's module with everything it imports (through `#import` and the `-I` roots), checks each
 /// module in dependency order, emits one IR file per module and links them. Only the entry file is read unless it imports.
 int run_build_mode(Options& options) {
@@ -637,6 +696,11 @@ int run_build_mode(Options& options) {
     for (const fs::path& root : options.m_roots) graph.add_search_path(root);
     graph.set_cache(options.m_cache.get());
     graph.set_std_root(options.m_std_root);
+
+    // The build steps of the entry's project and of its declared dependencies run first: a step may make sources the graph loads.
+    fool::LinkConfig link;
+    if (!options.m_no_steps && !run_project_build_steps(graph, options, entry, diag, link)) return 1;
+
     graph.index_search_paths();
     // The entry is one privacy unit with the files that share its stem (`app.fo` declares what `app.fl` defines).
     for (const char* extension : {".fo", ".fl"}) {
@@ -687,7 +751,7 @@ int run_build_mode(Options& options) {
         built[id] = owned.back().get();
     }
     if (diag.has_errors() || (options.m_werror && diag.warning_count() > 0)) return 1;
-    return build_program(options, entry, modules, diag) && !diag.has_errors() ? 0 : 1;
+    return build_program(options, entry, modules, link, diag) && !diag.has_errors() ? 0 : 1;
 }
 
 } // namespace
@@ -727,6 +791,8 @@ int main(const int argc, char** argv) {
             options.m_build = true;
         } else if (arg == "--keep-ll") {
             options.m_keep_ll = true;
+        } else if (arg == "--no-build-steps") {
+            options.m_no_steps = true;
         } else if (arg == "-o" && i + 1 < argc) {
             options.m_output = argv[++i];
         } else if (arg == "--clang" && i + 1 < argc) {

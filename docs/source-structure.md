@@ -72,14 +72,15 @@ src/
 │   ├── MIR.ixx               module fool.mir: Place, Operand, Rvalue, Statement, Terminator, Block, Function, Module
 │   ├── MIR.cpp               the `--dump-mir` printer, the verifier, `--mir-selftest`
 │   └── Build.cpp             the Builder: HIR -> blocks (control flow, evaluation order, places)
-├── Module/                   modules fool.bmi (the `.flbmi` cache), fool.toml, fool.manifest
+├── Module/                   modules fool.bmi (the `.flbmi` cache), fool.toml, fool.manifest, fool.buildscript
 │   ├── BMICache.ixx / .cpp   Sha256, BMICacheManager, key and file layout, BMI_FORMAT_VERSION
 │   ├── BMICodec.cpp          lossless binary encoding of the AST (one case per node type)
 │   ├── BMISelfTest.cpp       `--bmi-selftest`
 │   ├── Sha256.cpp
 │   ├── Toml.ixx / .cpp       module fool.toml: the TOML reader (tables, strings, numbers, arrays, inline tables), `merge`
 │   ├── TomlSelfTest.cpp      `--toml-selftest`
-│   └── Manifest.ixx / .cpp   module fool.manifest: `fool.toml` + `overwrite.toml` -> Manifest, `locate_package`
+│   ├── Manifest.ixx / .cpp   module fool.manifest: `fool.toml` + `overwrite.toml` -> Manifest (packages, `[build]`, `[link]`), `locate_package`
+│   └── BuildScript.ixx / .cpp module fool.buildscript: runs `[build.steps]` (placeholders, up-to-date stamps, `fool:` directives) -> LinkConfig
 └── Codegen/
     ├── LLVM/
     │   ├── LLVMCodeGen.ixx   module fool.llvm: EmitOptions, EmitResult, SkippedFunction, emit
@@ -174,11 +175,12 @@ projections. Blocks that nothing reaches (the code after a `return`) are removed
 | `fool.llvm` | `Codegen/LLVM/` | `EmitOptions`, `EmitResult`, `SkippedFunction`, `emit` |
 | `fool.bmi` | `Module/` | `Sha256`, `BMICacheManager`, the codec |
 | `fool.toml` | `Module/Toml.*` | `toml::Value`, `parse`, `merge` |
-| `fool.manifest` | `Module/Manifest.*` | `Manifest`, `load_manifest`, `locate_package`, `version_matches` |
+| `fool.manifest` | `Module/Manifest.*` | `Manifest`, `BuildStep`, `LinkConfig`, `load_manifest`, `locate_package`, `version_matches` |
+| `fool.buildscript` | `Module/BuildScript.*` | `BuildEnvironment`, `run_build_steps`, `quote_argument` |
 
 Dependency order, each importing only what is above it: `common` → `diagnostics` → `lexer` → `ast` → `parser`;
 `sema` uses `ast` and `parser`; `borrow` and `hir` use `sema`; `mir` uses `hir` (it never looks at the AST or the checker
-again); `llvm` uses `mir`; `bmi` uses `parser` and `ast`; `manifest` uses `toml` and `diagnostics`, and `sema` uses `manifest`; `main.cpp` uses all.
+again); `llvm` uses `mir`; `bmi` uses `parser` and `ast`; `manifest` uses `toml` and `diagnostics`, and `sema` uses `manifest`; `buildscript` uses `manifest` and `diagnostics`; `main.cpp` uses all.
 
 ---
 
@@ -280,6 +282,7 @@ passes in ctest, CLion and CI (not as a failing command rescued by `PASS_REGULAR
 | `tests/mir/` | `--dump-mir` golden files; the verifier runs on each dump. Also `foolc_mir_selftest` and `foolc_mir_project` (every function of `stdlib/` + `examples/`) | `mir` |
 | `tests/llvm/` | `--emit-llvm` golden IR files (also with `--bmi-roundtrip`) and the `--build` refusals (`tests/build_fail/`: a reached unsupported function; no `fn main`) | `llvm` |
 | `tests/programs/` | programs of several modules: `<name>/main.fl` is the entry (with the `// expect-exit` / `// expect-output` comments), the other files are found through its `#import`s | `llvm;run;program` |
+| `tests/build_steps/` | `fool.toml` build steps and `[link]`: `basic/` is copied and built several times by `run_steps.cmake` (first build, up to date, changed input, `--no-build-steps`, failing step, bad placeholder, missing `run`); registered only when a `clang` is found | `llvm;run;program` |
 | `tests/run/` | programs built with `--build`, run, and checked against `// expect-exit: N` and `// expect-output: text` (`tests/run_program.cmake`); registered only when a `clang` is found | `llvm;run` |
 | `tests/project/` | multi-file module graphs (ok, cycle, unresolved, bad template, interface-only, ...) and visibility (`vis_ok`, `vis_private`: one run per expected message) | `project` |
 | `tests/project/pkg_*` | `fool.toml` / `overwrite.toml`: local and shared packages, overrides, renamed folders, version and git-source errors, broken manifests; run with `--show-packages`. Also `foolc_toml_selftest` (the TOML reader and version matching) | `packages` |

@@ -19,6 +19,7 @@ module;
 #include <iosfwd>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 export module fool.manifest;
@@ -34,6 +35,34 @@ struct Dependency {
     std::string m_version;               ///< wanted version (a prefix such as `1` or `1.2`); empty accepts any
     std::filesystem::path m_path;        ///< `path = ".."`: use this folder (resolved against the project folder)
     std::string m_git;                   ///< `git = ".."`: recorded for the package manager, which does not exist yet
+};
+
+/// One `[build.steps.<name>]`: a command that `--build` runs before it compiles (for example `perl Configure` and `make` for a C
+/// library). Strings may use `{out}`, `{project}`, `{clang}`, `{os}`, `{arch}` and `{target}`.
+struct BuildStep {
+    // 1. Member variables FIRST
+    std::string m_name;
+    std::vector<std::string> m_run;                                  ///< the program and its arguments (no shell is involved)
+    std::string m_cwd;                                               ///< relative to the project folder; empty: the project folder
+    std::vector<std::pair<std::string, std::string>> m_env;          ///< variables set for the command
+    std::vector<std::string> m_os;                                   ///< only on these systems (`linux`, `macos`, `windows`); empty: all
+    std::vector<std::string> m_inputs;                               ///< files or folders: when one is newer than every output, the step runs again
+    std::vector<std::string> m_outputs;                              ///< files or folders the step makes; none: the step always runs
+};
+
+/// What the linker is given besides the program's own IR: libraries, search folders, object files and C sources (clang compiles
+/// those with the program), and any other clang argument. `[link]` holds the common part, `[link.<os>]` adds the part of one system.
+struct LinkConfig {
+    // 1. Member variables FIRST
+    std::vector<std::string> m_libs;         ///< `-l<name>`
+    std::vector<std::string> m_search;       ///< `-L<folder>`
+    std::vector<std::string> m_objects;      ///< passed as they are
+    std::vector<std::string> m_c_sources;    ///< compiled by clang
+    std::vector<std::string> m_args;         ///< passed as they are, last
+
+    // 2. Member functions
+    [[nodiscard]] bool empty() const { return m_libs.empty() && m_search.empty() && m_objects.empty() && m_c_sources.empty() && m_args.empty(); }
+    void append(const LinkConfig& other);
 };
 
 /**
@@ -52,10 +81,16 @@ struct Manifest {
     std::string m_packages{"packages"};  ///< the project's own install folder, relative to `m_dir`
     std::vector<Dependency> m_dependencies;
     std::vector<std::filesystem::path> m_collections;   ///< shared package collections searched after the install folder
+    std::string m_build_out{".fool_build/out"};         ///< `[build] out`: where the steps put what they make (`{out}`), relative to `m_dir`
+    std::vector<BuildStep> m_steps;                      ///< `[build.steps.*]` in file order
+    LinkConfig m_link;                                   ///< `[link]`
+    std::vector<std::pair<std::string, LinkConfig>> m_link_by_os;   ///< `[link.linux]`, `[link.windows]`, ...
 
     // 2. Member functions
     [[nodiscard]] const Dependency* find_dependency(std::string_view name) const;
     [[nodiscard]] std::filesystem::path packages_dir() const { return m_dir / m_packages; }
+    /// `[link]` with the table of `os` laid after it.
+    [[nodiscard]] LinkConfig link_for(std::string_view os) const;
 };
 
 /// Reads `<dir>/fool.toml` and `<dir>/overwrite.toml` (either may be missing); problems are reported through `diag`.

@@ -673,6 +673,12 @@ is a `clang` (`--clang <path>`, else `$FOOL_CLANG`, else `clang` on the PATH; `-
   call's own types, a variable of another module through an `external` declaration; the module that declares a function or
   variable defines it (every variable of a module is defined, used there or not), so the program links without duplicates.
   Exactly one module may have `fn main`.
+- **Build steps and link settings.** `fool.toml` can list `[build.steps.<name>]` commands (an argument array, no shell, with
+  `{out}`, `{clang}`, `{os}`... placeholders, `inputs`/`outputs` for up-to-date checks, `os`, `env`, `cwd`) that run before the
+  modules are read, and a `[link]` table (`libs`, `search`, `objects`, `c_sources`, `args`, also per system) for the final
+  link. A step can print `fool:link-lib=...` style lines to feed the linker. That is enough to build a C library with its own
+  `perl Configure` + `make` and link it (`docs/language.md`, "Build steps and linking"). Dynamic linking and hot reloading
+  are planned on top of it.
 - **What is not emitted yet.** Globals whose initial value is not a literal (`constx N: i32 = 2 + 3;`), ruleset and
   blueprint dispatch, lambdas and function values, generic functions defined in another module,
   and passing a class, an enum with payloads or a value-holding optional to a C function (the C layout is not implemented).
@@ -699,6 +705,7 @@ is a `clang` (`--clang <path>`, else `$FOOL_CLANG`, else `clang` on the PATH; `-
 | HIR v1 (`--dump-hir`): typed, resolved, desugared bodies, generics monomorphized | Implemented (see above; unsupported functions are reported, not skipped) |
 | MIR v1 (`--dump-mir`): control-flow graph of basic blocks built from the HIR, verified | Implemented (see above) |
 | LLVM backend (`--emit-llvm`, `--build`): integers, floats, bools, pointers, classes, structs, enums and `match`, optionals, string literals, globals with literal values, methods, control flow, calls, `@extern("C")`, `main`, programs of several modules | Implemented (see above; generics across modules not yet) |
+| Build steps and `[link]` in `fool.toml` (external build scripts such as `perl Configure` + `make`, directives, up-to-date stamps) | Implemented; dynamic linking and hot reloading planned |
 | Native emitter (`FastEmitter`) | **Planned** |
 
 > Import-template instantiations are checked as separate runs of the importing module's dependency, but cross-module lookups currently use the default instantiation of the imported module.
@@ -802,6 +809,7 @@ foolc --dump-hir file.fl                # lowered HIR of every function (or why 
 foolc --dump-mir file.fl                # MIR control-flow graph of every lowered function (verified before printing)
 foolc --emit-llvm file.fl               # LLVM IR text of every function the backend can emit (the others are listed as comments)
 foolc --build main.fl -o prog           # compile a program (main.fl and the modules it imports) with clang (--clang <path>, --keep-ll, -I root)
+foolc --build main.fl --no-build-steps -o prog   # skip the [build.steps] of fool.toml (see "Build steps" in docs/language.md)
 foolc --dump-reflection file.fl         # $serialize metadata: fields and why a field is not serializable
 foolc --cache                           # reuse parsed files from .fool_cache/bmi (see "The .flbmi cache")
 foolc --target windows-x86_64 --project # check a different target (default: linux-x86_64)

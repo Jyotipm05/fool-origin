@@ -141,6 +141,78 @@ project being compiled (its `packages` folder and collections). Installed packag
 is read only when something imports it. `foolc --show-packages` prints each project's settings and where every
 dependency resolves.
 
+### Build steps and linking: `[build]` and `[link]`
+
+`foolc --build` can run the commands a project needs before it links: generate sources, run a `Configure` script, compile a
+C library with `make`. They are written in `fool.toml` as **steps**, in the order they are to run, and tell the linker what
+they made:
+
+```toml
+[package]
+name = "tls-demo"
+
+[build]
+out = ".fool_build/out"                    # where steps put their results (the default); `{out}` below
+
+[build.steps.configure]                    # `perl Configure` writes the Makefile and the headers
+run     = ["perl", "Configure", "linux-x86_64", "no-shared", "no-tests"]
+cwd     = "vendor/openssl"                 # relative to this file; default: the project folder
+env     = { CC = "{clang}" }               # added to the environment of this step only
+inputs  = ["vendor/openssl/Configure"]
+outputs = ["vendor/openssl/Makefile"]
+os      = ["linux", "macos"]               # skip the step elsewhere (linux, macos, windows, freebsd); default: everywhere
+
+[build.steps.openssl]
+run     = ["make", "-C", "vendor/openssl", "-j8", "build_libs"]
+inputs  = ["vendor/openssl/Makefile"]
+outputs = ["vendor/openssl/libssl.a", "vendor/openssl/libcrypto.a"]
+
+[build.steps.shim]
+run = ["{clang}", "-c", "native/shim.c", "-I", "vendor/openssl/include", "-o", "{out}/shim.o"]
+inputs  = ["native/shim.c"]
+outputs = ["{out}/shim.o"]
+
+[link]
+search  = ["vendor/openssl"]               # -L
+libs    = ["ssl", "crypto"]                # -l
+objects = ["{out}/shim.o"]                 # object files, archives
+args    = ["-pthread"]                     # passed to clang as they are
+
+[link.windows]                             # the same keys per operating system; added to [link] on that system
+libs = ["ws2_32", "crypt32"]
+```
+
+- **No shell.** `run` is the program and its arguments, one array element each, so quoting and spaces never matter and a
+  script behaves the same on every system. To use pipes or redirection, run the shell yourself (`["sh", "-c", "..."]`).
+- **Placeholders** in `run`, `cwd`, `env` values, `inputs`, `outputs` and the `[link]` lists: `{out}` (the output folder, made
+  if missing), `{project}` (the folder of this `fool.toml`), `{clang}` (the clang that links the program), `{os}`, `{arch}`
+  and `{target}` (for example `linux`, `x86_64`, `linux-x86_64`). `{{` and `}}` are literal braces; any other name is an error.
+  Relative paths in `inputs`, `outputs`, `objects`, `c_sources` and `search` are relative to the `fool.toml`.
+- **Up to date.** A step with `outputs` is skipped when every output exists, no input is newer than the oldest output, and
+  its command, folder and environment are the same as the last time it ran. A step without `outputs` always runs. Stamps
+  and captured output are in `<project>/.fool_build/steps/`; delete that folder to force every step.
+- **Telling the linker.** A step may print lines on its standard output that start with `fool:`; the rest of its output
+  is passed through (hidden by `-q`) and the directives are saved with the step, so a skipped step still counts:
+
+  | line | effect |
+  |---|---|
+  | `fool:link-lib=ssl` | `-lssl` |
+  | `fool:link-search=/path` | `-L/path` |
+  | `fool:link-object=/path/x.o` | the object or archive is linked |
+  | `fool:link-arg=-pthread` | the argument is passed to clang |
+  | `fool:c-source=/path/x.c` | the C file is compiled and linked with the program |
+
+  This is how a step that finds a library (`pkg-config --libs`, a `configure` probe) feeds the link.
+- **Order.** Steps run when `--build` starts, before any module is read, so a step may generate Fool sources. A project's
+  dependencies run first (each package's own steps and `[link]`), then the project's; within a project, in file order. A step
+  that fails stops the build: `build step 'openssl' failed (exit status 2): make`. `--no-build-steps` skips them all
+  (saved directives are not replayed either), for a build that only checks the Fool side.
+- **`[link]` of dependencies.** The libraries, objects and C sources of every package in use are added to the program's;
+  `overwrite.toml` can change any of it on this machine (a different `search`, a system `libs` instead of the vendored one).
+
+A `build.fl` written in Fool itself (a script in the language, run by the compiler) is planned for after the standard library
+builds; the steps above stay its fallback and need nothing but the system's tools.
+
 ### Visibility: `pub`
 
 A function, variable, constant, class, struct, enum, ruleset or blueprint is **private to its file** unless it is
@@ -653,7 +725,11 @@ missed error is possible but a wrong one should not be.
   structs, enums with `match`, optionals, string literals, control flow and calls through LLVM IR and clang (README, "LLVM backend").
   Globals with literal values and calls between modules work (a program of several modules builds from its entry file); computed
   global values, lambdas and generic functions of another module are not emitted yet.
-- **Optimization, linking.**
+- **Optimization.**
+- **Dynamic linking and hot reloading.** `--build` links statically (a program, and C libraries named in `[link]`). Planned
+  next: `--shared` / `[link] kind = "shared"` to build a shared library with an exported C ABI, `@export`, loading libraries
+  at run time, and hot reloading (rebuilding a module and swapping it into a running program through a stable interface,
+  keeping its state). The build steps and `[link]` settings above are the base for it.
 - **More pattern matching.** `match` covers enum variants and their payload (see above). There are no nested patterns,
   no matching on integers or strings, and no guards.
 - **Ruleset conformance** (declaring and checking that a class satisfies a ruleset) and the runtime test behind

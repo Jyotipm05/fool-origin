@@ -388,6 +388,8 @@ class ModuleGraphPass1 {
     BMICacheManager* m_cache{nullptr};   ///< optional `.flbmi` cache used instead of re-parsing unchanged files
 
 public:
+    /// The folder of the nearest `fool.toml` at or above `dir` (empty when there is none): the project a file belongs to.
+    [[nodiscard]] std::filesystem::path project_dir_of(const std::filesystem::path& dir) const { return find_manifest_dir(dir); }
     // 2. Constructors and Destructors in the MIDDLE
     ModuleGraphPass1(Arena& arena, DiagnosticEngine& diag, TargetConfig target);
     ~ModuleGraphPass1() = default;

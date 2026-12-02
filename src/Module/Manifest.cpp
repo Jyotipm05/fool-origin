@@ -41,6 +41,22 @@ const Dependency* Manifest::find_dependency(std::string_view name) const {
     return nullptr;
 }
 
+void LinkConfig::append(const LinkConfig& other) {
+    m_libs.insert(m_libs.end(), other.m_libs.begin(), other.m_libs.end());
+    m_search.insert(m_search.end(), other.m_search.begin(), other.m_search.end());
+    m_objects.insert(m_objects.end(), other.m_objects.begin(), other.m_objects.end());
+    m_c_sources.insert(m_c_sources.end(), other.m_c_sources.begin(), other.m_c_sources.end());
+    m_args.insert(m_args.end(), other.m_args.begin(), other.m_args.end());
+}
+
+LinkConfig Manifest::link_for(std::string_view os) const {
+    LinkConfig config = m_link;
+    for (const auto& [name, extra] : m_link_by_os) {
+        if (name == os) config.append(extra);
+    }
+    return config;
+}
+
 namespace {
 
 constexpr const char* kManifestFile = "fool.toml";
@@ -236,6 +252,119 @@ void read_dependencies(Reporter& reporter, const toml::Value& root, Manifest& ma
     }
 }
 
+/// `table[key]` as an array of strings; a missing key leaves `out` alone, another kind is an error.
+bool string_list(Reporter& reporter, const toml::Value& table, const char* key, const std::string& where, std::vector<std::string>& out) {
+    const toml::Value* value = table.find(key);
+    if (value == nullptr) return true;
+    if (value->is_string()) {
+        out.push_back(value->m_string);
+        return true;
+    }
+    if (!value->is_array()) {
+        reporter.error(*value, "'" + where + "." + key + "' must be an array of strings, not " + toml::Value::describe(value->m_kind));
+        return false;
+    }
+    bool ok = true;
+    for (const toml::Value& item : value->m_items) {
+        if (!item.is_string()) {
+            reporter.error(item, "'" + where + "." + key + "' holds strings only, not " + toml::Value::describe(item.m_kind));
+            ok = false;
+            continue;
+        }
+        out.push_back(item.m_string);
+    }
+    return ok;
+}
+
+constexpr std::initializer_list<const char*> kOperatingSystems = {"linux", "macos", "windows", "freebsd"};
+
+void read_link_table(Reporter& reporter, const toml::Value& table, const std::string& where, LinkConfig& link, bool allow_systems) {
+    string_list(reporter, table, "libs", where, link.m_libs);
+    string_list(reporter, table, "search", where, link.m_search);
+    string_list(reporter, table, "objects", where, link.m_objects);
+    string_list(reporter, table, "c_sources", where, link.m_c_sources);
+    string_list(reporter, table, "args", where, link.m_args);
+    if (!allow_systems) {
+        warn_unknown_keys(reporter, table, {"libs", "search", "objects", "c_sources", "args"}, where);
+    }
+}
+
+void read_link(Reporter& reporter, const toml::Value& root, Manifest& manifest) {
+    const toml::Value* link = root.find("link");
+    if (link == nullptr) return;
+    if (!link->is_table()) {
+        reporter.error(*link, std::string("'link' must be a table, not ") + toml::Value::describe(link->m_kind));
+        return;
+    }
+    read_link_table(reporter, *link, "[link]", manifest.m_link, true);
+    for (const auto& [key, item] : std::views::zip(link->m_keys, link->m_items)) {
+        if (key == "libs" || key == "search" || key == "objects" || key == "c_sources" || key == "args") continue;
+        if (!item.is_table() || !std::ranges::any_of(kOperatingSystems, [&](const char* name) { return key == name; })) {
+            reporter.warning(item, "unknown key '" + key + "' in [link] (ignored; a system table is [link.linux], [link.macos], [link.windows] or [link.freebsd])");
+            continue;
+        }
+        LinkConfig config;
+        read_link_table(reporter, item, "[link." + key + "]", config, false);
+        manifest.m_link_by_os.emplace_back(key, std::move(config));
+    }
+}
+
+void read_build(Reporter& reporter, const toml::Value& root, Manifest& manifest) {
+    const toml::Value* build = root.find("build");
+    if (build == nullptr) return;
+    if (!build->is_table()) {
+        reporter.error(*build, std::string("'build' must be a table, not ") + toml::Value::describe(build->m_kind));
+        return;
+    }
+    string_field(reporter, *build, "out", "build.out", manifest.m_build_out);
+    check_folder_name(reporter, *build, "out", manifest.m_build_out, ".fool_build/out");
+    warn_unknown_keys(reporter, *build, {"out", "steps"}, "[build]");
+    const toml::Value* steps = build->find("steps");
+    if (steps == nullptr) return;
+    if (!steps->is_table()) {
+        reporter.error(*steps, std::string("'build.steps' must be a table of steps ([build.steps.<name>]), not ") + toml::Value::describe(steps->m_kind));
+        return;
+    }
+    for (const auto& [name, item] : std::views::zip(steps->m_keys, steps->m_items)) {
+        const std::string where = "[build.steps." + name + "]";
+        if (!item.is_table()) {
+            reporter.error(item, "build step '" + name + "' must be a table, not " + toml::Value::describe(item.m_kind));
+            continue;
+        }
+        BuildStep step;
+        step.m_name = name;
+        string_list(reporter, item, "run", where, step.m_run);
+        string_field(reporter, item, "cwd", (where + ".cwd").c_str(), step.m_cwd);
+        string_list(reporter, item, "os", where, step.m_os);
+        string_list(reporter, item, "inputs", where, step.m_inputs);
+        string_list(reporter, item, "outputs", where, step.m_outputs);
+        if (const toml::Value* env = item.find("env")) {
+            if (!env->is_table()) {
+                reporter.error(*env, "'" + where + ".env' must be a table of strings, not " + toml::Value::describe(env->m_kind));
+            } else {
+                for (const auto& [variable, value] : std::views::zip(env->m_keys, env->m_items)) {
+                    if (!value.is_string()) {
+                        reporter.error(value, "environment variable '" + variable + "' must be a string, not " + toml::Value::describe(value.m_kind));
+                        continue;
+                    }
+                    step.m_env.emplace_back(variable, value.m_string);
+                }
+            }
+        }
+        warn_unknown_keys(reporter, item, {"run", "cwd", "env", "os", "inputs", "outputs"}, where);
+        if (step.m_run.empty()) {
+            reporter.error(item, "build step '" + name + "' has no 'run' (the program and its arguments, as an array)");
+            continue;
+        }
+        for (const std::string& system : step.m_os) {
+            if (!std::ranges::any_of(kOperatingSystems, [&](const char* known) { return system == known; })) {
+                reporter.error(item, "build step '" + name + "': unknown system '" + system + "' in 'os' (linux, macos, windows or freebsd)");
+            }
+        }
+        manifest.m_steps.push_back(std::move(step));
+    }
+}
+
 std::vector<std::string_view> split_version(std::string_view text) {
     std::vector<std::string_view> parts;
     while (true) {
@@ -271,8 +400,10 @@ Manifest load_manifest(const fs::path& dir, DiagnosticEngine& diag) {
     read_package(reporter, merged, manifest);
     read_packages(reporter, merged, manifest);
     read_dependencies(reporter, merged, manifest);
+    read_build(reporter, merged, manifest);
+    read_link(reporter, merged, manifest);
     for (const auto& [key, item] : std::views::zip(merged.m_keys, merged.m_items)) {
-        if (key != "package" && key != "packages" && key != "dependencies") {
+        if (key != "package" && key != "packages" && key != "dependencies" && key != "build" && key != "link") {
             reporter.warning(item, "unknown table '" + key + "' (ignored)");
         }
     }

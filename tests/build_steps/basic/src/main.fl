@@ -1,0 +1,11 @@
+module steps:main;
+
+@extern("C", link_name = "generated_value")
+fn generated_value() -> i32;
+
+@extern("C", link_name = "plain_value")
+fn plain_value() -> i32;
+
+fn main() -> i32 {
+    return generated_value() + plain_value();
+}

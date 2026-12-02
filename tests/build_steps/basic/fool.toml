@@ -1,0 +1,27 @@
+# A project whose build needs a generated C file, as a real one needs a Configure script and make.
+[package]
+name = "steps"
+
+# Step 1 generates a C source (here with a CMake script; an OpenSSL build would run `perl Configure` and `make`).
+[build.steps.generate]
+run = ["cmake", "-DOUT={out}/generated.c", "-P", "tools/generate.cmake"]
+inputs = ["tools/generate.cmake"]
+outputs = ["{out}/generated.c"]
+
+# Step 2 compiles it with the clang that links the program.
+[build.steps.compile]
+run = ["{clang}", "-c", "{out}/generated.c", "-o", "{out}/generated.o"]
+inputs = ["{out}/generated.c"]
+outputs = ["{out}/generated.o"]
+
+# Step 3 tells the linker about the object by printing a directive; it has no outputs, so it always runs.
+[build.steps.announce]
+run = ["cmake", "-E", "echo", "fool:link-object={out}/generated.o"]
+
+# Steps of another operating system are skipped.
+[build.steps.windows_only]
+os = "windows"
+run = ["no-such-program-on-this-system"]
+
+[link]
+c_sources = ["native/plain.c"]

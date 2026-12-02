@@ -45,6 +45,7 @@ add_executable(foolc
         src/Module/Toml.cpp
         src/Module/TomlSelfTest.cpp
         src/Module/Manifest.cpp
+        src/Module/BuildScript.cpp
         src/Module/BMICodec.cpp
         src/Module/BMICache.cpp
         src/Module/BMISelfTest.cpp
@@ -69,6 +70,7 @@ target_sources(foolc
         src/Module/BMICache.ixx
         src/Module/Toml.ixx
         src/Module/Manifest.ixx
+        src/Module/BuildScript.ixx
 )
 
 if (MSVC)
@@ -482,6 +484,12 @@ if (BUILD_TESTING)
                              -DCLANG=${FOOL_CLANG} -DWORK=${CMAKE_BINARY_DIR}/tests_run -P ${CMAKE_SOURCE_DIR}/tests/run_program.cmake)
             set_tests_properties("foolc_program_${PROGRAM_NAME}" PROPERTIES LABELS "llvm;run;program")
         endforeach()
+        # Build steps and link settings of fool.toml (tests/build_steps/basic is copied and built several times).
+        add_test(NAME foolc_build_steps
+                 COMMAND ${CMAKE_COMMAND} -DFOOLC=$<TARGET_FILE:foolc> -DCLANG=${FOOL_CLANG}
+                         -DFIXTURE=${CMAKE_SOURCE_DIR}/tests/build_steps/basic -DWORK=${CMAKE_BINARY_DIR}/tests_build_steps
+                         -P ${CMAKE_SOURCE_DIR}/tests/build_steps/run_steps.cmake)
+        set_tests_properties(foolc_build_steps PROPERTIES LABELS "llvm;run;program")
     else()
         message(STATUS "clang not found: the tests that build and run programs (tests/run) are not registered")
     endif()
