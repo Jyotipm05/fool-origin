@@ -28,6 +28,7 @@ module;
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -241,6 +242,7 @@ struct Function {
     // 1. Member variables
     std::string m_name;                          ///< `f`, `Type::method`, or an instance such as `identity<i32>` / `Box<i32>::get`
     bool m_is_template{false};                   ///< a generic function (or method of a generic type): lowered once per instantiation, not itself
+    bool m_is_instance{false};                   ///< one instantiation of a template: every module that needs it lowers its own copy
     const FunctionDeclNode* m_decl{nullptr};
     std::vector<Local> m_locals;                 ///< parameters first (receiver, then parameters), then every `let`
     size_t m_param_count{0};
@@ -269,8 +271,16 @@ struct Module {
     [[nodiscard]] const GlobalInfo* find_global(SymbolID name) const;
 };
 
+/// A module that was checked before the one being lowered: its generic functions and classes are instantiated from its
+/// declarations, and their bodies are lowered with its symbol table and the checker's results for them.
+struct ModuleContext {
+    const SymbolTablePass0* m_pass0{nullptr};
+    const TypeCheckerPass2* m_checker{nullptr};
+};
+
 /// Lowers every function with a body that the checker accepted. Call only after `checker.check_module()` succeeded.
-[[nodiscard]] Module lower_module(const TypeCheckerPass2& checker, const SymbolTablePass0& pass0);
+/// `imported` lists the modules checked earlier (the ones the module may import), for generics declared in them.
+[[nodiscard]] Module lower_module(const TypeCheckerPass2& checker, const SymbolTablePass0& pass0, std::span<const ModuleContext> imported = {});
 
 /// Text form of the HIR, one function after another (what `--dump-hir` prints).
 [[nodiscard]] std::string dump(const Module& module);

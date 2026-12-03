@@ -22,6 +22,7 @@ module;
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -115,8 +116,10 @@ struct ClassView {
 
 class Lowerer {
     // 1. Member variables
-    const TypeCheckerPass2& m_checker;
-    const SymbolTablePass0& m_pass0;
+    const TypeCheckerPass2* m_checker;               ///< of the module whose function is being lowered (an instance uses its template's)
+    const SymbolTablePass0* m_pass0;                 ///< likewise
+    const ModuleContext m_own;                       ///< the module being lowered
+    std::unordered_map<const DeclNode*, ModuleContext> m_home;   ///< function and class declarations (of this and the imported modules) -> their module
     Module& m_module;
     Function* m_fn{nullptr};
     std::vector<std::vector<std::pair<SymbolID, LocalId>>> m_scopes;
@@ -128,6 +131,28 @@ class Lowerer {
     std::unordered_map<const FunctionDeclNode*, const ClassDeclNode*> m_method_owner;   ///< methods declared inside a class body -> that class
     std::unordered_set<SymbolID> m_registering;      ///< enums whose payload types are being lowered right now
     std::unordered_set<SymbolID> m_registering_classes;   ///< classes whose field types are being lowered right now
+
+    /// Looks names up and reads checker results in another module for the duration of a scope: a generic that was declared
+    /// there is lowered as that module wrote it, whichever module asked for the instance.
+    class ContextScope {
+        Lowerer& m_lowerer;
+        const TypeCheckerPass2* m_checker;
+        const SymbolTablePass0* m_pass0;
+
+    public:
+        ContextScope(Lowerer& lowerer, const DeclNode* declaration) : m_lowerer(lowerer), m_checker(lowerer.m_checker), m_pass0(lowerer.m_pass0) {
+            if (const auto home = lowerer.m_home.find(declaration); home != lowerer.m_home.end()) {
+                lowerer.m_checker = home->second.m_checker;
+                lowerer.m_pass0 = home->second.m_pass0;
+            }
+        }
+        ContextScope(const ContextScope&) = delete;
+        ContextScope& operator=(const ContextScope&) = delete;
+        ~ContextScope() {
+            m_lowerer.m_checker = m_checker;
+            m_lowerer.m_pass0 = m_pass0;
+        }
+    };
 
     /// Swaps in other type arguments for the duration of a scope (the callee's signature, a class's field types).
     class SubstScope {
@@ -143,19 +168,18 @@ class Lowerer {
 
 public:
     // 2. Constructors
-    Lowerer(const TypeCheckerPass2& checker, const SymbolTablePass0& pass0, Module& module)
-        : m_checker(checker), m_pass0(pass0), m_module(module) {}
+    Lowerer(const TypeCheckerPass2& checker, const SymbolTablePass0& pass0, std::span<const ModuleContext> imported, Module& module)
+        : m_checker(&checker), m_pass0(&pass0), m_own{&pass0, &checker}, m_module(module) {
+        // Imported modules first, so that this module's own declarations win if one pointer were ever listed twice.
+        for (const ModuleContext& context : imported) index_declarations(context);
+        index_declarations(m_own);
+    }
 
     // 3. Member functions
     void run() {
-        for (const DeclNode* decl : m_pass0.active_declarations()) {
-            if (const auto* cls = dynamic_cast<const ClassDeclNode*>(decl)) {
-                for (const FunctionDeclNode* method : cls->m_methods) m_method_owner[method] = cls;
-            }
-        }
-        for (const DeclNode* decl : m_pass0.active_declarations()) {
+        for (const DeclNode* decl : m_pass0->active_declarations()) {
             if (const auto* fn = dynamic_cast<const FunctionDeclNode*>(decl)) {
-                if (fn->m_has_body) add_function(fn, fn->m_owner != INVALID_SYMBOL_ID ? m_pass0.find_class(fn->m_owner) : nullptr);
+                if (fn->m_has_body) add_function(fn, fn->m_owner != INVALID_SYMBOL_ID ? m_pass0->find_class(fn->m_owner) : nullptr);
             } else if (const auto* cls = dynamic_cast<const ClassDeclNode*>(decl)) {
                 for (const FunctionDeclNode* method : cls->m_methods) {
                     if (method->m_has_body) add_function(method, cls);
@@ -178,6 +202,19 @@ public:
     }
 
 private:
+    /// Records which module declares each function, class and method, and which class declares each method in its body.
+    void index_declarations(const ModuleContext& context) {
+        for (const DeclNode* decl : context.m_pass0->active_declarations()) {
+            m_home[decl] = context;
+            if (const auto* cls = dynamic_cast<const ClassDeclNode*>(decl)) {
+                for (const FunctionDeclNode* method : cls->m_methods) {
+                    m_method_owner[method] = cls;
+                    m_home[method] = context;
+                }
+            }
+        }
+    }
+
     // ---- namespaces ----------------------------------------------------------------------------
 
     /// The namespace of the function being lowered (an instance uses its template's).
@@ -231,7 +268,7 @@ private:
 
     [[nodiscard]] std::optional<TypeId> primitive(std::string_view name) {
         Type type;
-        const unsigned pointer_bits = m_pass0.target().m_pointer_width;
+        const unsigned pointer_bits = m_pass0->target().m_pointer_width;
         if (name == "bool") { type.m_kind = TypeKind::Bool; return intern(std::move(type)); }
         if (name == "void") { type.m_kind = TypeKind::Void; return intern(std::move(type)); }
         const auto integer = [&](unsigned bits, bool is_signed) {
@@ -290,7 +327,7 @@ private:
             if (const auto bound = m_subst.find(last); bound != m_subst.end()) return bound->second;   // a type argument in force
             if (const auto builtin = primitive(text)) return *builtin;
         }
-        if (const ClassDeclNode* cls = m_pass0.find_class(last)) {
+        if (const ClassDeclNode* cls = m_pass0->find_class(last)) {
             if (cls->m_type_params.empty()) {
                 if (!node->m_generic_args.empty()) fail("type '" + text + "' is not generic", node->m_span);
                 register_class(cls, last, {});
@@ -306,7 +343,7 @@ private:
             }
             return instance_of(cls, args);
         }
-        if (const EnumDeclNode* en = m_pass0.find_enum(last)) {
+        if (const EnumDeclNode* en = m_pass0->find_enum(last)) {
             if (en->m_type_params.empty() && !node->m_generic_args.empty()) fail("type '" + text + "' is not generic", node->m_span);
             if (en->m_type_params.empty()) return enum_type(en, node->m_span);
             if (node->m_generic_args.size() != en->m_type_params.size()) {
@@ -319,7 +356,7 @@ private:
             }
             return enum_type(en, node->m_span, args);
         }
-        if (m_pass0.find_ruleset(last) != nullptr) fail("ruleset type '" + text + "' (ruleset views are not lowerable yet)", node->m_span);
+        if (m_pass0->find_ruleset(last) != nullptr) fail("ruleset type '" + text + "' (ruleset views are not lowerable yet)", node->m_span);
         fail("cannot resolve type '" + text + "' (generic parameters and types of modules that are not loaded are not lowerable yet)", node->m_span);
     }
 
@@ -347,7 +384,7 @@ private:
         info.m_decl = en;
         info.m_args = args;
         try {
-            const EnumValues values = evaluate_enum_values(*en, m_pass0.definitions(), m_pass0.target().m_pointer_width, m_pass0.diagnostics());
+            const EnumValues values = evaluate_enum_values(*en, m_pass0->definitions(), m_pass0->target().m_pointer_width, m_pass0->diagnostics());
             if (!values.m_problems.empty()) fail(values.m_problems.front().m_message, values.m_problems.front().m_span);
             Bindings bindings;
             for (const auto& [param, arg] : std::views::zip(en->m_type_params, args)) bindings[param.m_name] = arg;
@@ -375,7 +412,7 @@ private:
     /// `Enum::Variant` when the path names one (and is not a function of the enum).
     [[nodiscard]] const EnumDeclNode* variant_path(const PathExpr* path, size_t& index) const {
         if (path->m_segments.size() != 2) return nullptr;
-        const EnumDeclNode* en = m_pass0.find_enum(path->m_segments[0]);
+        const EnumDeclNode* en = m_pass0->find_enum(path->m_segments[0]);
         if (en == nullptr) return nullptr;
         if (!path->m_generic_args.empty() && en->m_type_params.empty()) return nullptr;
         for (size_t i = 0; i < en->m_variants.size(); ++i) {
@@ -466,6 +503,7 @@ private:
     void register_class(const ClassDeclNode* cls, SymbolID name, const std::vector<TypeId>& args) {
         if (m_module.find_class(name) != nullptr || m_registering_classes.contains(name)) return;
         m_registering_classes.insert(name);   // a field may point to the class itself
+        const ContextScope context(*this, cls);   // the field types are spelled in the module that declares the class
         ClassInfo info;
         info.m_name = name;
         info.m_decl = cls;
@@ -496,7 +534,7 @@ private:
             for (const auto& [param, arg] : std::views::zip(instance->m_decl->m_type_params, instance->m_args)) result.m_bindings[param.m_name] = arg;
             return result;
         }
-        if (const ClassDeclNode* cls = m_pass0.find_class(type.m_name); cls != nullptr && cls->m_type_params.empty()) {
+        if (const ClassDeclNode* cls = m_pass0->find_class(type.m_name); cls != nullptr && cls->m_type_params.empty()) {
             result.m_decl = cls;
             return result;
         }
@@ -575,7 +613,7 @@ private:
 
     /// The class a method belongs to: the one written in `fn Owner::name`, else the one whose body declares it.
     [[nodiscard]] const ClassDeclNode* owner_of(const FunctionDeclNode* fn) const {
-        if (fn->m_owner != INVALID_SYMBOL_ID) return m_pass0.find_class(fn->m_owner);
+        if (fn->m_owner != INVALID_SYMBOL_ID) return m_pass0->find_class(fn->m_owner);
         const auto declared = m_method_owner.find(fn);
         return declared != m_method_owner.end() ? declared->second : nullptr;
     }
@@ -585,7 +623,9 @@ private:
         if (declaration->m_has_body) return declaration;
         const ClassDeclNode* declared_owner = owner_of(declaration);
         const SymbolID owner_name = declared_owner != nullptr ? declared_owner->m_name : declaration->m_owner;
-        for (const DeclNode* decl : m_pass0.active_declarations()) {
+        const auto home = m_home.find(declaration);
+        const SymbolTablePass0& table = home != m_home.end() ? *home->second.m_pass0 : *m_pass0;   // the definition is in the declaring module
+        for (const DeclNode* decl : table.active_declarations()) {
             const auto* fn = dynamic_cast<const FunctionDeclNode*>(decl);
             if (fn != nullptr && fn->m_has_body && fn->m_name == declaration->m_name && fn->m_params.size() == declaration->m_params.size() &&
                 fn->m_owner == owner_name && fn->m_namespace == declaration->m_namespace) {
@@ -813,9 +853,11 @@ private:
         const SymbolID owner_name = decl->m_owner != INVALID_SYMBOL_ID ? decl->m_owner : (owner != nullptr ? owner->m_name : INVALID_SYMBOL_ID);
         fn.m_name = instantiation != nullptr ? instantiation->m_name : canonical_name(decl, owner);
         fn.m_decl = decl;
+        fn.m_is_instance = instantiation != nullptr;
         fn.m_reason_span = decl->m_span;
         m_module.m_functions.push_back(std::move(fn));
         m_fn = &m_module.m_functions.back();
+        const ContextScope context(*this, instantiation != nullptr ? decl : nullptr);   // an instance of another module's generic
         m_retypes.clear();
 
         // One attempt per literal-initialized local that turns out to need another type; bounded by the number of locals.
@@ -948,7 +990,7 @@ private:
         } else if (dynamic_cast<const ContinueStmt*>(stmt) != nullptr) {
             out.push_back(make_stmt(StmtKind::Continue, stmt->m_span));
         } else if (const auto* conditional = dynamic_cast<const ConditionalStmt*>(stmt)) {
-            if (const ConditionalBranch* branch = m_checker.active_branch(conditional)) {
+            if (const ConditionalBranch* branch = m_checker->active_branch(conditional)) {
                 Stmt s = make_stmt(StmtKind::Block, stmt->m_span);
                 push_scope();
                 lower_statements(branch->m_body, s.m_body);
@@ -1166,7 +1208,7 @@ private:
         if (const auto* path = dynamic_cast<const PathExpr*>(e)) {
             size_t index = 0;
             if (const EnumDeclNode* en = variant_path(path, index)) return lower_enum_value(en, index, {}, e->m_span, path, expected);
-            if (const VarDeclNode* global = m_pass0.find_namespace_global({path->m_segments.begin(), path->m_segments.end()}, current_namespace())) {
+            if (const VarDeclNode* global = m_pass0->find_namespace_global({path->m_segments.begin(), path->m_segments.end()}, current_namespace())) {
                 return lower_global(global, e->m_span);
             }
             fail("qualified paths other than enum variants and namespace constants (not lowerable yet)", e->m_span);
@@ -1246,10 +1288,10 @@ private:
             out->m_local = *local;
             return out;
         }
-        if (const VarDeclNode* global = m_pass0.find_global_from(current_namespace(), id->m_identifier)) {
+        if (const VarDeclNode* global = m_pass0->find_global_from(current_namespace(), id->m_identifier)) {
             return lower_global(global, id->m_span);
         }
-        if (m_pass0.find_function_from(current_namespace(), id->m_identifier) != nullptr) fail("function '" + name_of(id->m_identifier) + "' used as a value (function values are not lowerable yet)", id->m_span);
+        if (m_pass0->find_function_from(current_namespace(), id->m_identifier) != nullptr) fail("function '" + name_of(id->m_identifier) + "' used as a value (function values are not lowerable yet)", id->m_span);
         fail("unresolved name '" + name_of(id->m_identifier) + "'", id->m_span);
     }
 
@@ -1363,7 +1405,7 @@ private:
 
     [[nodiscard]] ExprPtr lower_assignment(const BinaryExpr* assign) {
         if (const auto* id = dynamic_cast<const IdentifierExpr*>(assign->m_lhs);
-            id != nullptr && !find_local(id->m_identifier) && m_pass0.find_global_from(current_namespace(), id->m_identifier) == nullptr) {
+            id != nullptr && !find_local(id->m_identifier) && m_pass0->find_global_from(current_namespace(), id->m_identifier) == nullptr) {
             fail("declaration '" + name_of(id->m_identifier) + " = ...' used as a value", assign->m_span);
         }
         ExprPtr place = lower_place(assign->m_lhs);
@@ -1421,7 +1463,7 @@ private:
             size_t index = 0;
             if (const EnumDeclNode* en = variant_path(path, index)) return lower_enum_value(en, index, call->m_args, call->m_span, path, expected);
         }
-        const ResolvedCall* resolved = m_checker.find_resolved_call(call);
+        const ResolvedCall* resolved = m_checker->find_resolved_call(call);
         if (resolved == nullptr) fail("call that is not bound to a function (function values, built-ins and calls into unseen modules are not lowerable yet)", call->m_span);
         const FunctionDeclNode* declaration = resolved->m_callee;
         const ReceiverKind kind = declaration->m_receiver.m_kind;
@@ -1452,7 +1494,7 @@ private:
         const FunctionDeclNode* callee = declaration;
         if (generic_owner || generic_fn) {
             callee = find_definition(declaration);
-            if (callee == nullptr) fail("definition of generic '" + resolved->m_display + "' is not visible in this module (cross-module instantiation is not implemented)", call->m_span);
+            if (callee == nullptr) fail("definition of generic '" + resolved->m_display + "' has no definition in the module that declares it", call->m_span);
         }
         else if (!declaration->m_has_body) {
             // A method declared in its class body is defined outside it: the call names the definition, the function that is lowered.
@@ -1500,6 +1542,7 @@ private:
                 const bool unbound = mentions_unbound(param_node, generics, bindings);
                 TypeId expected = NO_TYPE;
                 if (!unbound) {
+                    const ContextScope context(*this, generic_owner || generic_fn ? callee : nullptr);   // the callee's spelling of its types
                     SubstScope scope(*this, bindings);
                     expected = lower_type(param_node);
                 }
@@ -1523,6 +1566,7 @@ private:
         TypeId return_type = NO_TYPE;
         std::vector<TypeId> param_types(count, NO_TYPE);
         {
+            const ContextScope context(*this, generic_owner || generic_fn ? callee : nullptr);
             SubstScope scope(*this, bindings);
             return_type = lower_type(callee->m_return_type);
             for (size_t i = 0; i < count; ++i) param_types[i] = lower_type(callee->m_params[i].m_type);
@@ -1604,9 +1648,9 @@ private:
 
 } // namespace
 
-Module lower_module(const TypeCheckerPass2& checker, const SymbolTablePass0& pass0) {
+Module lower_module(const TypeCheckerPass2& checker, const SymbolTablePass0& pass0, std::span<const ModuleContext> imported) {
     Module module;
-    Lowerer(checker, pass0, module).run();
+    Lowerer(checker, pass0, imported, module).run();
     return module;
 }
 

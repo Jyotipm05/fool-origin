@@ -408,7 +408,9 @@ var b: Box<i64> = Box<i64> { item: 6 };
 Generic functions, classes and their methods are monomorphized: each distinct set of type arguments is compiled
 separately. Type arguments are inferred from call arguments and receivers or written explicitly (`Box<i64>::make(6)`).
 Today the checker treats a generic parameter as an unknown type (never an error) and the instantiation happens in HIR
-lowering. Constant generic arguments and instantiating a generic from another module are not done yet.
+lowering. A generic declared in another module is instantiated by the module that calls it, with the declaring module's
+own names (its private helpers, variables and types stay usable inside the generic's body); every module that needs an
+instance defines its own copy, which the linker merges. Constant generic arguments are not done yet.
 
 A **generic enum** (`enum Option<T> { Some(T), None }`) is instantiated like a generic class: `Option<i32>` is its own enum
 type. The type arguments come from the written type (`Option<f64>::None`), else from the type the context expects (a
@@ -724,7 +726,7 @@ missed error is possible but a wrong one should not be.
 - **Code generation beyond the first step.** `foolc --build` already compiles programs made of integers, floats, bools, pointers, classes,
   structs, enums with `match`, optionals, string literals, control flow and calls through LLVM IR and clang (README, "LLVM backend").
   Globals with literal values and calls between modules work (a program of several modules builds from its entry file); computed
-  global values, lambdas and generic functions of another module are not emitted yet.
+  global values and lambdas are not emitted yet.
 - **Optimization.**
 - **Dynamic linking and hot reloading.** `--build` links statically (a program, and C libraries named in `[link]`). Planned
   next: `--shared` / `[link] kind = "shared"` to build a shared library with an exported C ABI, `@export`, loading libraries

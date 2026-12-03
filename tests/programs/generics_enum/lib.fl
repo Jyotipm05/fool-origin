@@ -1,0 +1,31 @@
+module tests:programs:generics_enum:lib;
+
+pub enum Maybe<T> {
+    Some(T),
+    None,
+}
+
+pub fn unwrap_or<T>(m: Maybe<T>, fallback: T) -> T {
+    match m {
+        Maybe::Some(v) => { return v; }
+        Maybe::None => { return fallback; }
+    }
+}
+
+pub fn wrap<T>(x: T) -> Maybe<T> {
+    return Maybe<T>::Some(x);
+}
+
+pub class Box<T> {
+    pub item: T;
+
+    pub fn make(item: T) -> Box<T>;
+}
+
+fn Box<T>::make(item: T) -> Box<T> {
+    return Box<T> { item: item };
+}
+
+pub fn nested<T>(x: T) -> Box<Box<T>> {
+    return Box<Box<T>>::make(Box<T>::make(x));
+}

@@ -64,6 +64,7 @@ public:
     Function build() {
         m_fn.m_name = m_source.m_name;
         m_fn.m_decl = m_source.m_decl;
+        m_fn.m_is_instance = m_source.m_is_instance;
         m_fn.m_param_count = m_source.m_param_count;
         m_fn.m_return = m_source.m_return;
         m_fn.m_lowered = true;

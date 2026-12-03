@@ -24,6 +24,7 @@
 #include <memory>
 #include <set>
 #include <ranges>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -147,16 +148,17 @@ void dump_expression_types(const fool::TypeCheckerPass2& checker) {
 }
 
 /// HIR -> MIR for the checked module, verified: a verifier failure is a compiler bug and is reported as an error.
-std::string build_mir(const fool::TypeCheckerPass2& checker, const fool::SymbolTablePass0& pass0, fool::DiagnosticEngine& diag) {
-    const fool::mir::Module module = fool::mir::lower(fool::hir::lower_module(checker, pass0));
+std::string build_mir(const fool::TypeCheckerPass2& checker, const fool::SymbolTablePass0& pass0, fool::DiagnosticEngine& diag,
+                      std::span<const fool::hir::ModuleContext> imported = {}) {
+    const fool::mir::Module module = fool::mir::lower(fool::hir::lower_module(checker, pass0, imported));
     for (const std::string& problem : fool::mir::verify(module)) diag.error(fool::SourceSpan{}, "internal error: invalid MIR: " + problem);
     return fool::mir::dump(module);
 }
 
 /// HIR -> MIR -> LLVM IR for the checked module. A verifier failure is a compiler bug and is reported as an error.
 fool::llvm::EmitResult emit_llvm(const fool::TypeCheckerPass2& checker, const fool::SymbolTablePass0& pass0, fool::DiagnosticEngine& diag,
-                                 const std::string& module_name) {
-    const fool::mir::Module module = fool::mir::lower(fool::hir::lower_module(checker, pass0));
+                                 const std::string& module_name, std::span<const fool::hir::ModuleContext> imported = {}) {
+    const fool::mir::Module module = fool::mir::lower(fool::hir::lower_module(checker, pass0, imported));
     for (const std::string& problem : fool::mir::verify(module)) diag.error(fool::SourceSpan{}, "internal error: invalid MIR: " + problem);
     fool::llvm::EmitOptions emit_options;
     emit_options.m_module_name = module_name;
@@ -271,7 +273,7 @@ bool build_program(const Options& options, const fs::path& source, const std::ve
         }
         arguments.insert(arguments.end(), {"-x", "ir", ll_paths[i].string()});
     }
-    arguments.insert(arguments.end(), {"-x", "none"});
+    if (!link.m_c_sources.empty() || !link.m_objects.empty()) arguments.insert(arguments.end(), {"-x", "none"});   // the files below are typed by their extension
     arguments.insert(arguments.end(), link.m_c_sources.begin(), link.m_c_sources.end());
     arguments.insert(arguments.end(), link.m_objects.begin(), link.m_objects.end());
     for (const std::string& folder : link.m_search) arguments.push_back("-L" + folder);
@@ -527,12 +529,19 @@ int run_file_mode(const Options& options) {
 // Project mode
 // ---------------------------------------------------------------------------------------------
 
+/// A checked module: its symbol table and the checker that holds the results for its function bodies. Both stay alive while
+/// later modules are lowered, because a generic function declared here is instantiated from them by the modules that call it.
+struct CheckedModule {
+    std::unique_ptr<fool::SymbolTablePass0> m_table;
+    std::unique_ptr<fool::TypeCheckerPass2> m_checker;
+};
+
 /// Builds the symbol table of one module (all of its files, filtered to the module's own section)
 /// and runs the type checker over it with strict name resolution.
-std::unique_ptr<fool::SymbolTablePass0>
+std::unique_ptr<CheckedModule>
 check_module_group(const fool::ModuleGraphPass1& graph, const fool::ModuleNode& node, const fool::ConstTable& overrides,
                    const fool::TargetConfig& target, fool::DiagnosticEngine& diag, const Options& options,
-                   const std::unordered_map<fool::SymbolID, const fool::SymbolTablePass0*>& built) {
+                   const std::unordered_map<fool::SymbolID, const CheckedModule*>& built) {
     auto table = std::make_unique<fool::SymbolTablePass0>(target, diag);
     table->define_parameters(node.m_parameters, overrides);
     for (const fool::ModuleFile& file : node.m_files) {
@@ -543,11 +552,16 @@ check_module_group(const fool::ModuleGraphPass1& graph, const fool::ModuleNode& 
         if (resolved == nullptr) continue;   // did not resolve: the graph already reported it
         for (const fool::ResolvedImportTarget& target_module : resolved->m_targets) {
             auto it = built.find(target_module.m_module);
-            table->add_import(imp, target_module.m_module, it != built.end() ? it->second : nullptr, target_module.m_units);
+            table->add_import(imp, target_module.m_module, it != built.end() ? it->second->m_table.get() : nullptr, target_module.m_units);
         }
     }
     table->check_selective_imports();
-    fool::TypeCheckerPass2 checker(*table, diag);
+    auto checked = std::make_unique<CheckedModule>();
+    checked->m_checker = std::make_unique<fool::TypeCheckerPass2>(*table, diag);
+    fool::TypeCheckerPass2& checker = *checked->m_checker;
+    // The modules checked before this one: generic functions and classes they declare are lowered from their own context.
+    std::vector<fool::hir::ModuleContext> imported;
+    for (const auto& [name, module] : built) imported.push_back({module->m_table.get(), module->m_checker.get()});
     checker.set_strict_names(true);
     checker.set_warn_shadow(options.m_warn_shadow);
     if (checker.check_module() && options.m_check_borrow) fool::BorrowCheckerPass(*table, diag).check_module();
@@ -565,24 +579,25 @@ check_module_group(const fool::ModuleGraphPass1& graph, const fool::ModuleNode& 
     }
     if (options.m_dump_hir && !diag.has_errors()) {
         std::cout << "module " << fool::StringInterner::get().resolve(node.m_name) << " hir:\n";
-        std::cout << fool::hir::dump(fool::hir::lower_module(checker, *table));
+        std::cout << fool::hir::dump(fool::hir::lower_module(checker, *table, imported));
     }
     if (options.m_dump_mir && !diag.has_errors()) {
         std::cout << "module " << fool::StringInterner::get().resolve(node.m_name) << " mir:\n";
-        std::cout << build_mir(checker, *table, diag);
+        std::cout << build_mir(checker, *table, diag, imported);
     }
     if (options.m_ir_sink != nullptr && !diag.has_errors()) {
         std::string name(fool::StringInterner::get().resolve(node.m_name));
-        fool::llvm::EmitResult result = emit_llvm(checker, *table, diag, name);
+        fool::llvm::EmitResult result = emit_llvm(checker, *table, diag, name, imported);
         if (!diag.has_errors()) options.m_ir_sink->push_back({std::move(name), std::move(result)});
     }
     if (options.m_emit_llvm && !diag.has_errors()) {
-        const fool::llvm::EmitResult result = emit_llvm(checker, *table, diag, std::string(fool::StringInterner::get().resolve(node.m_name)));
+        const fool::llvm::EmitResult result = emit_llvm(checker, *table, diag, std::string(fool::StringInterner::get().resolve(node.m_name)), imported);
         if (!diag.has_errors()) {
             std::cout << "module " << fool::StringInterner::get().resolve(node.m_name) << " llvm:\n" << result.m_ir;
         }
     }
-    return table;
+    checked->m_table = std::move(table);
+    return checked;
 }
 
 int run_project_mode(const Options& options) {
@@ -616,8 +631,8 @@ int run_project_mode(const Options& options) {
         }
     }
 
-    std::vector<std::unique_ptr<fool::SymbolTablePass0>> owned;
-    std::unordered_map<fool::SymbolID, const fool::SymbolTablePass0*> built;
+    std::vector<std::unique_ptr<CheckedModule>> owned;
+    std::unordered_map<fool::SymbolID, const CheckedModule*> built;
     size_t instantiations = 0;
     for (fool::SymbolID id : graph.get_compilation_order()) {
         const fool::ModuleNode* node = graph.get_module(id);
@@ -743,8 +758,8 @@ int run_build_mode(Options& options) {
 
     std::vector<ModuleIR> modules;
     options.m_ir_sink = &modules;
-    std::vector<std::unique_ptr<fool::SymbolTablePass0>> owned;
-    std::unordered_map<fool::SymbolID, const fool::SymbolTablePass0*> built;
+    std::vector<std::unique_ptr<CheckedModule>> owned;
+    std::unordered_map<fool::SymbolID, const CheckedModule*> built;
     for (fool::SymbolID id : graph.get_compilation_order()) {
         if (!needed.contains(id)) continue;
         owned.push_back(check_module_group(graph, *graph.get_module(id), {}, options.m_target, diag, options, built));

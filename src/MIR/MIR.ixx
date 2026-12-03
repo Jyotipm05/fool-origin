@@ -179,6 +179,7 @@ struct Function {
     // 1. Member variables
     std::string m_name;
     const FunctionDeclNode* m_decl{nullptr};
+    bool m_is_instance{false};            ///< an instantiation of a generic: defined by every module that uses it
     std::vector<Local> m_locals;          ///< the HIR locals with the same indices (parameters first), then temporaries
     size_t m_param_count{0};
     TypeId m_return{NO_TYPE};

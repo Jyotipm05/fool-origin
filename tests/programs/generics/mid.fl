@@ -1,0 +1,13 @@
+module tests:programs:generics:mid;
+
+#import lib;
+
+/* `twice<i32>` and `Box<i32>` are instantiated here and again in main: the program still links (instances are linkonce_odr). */
+pub fn from_mid() -> i32 {
+    return twice(7) + tagged(1);
+}
+
+pub fn boxed() -> i32 {
+    var b: Box<i32> = Box<i32>::make(20);
+    return b.get();
+}

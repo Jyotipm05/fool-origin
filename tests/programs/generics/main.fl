@@ -1,0 +1,19 @@
+/*
+   Program test: generic functions and a generic class of another module are instantiated by the modules that use them, even
+   when two modules need the same instance.
+*/
+// expect-exit: 86
+
+module tests:programs:generics:main;
+
+#import lib;
+#import mid;
+
+fn main() -> i32 {
+    var a: i32 = twice(3);              /* calls = 1 */
+    var b: i32 = from_mid();            /* 7 + (40 + calls = 3) = 50 */
+    var c: i64 = twice(2);              /* calls = 4 */
+    var bx: Box<i32> = Box<i32>::make(5);
+    bx.put(bx.get() + 2);               /* 7 */
+    return a + b + count() + @static_cast<i32>(c) + bx.get() + boxed();   /* 3 + 50 + 4 + 2 + 7 + 20 */
+}

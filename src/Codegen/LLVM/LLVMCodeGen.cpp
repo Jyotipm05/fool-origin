@@ -859,7 +859,7 @@ private:
             terminator(fn.m_blocks[b].m_terminator);
         }
 
-        std::string out = "define " + ret + " " + symbol + "(" + params + ") {\n" + m_body + "}\n\n";
+        std::string out = std::string("define ") + (fn.m_is_instance ? "linkonce_odr " : "") + ret + " " + symbol + "(" + params + ") {\n" + m_body + "}\n\n";
         if (is_entry(fn)) out += entry_wrapper(fn, symbol);
         return out;
     }

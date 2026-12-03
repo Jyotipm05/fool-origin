@@ -1,0 +1,16 @@
+/*
+   Program test: a generic enum, a generic class and nested generic instances of another module are instantiated by the module
+   that calls them.
+*/
+// expect-exit: 15
+
+module tests:programs:generics_enum:main;
+
+#import lib;
+
+fn main() -> i32 {
+    var m: Maybe<i32> = wrap(9);
+    var n: Maybe<i32> = Maybe<i32>::None;
+    var bb: Box<Box<i32>> = nested(4);
+    return unwrap_or(m, 1) + unwrap_or(n, 2) + bb.item.item;   /* 9 + 2 + 4 */
+}

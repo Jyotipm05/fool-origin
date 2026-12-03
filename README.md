@@ -573,8 +573,7 @@ every arm value converted to the type of the whole match.
 
 What is not lowered is kept as `fn name: not lowerable yet: <reason> (line N)` instead of being skipped: lambdas, an enum variant whose generic arguments nothing determines, qualified paths other than enum variants, constant generic arguments, async functions, reflection
 intrinsics, function values, calls the checker could not bind, types and generic definitions from modules that are not
-loaded (instantiation needs the definition's body, so a generic defined in another module is not instantiated yet), and
-calls on a struct literal receiver (the checker does not bind them). The last line of the dump counts how many
+loaded, and calls on a struct literal receiver (the checker does not bind them). The last line of the dump counts how many
 functions were lowered and how many generic templates there are.
 
 ### MIR v1
@@ -673,6 +672,10 @@ is a `clang` (`--clang <path>`, else `$FOOL_CLANG`, else `clang` on the PATH; `-
   call's own types, a variable of another module through an `external` declaration; the module that declares a function or
   variable defines it (every variable of a module is defined, used there or not), so the program links without duplicates.
   Exactly one module may have `fn main`.
+- **Generics across modules.** A generic function, class or enum of another module is instantiated by the module that calls
+  it, from the declaring module's own declarations and checker results, so its body may use that module's private functions,
+  variables and types. Each module that needs an instance defines it itself as `linkonce_odr`, so two modules that both use
+  `twice<i32>` link without a duplicate symbol.
 - **Build steps and link settings.** `fool.toml` can list `[build.steps.<name>]` commands (an argument array, no shell, with
   `{out}`, `{clang}`, `{os}`... placeholders, `inputs`/`outputs` for up-to-date checks, `os`, `env`, `cwd`) that run before the
   modules are read, and a `[link]` table (`libs`, `search`, `objects`, `c_sources`, `args`, also per system) for the final
@@ -680,7 +683,7 @@ is a `clang` (`--clang <path>`, else `$FOOL_CLANG`, else `clang` on the PATH; `-
   `perl Configure` + `make` and link it (`docs/language.md`, "Build steps and linking"). Dynamic linking and hot reloading
   are planned on top of it.
 - **What is not emitted yet.** Globals whose initial value is not a literal (`constx N: i32 = 2 + 3;`), ruleset and
-  blueprint dispatch, lambdas and function values, generic functions defined in another module,
+  blueprint dispatch, lambdas and function values,
   and passing a class, an enum with payloads or a value-holding optional to a C function (the C layout is not implemented).
   A function that uses one is not dropped silently: the IR lists it as `; not emitted: <function>: <reason>`. A build
   follows the calls from `main` and refuses only what `main` can reach (`cannot build: N function(s) that 'main' reaches

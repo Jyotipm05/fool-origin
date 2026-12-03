@@ -1,0 +1,56 @@
+module tests:programs:generics:lib;
+
+var calls: i32 = 0;
+
+fn bump() -> i32 {
+    calls = calls + 1;
+    return calls;
+}
+
+pub struct Tag {
+    pub id: i32;
+}
+
+fn secret(t: Tag) -> i32 {
+    return t.id * 10;
+}
+
+/* A generic body may use what only its own module sees: a private variable, a private function, a type, another generic. */
+pub fn twice<T>(x: T) -> T {
+    bump();
+    return same(x);
+}
+
+pub fn same<T>(x: T) -> T {
+    return x;
+}
+
+pub fn tagged<T>(x: T) -> i32 {
+    var t: Tag = Tag { id: 4 };
+    bump();
+    return secret(t) + calls;
+}
+
+pub fn count() -> i32 {
+    return calls;
+}
+
+pub class Box<T> {
+    pub item: T;
+
+    pub fn get(this &const self) -> T;
+    pub fn put(this &self, item: T);
+    pub fn make(item: T) -> Box<T>;
+}
+
+fn Box<T>::get(this &const self) -> T {
+    return self.item;
+}
+
+fn Box<T>::put(this &self, item: T) {
+    self.item = item;
+}
+
+fn Box<T>::make(item: T) -> Box<T> {
+    return Box<T> { item: item };
+}
