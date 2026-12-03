@@ -102,41 +102,102 @@ set_source_files_properties(src/Module/BMICache.cpp PROPERTIES
 include(CTest)
 
 if (BUILD_TESTING)
-    # 1. Whole-workspace check: resolves every import, orders the module graph and runs the
-    #    type checker over stdlib/ and examples/ (including import-template instantiations).
-    add_test(NAME foolc_project_check
-             COMMAND foolc --project -I stdlib -I examples
-             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    set_tests_properties(foolc_project_check PROPERTIES LABELS "smoke;project")
+    # Tests are registered as groups: each group is one ctest test that runs many cases through tests/run_cases.cmake and
+    # reports every failing case (with its command and output) instead of stopping at the first. The cases of a group are
+    # written to <build>/test_cases/<group>.txt now, at configure time; see the header of tests/run_cases.cmake for the format.
+    # Run one case on its own with: cmake -DFOOLC=<foolc> -DSOURCE_DIR=<repo> -DBINARY_DIR=<build>
+    #                                     -DCASES=<build>/test_cases/<group>.txt -DONLY=<case name regex> -P tests/run_cases.cmake
+    set(FOOL_CASES_DIR "${CMAKE_BINARY_DIR}/test_cases")
 
-    # 2. The same workspace for other hosted targets, to exercise @target / @if / platform file selection.
-    #    (wasm/wasi are not listed: the stdlib has no std::io / std::net backend for them yet.)
-    foreach(TARGET_TRIPLE linux-aarch64 darwin-aarch64 windows-x86_64)
-        add_test(NAME "foolc_project_check_${TARGET_TRIPLE}"
-                 COMMAND foolc --project --target ${TARGET_TRIPLE} -I stdlib -I examples
-                 WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-        set_tests_properties("foolc_project_check_${TARGET_TRIPLE}" PROPERTIES LABELS "project;targets")
+    function(fool_group_begin GROUP)
+        file(WRITE "${FOOL_CASES_DIR}/${GROUP}.txt" "")
+    endfunction()
+
+    # fool_case(<group> <ok|fail|golden> <name> <command...> [EXTRA <regex or golden file>])
+    # The command is the program and its arguments; @FOOLC@, @CMAKE@, @SOURCE@ and @BINARY@ stand for the foolc binary, cmake,
+    # the source tree and the build tree.
+    function(fool_case GROUP KIND NAME)
+        cmake_parse_arguments(CASE "" "EXTRA" "" ${ARGN})
+        string(JOIN "@@" COMMAND_TEXT ${CASE_UNPARSED_ARGUMENTS})
+        set(EXTRA "${CASE_EXTRA}")
+        if(EXTRA STREQUAL "")
+            set(EXTRA "@NONE@")
+        endif()
+        foreach(FIELD NAME COMMAND_TEXT EXTRA)
+            string(REPLACE ";" "@SEMI@" ${FIELD} "${${FIELD}}")
+            string(REPLACE "[" "@LB@" ${FIELD} "${${FIELD}}")
+            string(REPLACE "]" "@RB@" ${FIELD} "${${FIELD}}")
+        endforeach()
+        file(APPEND "${FOOL_CASES_DIR}/${GROUP}.txt" "${KIND}\t${NAME}\t${COMMAND_TEXT}\t${EXTRA}\n")
+    endfunction()
+
+    # Registers the group as the ctest test foolc_<group>.
+    function(fool_group_test GROUP)
+        add_test(NAME "foolc_${GROUP}"
+                 COMMAND ${CMAKE_COMMAND} -DFOOLC=$<TARGET_FILE:foolc> -DSOURCE_DIR=${CMAKE_SOURCE_DIR} -DBINARY_DIR=${CMAKE_BINARY_DIR}
+                         -DCASES=${FOOL_CASES_DIR}/${GROUP}.txt -P "${CMAKE_SOURCE_DIR}/tests/run_cases.cmake")
+        set_tests_properties("foolc_${GROUP}" PROPERTIES LABELS "${ARGN}")
+    endfunction()
+
+    # One case per file: `foolc -q <flags> <file>` must exit with 0 (negative fixtures are annotated with `// expect-error:`
+    # comments and foolc succeeds only when exactly those errors are reported).
+    function(fool_file_cases GROUP FLAGS)
+        foreach(FILE ${ARGN})
+            file(RELATIVE_PATH REL "${CMAKE_SOURCE_DIR}" "${FILE}")
+            fool_case(${GROUP} ok "${REL}" @FOOLC@ -q ${FLAGS} "${FILE}")
+        endforeach()
+    endfunction()
+
+    # Golden-file cases: the output of `foolc -q <flag> <file>` equals <file>.expected, plainly and on the tree decoded from
+    # the .flbmi encoding (--bmi-roundtrip), which is what a cache hit hands to the type checker.
+    function(fool_golden_cases GROUP DIR FLAG)
+        file(GLOB FILES LIST_DIRECTORIES false CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tests/${DIR}/*.fl")
+        foreach(FILE ${FILES})
+            get_filename_component(NAME "${FILE}" NAME_WE)
+            fool_case(${GROUP} golden "${DIR}/${NAME}" @FOOLC@ -q ${FLAG} "${FILE}"
+                      EXTRA "${CMAKE_SOURCE_DIR}/tests/${DIR}/${NAME}.expected")
+            fool_case(${GROUP} golden "${DIR}/${NAME} (bmi roundtrip)" @FOOLC@ -q ${FLAG} --bmi-roundtrip "${FILE}"
+                      EXTRA "${CMAKE_SOURCE_DIR}/tests/${DIR}/${NAME}.expected")
+        endforeach()
+    endfunction()
+
+    foreach(GROUP workspace project packages sources negative positive borrow warn bmi calls types reflection hir mir llvm run programs)
+        fool_group_begin(${GROUP})
     endforeach()
 
-    # 2b. Project-mode fixtures: a valid import-template instantiation, and graph errors that must
-    #     be reported (cycle, unresolved import, unknown template parameter).
-    # A test labelled `negative` expects foolc to reject the project: tests/expect_failure.cmake runs it, requires the
-    # non-zero exit and the message, and exits 0 itself, so the test is a plain pass for ctest, CLion and CI. Any other
-    # test passes when foolc succeeds and its output matches.
+    # 1. Whole workspace: resolves every import, orders the module graph and runs the type checker over stdlib/ and
+    #    examples/ (including import-template instantiations), for the host and for other hosted targets to exercise
+    #    @target / @if / platform file selection (wasm/wasi are not listed: the stdlib has no std::io / std::net backend
+    #    for them yet), under the borrow checker, with the .flbmi round trip, with every HIR-lowered function built into a
+    #    verified MIR graph, and with the bound calls of examples/03_middle_defaults.
+    fool_case(workspace ok "check" @FOOLC@ --project -I stdlib -I examples)
+    foreach(TARGET_TRIPLE linux-aarch64 darwin-aarch64 windows-x86_64)
+        fool_case(workspace ok "check for ${TARGET_TRIPLE}" @FOOLC@ --project --target ${TARGET_TRIPLE} -I stdlib -I examples)
+    endforeach()
+    fool_case(workspace ok "check under the borrow checker" @FOOLC@ --project --check-borrow -I stdlib -I examples)
+    fool_case(workspace ok "bmi round trip" @FOOLC@ --project --bmi-roundtrip --check-borrow --warn-shadow -I stdlib -I examples)
+    fool_case(workspace ok "mir of every function" @FOOLC@ -q --project --dump-mir -I stdlib -I examples)
+    fool_case(workspace ok "bound calls" @FOOLC@ --project --dump-calls -I stdlib -I examples
+              EXTRA "call render_box \\([0-9]+:[0-9]+\\): x=arg0 y=arg1 scale=default width=arg2 height=arg3 depth=default")
+    fool_group_test(workspace smoke project targets borrow bmi mir calls)
+
+    # 2. Project-mode fixtures (valid import-template instantiations, graph errors that must be reported, visibility, path
+    #    imports). A case labelled `negative` expects foolc to reject the project: a plain non-zero exit and the message.
+    #    Any other case passes when foolc succeeds and its output matches.
     function(add_foolc_run_test NAME DIR REGEX LABELS)
         set(extra_flags ${ARGN})
         if("negative" IN_LIST LABELS)
-            add_test(NAME "${NAME}"
-                     COMMAND ${CMAKE_COMMAND} "-DREGEX=${REGEX}" -P "${CMAKE_SOURCE_DIR}/tests/expect_failure.cmake"
-                             $<TARGET_FILE:foolc> --project ${extra_flags} -I "tests/project/${DIR}"
-                     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-            set_tests_properties("${NAME}" PROPERTIES LABELS "${LABELS}")
+            set(KIND fail)
         else()
-            add_test(NAME "${NAME}"
-                     COMMAND foolc --project ${extra_flags} -I "tests/project/${DIR}"
-                     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-            set_tests_properties("${NAME}" PROPERTIES LABELS "${LABELS}" PASS_REGULAR_EXPRESSION "${REGEX}")
+            set(KIND ok)
         endif()
+        if("packages" IN_LIST LABELS)
+            set(GROUP packages)
+        else()
+            set(GROUP project)
+        endif()
+        string(REGEX REPLACE "^foolc_" "" CASE_NAME "${NAME}")
+        fool_case(${GROUP} ${KIND} "${CASE_NAME}" @FOOLC@ --project ${extra_flags} -I "tests/project/${DIR}" EXTRA "${REGEX}")
     endfunction()
 
     function(add_project_test NAME DIR REGEX LABELS)
@@ -173,15 +234,14 @@ if (BUILD_TESTING)
     add_project_test(foolc_project_import_no_package import_errors "package 'nothere' is not installed" "project;negative")
     add_project_test(foolc_project_import_no_file import_errors "unresolved import 'nowhere:file': no file or folder '[^']*nowhere/file'" "project;negative")
     add_project_test(foolc_project_import_drive import_errors "unresolved import ':z:nothing': no file or folder 'Z:/nothing'" "project;negative")
+    fool_group_test(project project positive negative)
 
-    # 2d. fool.toml / overwrite.toml: package lookup in the project's `packages` folder and in shared collections.
+    # 3. fool.toml / overwrite.toml: package lookup in the project's `packages` folder and in shared collections.
     function(add_package_test NAME DIR REGEX LABELS)
         add_foolc_run_test("${NAME}" "${DIR}" "${REGEX}" "${LABELS}" --show-packages)
     endfunction()
 
-    add_test(NAME foolc_toml_selftest COMMAND foolc --toml-selftest)
-    set_tests_properties(foolc_toml_selftest PROPERTIES LABELS "project;packages"
-                         PASS_REGULAR_EXPRESSION "toml selftest: ok .*manifest selftest: ok")
+    fool_case(packages ok "toml selftest" @FOOLC@ --toml-selftest EXTRA "toml selftest: ok .*manifest selftest: ok")
     # Only what is imported is loaded: the unused package next to `shapes` has a syntax error and is never read.
     add_package_test(foolc_pkg_local pkg_local "project geometry-app 0.3.0.*shapes 1 -> tests/project/pkg_local/packages/shapes.*checked 2 module.s. from 2 file.s.*, 0 error" "project;packages;positive")
     add_package_test(foolc_pkg_global pkg_global "collections:.*pkg_global/collection.*mathx 2 -> tests/project/pkg_global/collection/mathx.*localtool [*] -> tests/project/pkg_global/packages/localtool.*checked 3 module.s. from 3 file.s.*, 0 error" "project;packages;positive")
@@ -205,296 +265,112 @@ if (BUILD_TESTING)
     # start at the file name; messages that quote a path (`generic_string`) always use `/`.
     add_package_test(foolc_pkg_syntax_error pkg_syntax "fool.toml:3:11: error: unterminated string" "project;packages;negative")
     add_package_test(foolc_pkg_syntax_error_overwrite pkg_syntax_overwrite "overwrite.toml:2:21: error: expected a value" "project;packages;negative")
+    fool_group_test(packages project packages positive negative)
 
-    # 3. Per-file parse + local checks for every example and stdlib file.
+    # 4. Per-file parse + local checks for every example and stdlib file.
     file(GLOB_RECURSE FOOL_SOURCE_FILES
         LIST_DIRECTORIES false
         CONFIGURE_DEPENDS
         "${CMAKE_SOURCE_DIR}/examples/*.fo" "${CMAKE_SOURCE_DIR}/examples/*.fl" "${CMAKE_SOURCE_DIR}/examples/*.fex"
         "${CMAKE_SOURCE_DIR}/stdlib/*.fo"   "${CMAKE_SOURCE_DIR}/stdlib/*.fl"   "${CMAKE_SOURCE_DIR}/stdlib/*.fex"
     )
-    foreach(SOURCE_FILE ${FOOL_SOURCE_FILES})
-        file(RELATIVE_PATH REL_FILE "${CMAKE_SOURCE_DIR}" "${SOURCE_FILE}")
-        string(REGEX REPLACE "[/\\\\.]" "_" TEST_NAME_CLEAN "${REL_FILE}")
-        if (REL_FILE MATCHES "^stdlib/")
-            set(TEST_LABEL "stdlib")
-        else()
-            set(TEST_LABEL "examples")
-        endif()
-        add_test(NAME "foolc_file_${TEST_NAME_CLEAN}"
-                 COMMAND foolc -q "${SOURCE_FILE}"
-                 WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-        set_tests_properties("foolc_file_${TEST_NAME_CLEAN}" PROPERTIES LABELS "${TEST_LABEL}")
-    endforeach()
+    fool_file_cases(sources "" ${FOOL_SOURCE_FILES})
+    fool_group_test(sources stdlib examples)
 
-    # 4. Negative tests: each file under tests/negative is annotated with `// expect-error:`
-    #    comments; foolc succeeds only when exactly those errors are reported.
+    # 5. Negative fixtures: each file under tests/negative is annotated with `// expect-error:` comments.
     file(GLOB_RECURSE FOOL_NEGATIVE_FILES LIST_DIRECTORIES false CONFIGURE_DEPENDS
         "${CMAKE_SOURCE_DIR}/tests/negative/*.fl" "${CMAKE_SOURCE_DIR}/tests/negative/*.fo")
-    foreach(NEGATIVE_FILE ${FOOL_NEGATIVE_FILES})
-        get_filename_component(NEGATIVE_NAME "${NEGATIVE_FILE}" NAME_WE)
-        add_test(NAME "foolc_negative_${NEGATIVE_NAME}"
-                 COMMAND foolc -q "${NEGATIVE_FILE}"
-                 WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-        set_tests_properties("foolc_negative_${NEGATIVE_NAME}" PROPERTIES LABELS "negative")
-    endforeach()
+    fool_file_cases(negative "" ${FOOL_NEGATIVE_FILES})
+    fool_group_test(negative negative)
 
-    # 5. Positive regression tests (must produce no errors).
+    # 6. Positive regression fixtures (must produce no errors).
     file(GLOB_RECURSE FOOL_POSITIVE_FILES LIST_DIRECTORIES false CONFIGURE_DEPENDS
         "${CMAKE_SOURCE_DIR}/tests/positive/*.fl" "${CMAKE_SOURCE_DIR}/tests/positive/*.fo")
-    foreach(POSITIVE_FILE ${FOOL_POSITIVE_FILES})
-        get_filename_component(POSITIVE_NAME "${POSITIVE_FILE}" NAME_WE)
-        add_test(NAME "foolc_positive_${POSITIVE_NAME}"
-                 COMMAND foolc -q "${POSITIVE_FILE}"
-                 WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-        set_tests_properties("foolc_positive_${POSITIVE_NAME}" PROPERTIES LABELS "positive")
-    endforeach()
-    # 6. Borrow checker (opt-in): fixtures run with --check-borrow.
-    file(GLOB_RECURSE FOOL_BORROW_FILES LIST_DIRECTORIES false CONFIGURE_DEPENDS
-        "${CMAKE_SOURCE_DIR}/tests/borrow/*.fl")
-    foreach(BORROW_FILE ${FOOL_BORROW_FILES})
-        get_filename_component(BORROW_NAME "${BORROW_FILE}" NAME_WE)
-        add_test(NAME "foolc_borrow_${BORROW_NAME}"
-                 COMMAND foolc -q --check-borrow "${BORROW_FILE}"
-                 WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-        set_tests_properties("foolc_borrow_${BORROW_NAME}" PROPERTIES LABELS "borrow")
-    endforeach()
+    fool_file_cases(positive "" ${FOOL_POSITIVE_FILES})
+    fool_group_test(positive positive)
 
-    # 7. The whole workspace must also be clean under the borrow checker.
-    add_test(NAME foolc_project_check_borrow
-             COMMAND foolc --project --check-borrow -I stdlib -I examples
-             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    set_tests_properties(foolc_project_check_borrow PROPERTIES LABELS "project;borrow")
-    # 8. Warnings: fixtures run with --warn-shadow (expect-warning markers); a clean file must also pass -Werror.
-    file(GLOB_RECURSE FOOL_WARN_FILES LIST_DIRECTORIES false CONFIGURE_DEPENDS
-        "${CMAKE_SOURCE_DIR}/tests/warn/*.fl")
-    foreach(WARN_FILE ${FOOL_WARN_FILES})
-        get_filename_component(WARN_NAME "${WARN_FILE}" NAME_WE)
-        add_test(NAME "foolc_warn_${WARN_NAME}"
-                 COMMAND foolc -q --warn-shadow "${WARN_FILE}"
-                 WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-        set_tests_properties("foolc_warn_${WARN_NAME}" PROPERTIES LABELS "warn")
-    endforeach()
-    add_test(NAME foolc_warn_clean_werror
-             COMMAND foolc -q --warn-shadow -Werror "${CMAKE_SOURCE_DIR}/tests/warn/no_shadow.fl"
-             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    set_tests_properties(foolc_warn_clean_werror PROPERTIES LABELS "warn")
-    # -Werror turns the shadowing warnings into a failing exit; expect_failure.cmake makes that a plain pass.
-    add_test(NAME foolc_warn_werror_fails
-             COMMAND ${CMAKE_COMMAND} "-DREGEX=declaration of 'total' shadows a declaration" -P "${CMAKE_SOURCE_DIR}/tests/expect_failure.cmake"
-                     $<TARGET_FILE:foolc> -q --warn-shadow -Werror "${CMAKE_SOURCE_DIR}/tests/positive/shadowing.fl"
-             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    set_tests_properties(foolc_warn_werror_fails PROPERTIES LABELS "warn")
+    # 7. Borrow checker (opt-in): fixtures run with --check-borrow.
+    file(GLOB_RECURSE FOOL_BORROW_FILES LIST_DIRECTORIES false CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tests/borrow/*.fl")
+    fool_file_cases(borrow --check-borrow ${FOOL_BORROW_FILES})
+    fool_group_test(borrow borrow)
 
-    # 9. .flbmi cache. The self-test checks SHA-256, the key, the codec (round trip, truncation and
-    #    bit flips) and the on-disk behaviour. The round-trip runs repeat the groups above on the tree
-    #    decoded from the encoded file, which is exactly what a cache hit hands to the type checker.
-    #    cache_cycle.cmake drives a cold/warm/edited/damaged sequence through the real binary.
-    add_test(NAME foolc_bmi_selftest
-             COMMAND foolc --bmi-selftest ${FOOL_SOURCE_FILES} ${FOOL_POSITIVE_FILES}
-             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    add_test(NAME foolc_bmi_roundtrip_sources
-             COMMAND foolc -q --bmi-roundtrip ${FOOL_SOURCE_FILES}
-             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    add_test(NAME foolc_bmi_roundtrip_positive
-             COMMAND foolc -q --bmi-roundtrip ${FOOL_POSITIVE_FILES}
-             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    add_test(NAME foolc_bmi_roundtrip_negative
-             COMMAND foolc -q --bmi-roundtrip ${FOOL_NEGATIVE_FILES}
-             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    add_test(NAME foolc_bmi_roundtrip_borrow
-             COMMAND foolc -q --bmi-roundtrip --check-borrow ${FOOL_BORROW_FILES}
-             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    add_test(NAME foolc_bmi_roundtrip_warn
-             COMMAND foolc -q --bmi-roundtrip --warn-shadow ${FOOL_WARN_FILES}
-             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    add_test(NAME foolc_bmi_roundtrip_project
-             COMMAND foolc --project --bmi-roundtrip --check-borrow --warn-shadow -I stdlib -I examples
-             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    # 8. Warnings: fixtures run with --warn-shadow (expect-warning markers); a clean file must also pass -Werror, and
+    #    -Werror turns the shadowing warnings into a failing exit.
+    file(GLOB_RECURSE FOOL_WARN_FILES LIST_DIRECTORIES false CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tests/warn/*.fl")
+    fool_file_cases(warn --warn-shadow ${FOOL_WARN_FILES})
+    fool_case(warn ok "clean file under -Werror" @FOOLC@ -q --warn-shadow -Werror "${CMAKE_SOURCE_DIR}/tests/warn/no_shadow.fl")
+    fool_case(warn fail "-Werror fails on shadowing" @FOOLC@ -q --warn-shadow -Werror "${CMAKE_SOURCE_DIR}/tests/positive/shadowing.fl"
+              EXTRA "declaration of 'total' shadows a declaration")
+    fool_group_test(warn warn)
+
+    # 9. .flbmi cache. The self-test checks SHA-256, the key, the codec (round trip, truncation and bit flips) and the
+    #    on-disk behaviour. The round-trip cases repeat the groups above on the tree decoded from the encoded file, which
+    #    is exactly what a cache hit hands to the type checker. cache_cycle.cmake drives a cold/warm/edited/damaged
+    #    sequence through the real binary.
+    fool_case(bmi ok "selftest" @FOOLC@ --bmi-selftest ${FOOL_SOURCE_FILES} ${FOOL_POSITIVE_FILES})
+    fool_case(bmi ok "round trip: stdlib and examples" @FOOLC@ -q --bmi-roundtrip ${FOOL_SOURCE_FILES})
+    fool_case(bmi ok "round trip: positive" @FOOLC@ -q --bmi-roundtrip ${FOOL_POSITIVE_FILES})
+    fool_case(bmi ok "round trip: negative" @FOOLC@ -q --bmi-roundtrip ${FOOL_NEGATIVE_FILES})
+    fool_case(bmi ok "round trip: borrow" @FOOLC@ -q --bmi-roundtrip --check-borrow ${FOOL_BORROW_FILES})
+    fool_case(bmi ok "round trip: warn" @FOOLC@ -q --bmi-roundtrip --warn-shadow ${FOOL_WARN_FILES})
     string(REPLACE ";" "|" FOOL_NEGATIVE_FILE_ARG "${FOOL_NEGATIVE_FILES}")
-    add_test(NAME foolc_bmi_cache_cycle
-             COMMAND ${CMAKE_COMMAND}
-                     -DFOOLC=$<TARGET_FILE:foolc>
-                     -DSOURCE_DIR=${CMAKE_SOURCE_DIR}
-                     -DWORK_DIR=${CMAKE_BINARY_DIR}/bmi-cache-test
-                     "-DNEGATIVE_FILES_ARG=${FOOL_NEGATIVE_FILE_ARG}"
-                     -P ${CMAKE_SOURCE_DIR}/tests/cache/cache_cycle.cmake)
-    # 10. Bound calls (`--dump-calls`): named arguments in canonical slots with defaults filled, compared
-    #     with golden files; the project run checks the same shape on examples/03_middle_defaults.
-    file(GLOB FOOL_CALL_FILES LIST_DIRECTORIES false CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tests/calls/*.fl")
-    foreach(CALL_FILE ${FOOL_CALL_FILES})
-        get_filename_component(CALL_NAME "${CALL_FILE}" NAME_WE)
-        add_test(NAME "foolc_calls_${CALL_NAME}"
-                 COMMAND ${CMAKE_COMMAND} -DFOOLC=$<TARGET_FILE:foolc> -DINPUT=${CALL_FILE}
-                         -DEXPECTED=${CMAKE_SOURCE_DIR}/tests/calls/${CALL_NAME}.expected
-                         -P ${CMAKE_SOURCE_DIR}/tests/calls/run_golden.cmake)
-        set_tests_properties("foolc_calls_${CALL_NAME}" PROPERTIES LABELS "calls")
-        # Same output (columns included) on the tree decoded from the .flbmi encoding.
-        add_test(NAME "foolc_calls_${CALL_NAME}_roundtrip"
-                 COMMAND ${CMAKE_COMMAND} -DFOOLC=$<TARGET_FILE:foolc> -DINPUT=${CALL_FILE} -DEXTRA=--bmi-roundtrip
-                         -DEXPECTED=${CMAKE_SOURCE_DIR}/tests/calls/${CALL_NAME}.expected
-                         -P ${CMAKE_SOURCE_DIR}/tests/calls/run_golden.cmake)
-        set_tests_properties("foolc_calls_${CALL_NAME}_roundtrip" PROPERTIES LABELS "calls;bmi")
-    endforeach()
-    # 11. Expression types (`--dump-types`), same golden-file mechanism.
-    file(GLOB FOOL_TYPE_FILES LIST_DIRECTORIES false CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tests/types/*.fl")
-    foreach(TYPE_FILE ${FOOL_TYPE_FILES})
-        get_filename_component(TYPE_NAME "${TYPE_FILE}" NAME_WE)
-        foreach(VARIANT plain roundtrip)
-            set(EXTRA_FLAG "")
-            set(TEST_SUFFIX "")
-            set(TEST_LABELS "types")
-            if(VARIANT STREQUAL "roundtrip")
-                set(EXTRA_FLAG "--bmi-roundtrip")
-                set(TEST_SUFFIX "_roundtrip")
-                set(TEST_LABELS "types;bmi")
-            endif()
-            add_test(NAME "foolc_types_${TYPE_NAME}${TEST_SUFFIX}"
-                     COMMAND ${CMAKE_COMMAND} -DFOOLC=$<TARGET_FILE:foolc> -DINPUT=${TYPE_FILE} -DFLAG=--dump-types
-                             -DEXTRA=${EXTRA_FLAG} -DEXPECTED=${CMAKE_SOURCE_DIR}/tests/types/${TYPE_NAME}.expected
-                             -P ${CMAKE_SOURCE_DIR}/tests/calls/run_golden.cmake)
-            set_tests_properties("foolc_types_${TYPE_NAME}${TEST_SUFFIX}" PROPERTIES LABELS "${TEST_LABELS}")
-        endforeach()
-    endforeach()
-    # 12. Reflection metadata (`--dump-reflection`), same golden-file mechanism.
-    file(GLOB FOOL_REFLECTION_FILES LIST_DIRECTORIES false CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tests/reflection/*.fl")
-    foreach(REFLECTION_FILE ${FOOL_REFLECTION_FILES})
-        get_filename_component(REFLECTION_NAME "${REFLECTION_FILE}" NAME_WE)
-        foreach(VARIANT plain roundtrip)
-            set(EXTRA_FLAG "")
-            set(TEST_SUFFIX "")
-            set(TEST_LABELS "reflection")
-            if(VARIANT STREQUAL "roundtrip")
-                set(EXTRA_FLAG "--bmi-roundtrip")
-                set(TEST_SUFFIX "_roundtrip")
-                set(TEST_LABELS "reflection;bmi")
-            endif()
-            add_test(NAME "foolc_reflection_${REFLECTION_NAME}${TEST_SUFFIX}"
-                     COMMAND ${CMAKE_COMMAND} -DFOOLC=$<TARGET_FILE:foolc> -DINPUT=${REFLECTION_FILE} -DFLAG=--dump-reflection
-                             -DEXTRA=${EXTRA_FLAG} -DEXPECTED=${CMAKE_SOURCE_DIR}/tests/reflection/${REFLECTION_NAME}.expected
-                             -P ${CMAKE_SOURCE_DIR}/tests/calls/run_golden.cmake)
-            set_tests_properties("foolc_reflection_${REFLECTION_NAME}${TEST_SUFFIX}" PROPERTIES LABELS "${TEST_LABELS}")
-        endforeach()
-    endforeach()
-    # 13. HIR lowering (`--dump-hir`), same golden-file mechanism.
-    file(GLOB FOOL_HIR_FILES LIST_DIRECTORIES false CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tests/hir/*.fl")
-    foreach(HIR_FILE ${FOOL_HIR_FILES})
-        get_filename_component(HIR_NAME "${HIR_FILE}" NAME_WE)
-        foreach(VARIANT plain roundtrip)
-            set(EXTRA_FLAG "")
-            set(TEST_SUFFIX "")
-            set(TEST_LABELS "hir")
-            if(VARIANT STREQUAL "roundtrip")
-                set(EXTRA_FLAG "--bmi-roundtrip")
-                set(TEST_SUFFIX "_roundtrip")
-                set(TEST_LABELS "hir;bmi")
-            endif()
-            add_test(NAME "foolc_hir_${HIR_NAME}${TEST_SUFFIX}"
-                     COMMAND ${CMAKE_COMMAND} -DFOOLC=$<TARGET_FILE:foolc> -DINPUT=${HIR_FILE} -DFLAG=--dump-hir
-                             -DEXTRA=${EXTRA_FLAG} -DEXPECTED=${CMAKE_SOURCE_DIR}/tests/hir/${HIR_NAME}.expected
-                             -P ${CMAKE_SOURCE_DIR}/tests/calls/run_golden.cmake)
-            set_tests_properties("foolc_hir_${HIR_NAME}${TEST_SUFFIX}" PROPERTIES LABELS "${TEST_LABELS}")
-        endforeach()
-    endforeach()
-    # 14. MIR (`--dump-mir`): golden files; the verifier runs on every dump and reports failures as errors.
-    file(GLOB FOOL_MIR_FILES LIST_DIRECTORIES false CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tests/mir/*.fl")
-    foreach(MIR_FILE ${FOOL_MIR_FILES})
-        get_filename_component(MIR_NAME "${MIR_FILE}" NAME_WE)
-        foreach(VARIANT plain roundtrip)
-            set(EXTRA_FLAG "")
-            set(TEST_SUFFIX "")
-            set(TEST_LABELS "mir")
-            if(VARIANT STREQUAL "roundtrip")
-                set(EXTRA_FLAG "--bmi-roundtrip")
-                set(TEST_SUFFIX "_roundtrip")
-                set(TEST_LABELS "mir;bmi")
-            endif()
-            add_test(NAME "foolc_mir_${MIR_NAME}${TEST_SUFFIX}"
-                     COMMAND ${CMAKE_COMMAND} -DFOOLC=$<TARGET_FILE:foolc> -DINPUT=${MIR_FILE} -DFLAG=--dump-mir
-                             -DEXTRA=${EXTRA_FLAG} -DEXPECTED=${CMAKE_SOURCE_DIR}/tests/mir/${MIR_NAME}.expected
-                             -P ${CMAKE_SOURCE_DIR}/tests/calls/run_golden.cmake)
-            set_tests_properties("foolc_mir_${MIR_NAME}${TEST_SUFFIX}" PROPERTIES LABELS "${TEST_LABELS}")
-        endforeach()
-    endforeach()
-    add_test(NAME foolc_mir_selftest COMMAND foolc --mir-selftest)
-    set_tests_properties(foolc_mir_selftest PROPERTIES LABELS "mir" PASS_REGULAR_EXPRESSION "mir selftest: ok")
-    # Every function of stdlib/ and examples/ that HIR lowers must also build into a verified MIR graph.
-    add_test(NAME foolc_mir_project
-             COMMAND foolc -q --project --dump-mir -I stdlib -I examples
-             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    set_tests_properties(foolc_mir_project PROPERTIES LABELS "mir;project")
-    add_test(NAME foolc_calls_project
-             COMMAND foolc --project --dump-calls -I stdlib -I examples
-             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    set_tests_properties(foolc_calls_project PROPERTIES LABELS "calls;project"
-        PASS_REGULAR_EXPRESSION
-        "call render_box \\([0-9]+:[0-9]+\\): x=arg0 y=arg1 scale=default width=arg2 height=arg3 depth=default")
+    fool_case(bmi ok "cache cycle" @CMAKE@ -DFOOLC=@FOOLC@ -DSOURCE_DIR=@SOURCE@ -DWORK_DIR=@BINARY@/bmi-cache-test
+              "-DNEGATIVE_FILES_ARG=${FOOL_NEGATIVE_FILE_ARG}" -P @SOURCE@/tests/cache/cache_cycle.cmake)
+    fool_group_test(bmi bmi)
 
-    # 15. LLVM backend (`--emit-llvm`): golden IR files, with the same plain / BMI-roundtrip variants as above.
-    file(GLOB FOOL_LLVM_FILES LIST_DIRECTORIES false CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tests/llvm/*.fl")
-    foreach(LLVM_FILE ${FOOL_LLVM_FILES})
-        get_filename_component(LLVM_NAME "${LLVM_FILE}" NAME_WE)
-        foreach(VARIANT plain roundtrip)
-            set(EXTRA_FLAG "")
-            set(TEST_SUFFIX "")
-            set(TEST_LABELS "llvm")
-            if(VARIANT STREQUAL "roundtrip")
-                set(EXTRA_FLAG "--bmi-roundtrip")
-                set(TEST_SUFFIX "_roundtrip")
-                set(TEST_LABELS "llvm;bmi")
-            endif()
-            add_test(NAME "foolc_llvm_${LLVM_NAME}${TEST_SUFFIX}"
-                     COMMAND ${CMAKE_COMMAND} -DFOOLC=$<TARGET_FILE:foolc> -DINPUT=${LLVM_FILE} -DFLAG=--emit-llvm
-                             -DEXTRA=${EXTRA_FLAG} -DEXPECTED=${CMAKE_SOURCE_DIR}/tests/llvm/${LLVM_NAME}.expected
-                             -P ${CMAKE_SOURCE_DIR}/tests/calls/run_golden.cmake)
-            set_tests_properties("foolc_llvm_${LLVM_NAME}${TEST_SUFFIX}" PROPERTIES LABELS "${TEST_LABELS}")
-        endforeach()
-    endforeach()
-    # `--build` refuses a program whose `main` reaches functions the backend cannot emit, and a program without `fn main`.
-    add_test(NAME foolc_llvm_build_unsupported
-             COMMAND ${CMAKE_COMMAND} "-DREGEX=1 function\\(s\\) that 'main' reaches cannot be compiled to LLVM yet"
-                     -P "${CMAKE_SOURCE_DIR}/tests/expect_failure.cmake"
-                     $<TARGET_FILE:foolc> -q --build ${CMAKE_SOURCE_DIR}/tests/build_fail/reached_unsupported.fl
-                     -o ${CMAKE_BINARY_DIR}/tests_llvm/reached_unsupported${CMAKE_EXECUTABLE_SUFFIX})
-    add_test(NAME foolc_llvm_build_no_main
-             COMMAND ${CMAKE_COMMAND} "-DREGEX=the program has no 'fn main\\(\\)'"
-                     -P "${CMAKE_SOURCE_DIR}/tests/expect_failure.cmake"
-                     $<TARGET_FILE:foolc> -q --build ${CMAKE_SOURCE_DIR}/tests/llvm/scalars.fl
-                     -o ${CMAKE_BINARY_DIR}/tests_llvm/scalars${CMAKE_EXECUTABLE_SUFFIX})
-    set_tests_properties(foolc_llvm_build_unsupported foolc_llvm_build_no_main PROPERTIES LABELS "llvm")
-    # Programs that are built with clang, run, and checked for their exit status and output (tests/run_program.cmake).
-    # Needs a clang at test time; without one these tests are simply not registered.
+    # 10-14. Golden files, each plain and on the BMI round trip: bound calls (`--dump-calls`, named arguments in canonical
+    #        slots with defaults filled), expression types (`--dump-types`), reflection metadata (`--dump-reflection`), HIR
+    #        lowering (`--dump-hir`), MIR (`--dump-mir`, the verifier runs on every dump and reports failures as errors).
+    fool_golden_cases(calls calls --dump-calls)
+    fool_group_test(calls calls bmi)
+    fool_golden_cases(types types --dump-types)
+    fool_group_test(types types bmi)
+    fool_golden_cases(reflection reflection --dump-reflection)
+    fool_group_test(reflection reflection bmi)
+    fool_golden_cases(hir hir --dump-hir)
+    fool_group_test(hir hir bmi)
+    fool_golden_cases(mir mir --dump-mir)
+    fool_case(mir ok "selftest" @FOOLC@ --mir-selftest EXTRA "mir selftest: ok")
+    fool_group_test(mir mir bmi)
+
+    # 15. LLVM backend (`--emit-llvm`): golden IR files. `--build` refuses a program whose `main` reaches functions the
+    #     backend cannot emit, and a program without `fn main`.
+    fool_golden_cases(llvm llvm --emit-llvm)
+    fool_case(llvm fail "build refuses unsupported functions that main reaches"
+              @FOOLC@ -q --build "${CMAKE_SOURCE_DIR}/tests/build_fail/reached_unsupported.fl"
+              -o "${CMAKE_BINARY_DIR}/tests_llvm/reached_unsupported${CMAKE_EXECUTABLE_SUFFIX}"
+              EXTRA "1 function\\(s\\) that 'main' reaches cannot be compiled to LLVM yet")
+    fool_case(llvm fail "build refuses a program without main"
+              @FOOLC@ -q --build "${CMAKE_SOURCE_DIR}/tests/llvm/scalars.fl"
+              -o "${CMAKE_BINARY_DIR}/tests_llvm/scalars${CMAKE_EXECUTABLE_SUFFIX}"
+              EXTRA "the program has no 'fn main\\(\\)'")
+    fool_group_test(llvm llvm bmi)
+
+    # 16. Programs that are built with clang, run, and checked for their exit status and output (tests/run_program.cmake).
+    #     Needs a clang at test time; without one these groups are simply not registered.
     find_program(FOOL_CLANG NAMES clang clang-18 clang-19 clang-20)
     if(FOOL_CLANG)
         file(GLOB FOOL_RUN_FILES LIST_DIRECTORIES false CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tests/run/*.fl")
         foreach(RUN_FILE ${FOOL_RUN_FILES})
             get_filename_component(RUN_NAME "${RUN_FILE}" NAME_WE)
-            add_test(NAME "foolc_run_${RUN_NAME}"
-                     COMMAND ${CMAKE_COMMAND} -DFOOLC=$<TARGET_FILE:foolc> -DINPUT=${RUN_FILE} -DCLANG=${FOOL_CLANG}
-                             -DWORK=${CMAKE_BINARY_DIR}/tests_run -P ${CMAKE_SOURCE_DIR}/tests/run_program.cmake)
-            set_tests_properties("foolc_run_${RUN_NAME}" PROPERTIES LABELS "llvm;run")
+            fool_case(run ok "run/${RUN_NAME}" @CMAKE@ -DFOOLC=@FOOLC@ -DINPUT=${RUN_FILE} -DCLANG=${FOOL_CLANG}
+                      -DWORK=@BINARY@/tests_run -P @SOURCE@/tests/run_program.cmake)
         endforeach()
+        fool_group_test(run llvm run)
         # Programs of several modules: tests/programs/<name>/main.fl is the entry, the other files are found through its imports.
         file(GLOB FOOL_PROGRAM_ENTRIES LIST_DIRECTORIES false CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tests/programs/*/main.fl")
         foreach(PROGRAM_ENTRY ${FOOL_PROGRAM_ENTRIES})
             get_filename_component(PROGRAM_DIR "${PROGRAM_ENTRY}" DIRECTORY)
             get_filename_component(PROGRAM_NAME "${PROGRAM_DIR}" NAME)
-            add_test(NAME "foolc_program_${PROGRAM_NAME}"
-                     COMMAND ${CMAKE_COMMAND} -DFOOLC=$<TARGET_FILE:foolc> -DINPUT=${PROGRAM_ENTRY} -DNAME=${PROGRAM_NAME}
-                             -DCLANG=${FOOL_CLANG} -DWORK=${CMAKE_BINARY_DIR}/tests_run -P ${CMAKE_SOURCE_DIR}/tests/run_program.cmake)
-            set_tests_properties("foolc_program_${PROGRAM_NAME}" PROPERTIES LABELS "llvm;run;program")
+            fool_case(programs ok "programs/${PROGRAM_NAME}" @CMAKE@ -DFOOLC=@FOOLC@ -DINPUT=${PROGRAM_ENTRY} -DNAME=${PROGRAM_NAME}
+                      -DCLANG=${FOOL_CLANG} -DWORK=@BINARY@/tests_run -P @SOURCE@/tests/run_program.cmake)
         endforeach()
         # Build steps and link settings of fool.toml (tests/build_steps/basic is copied and built several times).
-        add_test(NAME foolc_build_steps
-                 COMMAND ${CMAKE_COMMAND} -DFOOLC=$<TARGET_FILE:foolc> -DCLANG=${FOOL_CLANG}
-                         -DFIXTURE=${CMAKE_SOURCE_DIR}/tests/build_steps/basic -DWORK=${CMAKE_BINARY_DIR}/tests_build_steps
-                         -P ${CMAKE_SOURCE_DIR}/tests/build_steps/run_steps.cmake)
-        set_tests_properties(foolc_build_steps PROPERTIES LABELS "llvm;run;program")
+        fool_case(programs ok "build steps" @CMAKE@ -DFOOLC=@FOOLC@ -DCLANG=${FOOL_CLANG}
+                  -DFIXTURE=@SOURCE@/tests/build_steps/basic -DWORK=@BINARY@/tests_build_steps
+                  -P @SOURCE@/tests/build_steps/run_steps.cmake)
+        fool_group_test(programs llvm run program)
     else()
-        message(STATUS "clang not found: the tests that build and run programs (tests/run) are not registered")
+        message(STATUS "clang not found: the tests that build and run programs (tests/run, tests/programs) are not registered")
     endif()
-
-    set_tests_properties(foolc_bmi_selftest foolc_bmi_roundtrip_sources foolc_bmi_roundtrip_positive
-                         foolc_bmi_roundtrip_negative foolc_bmi_roundtrip_borrow foolc_bmi_roundtrip_warn
-                         foolc_bmi_roundtrip_project foolc_bmi_cache_cycle PROPERTIES LABELS "bmi")
 endif()

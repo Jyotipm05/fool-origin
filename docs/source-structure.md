@@ -263,11 +263,24 @@ the statement, plus the common arm type, recorded in `m_expr_types`), `kill_assi
 
 ## 7. Tests
 
-Tests that expect foolc to reject something (`negative` project fixtures, `foolc_warn_werror_fails`) run through
-`tests/expect_failure.cmake`: it requires a plain non-zero exit and a matching message, then exits 0 itself, so they read as
-passes in ctest, CLion and CI (not as a failing command rescued by `PASS_REGULAR_EXPRESSION`).
+The suite is 17 ctest tests, one per group (`foolc_workspace`, `foolc_project`, `foolc_packages`, `foolc_sources`,
+`foolc_negative`, `foolc_positive`, `foolc_borrow`, `foolc_warn`, `foolc_bmi`, `foolc_calls`, `foolc_types`, `foolc_reflection`,
+`foolc_hir`, `foolc_mir`, `foolc_llvm`, `foolc_run`, `foolc_programs`), and each group runs its cases (about 300 in all) through
+`tests/run_cases.cmake`. A group reports every failing case with its command and output, not only the first. CMake writes the
+cases of a group to `<build>/test_cases/<group>.txt` when it configures; a case is one of three kinds:
 
-`ctest --test-dir <build> -j` runs everything; `-L <label>` selects a group. All fixtures are `.fl` files under `tests/`.
+- `ok`: the command exits with 0 and, when a regex is given, its output matches;
+- `fail`: foolc must reject something (a `negative` project fixture, `-Werror` on shadowing, a refused `--build`): a plain
+  non-zero exit (not a crash or signal) and a matching message; the case then passes, so rejections read as passes in ctest,
+  CLion and CI;
+- `golden`: the command exits with 0 and its stdout equals a `.expected` file.
+
+To run one case, name it: `cmake -DFOOLC=<build>/bin/foolc -DSOURCE_DIR=<repo> -DBINARY_DIR=<build>
+-DCASES=<build>/test_cases/types.txt -DONLY='^types/inference$' -P tests/run_cases.cmake` (`ONLY` is a regex on the case name;
+the names are listed in the `.txt` file). To add a fixture, drop the file in its `tests/` folder: the globs pick it up on the
+next configure and the case appears in its group.
+
+`ctest --test-dir <build> -j` runs everything; `-L <label>` selects groups. All fixtures are `.fl` files under `tests/`.
 
 | Directory | What it checks | Label |
 | :--- | :--- | :--- |
@@ -279,18 +292,17 @@ passes in ctest, CLion and CI (not as a failing command rescued by `PASS_REGULAR
 | `tests/types/` | `--dump-types` golden files | `types` |
 | `tests/reflection/` | `--dump-reflection` golden files | `reflection` |
 | `tests/hir/` | `--dump-hir` golden files | `hir` |
-| `tests/mir/` | `--dump-mir` golden files; the verifier runs on each dump. Also `foolc_mir_selftest` and `foolc_mir_project` (every function of `stdlib/` + `examples/`) | `mir` |
+| `tests/mir/` | `--dump-mir` golden files; the verifier runs on each dump. The `foolc_mir` group also runs `--mir-selftest`, and `foolc_workspace` builds MIR for every function of `stdlib/` + `examples/` | `mir` |
 | `tests/llvm/` | `--emit-llvm` golden IR files (also with `--bmi-roundtrip`) and the `--build` refusals (`tests/build_fail/`: a reached unsupported function; no `fn main`) | `llvm` |
 | `tests/programs/` | programs of several modules: `<name>/main.fl` is the entry (with the `// expect-exit` / `// expect-output` comments), the other files are found through its `#import`s | `llvm;run;program` |
 | `tests/build_steps/` | `fool.toml` build steps and `[link]`: `basic/` is copied and built several times by `run_steps.cmake` (first build, up to date, changed input, `--no-build-steps`, failing step, bad placeholder, missing `run`); registered only when a `clang` is found | `llvm;run;program` |
 | `tests/run/` | programs built with `--build`, run, and checked against `// expect-exit: N` and `// expect-output: text` (`tests/run_program.cmake`); registered only when a `clang` is found | `llvm;run` |
 | `tests/project/` | multi-file module graphs (ok, cycle, unresolved, bad template, interface-only, ...) and visibility (`vis_ok`, `vis_private`: one run per expected message) | `project` |
-| `tests/project/pkg_*` | `fool.toml` / `overwrite.toml`: local and shared packages, overrides, renamed folders, version and git-source errors, broken manifests; run with `--show-packages`. Also `foolc_toml_selftest` (the TOML reader and version matching) | `packages` |
+| `tests/project/pkg_*` | `fool.toml` / `overwrite.toml`: local and shared packages, overrides, renamed folders, version and git-source errors, broken manifests; run with `--show-packages`. The `foolc_packages` group also runs `--toml-selftest` (the TOML reader and version matching) | `packages` |
 | `tests/cache/` | the `.flbmi` cache cycle | `bmi` |
 
-Golden tests run through `tests/calls/run_golden.cmake`, which runs `foolc -q <flag> <file>` and compares the output with
-the `.expected` file. The `calls`, `types`, `reflection`, `hir`, `mir` and `llvm` groups run a second time with `--bmi-roundtrip`
-(`*_roundtrip`, label `bmi`). To refresh a golden file after an intended change, regenerate it with the same command
+Golden cases run `foolc -q <flag> <file>` and compare the output with the `.expected` file. In the `calls`, `types`, `reflection`,
+`hir`, `mir` and `llvm` groups every file is a case twice, the second time with `--bmi-roundtrip` (named `<dir>/<file> (bmi roundtrip)`). To refresh a golden file after an intended change, regenerate it with the same command
 and review the diff. The whole `stdlib/` + `examples/` workspace is also checked in project mode, with and without the
 borrow checker and for several `--target`s.
 

@@ -885,7 +885,8 @@ structural type information the checker has. Shadowed variables are tracked as s
 
 ```bash
 ctest --test-dir build --output-on-failure
-ctest --test-dir build -L negative   # labels: smoke, project, targets, examples, stdlib, positive, negative, borrow, warn, bmi, calls, types
+ctest --test-dir build -L negative   # labels: smoke, project, targets, examples, stdlib, positive, negative, borrow, warn, bmi, calls, types, reflection, hir, mir, llvm, run
+ctest --test-dir build -N            # the 17 groups (foolc_negative, foolc_types, ...); each runs its cases and lists every failing one
 ```
 
 ---
