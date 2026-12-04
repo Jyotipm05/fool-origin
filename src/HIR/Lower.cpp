@@ -1271,7 +1271,13 @@ private:
         if (const auto* literal = dynamic_cast<const StructLiteralExpr*>(e)) return lower_struct_literal(literal);
         if (const auto* match = dynamic_cast<const MatchExpr*>(e)) return lower_match_expr(match, expected);
         if (const auto* lambda = dynamic_cast<const LambdaExpr*>(e)) return lower_lambda(lambda);
-        if (dynamic_cast<const IntrinsicCallExpr*>(e) != nullptr) fail("compile-time intrinsics and reflection (not evaluated yet)", e->m_span);
+        if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(e); intrinsic != nullptr && intrinsic->m_type != nullptr) {
+            ExprPtr out = node(ExprKind::SizeOf, prim("usize"), e->m_span);
+            out->m_subject = lower_type(intrinsic->m_type);
+            out->m_index = name_of(intrinsic->m_name) == "align_of" ? 1 : 0;
+            return out;
+        }
+        if (dynamic_cast<const IntrinsicCallExpr*>(e) != nullptr) fail("reflection (not evaluated yet)", e->m_span);
         if (const auto* path = dynamic_cast<const PathExpr*>(e)) {
             size_t index = 0;
             if (const EnumDeclNode* en = variant_path(path, index)) return lower_enum_value(en, index, {}, e->m_span, path, expected);

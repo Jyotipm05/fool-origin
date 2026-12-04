@@ -1,0 +1,26 @@
+; ModuleID = 'tests:llvm:sizes'
+source_filename = "tests:llvm:sizes"
+
+%"tests:llvm:sizes.Pair" = type { i32, i64 }
+
+define i64 @"tests:llvm:sizes.pair_size"() {
+entry:
+  %l0 = alloca i64
+  %l1 = alloca i64
+  %l2 = alloca i64
+  br label %bb0
+bb0:
+  %t0 = getelementptr %"tests:llvm:sizes.Pair", ptr null, i32 1
+  %t1 = ptrtoint ptr %t0 to i64
+  store i64 %t1, ptr %l0
+  %t2 = getelementptr { i8, %"tests:llvm:sizes.Pair" }, ptr null, i32 0, i32 1
+  %t3 = ptrtoint ptr %t2 to i64
+  store i64 %t3, ptr %l1
+  %t4 = load i64, ptr %l0
+  %t5 = load i64, ptr %l1
+  %t6 = add i64 %t4, %t5
+  store i64 %t6, ptr %l2
+  %t7 = load i64, ptr %l2
+  ret i64 %t7
+}
+

@@ -204,8 +204,15 @@ bool is_reflection_intrinsic(std::string_view name) { return name == "type_name"
 StaticType TypeCheckerPass2::reflection_result_type(const IntrinsicCallExpr* intrinsic) {
     using Kind = StaticType::Kind;
     const std::string_view name = text_of(intrinsic->m_name);
-    if (!is_reflection_intrinsic(name)) return {};
     StaticType result;
+    if (intrinsic->m_type != nullptr) {   // @size_of<T>() and @align_of<T>() are usize
+        result.m_kind = Kind::Int;
+        result.m_name = StringInterner::get().intern("usize");
+        result.m_bits = m_pass0.target().m_pointer_width;
+        result.m_signed = false;
+        return result;
+    }
+    if (!is_reflection_intrinsic(name)) return {};
     if (name == "is_serializable") {
         result.m_kind = Kind::Bool;
     } else if (name == "field_count") {

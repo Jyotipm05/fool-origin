@@ -1,0 +1,36 @@
+fn pair_size() -> usize {
+  let _0: usize;
+  let _1: usize;
+  let _2: usize;
+  bb0:
+    _0 = size_of Pair
+    _1 = align_of *u8
+    _2 = _0 + _1
+    return _2
+}
+
+fn use_it() -> usize {
+  let _0: usize;
+  let _1: usize;
+  let _2: usize;
+  bb0:
+    _0 = call size_of_value<i32>(1:i32)
+    _1 = call size_of_value<f64>(2.5:f64)
+    _2 = _0 + _1
+    return _2
+}
+
+fn size_of_value<i32>(value: i32) -> usize {
+  let _1: usize;
+  bb0:
+    _1 = size_of i32
+    return _1
+}
+
+fn size_of_value<f64>(value: f64) -> usize {
+  let _1: usize;
+  bb0:
+    _1 = size_of f64
+    return _1
+}
+// 4 of 4 function(s) lowered, 1 generic template(s) instantiated on use

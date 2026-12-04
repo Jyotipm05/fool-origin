@@ -169,6 +169,7 @@ private:
                 return "variant " + value.m_text + (value.m_operands.empty() ? std::string() : operands_text(value.m_operands, "(", ")"));
             case RvalueKind::Call: return "call " + value.m_text + operands_text(value.m_operands, "(", ")");
             case RvalueKind::FuncRef: return "fn " + value.m_text;
+            case RvalueKind::SizeOf: return std::string(value.m_index == 0 ? "size_of " : "align_of ") + type(value.m_subject);
             case RvalueKind::Closure: {
                 std::string text = "closure " + value.m_text + " [";
                 for (size_t i = 0; i < value.m_captures.size(); ++i) text += (i != 0 ? ", &" : "&") + place_text(value.m_captures[i]);

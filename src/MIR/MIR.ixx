@@ -108,7 +108,8 @@ enum class RvalueKind : uint8_t {
     Call,       ///< m_text callee display name, m_callee when known; operands in parameter order, receiver first
     FuncRef,    ///< a named function as a value (m_text, m_callee as in Call): a function value with no captures
     Closure,    ///< a function value made from the lambda function m_text; m_captures are the variables it refers to (by address)
-    CallValue   ///< a call through a function value: operands[0] is the function value, then the arguments
+    CallValue,  ///< a call through a function value: operands[0] is the function value, then the arguments
+    SizeOf      ///< `@size_of<T>()` (m_index 0) or `@align_of<T>()` (m_index 1) of m_subject: a `usize`
 };
 
 struct Rvalue {
@@ -118,6 +119,7 @@ struct Rvalue {
     TokenKind m_op{TokenKind::Invalid};
     CastKind m_cast{CastKind::Unchecked};
     size_t m_index{0};
+    TypeId m_subject{NO_TYPE};           ///< SizeOf: the type asked about
     std::string m_text;
     const FunctionDeclNode* m_callee{nullptr};
     Place m_place;                       ///< AddrOf

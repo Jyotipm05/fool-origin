@@ -426,6 +426,39 @@ ExprNode* Parser::parse_intrinsic_call() {
 
     auto* call = m_arena.create<IntrinsicCallExpr>();
     call->m_name = name.m_symbol_id;
+    if (!reflection && (intrinsic_name == "size_of" || intrinsic_name == "align_of")) {
+        // `@size_of<T>()` and `@align_of<T>()`: the type is written like the target of a cast.
+        const std::string spelling = "@" + std::string(intrinsic_name);
+        if (!check(TokenKind::Less)) {
+            error_here("Expected '<' and a type after '" + spelling + "', e.g. " + spelling + "<T>()");
+            // Recover by skipping the parenthesized part so that no follow-up errors cascade.
+            if (match(TokenKind::OpenParen)) {
+                while (!check(TokenKind::CloseParen) && !is_at_end() && parse_expression() != nullptr) {
+                    if (!match(TokenKind::Comma)) break;
+                }
+                consume(TokenKind::CloseParen, "Expected ')' after the arguments of '" + spelling + "'");
+            }
+            call->m_span = span_from(start);
+            return call;
+        }
+        advance();   // '<'
+        const bool saved_angle_list = m_in_angle_list;
+        m_in_angle_list = true;
+        call->m_type = parse_type();
+        m_in_angle_list = saved_angle_list;
+        if (call->m_type == nullptr) return nullptr;
+        consume(TokenKind::Greater, "Expected '>' after the type of '" + spelling + "'");
+        consume(TokenKind::OpenParen, "Expected '(' after '" + spelling + "<...>'");
+        if (!check(TokenKind::CloseParen)) {
+            error_here("'" + spelling + "' takes no arguments");
+            while (!check(TokenKind::CloseParen) && !is_at_end() && parse_expression() != nullptr) {
+                if (!match(TokenKind::Comma)) break;
+            }
+        }
+        consume(TokenKind::CloseParen, "Expected ')' after '" + spelling + "<...>('");
+        call->m_span = span_from(start);
+        return call;
+    }
     consume(TokenKind::OpenParen, "Expected '(' after intrinsic name");
     bool saved_no_struct = m_no_struct_literal;
     bool saved_angle = m_in_angle_list;

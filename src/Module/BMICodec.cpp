@@ -226,7 +226,7 @@ private:
             count(n->m_args.size());
             for (const CallArg& a : n->m_args) { sym(a.m_label); expr(a.m_expr); span(a.m_span); }
         } else if (auto* n = dynamic_cast<const IntrinsicCallExpr*>(e)) {
-            u8(ExprIntrinsic); span(n->m_span); sym(n->m_name); exprs(n->m_args);
+            u8(ExprIntrinsic); span(n->m_span); sym(n->m_name); type(n->m_type); exprs(n->m_args);
         } else if (auto* n = dynamic_cast<const StructLiteralExpr*>(e)) {
             u8(ExprStruct); span(n->m_span); type(n->m_type);
             count(n->m_fields.size());
@@ -700,6 +700,7 @@ private:
             sp = span();
             auto* n = m_arena.create<IntrinsicCallExpr>();
             n->m_name = sym();
+            n->m_type = type();
             n->m_args = exprs();
             result = n;
             break;

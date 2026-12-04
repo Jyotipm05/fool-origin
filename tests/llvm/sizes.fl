@@ -1,0 +1,16 @@
+/*
+   LLVM IR: `@size_of<T>()` is the address of element 1 of a T array at null turned into an integer; `@align_of<T>()` the offset of
+   a T that follows one byte in a struct. LLVM folds both to the layout of T.
+   Expected output: sizes.expected
+*/
+
+module tests:llvm:sizes;
+
+struct Pair {
+    small: i32;
+    big: i64;
+}
+
+fn pair_size() -> usize {
+    return @size_of<Pair>() + @align_of<Pair>();
+}

@@ -1,0 +1,8 @@
+// `@size_of<T>()` and `@align_of<T>()` are `usize` values: they do not convert to a narrower integer implicitly.
+
+module tests:negative:size_of_errors;
+
+fn main() {
+    var a: u16 = @size_of<i32>(); // expect-error: cannot convert 'usize' to 'u16'
+    var b: i32 = @align_of<i64>(); // expect-error: cannot convert 'usize' to 'i32'
+}

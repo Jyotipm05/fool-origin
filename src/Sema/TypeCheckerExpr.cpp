@@ -191,8 +191,9 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
     } else if (const auto* call = dynamic_cast<const CallExpr*>(expr)) {
         check_call(call);
     } else if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(expr)) {
+        if (intrinsic->m_type != nullptr) check_type_access(intrinsic->m_type, intrinsic->m_span);   // @size_of<T>()
         for (const ExprNode* arg : intrinsic->m_args) {
-            // Intrinsics such as @size_of(T) take type names, which are not value expressions.
+            // Reflection such as &field_count(T) takes type names, which are not value expressions.
             if (dynamic_cast<const IdentifierExpr*>(arg) != nullptr || dynamic_cast<const PathExpr*>(arg) != nullptr) continue;
             check_expression(arg);
         }

@@ -1,0 +1,23 @@
+/*
+   MIR: `size_of T` and `align_of T` are rvalues of type usize; the backend turns them into the layout of T.
+   Expected output: sizes.expected
+*/
+
+module tests:mir:sizes;
+
+struct Pair {
+    small: i32;
+    big: i64;
+}
+
+fn pair_size() -> usize {
+    return @size_of<Pair>() + @align_of<*u8>();
+}
+
+fn size_of_value<T>(value: T) -> usize {
+    return @size_of<T>();
+}
+
+fn use_it() -> usize {
+    return size_of_value(1) + size_of_value(2.5);
+}

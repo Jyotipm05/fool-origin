@@ -164,6 +164,7 @@ private:
                 return text + ")";
             }
             case ExprKind::FuncRef: return "(fn " + e.m_text + ")";
+            case ExprKind::SizeOf: return std::string(e.m_index == 0 ? "(size_of " : "(align_of ") + m_module.m_types.text(e.m_subject) + ")";
             case ExprKind::Lambda: {
                 std::string text = "(lambda " + e.m_text;
                 for (size_t i = 0; i < e.m_operands.size(); ++i) text += " " + operand(i);

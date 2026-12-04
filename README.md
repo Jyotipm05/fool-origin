@@ -582,9 +582,13 @@ lambdas inside lambdas are numbered inside their parent (`main.lambda.1.lambda.0
 
 What is not lowered is kept as `fn name: not lowerable yet: <reason> (line N)` instead of being skipped: generic functions and methods used as
 values, async lambdas, an enum variant whose generic arguments nothing determines, qualified paths other than enum variants, constant generic arguments, async functions, reflection
-intrinsics, calls the checker could not bind, types and generic definitions from modules that are not
+intrinsics (`&field_count(T)` and the like), calls the checker could not bind, types and generic definitions from modules that are not
 loaded, and calls on a struct literal receiver (the checker does not bind them). The last line of the dump counts how many
 functions were lowered and how many generic templates there are.
+
+`@size_of<T>()` and `@align_of<T>()` lower to `(size_of T)` / `(align_of T)`, `usize` values whose type is resolved in the instance of
+a generic (so `@size_of<T>()` in `Vec<i32>::push` is the size of `i32`); the backend takes them from the layout (`getelementptr` from null).
+They are not constants for `constx` yet.
 
 ### MIR v1
 

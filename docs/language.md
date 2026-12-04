@@ -678,6 +678,13 @@ The condition is a compile-time constant. Only the selected branch is compiled a
 | `@bit_cast<T>(x)` | reinterpret the bytes of a value of exactly the same size |
 | `@dynamic_cast<*T>(x)` | checked downcast of a ruleset view; `null` when the dynamic type differs (type-checked only) |
 
+### Size and alignment
+
+`@size_of<T>()` and `@align_of<T>()` are `usize` values: the size and the alignment of `T` in bytes, as laid out for the target
+(`T` may be a primitive, pointer, class, enum or a type parameter, which then means the argument of the instance). They are what
+a collection needs to allocate its buffer (`count * @size_of<T>()`). They are computed by the backend, so they cannot be used in a
+`constx` initializer yet.
+
 ### Calls
 
 Positional, named (`width = 100.0`), with defaults filled in. A call through a variable that still holds its lambda uses

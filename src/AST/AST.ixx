@@ -319,12 +319,13 @@ public:
 
 /**
  * @class IntrinsicCallExpr
- * @brief Compile-time intrinsic invocation such as @size_of(T).
+ * @brief Intrinsic invocation: reflection such as &field_count(T), or a query of a type such as @size_of<T>().
  */
 class IntrinsicCallExpr : public ExprNode {
 public:
     // 1. Member variables
     SymbolID m_name{INVALID_SYMBOL_ID};
+    TypeNode* m_type{nullptr};   ///< `@size_of<T>()` and `@align_of<T>()`: the type asked about
     std::vector<ExprNode*> m_args;
 
     // 2. Constructors

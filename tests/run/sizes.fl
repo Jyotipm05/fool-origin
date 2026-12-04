@@ -1,0 +1,45 @@
+/*
+   Run test: `@size_of<T>()` and `@align_of<T>()` give the layout the backend uses, also for a type parameter, for a pointer
+   and for a class, and are `usize` values that can be computed with.
+*/
+// expect-exit: 0
+
+module tests:run:sizes;
+
+struct Pair {
+    small: i32;
+    big: i64;
+}
+
+struct Bytes {
+    a: u8;
+    b: u8;
+    c: u8;
+}
+
+fn size_of_value<T>(value: T) -> usize {
+    return @size_of<T>();
+}
+
+fn array_bytes<T>(sample: T, count: usize) -> usize {
+    return count * @size_of<T>();
+}
+
+fn main() -> i32 {
+    var failures: i32 = 0;
+    if (@size_of<u8>() != 1) { failures = failures + 1; }
+    if (@size_of<i32>() != 4) { failures = failures + 1; }
+    if (@size_of<i64>() != 8) { failures = failures + 1; }
+    if (@size_of<f64>() != 8) { failures = failures + 1; }
+    if (@size_of<*u8>() != 8) { failures = failures + 1; }
+    if (@size_of<Pair>() != 16) { failures = failures + 1; }
+    if (@size_of<Bytes>() != 3) { failures = failures + 1; }
+    if (@align_of<Pair>() != 8) { failures = failures + 1; }
+    if (@align_of<Bytes>() != 1) { failures = failures + 1; }
+    if (@align_of<i32>() != 4) { failures = failures + 1; }
+    var pair: Pair = Pair { small: 1, big: 2 };
+    if (size_of_value(7) != 4) { failures = failures + 1; }
+    if (size_of_value(pair) != 16) { failures = failures + 1; }
+    if (array_bytes(pair, 3) != 48) { failures = failures + 1; }
+    return failures;
+}

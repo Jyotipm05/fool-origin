@@ -336,6 +336,11 @@ private:
                 value.m_kind = RvalueKind::CallValue;
                 value.m_operands = lower_operands(e.m_operands);
                 return value;
+            case hir::ExprKind::SizeOf:
+                value.m_kind = RvalueKind::SizeOf;
+                value.m_subject = e.m_subject;
+                value.m_index = e.m_index;
+                return value;
             case hir::ExprKind::FuncRef:
                 value.m_kind = RvalueKind::FuncRef;
                 value.m_text = e.m_text;

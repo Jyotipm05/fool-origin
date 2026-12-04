@@ -1,0 +1,56 @@
+/*
+   Run test: a growable generic vector on malloc'd memory, the shape of the collections the standard library will have. It needs
+   `@size_of<T>()` for its buffer, pointer indexing, and a method on a generic class instantiated for `i32`.
+*/
+// expect-exit: 0
+
+module tests:run:vec;
+
+@extern("C", link_name = "malloc")
+fn c_malloc(bytes: usize) -> *u8;
+
+@extern("C", link_name = "free")
+fn c_free(p: *u8);
+
+@extern("C", link_name = "memcpy")
+fn c_memcpy(dest: *u8, src: *const u8, bytes: usize) -> *u8;
+
+class Vec<T> {
+    pub data: *T;
+    pub len: usize;
+    pub cap: usize;
+
+    pub fn push(this &self, value: T) {
+        if (self.len == self.cap) {
+            var new_cap: usize = self.cap * 2;
+            if (new_cap == 0) { new_cap = 4; }
+            var fresh: *T = @reinterpret_cast<*T>(c_malloc(new_cap * @size_of<T>()));
+            c_memcpy(@reinterpret_cast<*u8>(fresh), @reinterpret_cast<*const u8>(self.data), self.len * @size_of<T>());
+            c_free(@reinterpret_cast<*u8>(self.data));
+            self.data = fresh;
+            self.cap = new_cap;
+        }
+        self.data[self.len] = value;
+        self.len = self.len + 1;
+    }
+
+    pub fn get(this &const self, i: usize) -> T {
+        return self.data[i];
+    }
+}
+
+fn main() -> i32 {
+    var v: Vec<i32> = Vec<i32> { data: @reinterpret_cast<*i32>(c_malloc(16)), len: 0, cap: 4 };
+    var i: i32 = 0;
+    while (i < 10) {
+        v.push(i * i);
+        i = i + 1;
+    }
+    var sum: i32 = 0;
+    var j: usize = 0;
+    while (j < v.len) {
+        sum = sum + v.get(j);
+        j = j + 1;
+    }
+    return sum - 285;
+}

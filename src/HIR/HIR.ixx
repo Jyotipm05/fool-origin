@@ -104,7 +104,8 @@ enum class ExprKind : uint8_t {
     Match,      ///< operands[0] is the enum value; m_arms, each giving a value of m_type (see MatchCase::m_value)
     FuncRef,    ///< a named function used as a value: m_callee / m_text as in Call; m_type is its function type
     Lambda,     ///< a closure: m_text names the hidden function the body became; operands are Local reads of the captured variables (taken by address)
-    CallValue   ///< a call through a function value: operands[0] is the function value, then the arguments in parameter order
+    CallValue,  ///< a call through a function value: operands[0] is the function value, then the arguments in parameter order
+    SizeOf      ///< `@size_of<T>()` (m_index 0) or `@align_of<T>()` (m_index 1) of m_subject; a `usize` the backend computes from the layout
 };
 
 /// One arm of a Match, statement or expression (HIR): the variant it handles (or everything else, for `_`) and the locals bound to the payload.
@@ -131,6 +132,7 @@ struct Expr {
     TokenKind m_op{TokenKind::Invalid};
     CastKind m_cast{CastKind::Unchecked};
     size_t m_index{0};
+    TypeId m_subject{NO_TYPE};                  ///< SizeOf: the type asked about
     const FunctionDeclNode* m_callee{nullptr};
     std::vector<std::unique_ptr<Expr>> m_operands;
     std::vector<MatchCase> m_arms;              ///< Match

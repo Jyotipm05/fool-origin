@@ -1,0 +1,8 @@
+// The type of `@size_of` is written between '<' and '>', and the call takes no arguments.
+
+module tests:negative:size_of_syntax_errors;
+
+fn main() {
+    var a: usize = @size_of(i32); // expect-error: Expected '<' and a type after '@size_of'
+    var b: usize = @align_of<i32>(1); // expect-error: '@align_of' takes no arguments
+}

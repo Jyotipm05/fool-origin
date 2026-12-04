@@ -522,6 +522,7 @@ private:
             case mir::RvalueKind::Wrap: return wrap(rv);
             case mir::RvalueKind::Aggregate: return aggregate(rv);
             case mir::RvalueKind::Variant: return variant(rv);
+            case mir::RvalueKind::SizeOf: return size_of(rv);
             case mir::RvalueKind::FuncRef: return function_ref(rv);
             case mir::RvalueKind::Closure: return closure(rv);
             case mir::RvalueKind::CallValue: return call_value(rv);
@@ -783,6 +784,21 @@ private:
         const std::string symbol = extern_symbol(callee);
         declare_once(symbol, "declare " + ret + " @" + quoted(symbol) + "(" + signature + ")");
         return "@" + quoted(symbol);
+    }
+
+    /// `@size_of<T>()` and `@align_of<T>()`: the layout LLVM gives T, read the usual way, as the address of element 1 of a
+    /// T array at null (the alignment: of the T that follows one byte in a struct).
+    Value size_of(const mir::Rvalue& rv) {
+        const std::string subject = type(rv.m_subject);
+        const std::string address = temp();
+        if (rv.m_index == 0) {
+            line(address + " = getelementptr " + subject + ", ptr null, i32 1");
+        } else {
+            line(address + " = getelementptr { i8, " + subject + " }, ptr null, i32 0, i32 1");
+        }
+        const std::string result = temp();
+        line(result + " = ptrtoint ptr " + address + " to " + type(rv.m_type));
+        return {result};
     }
 
     // ---- function values ------------------------------------------------------------------------
