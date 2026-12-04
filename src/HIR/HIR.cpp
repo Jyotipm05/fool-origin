@@ -163,6 +163,17 @@ private:
                 for (size_t i = 0; i < e.m_operands.size(); ++i) text += " " + operand(i);
                 return text + ")";
             }
+            case ExprKind::FuncRef: return "(fn " + e.m_text + ")";
+            case ExprKind::Lambda: {
+                std::string text = "(lambda " + e.m_text;
+                for (size_t i = 0; i < e.m_operands.size(); ++i) text += " " + operand(i);
+                return text + ")";
+            }
+            case ExprKind::CallValue: {
+                std::string text = "(callv";
+                for (size_t i = 0; i < e.m_operands.size(); ++i) text += " " + operand(i);
+                return text + ")";
+            }
             case ExprKind::EnumLit: {
                 std::string text = "(variant " + e.m_text;
                 for (size_t i = 0; i < e.m_operands.size(); ++i) text += " " + operand(i);
@@ -280,6 +291,16 @@ private:
         }
         m_out += ")";
         if (m_module.m_types.get(fn.m_return).m_kind != TypeKind::Void) m_out += " -> " + m_module.m_types.text(fn.m_return);
+        if (fn.m_is_lambda) {
+            m_out += " captures [";
+            bool first = true;
+            for (size_t i = fn.m_param_count; i < fn.m_locals.size(); ++i) {
+                if (fn.m_locals[i].m_capture < 0) continue;
+                m_out += (first ? "" : ", ") + local_text(static_cast<LocalId>(i));
+                first = false;
+            }
+            m_out += "]";
+        }
         m_out += " {\n";
         print_block(fn.m_body, 1);
         m_out += "}\n";

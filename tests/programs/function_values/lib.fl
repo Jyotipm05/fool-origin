@@ -1,0 +1,33 @@
+module tests:programs:function_values:lib;
+
+var calls: i32 = 0;
+
+pub fn square(x: i32) -> i32 {
+    calls = calls + 1;
+    return x * x;
+}
+
+pub fn apply_to(f: fn(i32) -> i32, v: i32) -> i32 {
+    return f(v) + 1;
+}
+
+/* A generic that takes a function value: each module that uses it instantiates it. */
+pub fn twice<T>(f: fn(T) -> T, x: T) -> T {
+    return f(f(x));
+}
+
+pub fn count() -> i32 {
+    return calls;
+}
+
+/* This module's own lambda, with a capture of a local, used inside the module. */
+pub fn sum_to(n: i32) -> i32 {
+    var total: i32 = 0;
+    var i: i32 = 1;
+    while (i <= n) {
+        var add = (k: i32) -> i32 capture=[total] { total = total + k; return total; };
+        add(i);
+        i = i + 1;
+    }
+    return total;
+}

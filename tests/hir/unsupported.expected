@@ -4,7 +4,7 @@ fn untyped_variant: not lowerable yet: cannot tell the type argument 'T' of 'May
 
 fn identity<T>: generic template
 
-fn lambda_user: not lowerable yet: lambdas (closure conversion is not implemented) (line 29)
+fn generic_as_value: not lowerable yet: generic function 'identity' used as a value (a call instantiates it; a value needs one function) (line 29)
 
 fn compare_payload_enums: not lowerable yet: comparing values of enum 'Shape', whose variants carry payloads (equality is not defined for them) (line 33)
 

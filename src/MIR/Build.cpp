@@ -36,7 +36,7 @@ using HirStmt = hir::Stmt;
 
 /// True when evaluating the expression can run a call.
 bool has_call(const HirExpr& e) {
-    if (e.m_kind == hir::ExprKind::Call || e.m_kind == hir::ExprKind::Match) return true;   // a match runs arbitrary arms
+    if (e.m_kind == hir::ExprKind::Call || e.m_kind == hir::ExprKind::CallValue || e.m_kind == hir::ExprKind::Match) return true;   // a match runs arbitrary arms
     for (const HirExprPtr& operand : e.m_operands) {
         if (has_call(*operand)) return true;
     }
@@ -65,6 +65,7 @@ public:
         m_fn.m_name = m_source.m_name;
         m_fn.m_decl = m_source.m_decl;
         m_fn.m_is_instance = m_source.m_is_instance;
+        m_fn.m_is_lambda = m_source.m_is_lambda;
         m_fn.m_param_count = m_source.m_param_count;
         m_fn.m_return = m_source.m_return;
         m_fn.m_lowered = true;
@@ -74,6 +75,7 @@ public:
             copy.m_type = local.m_type;
             copy.m_mutable = local.m_mutable;
             copy.m_is_param = local.m_is_param;
+            copy.m_capture = local.m_capture;
             m_fn.m_locals.push_back(copy);
         }
         m_cur = new_block();
@@ -330,6 +332,20 @@ private:
                 value.m_callee = e.m_callee;
                 value.m_operands = lower_operands(e.m_operands);
                 return value;
+            case hir::ExprKind::CallValue:
+                value.m_kind = RvalueKind::CallValue;
+                value.m_operands = lower_operands(e.m_operands);
+                return value;
+            case hir::ExprKind::FuncRef:
+                value.m_kind = RvalueKind::FuncRef;
+                value.m_text = e.m_text;
+                value.m_callee = e.m_callee;
+                return value;
+            case hir::ExprKind::Lambda:
+                value.m_kind = RvalueKind::Closure;
+                value.m_text = e.m_text;
+                for (const HirExprPtr& captured : e.m_operands) value.m_captures.push_back(place_of(*captured));
+                return value;
             case hir::ExprKind::StructLit:
                 value.m_kind = RvalueKind::Aggregate;
                 value.m_operands = lower_operands(e.m_operands);
@@ -383,6 +399,7 @@ private:
                 lower_assignment(e);
                 return unit(e.m_type);
             case hir::ExprKind::Call:
+            case hir::ExprKind::CallValue:
                 if (m_hir.m_types.get(e.m_type).m_kind == hir::TypeKind::Void) {
                     evaluate(lower_rvalue(e), e.m_span);
                     return unit(e.m_type);
@@ -415,7 +432,7 @@ private:
     void lower_effect(const HirExpr& e) {
         if (e.m_kind == hir::ExprKind::Assign) {
             lower_assignment(e);
-        } else if (e.m_kind == hir::ExprKind::Call) {
+        } else if (e.m_kind == hir::ExprKind::Call || e.m_kind == hir::ExprKind::CallValue) {
             evaluate(lower_rvalue(e), e.m_span);
         } else {
             (void)lower_value(e);

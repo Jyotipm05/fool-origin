@@ -227,7 +227,11 @@ fn scale(factor: i32) -> i32 {
   function value (a parameter, a field) they are positional and checked against its `fn(...)` type.
 - The guarantee covers names written in the body: what a *called* function does with other globals is not tracked.
 - Lambda bodies are borrow-checked like functions (`--check-borrow`). Holding a borrow for as long as the lambda lives
-  is not modelled yet, and there is no code generation for lambdas yet.
+  is not modelled yet.
+- `foolc --build` compiles lambdas and function values (see "LLVM backend"). A lambda uses its captures **by reference**
+  and its environment lives in the frame of the function that wrote it, so a lambda must not outlive that function:
+  returning one that captures a local is not checked yet and would read a dead frame. Returning a named function, or a
+  lambda with an empty capture list, is fine.
 
 ---
 
@@ -571,8 +575,14 @@ statement lowers to `match <value> { Enum::Variant(r#1, _) => { … } _ => { …
 variant's payload types. `match` as an expression lowers to `(match <value> [Enum::Variant(r#1, _) => <expr>] [_ => <expr>])`,
 every arm value converted to the type of the whole match.
 
-What is not lowered is kept as `fn name: not lowerable yet: <reason> (line N)` instead of being skipped: lambdas, an enum variant whose generic arguments nothing determines, qualified paths other than enum variants, constant generic arguments, async functions, reflection
-intrinsics, function values, calls the checker could not bind, types and generic definitions from modules that are not
+A function used as a value lowers to `(fn name)`. A lambda lowers to `(lambda <enclosing>.lambda.<n> captured…)` (the captured
+locals of the enclosing function) and its body becomes a function of its own, `fn <enclosing>.lambda.<n>(…) captures [locals]`;
+lambdas inside lambdas are numbered inside their parent (`main.lambda.1.lambda.0`). A call through a function value is
+`(callv <value> args…)`. A captured variable is a local of the lambda that refers to the enclosing function's variable.
+
+What is not lowered is kept as `fn name: not lowerable yet: <reason> (line N)` instead of being skipped: generic functions and methods used as
+values, async lambdas, an enum variant whose generic arguments nothing determines, qualified paths other than enum variants, constant generic arguments, async functions, reflection
+intrinsics, calls the checker could not bind, types and generic definitions from modules that are not
 loaded, and calls on a struct literal receiver (the checker does not bind them). The last line of the dump counts how many
 functions were lowered and how many generic templates there are.
 
@@ -683,8 +693,8 @@ is a `clang` (`--clang <path>`, else `$FOOL_CLANG`, else `clang` on the PATH; `-
   `perl Configure` + `make` and link it (`docs/language.md`, "Build steps and linking"). Dynamic linking and hot reloading
   are planned on top of it.
 - **What is not emitted yet.** Globals whose initial value is not a literal (`constx N: i32 = 2 + 3;`), ruleset and
-  blueprint dispatch, lambdas and function values,
-  and passing a class, an enum with payloads or a value-holding optional to a C function (the C layout is not implemented).
+  blueprint dispatch, and passing a class, an enum with payloads, a value-holding optional or a function value to a C function
+  (the C layout is not implemented).
   A function that uses one is not dropped silently: the IR lists it as `; not emitted: <function>: <reason>`. A build
   follows the calls from `main` and refuses only what `main` can reach (`cannot build: N function(s) that 'main' reaches
   cannot be compiled to LLVM yet`, or a callee no module defines); an unreachable function that is not emitted is harmless.
@@ -703,7 +713,7 @@ is a `clang` (`--clang <path>`, else `$FOOL_CLANG`, else `clang` on the PATH; `-
 | BMI cache (`.flbmi`): SHA-256 keyed parse-tree cache (`--cache`) | Implemented (see below) |
 | Bound calls: canonical argument slots, defaults filled (`--dump-calls`) | Implemented (`name: v` and `name = v` labels) |
 | Optional types `T?`, `null`, flow narrowing | Implemented (front end, checks and cache; no code generation yet) |
-| Lambdas, `fn(...)` types, trailing blocks, explicit `capture=[...]` | Implemented (front end, checks and cache; no code generation yet) |
+| Lambdas, `fn(...)` types, trailing blocks, explicit `capture=[...]` | Implemented (front end, checks, cache, HIR, MIR and LLVM: captures by reference, function values `{ code, environment }`) |
 | `$serialize`, built-in `serialize(x)`, reflection intrinsics, `--dump-reflection` | Implemented (checks and metadata; no code generation yet) |
 | HIR v1 (`--dump-hir`): typed, resolved, desugared bodies, generics monomorphized | Implemented (see above; unsupported functions are reported, not skipped) |
 | MIR v1 (`--dump-mir`): control-flow graph of basic blocks built from the HIR, verified | Implemented (see above) |

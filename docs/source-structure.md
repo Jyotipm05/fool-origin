@@ -326,6 +326,6 @@ ctest --test-dir build -j
 
 - `src/Codegen/BackendInterface`, `Native/FastEmitter`, `src/Module/ModuleGraph.ixx` and `src/Module/PatchOverlay.ixx` are empty
   placeholders and are not part of the build.
-- Backend work beyond M6: globals with computed initial values, ruleset and blueprint dispatch, lambdas, generic functions of other modules, a runtime, and the native emitter.
+- Backend work beyond M9: globals with computed initial values, ruleset and blueprint dispatch, a runtime, and the native emitter.
 - Optimization passes and SSA.
 - A language server; the editor extensions are syntax highlighting only.

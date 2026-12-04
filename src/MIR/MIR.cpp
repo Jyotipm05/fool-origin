@@ -27,6 +27,7 @@
 
 module;
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 #include <utility>
@@ -167,6 +168,16 @@ private:
             case RvalueKind::Variant:
                 return "variant " + value.m_text + (value.m_operands.empty() ? std::string() : operands_text(value.m_operands, "(", ")"));
             case RvalueKind::Call: return "call " + value.m_text + operands_text(value.m_operands, "(", ")");
+            case RvalueKind::FuncRef: return "fn " + value.m_text;
+            case RvalueKind::Closure: {
+                std::string text = "closure " + value.m_text + " [";
+                for (size_t i = 0; i < value.m_captures.size(); ++i) text += (i != 0 ? ", &" : "&") + place_text(value.m_captures[i]);
+                return text + "]";
+            }
+            case RvalueKind::CallValue: {
+                const std::vector<Operand> arguments(value.m_operands.begin() + 1, value.m_operands.end());
+                return "callv " + operand(0) + operands_text(arguments, "(", ")");
+            }
         }
         return "?";
     }
@@ -211,7 +222,7 @@ private:
         for (size_t i = fn.m_param_count; i < fn.m_locals.size(); ++i) {
             const Local& local = fn.m_locals[i];
             m_out += std::string("  ") + (local.m_mutable ? "let " : "const ") + local_text(static_cast<LocalId>(i)) + ": " +
-                     m_module.m_types.text(local.m_type) + ";\n";
+                     m_module.m_types.text(local.m_type) + ";" + (local.m_capture >= 0 ? "  // captured, slot " + std::to_string(local.m_capture) : std::string()) + "\n";
         }
         for (size_t i = 0; i < fn.m_blocks.size(); ++i) {
             m_out += "  bb" + std::to_string(i) + ":\n";
@@ -312,6 +323,15 @@ private:
         const Rvalue& value = statement.m_value;
         for (const Operand& operand : value.m_operands) check_operand(operand);
         if (value.m_kind == RvalueKind::AddrOf) check_place(value.m_place);
+        for (const Place& captured : value.m_captures) check_place(captured);
+        if (value.m_kind == RvalueKind::CallValue) {
+            if (value.m_operands.empty() || m_module.m_types.get(value.m_operands[0].m_type).m_kind != hir::TypeKind::Function) {
+                error("calls a value that is not a function value");
+            }
+        }
+        if (value.m_kind == RvalueKind::Closure && !std::ranges::any_of(m_module.m_functions, [&](const Function& candidate) { return candidate.m_name == value.m_text; })) {
+            error("builds a closure of '" + value.m_text + "', which is not a function of the module");
+        }
         if (statement.m_kind == StatementKind::Eval) return;
         check_place(statement.m_place);
         if (statement.m_place.type() != value.m_type) {

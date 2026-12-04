@@ -107,6 +107,22 @@ struct Instantiation {
     std::string m_name;
 };
 
+/// A lambda whose body is lowered after the function that contains it: it becomes a hidden function of its own.
+struct PendingLambda {
+    struct Capture {
+        SymbolID m_name{INVALID_SYMBOL_ID};
+        TypeId m_type{NO_TYPE};
+        bool m_mutable{true};
+    };
+    const LambdaExpr* m_lambda{nullptr};
+    std::string m_name;                          ///< `<enclosing function>.lambda.<n>`
+    const FunctionDeclNode* m_outer{nullptr};    ///< the declaration of the enclosing function: the lambda has its module and namespace
+    std::vector<Capture> m_captures;             ///< the captured variables of the enclosing function, in environment order
+    Bindings m_subst;                            ///< the type arguments in force where the lambda is written
+    const TypeCheckerPass2* m_checker{nullptr};  ///< the context the lambda is written in
+    const SymbolTablePass0* m_pass0{nullptr};
+};
+
 /// The class behind a value type, with its type arguments bound to the class's own parameter names.
 struct ClassView {
     const ClassDeclNode* m_decl{nullptr};
@@ -128,6 +144,8 @@ class Lowerer {
     std::unordered_set<LocalId> m_defaulted;         ///< locals of the current attempt whose type came from an untyped literal
     Bindings m_subst;                                ///< type arguments of the function being lowered
     std::vector<Instantiation> m_queue;              ///< instantiations requested so far; lowered after the non-generic functions
+    std::vector<PendingLambda> m_pending;            ///< lambdas met in the function being lowered; their bodies are lowered when it is done
+    size_t m_lambda_count{0};                        ///< lambdas met so far in the function being lowered (they are numbered)
     std::unordered_map<const FunctionDeclNode*, const ClassDeclNode*> m_method_owner;   ///< methods declared inside a class body -> that class
     std::unordered_set<SymbolID> m_registering;      ///< enums whose payload types are being lowered right now
     std::unordered_set<SymbolID> m_registering_classes;   ///< classes whose field types are being lowered right now
@@ -857,20 +875,36 @@ private:
         fn.m_reason_span = decl->m_span;
         m_module.m_functions.push_back(std::move(fn));
         m_fn = &m_module.m_functions.back();
-        const ContextScope context(*this, instantiation != nullptr ? decl : nullptr);   // an instance of another module's generic
-        m_retypes.clear();
+        {
+            const ContextScope context(*this, instantiation != nullptr ? decl : nullptr);   // an instance of another module's generic
+            m_retypes.clear();
+            lower_attempts(instantiation != nullptr ? instantiation->m_bindings : Bindings{},
+                           [&] { lower_body(decl, owner, owner_name, instantiation); });
+        }
+        m_fn = nullptr;
+        // The lambdas written in the function (and in those lambdas) are functions of their own, lowered now.
+        for (size_t i = 0; i < m_pending.size(); ++i) lower_pending_lambda(m_pending[i]);
+        m_pending.clear();
+    }
 
-        // One attempt per literal-initialized local that turns out to need another type; bounded by the number of locals.
+    /// Runs `lower` on the current function (`m_fn`) until it settles: once per literal-initialized local that turns out to
+    /// need another type; bounded by the number of locals. The function is left empty and with its reason when it fails.
+    template <typename Body>
+    void lower_attempts(const Bindings& bindings, const Body& lower) {
+        const size_t pending_mark = m_pending.size();
+        m_lambda_count = 0;
         for (size_t attempt = 0;; ++attempt) {
             m_scopes.clear();
             m_defaulted.clear();
             m_isolated = false;
-            m_subst = instantiation != nullptr ? instantiation->m_bindings : Bindings{};
+            m_subst = bindings;
             m_fn->m_locals.clear();
             m_fn->m_body.clear();
             m_fn->m_param_count = 0;
+            m_pending.resize(pending_mark);   // the lambdas of an earlier attempt are met again
+            m_lambda_count = 0;
             try {
-                lower_body(decl, owner, owner_name, instantiation);
+                lower();
                 m_fn->m_lowered = true;
                 break;
             } catch (const RetypeLocal& retype) {
@@ -889,10 +923,43 @@ private:
             m_fn->m_body.clear();
             m_fn->m_locals.clear();
             m_fn->m_param_count = 0;
+            m_pending.resize(pending_mark);   // a function that is not lowered has no lambdas
         }
         m_scopes.clear();
         m_subst.clear();
         m_isolated = false;
+    }
+
+    /// The body of a lambda as a function: its parameters, then one local per captured variable of the enclosing function.
+    void lower_pending_lambda(const PendingLambda& pending) {
+        Function fn;
+        fn.m_name = pending.m_name;
+        fn.m_decl = pending.m_outer;
+        fn.m_is_lambda = true;
+        fn.m_reason_span = pending.m_lambda->m_span;
+        m_module.m_functions.push_back(std::move(fn));
+        m_fn = &m_module.m_functions.back();
+        const TypeCheckerPass2* saved_checker = m_checker;
+        const SymbolTablePass0* saved_pass0 = m_pass0;
+        m_checker = pending.m_checker;
+        m_pass0 = pending.m_pass0;
+        m_retypes.clear();
+        lower_attempts(pending.m_subst, [&] {
+            const FunctionDeclNode* decl = pending.m_lambda->m_function;
+            m_fn->m_return = lower_type(decl->m_return_type);
+            push_scope();
+            for (const ParameterDecl& param : decl->m_params) declare(param.m_name, lower_type(param.m_type), true, true);
+            m_fn->m_param_count = m_fn->m_locals.size();
+            for (size_t i = 0; i < pending.m_captures.size(); ++i) {
+                const PendingLambda::Capture& capture = pending.m_captures[i];
+                const LocalId id = declare(capture.m_name, capture.m_type, capture.m_mutable, false);
+                m_fn->m_locals[id].m_capture = static_cast<int>(i);
+            }
+            lower_statements(decl->m_body, m_fn->m_body);
+            pop_scope();
+        });
+        m_checker = saved_checker;
+        m_pass0 = saved_pass0;
         m_fn = nullptr;
     }
 
@@ -1203,7 +1270,7 @@ private:
         if (const auto* call = dynamic_cast<const CallExpr*>(e)) return lower_call(call, expected);
         if (const auto* literal = dynamic_cast<const StructLiteralExpr*>(e)) return lower_struct_literal(literal);
         if (const auto* match = dynamic_cast<const MatchExpr*>(e)) return lower_match_expr(match, expected);
-        if (dynamic_cast<const LambdaExpr*>(e) != nullptr) fail("lambdas (closure conversion is not implemented)", e->m_span);
+        if (const auto* lambda = dynamic_cast<const LambdaExpr*>(e)) return lower_lambda(lambda);
         if (dynamic_cast<const IntrinsicCallExpr*>(e) != nullptr) fail("compile-time intrinsics and reflection (not evaluated yet)", e->m_span);
         if (const auto* path = dynamic_cast<const PathExpr*>(e)) {
             size_t index = 0;
@@ -1291,8 +1358,98 @@ private:
         if (const VarDeclNode* global = m_pass0->find_global_from(current_namespace(), id->m_identifier)) {
             return lower_global(global, id->m_span);
         }
-        if (m_pass0->find_function_from(current_namespace(), id->m_identifier) != nullptr) fail("function '" + name_of(id->m_identifier) + "' used as a value (function values are not lowerable yet)", id->m_span);
+        if (const FunctionDeclNode* function = m_pass0->find_function_from(current_namespace(), id->m_identifier)) return lower_function_value(function, id->m_span);
         fail("unresolved name '" + name_of(id->m_identifier) + "'", id->m_span);
+    }
+
+    /// The function type of a lambda: its parameter types and result.
+    [[nodiscard]] TypeId function_type_of(const FunctionDeclNode* decl) {
+        Type type;
+        type.m_kind = TypeKind::Function;
+        for (const ParameterDecl& param : decl->m_params) type.m_params.push_back(lower_type(param.m_type));
+        type.m_inner = lower_type(decl->m_return_type);
+        return intern(std::move(type));
+    }
+
+    /// A named function used as a value (`apply(double, 4)`): a function value that captures nothing.
+    [[nodiscard]] ExprPtr lower_function_value(const FunctionDeclNode* declaration, SourceSpan span) {
+        const std::string shown = name_of(declaration->m_name);
+        if (!declaration->m_type_params.empty()) fail("generic function '" + shown + "' used as a value (a call instantiates it; a value needs one function)", span);
+        if (declaration->m_receiver.m_kind != ReceiverKind::None || declaration->m_owner != INVALID_SYMBOL_ID) fail("method '" + shown + "' used as a value", span);
+        const FunctionDeclNode* callee = declaration;
+        if (!declaration->m_has_body) {
+            if (const FunctionDeclNode* definition = find_definition(declaration)) callee = definition;
+        }
+        TypeId type = NO_TYPE;
+        {
+            const ContextScope context(*this, callee);   // its types are spelled in its own module
+            type = function_type_of(callee);
+        }
+        ExprPtr out = node(ExprKind::FuncRef, type, span);
+        out->m_callee = callee;
+        out->m_text = canonical_name(callee, nullptr);
+        out->m_name = callee->m_name;
+        return out;
+    }
+
+    /// `(x: i32) -> i32 { ... }`: the body becomes a hidden function (lowered after the enclosing one); the value is a closure
+    /// over the variables named in its capture list, which it uses by reference.
+    [[nodiscard]] ExprPtr lower_lambda(const LambdaExpr* lambda) {
+        const FunctionDeclNode* decl = lambda->m_function;
+        if (decl == nullptr) fail("a lambda without a body", lambda->m_span);
+        if (decl->m_is_async) fail("async lambdas", lambda->m_span);
+        if (m_isolated) fail("a lambda in a parameter default", lambda->m_span);
+        PendingLambda pending;
+        pending.m_lambda = lambda;
+        pending.m_name = m_fn->m_name + ".lambda." + std::to_string(m_lambda_count++);
+        pending.m_outer = m_fn->m_decl;
+        pending.m_subst = m_subst;
+        pending.m_checker = m_checker;
+        pending.m_pass0 = m_pass0;
+        ExprPtr out = node(ExprKind::Lambda, function_type_of(decl), lambda->m_span);
+        out->m_text = pending.m_name;
+        for (const CaptureName& capture : lambda->m_captures) {
+            const auto local = find_local(capture.m_name);
+            if (!local) continue;   // a module-level variable: the lambda reaches it by name, nothing is captured
+            ExprPtr variable = node(ExprKind::Local, m_fn->m_locals[*local].m_type, capture.m_span);
+            variable->m_local = *local;
+            out->m_operands.push_back(std::move(variable));
+            pending.m_captures.push_back({capture.m_name, m_fn->m_locals[*local].m_type, m_fn->m_locals[*local].m_mutable});
+        }
+        m_pending.push_back(std::move(pending));
+        return out;
+    }
+
+    /// A call through a function value: a variable, a field or a parameter of function type, or a lambda that was just written.
+    [[nodiscard]] ExprPtr lower_value_call(const CallExpr* call, const ResolvedCall* resolved) {
+        ExprPtr callee = lower_expr(call->m_callee, NO_TYPE);
+        if (ty(callee->m_type).m_kind != TypeKind::Function) {
+            fail("call that is not bound to a function (built-ins and calls into unseen modules are not lowerable yet)", call->m_span);
+        }
+        const std::vector<TypeId> params = ty(callee->m_type).m_params;   // copied: lowering the arguments may intern more types
+        const TypeId result = ty(callee->m_type).m_inner;
+        ExprPtr out = node(ExprKind::CallValue, result, call->m_span);
+        out->m_operands.push_back(std::move(callee));
+        if (resolved != nullptr) {
+            // The variable holds a lambda it was initialized with: its parameter names, labels and defaults apply.
+            if (resolved->m_slots.size() != params.size()) fail("call of a function value with the wrong number of arguments", call->m_span);
+            for (size_t i = 0; i < params.size(); ++i) {
+                const ResolvedArgument& slot = resolved->m_slots[i];
+                const bool saved_isolated = m_isolated;
+                m_isolated = slot.m_is_default;
+                ExprPtr value = lower_expr(slot.m_value, params[i]);
+                m_isolated = saved_isolated;
+                out->m_operands.push_back(coerce(std::move(value), params[i], slot.m_value != nullptr ? slot.m_value->m_span : call->m_span));
+            }
+        } else {
+            if (call->m_args.size() != params.size()) fail("call of a function value with the wrong number of arguments", call->m_span);
+            for (size_t i = 0; i < params.size(); ++i) {
+                if (call->m_args[i].m_label != INVALID_SYMBOL_ID) fail("a labelled argument in a call of a function value", call->m_args[i].m_span);
+                ExprPtr value = lower_expr(call->m_args[i].m_expr, params[i]);
+                out->m_operands.push_back(coerce(std::move(value), params[i], call->m_args[i].m_span));
+            }
+        }
+        return out;
     }
 
     [[nodiscard]] ExprPtr lower_unary(const UnaryExpr* unary, TypeId expected) {
@@ -1464,7 +1621,8 @@ private:
             if (const EnumDeclNode* en = variant_path(path, index)) return lower_enum_value(en, index, call->m_args, call->m_span, path, expected);
         }
         const ResolvedCall* resolved = m_checker->find_resolved_call(call);
-        if (resolved == nullptr) fail("call that is not bound to a function (function values, built-ins and calls into unseen modules are not lowerable yet)", call->m_span);
+        if (resolved == nullptr) return lower_value_call(call, nullptr);
+        if (name_of(resolved->m_callee->m_name) == "<lambda>") return lower_value_call(call, resolved);   // a variable that holds a lambda
         const FunctionDeclNode* declaration = resolved->m_callee;
         const ReceiverKind kind = declaration->m_receiver.m_kind;
 

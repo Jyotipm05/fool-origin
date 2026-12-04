@@ -130,11 +130,14 @@ class Emitter {
     std::vector<std::string> m_string_defs;             ///< the definition line of each `@.str.N`
     std::map<std::string, std::string> m_foreign_globals;   ///< symbol -> `external` declaration of a variable another module defines
     std::set<std::string> m_calls;                      ///< the Fool functions the function being emitted calls
+    std::map<std::string, std::string> m_thunks;        ///< symbol of a function used as a value -> the definition of its `.fv` thunk
 
     // State of the function being emitted
     const mir::Function* m_fn{nullptr};
     std::string m_body;
+    std::string m_entry_allocas;   ///< the closure environments of the function being emitted: allocated once, in its entry block
     unsigned m_next_temp{0};
+    unsigned m_next_env{0};
 
 public:
     // 2. Constructors
@@ -176,6 +179,7 @@ public:
         for (const auto& [symbol, line] : m_externs) out += line + "\n";
         if (!m_externs.empty()) out += "\n";
         out += functions;
+        for (const auto& [symbol, definition] : m_thunks) out += definition;
         m_result.m_ir = std::move(out);
         return std::move(m_result);
     }
@@ -229,9 +233,9 @@ private:
             case hir::TypeKind::Reference: return "ptr";
             case hir::TypeKind::Named: return named_type(id);
             case hir::TypeKind::Optional: return is_nullable_pointer(id) ? "ptr" : "{ i1, " + type(t.m_inner) + " }";
-            case hir::TypeKind::Function: break;
+            case hir::TypeKind::Function: return "{ ptr, ptr }";   // the code's address, then the environment's
         }
-        throw Unsupported("the type '" + m_module.m_types.text(id) + "' (function values are not emitted yet)");
+        throw Unsupported("the type '" + m_module.m_types.text(id) + "'");
     }
 
     /// The qualified spelling of a class or enum: `<module>.<name>`.
@@ -338,10 +342,11 @@ private:
         return inner == hir::TypeKind::Pointer || inner == hir::TypeKind::Reference;
     }
 
-    /// A class, an enum with payloads or a value-holding optional: held as an LLVM struct, so it is neither an integer nor a pointer.
+    /// A class, an enum with payloads, a value-holding optional or a function value: held as an LLVM struct, so it is neither an integer nor a pointer.
     [[nodiscard]] bool is_aggregate(TypeId id) const {
         const hir::Type& t = m_module.m_types.get(id);
         if (t.m_kind == hir::TypeKind::Optional) return !is_nullable_pointer(id);
+        if (t.m_kind == hir::TypeKind::Function) return true;
         if (t.m_kind != hir::TypeKind::Named) return false;
         const hir::EnumInfo* en = m_module.find_enum(t.m_name);
         return en == nullptr || !en->is_plain();
@@ -517,6 +522,9 @@ private:
             case mir::RvalueKind::Wrap: return wrap(rv);
             case mir::RvalueKind::Aggregate: return aggregate(rv);
             case mir::RvalueKind::Variant: return variant(rv);
+            case mir::RvalueKind::FuncRef: return function_ref(rv);
+            case mir::RvalueKind::Closure: return closure(rv);
+            case mir::RvalueKind::CallValue: return call_value(rv);
         }
         throw Unsupported("an rvalue");
     }
@@ -721,47 +729,16 @@ private:
     // ---- calls ----------------------------------------------------------------------------------
 
     Value call(const mir::Rvalue& rv) {
-        std::string target;
-        // A function of this module: same declaration and the same (instance) name.
-        for (const mir::Function& candidate : m_module.m_functions) {
-            if (candidate.m_lowered && candidate.m_decl == rv.m_callee && candidate.m_name == rv.m_text) {
-                target = symbol_of(candidate.m_decl, candidate.m_name);
-                m_calls.insert(raw_symbol(candidate.m_decl, candidate.m_name));
-                break;
-            }
-        }
         std::vector<std::string> args;
-        for (const mir::Operand& operand : rv.m_operands) args.push_back(type(operand.m_type) + " " + value(operand));
-        const std::string signature = join(rv.m_operands, ", ", [this](const mir::Operand& operand) { return type(operand.m_type); });
-        const std::string ret = is_void(rv.m_type) ? "void" : type(rv.m_type);
-        if (target.empty()) {
-            if (rv.m_callee != nullptr && !has_attribute(rv.m_callee, "extern") && is_foreign(rv.m_callee)) {
-                // A function another module defines: declared from this call's own operand and result types.
-                const std::string symbol = symbol_of(rv.m_callee, rv.m_text);
-                const std::string full = ret + " (" + signature + ")";
-                const auto [at, inserted] = m_extern_signature.emplace(symbol, full);
-                if (!inserted && at->second != full) {
-                    m_result.m_problems.push_back("'" + symbol + "' is called with two different signatures: " + at->second + " and " + full);
-                }
-                m_externs[symbol] = "declare " + ret + " " + symbol + "(" + signature + ")";
-                m_calls.insert(raw_symbol(rv.m_callee, rv.m_text));
-                target = symbol;
-            } else if (rv.m_callee == nullptr || !has_attribute(rv.m_callee, "extern")) {
-                throw Unsupported("a call to '" + rv.m_text + "', which was not emitted (this module has no such function that the backend can emit)");
-            } else {
-                bool by_value = is_aggregate(rv.m_type);
-                for (const mir::Operand& operand : rv.m_operands) by_value = by_value || is_aggregate(operand.m_type);
-                if (by_value) throw Unsupported("a class or enum passed to or returned from the C function '" + rv.m_text + "' (the C layout is not implemented yet)");
-                const std::string symbol = extern_symbol(rv.m_callee);
-                const std::string full = ret + " (" + signature + ")";
-                const auto [at, inserted] = m_extern_signature.emplace(symbol, full);
-                if (!inserted && at->second != full) {
-                    m_result.m_problems.push_back("'" + symbol + "' is called with two different signatures: " + at->second + " and " + full);
-                }
-                m_externs[symbol] = "declare " + ret + " @" + quoted(symbol) + "(" + signature + ")";
-                target = "@" + quoted(symbol);
-            }
+        std::vector<std::string> types;
+        bool by_value = is_aggregate(rv.m_type);
+        for (const mir::Operand& operand : rv.m_operands) {
+            args.push_back(type(operand.m_type) + " " + value(operand));
+            types.push_back(type(operand.m_type));
+            by_value = by_value || is_aggregate(operand.m_type);
         }
+        const std::string ret = is_void(rv.m_type) ? "void" : type(rv.m_type);
+        const std::string target = callee_symbol(rv.m_callee, rv.m_text, ret, types, by_value);
         const std::string joined = join(args, ", ", std::identity{});
         if (ret == "void") {
             line("call void " + target + "(" + joined + ")");
@@ -769,6 +746,128 @@ private:
         }
         const std::string result = temp();
         line(result + " = call " + ret + " " + target + "(" + joined + ")");
+        return {result};
+    }
+
+    /// The symbol to call for a function of Fool: this module's, declared when another module defines it, or a C function
+    /// (declared too). `by_value` says a class or enum is passed or returned, which a C function cannot take yet.
+    std::string callee_symbol(const FunctionDeclNode* callee, const std::string& display, const std::string& ret,
+                              const std::vector<std::string>& types, bool by_value) {
+        // A function of this module: same declaration and the same (instance) name.
+        for (const mir::Function& candidate : m_module.m_functions) {
+            if (candidate.m_lowered && candidate.m_decl == callee && candidate.m_name == display) {
+                m_calls.insert(raw_symbol(candidate.m_decl, candidate.m_name));
+                return symbol_of(candidate.m_decl, candidate.m_name);
+            }
+        }
+        const std::string signature = join(types, ", ", std::identity{});
+        const std::string full = ret + " (" + signature + ")";
+        const auto declare_once = [&](const std::string& symbol, const std::string& line_text) {
+            const auto [at, inserted] = m_extern_signature.emplace(symbol, full);
+            if (!inserted && at->second != full) {
+                m_result.m_problems.push_back("'" + symbol + "' is called with two different signatures: " + at->second + " and " + full);
+            }
+            m_externs[symbol] = line_text;
+        };
+        if (callee != nullptr && !has_attribute(callee, "extern") && is_foreign(callee)) {
+            // A function another module defines: declared from this call's own operand and result types.
+            const std::string symbol = symbol_of(callee, display);
+            declare_once(symbol, "declare " + ret + " " + symbol + "(" + signature + ")");
+            m_calls.insert(raw_symbol(callee, display));
+            return symbol;
+        }
+        if (callee == nullptr || !has_attribute(callee, "extern")) {
+            throw Unsupported("a call to '" + display + "', which was not emitted (this module has no such function that the backend can emit)");
+        }
+        if (by_value) throw Unsupported("a class, enum or function value passed to or returned from the C function '" + display + "' (the C layout is not implemented yet)");
+        const std::string symbol = extern_symbol(callee);
+        declare_once(symbol, "declare " + ret + " @" + quoted(symbol) + "(" + signature + ")");
+        return "@" + quoted(symbol);
+    }
+
+    // ---- function values ------------------------------------------------------------------------
+
+    /// A named function used as a value: its thunk `<symbol>.fv`, which takes the (unused) environment first and then
+    /// calls the function, paired with no environment.
+    Value function_ref(const mir::Rvalue& rv) {
+        const hir::Type& function_type = m_module.m_types.get(rv.m_type);
+        std::vector<std::string> types;
+        std::string params;
+        std::string forwarded;
+        bool by_value = false;
+        for (size_t i = 0; i < function_type.m_params.size(); ++i) {
+            types.push_back(type(function_type.m_params[i]));
+            by_value = by_value || is_aggregate(function_type.m_params[i]);
+            params += ", " + types.back() + " %a" + std::to_string(i);
+            forwarded += (i != 0 ? ", " : "") + types.back() + " %a" + std::to_string(i);
+        }
+        const bool returns_nothing = is_void(function_type.m_inner);
+        const std::string ret = returns_nothing ? "void" : type(function_type.m_inner);
+        by_value = by_value || is_aggregate(function_type.m_inner);
+        const std::string target = callee_symbol(rv.m_callee, rv.m_text, ret, types, by_value);
+        std::string thunk = "@" + quoted(raw_symbol(rv.m_callee, rv.m_text) + ".fv");
+        if (!m_thunks.contains(thunk)) {
+            std::string definition = "define internal " + ret + " " + thunk + "(ptr %env" + params + ") {\nentry:\n";
+            if (returns_nothing) {
+                definition += "  call void " + target + "(" + forwarded + ")\n  ret void\n}\n\n";
+            } else {
+                definition += "  %r = call " + ret + " " + target + "(" + forwarded + ")\n  ret " + ret + " %r\n}\n\n";
+            }
+            m_thunks[thunk] = std::move(definition);
+        }
+        return {"{ ptr " + thunk + ", ptr null }"};
+    }
+
+    /// A lambda as a value: the address of its hidden function, and an environment: one slot per captured variable holding
+    /// that variable's address (the lambda uses them by reference). The environment lives in the enclosing function's frame.
+    Value closure(const mir::Rvalue& rv) {
+        const mir::Function* lambda = nullptr;
+        for (const mir::Function& candidate : m_module.m_functions) {
+            if (candidate.m_is_lambda && candidate.m_name == rv.m_text) lambda = &candidate;
+        }
+        if (lambda == nullptr) throw Unsupported("the lambda '" + rv.m_text + "' (it is not in the module)");
+        if (!lambda->m_lowered) throw Unsupported("the lambda '" + rv.m_text + "': " + one_line(lambda->m_reason));
+        m_calls.insert(raw_symbol(lambda->m_decl, lambda->m_name));
+        std::string environment = "null";
+        if (!rv.m_captures.empty()) {
+            const std::string array = "[" + std::to_string(rv.m_captures.size()) + " x ptr]";
+            environment = "%env" + std::to_string(m_next_env++);
+            m_entry_allocas += "  " + environment + " = alloca " + array + "\n";
+            for (size_t i = 0; i < rv.m_captures.size(); ++i) {
+                const std::string target = address(rv.m_captures[i]);
+                const std::string slot = temp();
+                line(slot + " = getelementptr ptr, ptr " + environment + ", i64 " + std::to_string(i));
+                line("store ptr " + target + ", ptr " + slot);
+            }
+        }
+        // An environment is a local name, so the pair is built with `insertvalue` (a constant struct cannot hold it).
+        const std::string with_code = temp();
+        const std::string pair = temp();
+        line(with_code + " = insertvalue { ptr, ptr } undef, ptr " + symbol_of(lambda->m_decl, lambda->m_name) + ", 0");
+        line(pair + " = insertvalue { ptr, ptr } " + with_code + ", ptr " + environment + ", 1");
+        return {pair};
+    }
+
+    /// A call through a function value: its code address and environment, then the arguments.
+    Value call_value(const mir::Rvalue& rv) {
+        const std::string callee = value(rv.m_operands[0]);
+        const std::string code = temp();
+        const std::string environment = temp();
+        line(code + " = extractvalue { ptr, ptr } " + callee + ", 0");
+        line(environment + " = extractvalue { ptr, ptr } " + callee + ", 1");
+        std::string args = "ptr " + environment;
+        std::string types = "ptr";
+        for (size_t i = 1; i < rv.m_operands.size(); ++i) {
+            args += ", " + type(rv.m_operands[i].m_type) + " " + value(rv.m_operands[i]);
+            types += ", " + type(rv.m_operands[i].m_type);
+        }
+        const std::string ret = is_void(rv.m_type) ? "void" : type(rv.m_type);
+        if (ret == "void") {
+            line("call void " + code + "(" + args + ")");
+            return {};
+        }
+        const std::string result = temp();
+        line(result + " = call " + ret + " " + code + "(" + args + ")");
         return {result};
     }
 
@@ -835,31 +934,47 @@ private:
     std::string emit_function(const mir::Function& fn) {
         m_fn = &fn;
         m_body.clear();
+        m_entry_allocas.clear();
         m_next_temp = 0;
+        m_next_env = 0;
 
-        std::string params;
+        std::string params = fn.m_is_lambda ? "ptr %env" : "";
         for (size_t i = 0; i < fn.m_param_count; ++i) {
-            params += (i != 0 ? ", " : "") + type(fn.m_locals[i].m_type) + " %p" + std::to_string(i);
+            params += (params.empty() ? "" : ", ") + type(fn.m_locals[i].m_type) + " %p" + std::to_string(i);
         }
         const std::string ret = is_void(fn.m_return) ? "void" : type(fn.m_return);
         const std::string symbol = symbol_of(fn.m_decl, fn.m_name);
 
-        m_body += "entry:\n";
-        for (size_t i = 0; i < fn.m_locals.size(); ++i) {
-            if (is_void(fn.m_locals[i].m_type)) continue;
-            line(local_slot(static_cast<mir::LocalId>(i)) + " = alloca " + type(fn.m_locals[i].m_type));
-        }
-        for (size_t i = 0; i < fn.m_param_count; ++i) {
-            line("store " + type(fn.m_locals[i].m_type) + " %p" + std::to_string(i) + ", ptr " + local_slot(static_cast<mir::LocalId>(i)));
-        }
-        line("br label %" + block_label(0));
         for (size_t b = 0; b < fn.m_blocks.size(); ++b) {
             m_body += block_label(static_cast<mir::BlockId>(b)) + ":\n";
             for (const mir::Statement& s : fn.m_blocks[b].m_statements) statement(s);
             terminator(fn.m_blocks[b].m_terminator);
         }
+        const std::string blocks = std::move(m_body);
 
-        std::string out = std::string("define ") + (fn.m_is_instance ? "linkonce_odr " : "") + ret + " " + symbol + "(" + params + ") {\n" + m_body + "}\n\n";
+        // The entry block comes last: it holds what the blocks turned out to need (closure environments).
+        m_body = "entry:\n";
+        for (size_t i = 0; i < fn.m_locals.size(); ++i) {
+            if (is_void(fn.m_locals[i].m_type)) continue;
+            const auto id = static_cast<mir::LocalId>(i);
+            if (fn.m_locals[i].m_capture >= 0) {
+                // A captured variable of the enclosing function: the environment holds its address, which is its slot here.
+                const std::string at = temp();
+                line(at + " = getelementptr ptr, ptr %env, i64 " + std::to_string(fn.m_locals[i].m_capture));
+                line(local_slot(id) + " = load ptr, ptr " + at);
+            } else {
+                line(local_slot(id) + " = alloca " + type(fn.m_locals[i].m_type));
+            }
+        }
+        m_body += m_entry_allocas;
+        for (size_t i = 0; i < fn.m_param_count; ++i) {
+            line("store " + type(fn.m_locals[i].m_type) + " %p" + std::to_string(i) + ", ptr " + local_slot(static_cast<mir::LocalId>(i)));
+        }
+        line("br label %" + block_label(0));
+        m_body += blocks;
+
+        const char* linkage = fn.m_is_lambda ? "internal " : fn.m_is_instance ? "linkonce_odr " : "";
+        std::string out = std::string("define ") + linkage + ret + " " + symbol + "(" + params + ") {\n" + m_body + "}\n\n";
         if (is_entry(fn)) out += entry_wrapper(fn, symbol);
         return out;
     }

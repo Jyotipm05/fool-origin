@@ -1,0 +1,22 @@
+/*
+   Program test: function values across modules. A function of another module is a value here (`apply_to(square, 3)`), a
+   lambda written here is passed into another module, and a generic of another module that takes a function value is
+   instantiated with a lambda of this one.
+*/
+// expect-exit: 74
+
+module tests:programs:function_values:main;
+
+#import lib;
+
+fn bump(x: i64) -> i64 { return x + 5; }
+
+fn main() -> i32 {
+    var a: i32 = apply_to(square, 3);                                  /* 9 + 1 = 10 */
+    var offset: i32 = 20;
+    var b: i32 = apply_to((x: i32) -> i32 capture=[offset] { return x + offset; }, 1);   /* 21 + 1 = 22 */
+    var c: i32 = twice(square, 2);                                     /* square(square(2)) = 16 */
+    var d: i64 = twice(bump, 1);                                       /* 11 */
+    var e: i32 = twice((x: i32) -> i32 { return x * 3; }, 1);          /* 9 */
+    return a + b + c + @static_cast<i32>(d) + e + sum_to(4) + count() - 7;   /* 10 + 22 + 16 + 11 + 9 + 10 + 3 - 7 = 74 */
+}

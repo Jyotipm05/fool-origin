@@ -1,7 +1,24 @@
 ; ModuleID = 'tests:llvm:unsupported'
 source_filename = "tests:llvm:unsupported"
-; not emitted: call: the type 'Callback' has a field that is not emitted yet: the type 'fn(i32) -> i32' (function values are not emitted yet)
+; not emitted: call: a class, enum or function value passed to or returned from the C function 'sort_with' (the C layout is not implemented yet)
 ; not emitted: limit: the global 'LIMIT': an initial value that is not a literal
+
+define internal i32 @"tests:llvm:unsupported.call.lambda.0"(ptr %env, i32 %p0, i32 %p1) {
+entry:
+  %l0 = alloca i32
+  %l1 = alloca i32
+  %l2 = alloca i32
+  store i32 %p0, ptr %l0
+  store i32 %p1, ptr %l1
+  br label %bb0
+bb0:
+  %t0 = load i32, ptr %l0
+  %t1 = load i32, ptr %l1
+  %t2 = sub i32 %t0, %t1
+  store i32 %t2, ptr %l2
+  %t3 = load i32, ptr %l2
+  ret i32 %t3
+}
 
 define i32 @"tests:llvm:unsupported.fine"(i32 %p0) {
 entry:

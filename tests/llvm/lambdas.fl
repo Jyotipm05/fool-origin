@@ -1,0 +1,33 @@
+/*
+   LLVM IR: a function value is `{ ptr, ptr }`: code and environment. A named function gets an internal thunk `<symbol>.fv` that
+   ignores the environment; a lambda is an internal function whose first parameter is the environment, an array of the addresses
+   of the captured variables (allocated once, in the entry block of the function that writes the lambda). A call through a
+   function value is an indirect call that passes the environment first.
+   Expected output: lambdas.expected
+*/
+
+module tests:llvm:lambdas;
+
+fn double_it(x: i32) -> i32 {
+    return x * 2;
+}
+
+fn apply(f: fn(i32) -> i32, v: i32) -> i32 {
+    return f(v);
+}
+
+fn run(task: fn()) {
+    task();
+}
+
+fn captures() -> i32 {
+    var total: i32 = 0;
+    var add = (n: i32) -> i32 capture=[total] {
+        total = total + n;
+        return total;
+    };
+    run(capture=[total]) {
+        total = total + 1;
+    }
+    return add(1) + apply(double_it, 4);
+}

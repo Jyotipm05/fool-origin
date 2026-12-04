@@ -101,7 +101,10 @@ enum class ExprKind : uint8_t {
     Wrap,       ///< `T` -> `T?`
     StructLit,  ///< operands in field declaration order
     EnumLit,    ///< a variant of an enum: m_type is the enum, m_index the variant, m_text `Enum::Variant`; operands are the payload in order
-    Match       ///< operands[0] is the enum value; m_arms, each giving a value of m_type (see MatchCase::m_value)
+    Match,      ///< operands[0] is the enum value; m_arms, each giving a value of m_type (see MatchCase::m_value)
+    FuncRef,    ///< a named function used as a value: m_callee / m_text as in Call; m_type is its function type
+    Lambda,     ///< a closure: m_text names the hidden function the body became; operands are Local reads of the captured variables (taken by address)
+    CallValue   ///< a call through a function value: operands[0] is the function value, then the arguments in parameter order
 };
 
 /// One arm of a Match, statement or expression (HIR): the variant it handles (or everything else, for `_`) and the locals bound to the payload.
@@ -164,6 +167,7 @@ struct Local {
     TypeId m_type{NO_TYPE};
     bool m_mutable{true};     ///< false for `const` / `constx` bindings
     bool m_is_param{false};   ///< the receiver and the parameters come first, in order
+    int m_capture{-1};        ///< in a lambda: the position of the captured variable in the closure's environment, else -1 (it stands for a variable of the enclosing function)
 };
 
 /// A generic class instantiated with type arguments (`Box<i32>`): a Named type whose name is the instance's spelling.
@@ -243,6 +247,7 @@ struct Function {
     std::string m_name;                          ///< `f`, `Type::method`, or an instance such as `identity<i32>` / `Box<i32>::get`
     bool m_is_template{false};                   ///< a generic function (or method of a generic type): lowered once per instantiation, not itself
     bool m_is_instance{false};                   ///< one instantiation of a template: every module that needs it lowers its own copy
+    bool m_is_lambda{false};                     ///< the body of a lambda: the parameters are followed by one local per captured variable (Local::m_capture)
     const FunctionDeclNode* m_decl{nullptr};
     std::vector<Local> m_locals;                 ///< parameters first (receiver, then parameters), then every `let`
     size_t m_param_count{0};

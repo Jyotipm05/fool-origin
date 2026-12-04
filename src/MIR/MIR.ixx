@@ -105,7 +105,10 @@ enum class RvalueKind : uint8_t {
     Wrap,       ///< `T` -> `T?`
     Aggregate,  ///< a class value; operands in field declaration order
     Variant,    ///< an enum value: m_index is the variant, m_text `Enum::Variant`; operands are the payload
-    Call        ///< m_text callee display name, m_callee when known; operands in parameter order, receiver first
+    Call,       ///< m_text callee display name, m_callee when known; operands in parameter order, receiver first
+    FuncRef,    ///< a named function as a value (m_text, m_callee as in Call): a function value with no captures
+    Closure,    ///< a function value made from the lambda function m_text; m_captures are the variables it refers to (by address)
+    CallValue   ///< a call through a function value: operands[0] is the function value, then the arguments
 };
 
 struct Rvalue {
@@ -118,6 +121,7 @@ struct Rvalue {
     std::string m_text;
     const FunctionDeclNode* m_callee{nullptr};
     Place m_place;                       ///< AddrOf
+    std::vector<Place> m_captures;       ///< Closure: the captured variables, in the order the lambda's captured locals expect them
     std::vector<Operand> m_operands;
 };
 
@@ -173,6 +177,7 @@ struct Local {
     TypeId m_type{NO_TYPE};
     bool m_mutable{true};
     bool m_is_param{false};
+    int m_capture{-1};                    ///< in a lambda: the position in the environment of the variable this local stands for, else -1
 };
 
 struct Function {
@@ -180,6 +185,7 @@ struct Function {
     std::string m_name;
     const FunctionDeclNode* m_decl{nullptr};
     bool m_is_instance{false};            ///< an instantiation of a generic: defined by every module that uses it
+    bool m_is_lambda{false};              ///< the body of a lambda: called with a closure environment before its parameters
     std::vector<Local> m_locals;          ///< the HIR locals with the same indices (parameters first), then temporaries
     size_t m_param_count{0};
     TypeId m_return{NO_TYPE};

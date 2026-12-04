@@ -500,6 +500,14 @@ A lambda sees only its parameters, its own locals, the variables in `capture=[..
 types and constants. Anything else from the enclosing function, and any mutable global, is an error that suggests the
 capture list. Captures are shared with the enclosing code (by reference).
 
+**Code generation.** A function value is a pair `{ code, environment }`. A named function (`apply(double_it, 5)`, also one of
+another module) is a value whose environment is empty. A lambda becomes a hidden function `<enclosing>.lambda.<n>` of its own
+(internal to its module); its environment holds the address of each captured variable, and it lives in the stack frame of the
+function that wrote the lambda. So a lambda that captures anything must not outlive that function (returning one is not
+checked yet); named functions and lambdas with an empty capture list can be returned and stored freely. Calls through a
+function value (a variable, a parameter, a field, a lambda written in place) are indirect calls. Not supported yet: generic
+functions and methods as values, async lambdas, and passing a function value to a C function.
+
 ---
 
 ## 6. Statements
@@ -726,7 +734,7 @@ missed error is possible but a wrong one should not be.
 - **Code generation beyond the first step.** `foolc --build` already compiles programs made of integers, floats, bools, pointers, classes,
   structs, enums with `match`, optionals, string literals, control flow and calls through LLVM IR and clang (README, "LLVM backend").
   Globals with literal values and calls between modules work (a program of several modules builds from its entry file); computed
-  global values and lambdas are not emitted yet.
+  global values are not emitted yet. Lambdas and function values are (see "Lambdas and captures").
 - **Optimization.**
 - **Dynamic linking and hot reloading.** `--build` links statically (a program, and C libraries named in `[link]`). Planned
   next: `--shared` / `[link] kind = "shared"` to build a shared library with an exported C ABI, `@export`, loading libraries
@@ -740,5 +748,5 @@ missed error is possible but a wrong one should not be.
 - **`deserialize`**, compile-time evaluation of reflection, serialization code.
 - **Generics:** constant generic arguments, instantiation across modules, constraints enforced on
   arguments.
-- **HIR for** lambdas, async functions and reflection intrinsics (those functions are reported by
-  `--dump-hir` as "not lowerable yet" with the reason).
+- **HIR for** async functions, reflection intrinsics, and generic functions or methods used as values (those functions are
+  reported by `--dump-hir` as "not lowerable yet" with the reason).

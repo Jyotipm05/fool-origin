@@ -1,0 +1,126 @@
+; ModuleID = 'tests:llvm:lambdas'
+source_filename = "tests:llvm:lambdas"
+
+define i32 @"tests:llvm:lambdas.double_it"(i32 %p0) {
+entry:
+  %l0 = alloca i32
+  %l1 = alloca i32
+  store i32 %p0, ptr %l0
+  br label %bb0
+bb0:
+  %t0 = load i32, ptr %l0
+  %t1 = mul i32 %t0, 2
+  store i32 %t1, ptr %l1
+  %t2 = load i32, ptr %l1
+  ret i32 %t2
+}
+
+define i32 @"tests:llvm:lambdas.apply"({ ptr, ptr } %p0, i32 %p1) {
+entry:
+  %l0 = alloca { ptr, ptr }
+  %l1 = alloca i32
+  %l2 = alloca i32
+  store { ptr, ptr } %p0, ptr %l0
+  store i32 %p1, ptr %l1
+  br label %bb0
+bb0:
+  %t0 = load { ptr, ptr }, ptr %l0
+  %t1 = extractvalue { ptr, ptr } %t0, 0
+  %t2 = extractvalue { ptr, ptr } %t0, 1
+  %t3 = load i32, ptr %l1
+  %t4 = call i32 %t1(ptr %t2, i32 %t3)
+  store i32 %t4, ptr %l2
+  %t5 = load i32, ptr %l2
+  ret i32 %t5
+}
+
+define void @"tests:llvm:lambdas.run"({ ptr, ptr } %p0) {
+entry:
+  %l0 = alloca { ptr, ptr }
+  store { ptr, ptr } %p0, ptr %l0
+  br label %bb0
+bb0:
+  %t0 = load { ptr, ptr }, ptr %l0
+  %t1 = extractvalue { ptr, ptr } %t0, 0
+  %t2 = extractvalue { ptr, ptr } %t0, 1
+  call void %t1(ptr %t2)
+  ret void
+}
+
+define i32 @"tests:llvm:lambdas.captures"() {
+entry:
+  %l0 = alloca i32
+  %l1 = alloca { ptr, ptr }
+  %l2 = alloca { ptr, ptr }
+  %l3 = alloca i32
+  %l4 = alloca { ptr, ptr }
+  %l5 = alloca i32
+  %l6 = alloca i32
+  %env0 = alloca [1 x ptr]
+  %env1 = alloca [1 x ptr]
+  br label %bb0
+bb0:
+  store i32 0, ptr %l0
+  %t0 = getelementptr ptr, ptr %env0, i64 0
+  store ptr %l0, ptr %t0
+  %t1 = insertvalue { ptr, ptr } undef, ptr @"tests:llvm:lambdas.captures.lambda.0", 0
+  %t2 = insertvalue { ptr, ptr } %t1, ptr %env0, 1
+  store { ptr, ptr } %t2, ptr %l1
+  %t3 = getelementptr ptr, ptr %env1, i64 0
+  store ptr %l0, ptr %t3
+  %t4 = insertvalue { ptr, ptr } undef, ptr @"tests:llvm:lambdas.captures.lambda.1", 0
+  %t5 = insertvalue { ptr, ptr } %t4, ptr %env1, 1
+  store { ptr, ptr } %t5, ptr %l2
+  %t6 = load { ptr, ptr }, ptr %l2
+  call void @"tests:llvm:lambdas.run"({ ptr, ptr } %t6)
+  %t7 = load { ptr, ptr }, ptr %l1
+  %t8 = extractvalue { ptr, ptr } %t7, 0
+  %t9 = extractvalue { ptr, ptr } %t7, 1
+  %t10 = call i32 %t8(ptr %t9, i32 1)
+  store i32 %t10, ptr %l3
+  store { ptr, ptr } { ptr @"tests:llvm:lambdas.double_it.fv", ptr null }, ptr %l4
+  %t11 = load { ptr, ptr }, ptr %l4
+  %t12 = call i32 @"tests:llvm:lambdas.apply"({ ptr, ptr } %t11, i32 4)
+  store i32 %t12, ptr %l5
+  %t13 = load i32, ptr %l3
+  %t14 = load i32, ptr %l5
+  %t15 = add i32 %t13, %t14
+  store i32 %t15, ptr %l6
+  %t16 = load i32, ptr %l6
+  ret i32 %t16
+}
+
+define internal i32 @"tests:llvm:lambdas.captures.lambda.0"(ptr %env, i32 %p0) {
+entry:
+  %l0 = alloca i32
+  %t4 = getelementptr ptr, ptr %env, i64 0
+  %l1 = load ptr, ptr %t4
+  store i32 %p0, ptr %l0
+  br label %bb0
+bb0:
+  %t0 = load i32, ptr %l1
+  %t1 = load i32, ptr %l0
+  %t2 = add i32 %t0, %t1
+  store i32 %t2, ptr %l1
+  %t3 = load i32, ptr %l1
+  ret i32 %t3
+}
+
+define internal void @"tests:llvm:lambdas.captures.lambda.1"(ptr %env) {
+entry:
+  %t2 = getelementptr ptr, ptr %env, i64 0
+  %l0 = load ptr, ptr %t2
+  br label %bb0
+bb0:
+  %t0 = load i32, ptr %l0
+  %t1 = add i32 %t0, 1
+  store i32 %t1, ptr %l0
+  ret void
+}
+
+define internal i32 @"tests:llvm:lambdas.double_it.fv"(ptr %env, i32 %a0) {
+entry:
+  %r = call i32 @"tests:llvm:lambdas.double_it"(i32 %a0)
+  ret i32 %r
+}
+

@@ -1,0 +1,29 @@
+/*
+   MIR: `fn name` is a function used as a value, `closure <lambda> [&captured...]` builds a lambda's function value over the
+   addresses of the captured variables, and `callv` calls through one. A lambda's captured locals are marked `captured, slot N`.
+   Expected output: lambdas.expected
+*/
+
+module tests:mir:lambdas;
+
+fn double_it(x: i32) -> i32 {
+    return x * 2;
+}
+
+fn apply(f: fn(i32) -> i32, v: i32) -> i32 {
+    return f(v);
+}
+
+fn captures() -> i32 {
+    var total: i32 = 0;
+    var base: i32 = 10;
+    var add = (n: i32) -> i32 capture=[total] {
+        total = total + n;
+        return total;
+    };
+    var outer = (a: i32) -> i32 capture=[base] {
+        var inner = (b: i32) -> i32 capture=[base] { return base + b; };
+        return inner(a);
+    };
+    return add(1) + outer(2) + apply(double_it, 4);
+}

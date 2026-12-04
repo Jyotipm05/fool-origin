@@ -1,0 +1,79 @@
+/*
+   Run test: function values and lambdas. A named function is a value (`apply(double_it, 5)`); a lambda is a value that
+   uses the variables of its capture list by reference, may itself contain lambdas, may be called through a parameter, a
+   field or a variable, and may be called many times.
+*/
+// expect-exit: 100
+
+module tests:run:closures;
+
+struct Handler {
+    run: fn(i32) -> i32;
+    weight: i32;
+}
+
+fn double_it(x: i32) -> i32 { return x * 2; }
+
+fn noop() { return; }
+
+fn apply(f: fn(i32) -> i32, v: i32) -> i32 { return f(v); }
+
+fn apply_twice(f: fn(i32) -> i32, v: i32) -> i32 { return f(f(v)); }
+
+fn run_all(times: i32, f: fn()) {
+    var i: i32 = 0;
+    while (i < times) {
+        f();
+        i = i + 1;
+    }
+}
+
+fn pick(flag: bool) -> fn(i32) -> i32 {
+    if (flag) {
+        return double_it;
+    }
+    return (x: i32) -> i32 { return x + 1; };
+}
+
+fn main() -> i32 {
+    var total: i32 = 0;
+    var add = (n: i32) -> i32 capture=[total] { total = total + n; return total; };
+    add(3);
+    add(4);                                            /* total = 7 */
+
+    var factor: i32 = 3;
+    var scaled = (n: i32) -> i32 capture=[factor] { return n * factor; };
+    factor = 5;                                        /* captured by reference: the lambda sees 5 */
+    var seen: i32 = scaled(2);                         /* 10 */
+
+    var counter: i32 = 0;
+    run_all(6, capture=[counter]) {                    /* a block after the call is the last argument */
+        counter = counter + 1;                         /* counter = 6 */
+    }
+    run_all(2, noop);
+
+    var base: i32 = 10;
+    var outer = (a: i32) -> i32 capture=[base, total] {
+        var inner = (b: i32) -> i32 capture=[base, a] { return base + a + b; };
+        total = total + 1;                             /* 8 */
+        return inner(1);
+    };
+    var nested: i32 = outer(4);                        /* 10 + 4 + 1 = 15 */
+
+    var handler: Handler = Handler { run: (x: i32) -> i32 { return x - 1; }, weight: 2 };
+    var via_field: i32 = handler.run(9) * handler.weight;     /* 16 */
+
+    var chosen: fn(i32) -> i32 = pick(true);
+    var other: fn(i32) -> i32 = pick(false);
+    var picks: i32 = chosen(4) + other(4);             /* 8 + 5 = 13 */
+
+    var swapped: fn(i32) -> i32 = double_it;
+    swapped = (x: i32) -> i32 { return x * 10; };
+    var reassigned: i32 = swapped(3);                  /* 30 */
+
+    var twice: i32 = apply_twice(double_it, 1);        /* 4 */
+    var direct: i32 = apply((x: i32) -> i32 { return x + 100; }, 0);   /* 100 */
+
+    /* 8 + 10 + 6 + 15 + 16 + 13 + 30 + 4 + 100 = 202 */
+    return total + seen + counter + nested + via_field + picks + reassigned + twice + direct - 102;
+}

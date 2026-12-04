@@ -25,8 +25,8 @@ fn identity<T>(x: T) -> T {
     return x;
 }
 
-fn lambda_user() {
-    var f = (x: i32) -> i32 { return x; };
+fn generic_as_value() {
+    var f = identity;
 }
 
 fn compare_payload_enums(a: Shape, b: Shape) -> bool {
