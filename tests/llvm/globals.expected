@@ -12,6 +12,35 @@ source_filename = "tests:llvm:globals"
 @"tests:llvm:globals.total" = global i64 7
 @"tests:llvm:globals.cursor" = global ptr null
 @"tests:llvm:globals.UNUSED" = constant i32 1
+@"tests:llvm:globals.WIDTH" = constant i32 4
+@"tests:llvm:globals.AREA" = constant i32 17
+@"tests:llvm:globals.RATIO" = constant double 0x3FF8000000000000
+@"tests:llvm:globals.READY_NOT" = constant i1 false
+@"tests:llvm:globals.WIDE" = constant i1 true
+
+define i32 @"tests:llvm:globals.area"() {
+entry:
+  br label %bb0
+bb0:
+  %t0 = load i32, ptr @"tests:llvm:globals.AREA"
+  ret i32 %t0
+}
+
+define double @"tests:llvm:globals.ratio"() {
+entry:
+  br label %bb0
+bb0:
+  %t0 = load double, ptr @"tests:llvm:globals.RATIO"
+  ret double %t0
+}
+
+define i1 @"tests:llvm:globals.wide"() {
+entry:
+  br label %bb0
+bb0:
+  %t0 = load i1, ptr @"tests:llvm:globals.WIDE"
+  ret i1 %t0
+}
 
 define i32 @"tests:llvm:globals.bump"() {
 entry:

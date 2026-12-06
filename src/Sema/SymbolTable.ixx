@@ -514,6 +514,13 @@ struct ResolvedCall {
     std::vector<ResolvedArgument> m_slots;  ///< one per parameter, canonical order
 };
 
+/// A name used in a function body that resolves nowhere (yet): if the same scope declares it afterwards, that is a use before its declaration.
+struct UnresolvedUse {
+    // 1. Member variables
+    SymbolID m_name{INVALID_SYMBOL_ID};
+    SourceSpan m_span;
+};
+
 /**
  * @class TypeCheckerPass2
  * @brief Pass 2 Semantic Engine: scoping, assignment-vs-declaration, transitive immutability,
@@ -525,6 +532,7 @@ class TypeCheckerPass2 {
     SymbolTablePass0& m_pass0;
     DiagnosticEngine& m_diag;
     std::vector<std::vector<SymbolBinding>> m_scopes;
+    std::vector<std::vector<UnresolvedUse>> m_unresolved;   ///< parallel to `m_scopes`: unresolved uses made while that scope was the innermost (or inside it)
     const FunctionDeclNode* m_current_fn{nullptr};
     std::vector<std::vector<std::vector<SymbolBinding>>> m_enclosing_scopes; ///< scope stacks of the code around the lambda being checked
     const ClassDeclNode* m_current_owner{nullptr};

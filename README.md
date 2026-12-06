@@ -696,8 +696,8 @@ is a `clang` (`--clang <path>`, else `$FOOL_CLANG`, else `clang` on the PATH; `-
   link. A step can print `fool:link-lib=...` style lines to feed the linker. That is enough to build a C library with its own
   `perl Configure` + `make` and link it (`docs/language.md`, "Build steps and linking"). Dynamic linking and hot reloading
   are planned on top of it.
-- **What is not emitted yet.** Globals whose initial value is not a literal (`constx N: i32 = 2 + 3;`), ruleset and
-  blueprint dispatch, and passing a class, an enum with payloads, a value-holding optional or a function value to a C function
+- **What is not emitted yet.** Globals whose initial value is not a literal, except a `constx` (`constx N: i32 = 2 + 3;` is stored
+  with the folded value); ruleset and blueprint dispatch, and passing a class, an enum with payloads, a value-holding optional or a function value to a C function
   (the C layout is not implemented).
   A function that uses one is not dropped silently: the IR lists it as `; not emitted: <function>: <reason>`. A build
   follows the calls from `main` and refuses only what `main` can reach (`cannot build: N function(s) that 'main' reaches
@@ -721,7 +721,7 @@ is a `clang` (`--clang <path>`, else `$FOOL_CLANG`, else `clang` on the PATH; `-
 | `$serialize`, built-in `serialize(x)`, reflection intrinsics, `--dump-reflection` | Implemented (checks and metadata; no code generation yet) |
 | HIR v1 (`--dump-hir`): typed, resolved, desugared bodies, generics monomorphized | Implemented (see above; unsupported functions are reported, not skipped) |
 | MIR v1 (`--dump-mir`): control-flow graph of basic blocks built from the HIR, verified | Implemented (see above) |
-| LLVM backend (`--emit-llvm`, `--build`): integers, floats, bools, pointers, classes, structs, enums and `match`, optionals, string literals, globals with literal values, methods, control flow, calls, `@extern("C")`, `main`, programs of several modules | Implemented (see above; generics across modules not yet) |
+| LLVM backend (`--emit-llvm`, `--build`): integers, floats, bools, pointers, classes, structs, enums and `match`, optionals, string literals, globals with literal values or folded `constx` values, methods, control flow, calls, `@extern("C")`, `main`, programs of several modules | Implemented (see above; generics across modules not yet) |
 | Build steps and `[link]` in `fool.toml` (external build scripts such as `perl Configure` + `make`, directives, up-to-date stamps) | Implemented; dynamic linking and hot reloading planned |
 | Native emitter (`FastEmitter`) | **Planned** |
 

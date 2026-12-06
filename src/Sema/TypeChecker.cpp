@@ -173,6 +173,7 @@ namespace fool {
 
     void TypeCheckerPass2::push_scope() {
         m_scopes.emplace_back();
+        m_unresolved.emplace_back();
         m_narrow_marks.push_back(m_narrow_log.size());
     }
 
@@ -181,6 +182,10 @@ namespace fool {
         unnarrow_to(m_narrow_marks.back());
         m_narrow_marks.pop_back();
         m_scopes.pop_back();
+        // A name still unresolved when its scope ends may be declared later in the scope around it.
+        std::vector<UnresolvedUse> leftover = std::move(m_unresolved.back());
+        m_unresolved.pop_back();
+        if (!m_unresolved.empty()) std::ranges::move(leftover, std::back_inserter(m_unresolved.back()));
     }
 
     SymbolBinding *TypeCheckerPass2::lookup(const SymbolID name) {
@@ -221,6 +226,17 @@ namespace fool {
     SymbolBinding *TypeCheckerPass2::declare(SymbolBinding binding) {
         if (m_scopes.empty()) push_scope();
         if (m_warn_shadow) warn_if_shadowing(binding);
+        // Statements are strictly ordered: a variable cannot be used above the statement that declares it.
+        std::vector<UnresolvedUse>& unresolved = m_unresolved.back();
+        for (auto use = unresolved.begin(); use != unresolved.end();) {
+            if (use->m_name != binding.m_name) {
+                ++use;
+                continue;
+            }
+            m_diag.error(use->m_span, "'" + name_of(binding.m_name) + "' is used before its declaration");
+            m_diag.note(binding.m_span, "it is declared here; a variable must be declared before the statements that use it");
+            use = unresolved.erase(use);
+        }
         m_scopes.back().push_back(std::move(binding));
         return &m_scopes.back().back();
     }
@@ -560,6 +576,7 @@ namespace fool {
         for (const ParameterDecl &param: fn->m_params) check_type_access(param.m_type, param.m_span);
         check_type_access(fn->m_return_type, fn->m_span);
         m_scopes.clear();
+        m_unresolved.clear();
         m_narrow_log.clear();
         m_narrow_marks.clear();
         push_scope();

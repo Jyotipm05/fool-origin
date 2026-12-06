@@ -1311,6 +1311,32 @@ private:
                (dynamic_cast<const IntegerLiteralExpr*>(unary->m_operand) != nullptr || dynamic_cast<const FloatLiteralExpr*>(unary->m_operand) != nullptr);
     }
 
+    /// Stores a compile-time value as the initial value of a global of the given type; false when the two do not fit together.
+    [[nodiscard]] bool set_evaluated_value(GlobalInfo& info, const ConstValue& value, TypeId type) {
+        const Type& target = ty(type);
+        info.m_value_type = type;
+        switch (target.m_kind) {
+            case TypeKind::Bool:
+                if (value.m_kind != ConstValue::Kind::Bool) return false;
+                info.m_value_kind = ExprKind::BoolLit;
+                info.m_int = value.m_bool ? 1 : 0;
+                break;
+            case TypeKind::Int:
+                if (value.m_kind != ConstValue::Kind::Int) return false;
+                info.m_value_kind = ExprKind::IntLit;
+                info.m_int = value.m_int;
+                break;
+            case TypeKind::Float:
+                if (value.m_kind == ConstValue::Kind::Bool) return false;
+                info.m_value_kind = ExprKind::FloatLit;
+                info.m_float = value.m_kind == ConstValue::Kind::Float ? value.m_float : static_cast<double>(value.m_int);
+                break;
+            default: return false;
+        }
+        info.m_has_value = true;
+        return true;
+    }
+
     /// Records the global (once) with its initial value when that is a literal.
     void register_global(const VarDeclNode* global, SymbolID key, TypeId type) {
         if (m_module.find_global(key) != nullptr) return;
@@ -1320,7 +1346,11 @@ private:
         info.m_type = type;
         info.m_constant = global->m_kind != BindingKind::Mutable;
         if (global->m_initializer != nullptr && !is_literal_text(global->m_initializer)) {
-            info.m_problem = "an initial value that is not a literal";
+            // A `constx` has its value from the compile-time evaluator (`constx LIMIT: i32 = SIZE * 2;`): that is what is stored.
+            const auto evaluated = global->m_kind == BindingKind::Constx ? m_pass0->definitions().find(key) : m_pass0->definitions().end();
+            if (evaluated == m_pass0->definitions().end() || !set_evaluated_value(info, evaluated->second, type)) {
+                info.m_problem = "an initial value that is not a literal";
+            }
         } else if (global->m_initializer != nullptr) {
             try {
                 ExprPtr value = lower_expr(global->m_initializer, type);

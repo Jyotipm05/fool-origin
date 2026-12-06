@@ -1,0 +1,33 @@
+/*
+   Run test: items are order independent (a function, struct, enum, method and module-level variable are used above their
+   declarations); statements are not. A `constx` computed from earlier constants is a global with a computed value.
+*/
+// expect-exit: 0
+
+module tests:run:item_order;
+
+fn main() -> i32 {
+    var p: Point = Point { x: 1, y: 2 };
+    var total: i32 = later(3) + base + p.sum() + @reinterpret_cast<i32>(Color::Green) + LIMIT + SIZE;
+    return total - 38;   /* 7 + 5 + 10 + 1 + 10 + 5 */
+}
+
+fn later(n: i32) -> i32 { return n + helper(); }
+
+fn helper() -> i32 { return 4; }
+
+var base: i32 = 5;
+
+struct Point {
+    x: i32;
+    y: i32;
+
+    fn sum(this &const self) -> i32 { return self.x + self.y + more; }
+}
+
+var more: i32 = 7;
+
+enum Color { Red, Green, Blue }
+
+constx SIZE: i32 = 5;
+constx LIMIT: i32 = SIZE * 2;

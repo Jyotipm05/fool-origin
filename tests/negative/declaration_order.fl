@@ -1,0 +1,39 @@
+/*
+   Declaration order, as in Rust: items (functions, types, module-level variables) may be used above where they are declared, but
+   statements are strictly ordered: a local variable cannot be used above its declaration. A `constx` is evaluated while the
+   module is read, so one `constx` can only use constants declared above it.
+*/
+
+module tests:negative:declaration_order;
+
+fn items_in_any_order() -> i32 {
+    var p: Point = Point { x: 1, y: 2 };    /* a struct declared further down: fine */
+    return helper(p.x) + counter;           /* a function and a variable declared further down: fine */
+}
+
+fn helper(n: i32) -> i32 { return n; }
+
+struct Point {
+    x: i32;
+    y: i32;
+}
+
+var counter: i32 = 0;
+
+fn statements_in_order() -> i32 {
+    var a: i32 = b + 1; // expect-error: 'b' is used before its declaration
+    var b: i32 = 2;
+    var c: i32 = c + 1; // expect-error: 'c' is used before its declaration
+    return a + c;
+}
+
+fn loop_before_declaration() {
+    while (limit > 0) { // expect-error: 'limit' is used before its declaration
+        break;
+    }
+    var limit: i32 = 3;
+}
+
+constx FIRST: i32 = SECOND + 1; // expect-error: 'SECOND' is not a known compile-time constant
+constx SECOND: i32 = 5;
+constx THIRD: i32 = SECOND * 2;

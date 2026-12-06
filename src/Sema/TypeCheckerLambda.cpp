@@ -89,6 +89,8 @@ void TypeCheckerPass2::check_lambda(const LambdaExpr* lambda) {
     // 2. Check the body like a function of its own, with only the captures visible.
     m_enclosing_scopes.push_back(std::move(m_scopes));
     m_scopes.clear();
+    std::vector<std::vector<UnresolvedUse>> saved_unresolved = std::move(m_unresolved);
+    m_unresolved.clear();
     std::vector<SymbolID> saved_log = std::move(m_narrow_log);
     std::vector<size_t> saved_marks = std::move(m_narrow_marks);
     m_narrow_log.clear();
@@ -125,6 +127,7 @@ void TypeCheckerPass2::check_lambda(const LambdaExpr* lambda) {
     m_narrow_marks = std::move(saved_marks);
     m_scopes = std::move(m_enclosing_scopes.back());
     m_enclosing_scopes.pop_back();
+    m_unresolved = std::move(saved_unresolved);
 }
 
 void TypeCheckerPass2::check_function_value_call(const CallExpr* call, const StaticType& callee, const LambdaExpr* lambda,

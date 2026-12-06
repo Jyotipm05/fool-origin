@@ -111,8 +111,10 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
             check_access(global, expr->m_span, global->m_kind == BindingKind::Constx ? "constant" : "variable", name_of(id->m_identifier));
             return;
         }
-        if (m_strict_names && !is_known_name(id->m_identifier) && !is_generic_parameter(id->m_identifier)) {
-            m_diag.error(expr->m_span, "use of undeclared identifier '" + name_of(id->m_identifier) + "'");
+        if (!is_known_name(id->m_identifier) && !is_generic_parameter(id->m_identifier)) {
+            // Resolves nowhere: if a variable of this name is declared further down this block, it is a use before its declaration.
+            if (!m_unresolved.empty()) m_unresolved.back().push_back({id->m_identifier, expr->m_span});
+            if (m_strict_names) m_diag.error(expr->m_span, "use of undeclared identifier '" + name_of(id->m_identifier) + "'");
         }
     } else if (const auto* match = dynamic_cast<const MatchExpr*>(expr)) {
         check_match_expression(match);

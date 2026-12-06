@@ -1,6 +1,7 @@
 /*
    LLVM IR: module-level variables. A `const` / `constx` becomes a `constant`, a `var` a `global`; the initial value is the
-   literal that was written (a negated number counts), else zeros. Only the variables that emitted functions touch are defined.
+   literal that was written (a negated number counts), else zeros. A `constx` computed from other constants (`WIDTH * WIDTH + 1`)
+   is stored with the value the compiler folded. Only the variables that emitted functions touch are defined.
    Expected output: globals.expected
 */
 
@@ -15,6 +16,23 @@ var counter: i32 = 0;
 var total: i64 = 7;
 var cursor: *u8? = null;
 const UNUSED: i32 = 1;
+constx WIDTH: i32 = 4;
+constx AREA: i32 = WIDTH * WIDTH + 1;
+constx RATIO: f64 = 3.0 / 2.0;
+constx READY_NOT: bool = false;
+constx WIDE: bool = AREA > 10 && !READY_NOT;
+
+fn area() -> i32 {
+    return AREA;
+}
+
+fn ratio() -> f64 {
+    return RATIO;
+}
+
+fn wide() -> bool {
+    return WIDE;
+}
 
 fn bump() -> i32 {
     counter = counter + 1;

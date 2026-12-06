@@ -451,6 +451,17 @@ var counter: i32 = 0;                     // mutable global
 error); arithmetic, comparisons, casts between scalars and other `constx` names are allowed.
 A `const` / `constx` binding must have an initializer. A variable needs a type or an initializer.
 
+### Order of declarations
+
+As in Rust, **items are order independent and statements are strictly ordered**.
+
+- *Items* are functions, methods, classes, structs, enums, rulesets, blueprints and module-level variables and constants. They
+  may be used above the place they are declared, in any file of the module, with no forward declaration.
+- *Statements* run in order, so a local variable (or parameter, `for` variable or `match` binding) can only be used below the
+  statement that declares it; using it above is an error: `'b' is used before its declaration`.
+- The one item with an order is `constx`: it is evaluated while the module is read, so a `constx` initializer can only use
+  `constx` constants declared above it. (Function bodies may use any `constx` of the module, wherever it is declared.)
+
 ### Functions
 
 ```fool
@@ -523,7 +534,8 @@ limit = 100;              // error: 'limit' is not declared (a variable always s
 
 A name must be declared before it is assigned: `x = value;` with no `x` in scope is an error, never a declaration.
 
-An initializer is evaluated before the new name enters scope.
+An initializer is evaluated before the new name enters scope, so `var c: i32 = c + 1;` does not see the new `c`. A local
+variable cannot be used above its declaration (see "Order of declarations").
 
 ### Scopes
 
@@ -740,8 +752,8 @@ missed error is possible but a wrong one should not be.
 - **Types inside namespaces.**
 - **Code generation beyond the first step.** `foolc --build` already compiles programs made of integers, floats, bools, pointers, classes,
   structs, enums with `match`, optionals, string literals, control flow and calls through LLVM IR and clang (README, "LLVM backend").
-  Globals with literal values and calls between modules work (a program of several modules builds from its entry file); computed
-  global values are not emitted yet. Lambdas and function values are (see "Lambdas and captures").
+  Globals with literal values, `constx` constants (stored with the value the compiler folded) and calls between modules work (a
+  program of several modules builds from its entry file); other computed global values are not emitted yet. Lambdas and function values are (see "Lambdas and captures").
 - **Optimization.**
 - **Dynamic linking and hot reloading.** `--build` links statically (a program, and C libraries named in `[link]`). Planned
   next: `--shared` / `[link] kind = "shared"` to build a shared library with an exported C ABI, `@export`, loading libraries
