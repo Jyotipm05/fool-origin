@@ -1,0 +1,28 @@
+/*
+   A type name that is no primitive, no class, struct, enum, ruleset or blueprint, and no type parameter in scope is an error
+   wherever a type is written. Type parameters of the function, the method and the class around are in scope.
+*/
+
+module unknown_types;
+
+struct Box<T> {
+    item: T;
+    other: MissingField;
+}
+
+fn generic<T>(value: T, count: MissingParam) -> T {
+    var copy: T = value;
+    return copy;
+}
+
+fn locals() {
+    var a: MissingLocal = 1;
+    var b: *MissingPointee? = null;
+    var c: i32 = @reinterpret_cast<MissingCast>(1);
+    var d: usize = @size_of<MissingSize>();
+    var e: fn(MissingFnParam) -> i32;
+}
+
+var global: MissingGlobal = 0;
+
+fn main() -> i32 { return 0; }

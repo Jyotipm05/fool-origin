@@ -541,6 +541,7 @@ class TypeCheckerPass2 {
     std::vector<SymbolID> m_narrow_log;   ///< names narrowed so far, undone in LIFO order when their scope ends
     std::vector<size_t> m_narrow_marks;   ///< m_narrow_log size at the start of each open scope
     bool m_strict_names{false};
+    bool m_strict_types{false};
     bool m_warn_shadow{false};
     std::unordered_map<const ExprNode*, StaticType> m_expr_types;     ///< inferred type of every expression checked
     std::vector<ResolvedCall> m_resolved_calls;                       ///< in the order the calls were checked
@@ -554,6 +555,9 @@ public:
     // 3. Member functions LAST at the bottom
     /// When enabled, uses of names that resolve nowhere are errors (requires every sibling file and import to be loaded).
     void set_strict_names(bool strict) { m_strict_names = strict; }
+    /// Report a type name that is nothing at all: only where every module the file uses has been loaded (a single file does not
+    /// know the types of its same-stem `.fo` file or of its imports).
+    void set_strict_types(bool strict) { m_strict_types = strict; }
     /// Opt-in `-Wshadow`: warn when a declaration hides a variable of an enclosing scope or a global.
     void set_warn_shadow(bool enabled) { m_warn_shadow = enabled; }
     /// Checks every active declaration known to the Pass 0 table. Returns true if no errors were reported.
@@ -586,7 +590,8 @@ private:
     // visibility (`pub`) and namespaces
     /// Reports a use of a private `decl` from a file outside its privacy unit. `what` is "function", "constant", ...
     void check_access(const DeclNode* decl, SourceSpan span, std::string_view what, const std::string& name) const;
-    void check_type_access(const TypeNode* type, SourceSpan span) const;
+    /// `generics_of`: the class whose type parameters are in scope where the type is written (its field types), if no function is.
+    void check_type_access(const TypeNode* type, SourceSpan span, const ClassDeclNode* generics_of = nullptr) const;
     void note_declared_here(std::string_view file, SourceSpan span, const std::string& name) const;
     void check_field_access(const ClassDeclNode* cls, const ParameterDecl& field, SourceSpan span) const;
     void check_method_access(const FunctionDeclNode* method, SymbolID owner, SourceSpan span) const;

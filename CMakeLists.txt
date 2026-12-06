@@ -213,6 +213,11 @@ if (BUILD_TESTING)
     add_project_test(foolc_project_import_type_mismatch import_type_mismatch
                      "cannot convert 'i64' to 'i32'.*argument 'scale' of call to 'geometry::dot'" "project;negative")
 
+    # Unknown type names (every module is loaded in project mode): one case per place a type is written.
+    foreach(UNKNOWN MissingField MissingParam MissingLocal MissingPointee MissingCast MissingSize MissingFnParam MissingGlobal)
+        add_project_test(foolc_project_unknown_type_${UNKNOWN} unknown_types "main.fl:[0-9]+:[0-9]+: error: unknown type '${UNKNOWN}'" "project;negative")
+    endforeach()
+
     # Visibility: `pub`, the privacy unit (same-stem files), and namespaces across files.
     add_project_test(foolc_project_vis_ok vis_ok "3 module.s. from 5 file.s.*, 0 error" "project;positive")
     add_project_test(foolc_project_vis_private_function vis_private "function 'internal_helper' is private to 'lib.fo'" "project;negative")

@@ -563,6 +563,7 @@ check_module_group(const fool::ModuleGraphPass1& graph, const fool::ModuleNode& 
     std::vector<fool::hir::ModuleContext> imported;
     for (const auto& [name, module] : built) imported.push_back({module->m_table.get(), module->m_checker.get()});
     checker.set_strict_names(true);
+    checker.set_strict_types(true);
     checker.set_warn_shadow(options.m_warn_shadow);
     if (checker.check_module() && options.m_check_borrow) fool::BorrowCheckerPass(*table, diag).check_module();
     if (options.m_dump_calls && !diag.has_errors()) {

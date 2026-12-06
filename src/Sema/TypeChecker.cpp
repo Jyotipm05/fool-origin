@@ -8,6 +8,8 @@
  */
 
 module;
+#include <algorithm>
+#include <array>
 #include <filesystem>
 #include <ranges>
 #include <memory>
@@ -30,6 +32,13 @@ namespace fool {
     namespace {
         std::string_view text_of(const SymbolID id) { return StringInterner::get().resolve(id); }
         std::string name_of(const SymbolID id) { return std::string(text_of(id)); }
+
+        /// The built-in scalar type names (`void` included).
+        bool is_primitive_type_name(const std::string_view name) {
+            constexpr std::array<std::string_view, 14> names{"bool", "void", "i8", "i16", "i32", "i64", "isize",
+                                                            "u8", "u16", "u32", "u64", "usize", "f32", "f64"};
+            return std::ranges::find(names, name) != names.end();
+        }
 
         /// Name of the class/struct a type designates, looking through references and pointers.
         SymbolID nominal_name(const TypeNode *type) {
@@ -109,7 +118,7 @@ namespace fool {
         m_diag.set_current_file(viewing);
     }
 
-    void TypeCheckerPass2::check_type_access(const TypeNode *type, const SourceSpan span) const {
+    void TypeCheckerPass2::check_type_access(const TypeNode *type, const SourceSpan span, const ClassDeclNode *generics_of) const {
         if (type == nullptr) return;
         switch (type->m_kind) {
             case TypeNodeKind::Path: {
@@ -119,18 +128,26 @@ namespace fool {
                 if (decl == nullptr) decl = m_pass0.find_enum(name);
                 if (decl == nullptr) decl = m_pass0.find_ruleset(name);
                 if (decl == nullptr) decl = m_pass0.find_blueprint(name);
-                if (decl != nullptr && !is_generic_parameter(name)) check_access(decl, span, "type", name_of(name));
-                for (const GenericArg &arg: type->m_generic_args) check_type_access(arg.m_type, span);
+                const bool is_parameter = is_generic_parameter(name) ||
+                                          (generics_of != nullptr && std::ranges::any_of(generics_of->m_type_params, [name](const GenericParam &param) {
+                                              return param.m_name == name;
+                                          }));
+                if (decl != nullptr && !is_parameter) check_access(decl, span, "type", name_of(name));
+                // With every module loaded, a type that is nothing at all is an error (before, it surfaced as a failure to lower).
+                if (m_strict_types && decl == nullptr && !is_parameter && type->m_path.size() == 1 && !is_primitive_type_name(text_of(name))) {
+                    m_diag.error(span, "unknown type '" + name_of(name) + "'");
+                }
+                for (const GenericArg &arg: type->m_generic_args) check_type_access(arg.m_type, span, generics_of);
                 return;
             }
             case TypeNodeKind::Pointer:
             case TypeNodeKind::Reference:
             case TypeNodeKind::Optional:
-                check_type_access(type->m_inner, span);
+                check_type_access(type->m_inner, span, generics_of);
                 return;
             case TypeNodeKind::Function:
-                for (const TypeNode *param: type->m_param_types) check_type_access(param, span);
-                check_type_access(type->m_inner, span);
+                for (const TypeNode *param: type->m_param_types) check_type_access(param, span, generics_of);
+                check_type_access(type->m_inner, span, generics_of);
                 return;
             case TypeNodeKind::Never:
                 return;
@@ -394,7 +411,7 @@ namespace fool {
             if (const auto *cls = dynamic_cast<ClassDeclNode *>(decl)) {
                 std::set<SymbolID> fields;
                 for (const ParameterDecl &field: cls->m_fields) {
-                    check_type_access(field.m_type, field.m_span);
+                    check_type_access(field.m_type, field.m_span, cls);
                     if (!fields.insert(field.m_name).second) {
                         m_diag.error(field.m_span,
                                      "duplicate field '" + name_of(field.m_name) + "' in '" + name_of(cls->m_name) +

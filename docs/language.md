@@ -282,6 +282,10 @@ fn run() -> i32 { return geo::area(2, 3) + geo::inner::perimeter(1, 2); }
 An unannotated integer literal is `i32` (or `i64` when it does not fit), a float literal is `f64`; a literal adapts to
 the type its context asks for (`var byte: u8 = 7;`, `scale: f32 = 3`).
 
+A type name must name something: a primitive, a class, struct, enum, ruleset or blueprint of this module or an imported one, or
+a type parameter in scope. Anything else is `unknown type 'Name'`. (Checking one file on its own, `foolc file.fl`, cannot see the
+types of its imports and of its same-stem `.fo` file, so this error is reported in project mode: `foolc --project`, `--build`.)
+
 ### Views: pointers and references
 
 | Spelling | Meaning |

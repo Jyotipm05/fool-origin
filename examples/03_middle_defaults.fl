@@ -5,6 +5,8 @@
 
 module examples:middle_defaults;
 
+#import @std:core;
+
 // Fool allows default expressions in ANY parameter slot, including middle positions
 async fn render_box(x: f32, y: f32, scale: f32 = 1, width: f32, height: f32, depth: f32 = 0) -> i32 {
     const area = width * height * scale;
