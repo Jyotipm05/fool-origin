@@ -1,0 +1,14 @@
+/*
+   Run test: reading past the end of a Vec is a panic, not a read of memory it does not own.
+*/
+// expect-abort: Vec::get: index out of bounds
+
+module tests:run:vec_get_out_of_bounds;
+
+#import @std:core;
+
+fn main() -> i32 {
+    var v: Vec<i32> = Vec<i32>::create();
+    v.push(1);
+    return v.get(1);
+}

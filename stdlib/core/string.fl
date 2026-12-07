@@ -1,0 +1,92 @@
+module std:core;
+
+#import @std:core:sys:sys_heap;
+
+fn String::create() -> String {
+    /* A pointer to nothing: never read or freed while capacity is 0. */
+    return String { data: @reinterpret_cast<*u8>(1), length: 0, capacity: 0 };
+}
+
+fn String::from_view(view: StringView) -> String {
+    var text: String = String::create();
+    text.append(view);
+    return text;
+}
+
+fn String::len(this &const self) -> usize {
+    return self.length;
+}
+
+fn String::is_empty(this &const self) -> bool {
+    return self.length == 0;
+}
+
+fn String::reserve(this &self, capacity: usize) {
+    if (capacity <= self.capacity) {
+        return;
+    }
+    var block: *u8 = @reinterpret_cast<*u8>(0);
+    if (self.capacity == 0) {
+        block = sys_heap::heap_alloc(capacity);
+    } else {
+        block = sys_heap::heap_resize(self.data, capacity);
+    }
+    if (@reinterpret_cast<usize>(block) == 0) {
+        Panic::abort("String::reserve: out of memory");
+    }
+    self.data = block;
+    self.capacity = capacity;
+}
+
+fn String::push(this &self, byte: u8) {
+    if (self.length == self.capacity) {
+        var grown: usize = self.capacity * 2;   /* read before `self` is borrowed for the call */
+        if (grown < self.capacity) {
+            Panic::abort("String::push: the capacity overflows");
+        }
+        if (grown < 16) { grown = 16; }
+        self.reserve(grown);
+    }
+    self.data[self.length] = byte;
+    self.length = self.length + 1;
+}
+
+fn String::append(this &self, view: StringView) {
+    if (view.length == 0) {
+        return;
+    }
+    var needed: usize = self.length + view.length;
+    if (needed < self.length) {
+        Panic::abort("String::append: the length overflows");
+    }
+    if (needed > self.capacity) {
+        var grown: usize = self.capacity * 2;
+        if (grown < needed) { grown = needed; }
+        if (grown < 16) { grown = 16; }
+        self.reserve(grown);
+    }
+    RawMemory::copy(@reinterpret_cast<*u8>(@reinterpret_cast<usize>(self.data) + self.length), view.bytes, view.length);
+    self.length = needed;
+}
+
+fn String::as_view(this &const self) -> StringView {
+    return StringView::from_raw(@reinterpret_cast<*const u8>(self.data), self.length);
+}
+
+fn String::equals(this &const self, other: StringView) -> bool {
+    var view: StringView = self.as_view();
+    return view.equals(other);
+}
+
+fn String::clear(this &self) {
+    self.length = 0;
+}
+
+fn String::destroy(this &self) {
+    if (self.capacity != 0) {
+        sys_heap::heap_free(self.data);
+    }
+    self.data = @reinterpret_cast<*u8>(1);
+    self.length = 0;
+    self.capacity = 0;
+}

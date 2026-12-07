@@ -324,7 +324,7 @@ void print_usage() {
         "  Without files, checks the whole workspace (stdlib/ and examples/) in project mode.\n"
         "\n"
         "options:\n"
-        "  --target <os>-<arch>   target platform (default: linux-x86_64)\n"
+        "  --target <os>-<arch>   target platform (default: linux-x86_64; --build: the host)\n"
         "  --project              check every module below the search roots as a unit\n"
         "  -I <dir>               add a module search root (project mode)\n"
         "  --std-root <dir>       where '@std:' imports look (default: stdlib)\n"
@@ -363,6 +363,26 @@ void print_usage() {
 uint8_t pointer_width_for(std::string_view arch) {
     if (arch == "wasm32" || arch == "i386" || arch == "x86" || arch == "arm" || arch == "riscv32") return 32;
     return 64;
+}
+
+/// The platform foolc runs on: what `--build` targets unless `--target` says otherwise, because clang links for the host. Checking
+/// keeps the fixed default (linux-x86_64) so that a check gives the same answer on every machine.
+fool::TargetConfig host_target() {
+#if defined(_WIN32)
+    const char* os = "windows";
+#elif defined(__APPLE__)
+    const char* os = "darwin";
+#elif defined(__FreeBSD__)
+    const char* os = "freebsd";
+#else
+    const char* os = "linux";
+#endif
+#if defined(__aarch64__) || defined(_M_ARM64)
+    const char* arch = "aarch64";
+#else
+    const char* arch = "x86_64";
+#endif
+    return fool::TargetConfig(os, arch, pointer_width_for(arch));
 }
 
 bool parse_target(std::string_view text, fool::TargetConfig& out) {
@@ -774,11 +794,13 @@ int run_build_mode(Options& options) {
 
 int main(const int argc, char** argv) {
     Options options;
+    bool target_given = false;
     for (int i = 1; i < argc; ++i) {
         if (std::string arg = argv[i]; arg == "-h" || arg == "--help") {
             print_usage();
             return 0;
         } else if (arg == "--target" && i + 1 < argc) {
+            target_given = true;
             if (!parse_target(argv[++i], options.m_target)) {
                 std::cerr << "foolc: invalid --target '" << argv[i] << "' (expected <os>-<arch>, e.g. linux-x86_64)\n";
                 return 2;
@@ -861,6 +883,7 @@ int main(const int argc, char** argv) {
     }
 
     if (options.m_build) {
+        if (!target_given) options.m_target = host_target();
         if (options.m_project || options.m_files.size() != 1) {
             std::cerr << "foolc: --build takes exactly one source file, the program's entry: foolc --build main.fl [-I root] -o prog\n";
             return 2;

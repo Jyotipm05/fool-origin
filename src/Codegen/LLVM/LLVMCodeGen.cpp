@@ -613,7 +613,9 @@ private:
         const mir::Operand& operand = rv.m_operands[0];
         const std::string v = value(operand);
         const std::string result = temp();
-        if (rv.m_op == TokenKind::Bang) {
+        if (rv.m_op == TokenKind::Bang && is_int(operand.m_type)) {
+            line(result + " = xor " + type(operand.m_type) + " " + v + ", -1");   // `!` on an integer is the bitwise complement
+        } else if (rv.m_op == TokenKind::Bang) {
             line(result + " = xor i1 " + v + ", true");
         } else if (is_float(operand.m_type)) {
             line(result + " = fneg " + type(operand.m_type) + " " + v);

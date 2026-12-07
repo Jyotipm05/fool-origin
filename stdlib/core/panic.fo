@@ -1,0 +1,9 @@
+module std:core;
+
+/*
+   The way out of a program that broke a rule (an index out of bounds, memory that cannot be had): the message goes to the error
+   output and the process aborts. It never returns, so nothing goes on with bad state.
+*/
+pub class Panic {
+    pub fn abort(message: StringView) -> !;
+}

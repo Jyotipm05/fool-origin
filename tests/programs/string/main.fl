@@ -1,0 +1,38 @@
+/*
+   Program test: `String` of the standard library (`@std:core`), built and run: it grows from no memory, appends views, compares
+   and gives its memory back. Its buffer, length and capacity are private, so everything goes through the methods.
+*/
+// expect-exit: 0
+
+module tests:programs:string:main;
+
+#import @std:core;
+
+fn main() -> i32 {
+    var failures: i32 = 0;
+
+    var text: String = String::create();
+    if (!text.is_empty() || text.len() != 0) { failures = failures + 1; }
+    text.append("hello");
+    text.push(32);
+    text.append("world");
+    if (text.len() != 11 || !text.equals("hello world")) { failures = failures + 1; }
+
+    var copy: String = String::from_view(text.as_view());
+    text.clear();
+    if (!text.is_empty() || !copy.equals("hello world")) { failures = failures + 1; }
+
+    var i: i32 = 0;
+    while (i < 1000) {
+        text.push(97 + (i % 26) as u8);
+        i = i + 1;
+    }
+    var view: StringView = text.as_view();
+    if (text.len() != 1000 || view.bytes[27] != 98) { failures = failures + 1; }
+    if (!view.starts_with("abcdef")) { failures = failures + 1; }
+
+    text.destroy();
+    copy.destroy();
+    if (!text.is_empty()) { failures = failures + 1; }
+    return failures;
+}

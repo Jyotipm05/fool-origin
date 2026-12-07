@@ -6,6 +6,7 @@
 #
 # The expectations are comments in the source:
 #   // expect-exit: <n>          the exit status of the program (default 0)
+#   // expect-abort: <text>      the program must abort (a panic of the standard library) with `text` on its error output
 #   // expect-output: <text>     one line of its output; `\n` stands for a newline and `\t` for a tab. Several lines are joined in order.
 
 cmake_minimum_required(VERSION 3.20)
@@ -26,9 +27,14 @@ file(REMOVE "${EXE}")
 file(STRINGS "${INPUT}" LINES)
 set(WANT_EXIT 0)
 set(WANT_OUTPUT "")
+set(WANT_ABORT FALSE)
+set(WANT_ABORT_TEXT "")
 foreach(LINE ${LINES})
     if(LINE MATCHES "^// expect-exit: *(-?[0-9]+)")
         set(WANT_EXIT "${CMAKE_MATCH_1}")
+    elseif(LINE MATCHES "^// expect-abort: ?(.*)$")
+        set(WANT_ABORT TRUE)
+        set(WANT_ABORT_TEXT "${CMAKE_MATCH_1}")
     elseif(LINE MATCHES "^// expect-output: ?(.*)$")
         string(APPEND WANT_OUTPUT "${CMAKE_MATCH_1}")
     endif()
@@ -49,6 +55,18 @@ endif()
 
 execute_process(COMMAND "${EXE}" OUTPUT_VARIABLE RUN_OUT ERROR_VARIABLE RUN_ERR RESULT_VARIABLE RUN_RC)
 string(REPLACE "\r\n" "\n" RUN_OUT "${RUN_OUT}")
+if(WANT_ABORT)
+    # abort() ends the process with a signal (cmake reports "Child aborted"; some systems report 134, Windows 3).
+    if(RUN_RC STREQUAL "0" OR (RUN_RC MATCHES "^-?[0-9]+$" AND NOT RUN_RC MATCHES "^(134|3)$"))
+        message(FATAL_ERROR "${NAME}: expected the program to abort, its exit status is ${RUN_RC}\n${RUN_OUT}${RUN_ERR}")
+    endif()
+    string(FIND "${RUN_ERR}" "${WANT_ABORT_TEXT}" ABORT_AT)
+    if(ABORT_AT EQUAL -1)
+        message(FATAL_ERROR "${NAME}: the error output lacks '${WANT_ABORT_TEXT}'\n${RUN_ERR}")
+    endif()
+    message(STATUS "${NAME}: aborted as expected")
+    return()
+endif()
 if(NOT RUN_RC STREQUAL "${WANT_EXIT}")
     message(FATAL_ERROR "${NAME}: exit status ${RUN_RC}, expected ${WANT_EXIT}\n${RUN_OUT}${RUN_ERR}")
 endif()

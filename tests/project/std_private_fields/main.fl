@@ -1,0 +1,18 @@
+/*
+   The buffer, the length and the capacity of `Vec` and `String` are private to the standard library: code outside it cannot
+   change them (which could break the bounds of the memory), only the methods can.
+*/
+
+module std_private_fields;
+
+#import @std:core;
+
+fn main() -> i32 {
+    var v: Vec<i32> = Vec<i32>::create();
+    v.length = 100;
+    var n: usize = v.capacity;
+    var p: *i32 = v.data;
+    var s: String = String::create();
+    s.length = 5;
+    return 0;
+}

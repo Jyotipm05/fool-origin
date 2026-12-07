@@ -18,9 +18,10 @@ outputs = ["{out}/generated.o"]
 [build.steps.announce]
 run = ["cmake", "-E", "echo", "fool:link-object={out}/generated.o"]
 
-# Steps of another operating system are skipped.
-[build.steps.windows_only]
-os = "windows"
+# Steps of another operating system are skipped. `--build` targets the host, so run_steps.cmake puts an operating system that
+# is not the host in place of @OTHER_OS@ (when it copies the project): the test passes on Windows, macOS and Linux alike.
+[build.steps.other_os_only]
+os = "@OTHER_OS@"
 run = ["no-such-program-on-this-system"]
 
 [link]

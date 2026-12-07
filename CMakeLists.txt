@@ -218,6 +218,12 @@ if (BUILD_TESTING)
         add_project_test(foolc_project_unknown_type_${UNKNOWN} unknown_types "main.fl:[0-9]+:[0-9]+: error: unknown type '${UNKNOWN}'" "project;negative")
     endforeach()
 
+    # The buffer, the length and the capacity of the standard library's collections cannot be reached from outside.
+    foreach(PRIVATE "'length' of 'Vec'" "'capacity' of 'Vec'" "'data' of 'Vec'" "'length' of 'String'")
+        string(MAKE_C_IDENTIFIER "${PRIVATE}" PRIVATE_ID)
+        add_project_test(foolc_project_std_private${PRIVATE_ID} std_private_fields "field ${PRIVATE} is private to" "project;negative")
+    endforeach()
+
     # Visibility: `pub`, the privacy unit (same-stem files), and namespaces across files.
     add_project_test(foolc_project_vis_ok vis_ok "3 module.s. from 5 file.s.*, 0 error" "project;positive")
     add_project_test(foolc_project_vis_private_function vis_private "function 'internal_helper' is private to 'lib.fo'" "project;negative")
@@ -368,7 +374,7 @@ if (BUILD_TESTING)
             get_filename_component(PROGRAM_DIR "${PROGRAM_ENTRY}" DIRECTORY)
             get_filename_component(PROGRAM_NAME "${PROGRAM_DIR}" NAME)
             fool_case(programs ok "programs/${PROGRAM_NAME}" @CMAKE@ -DFOOLC=@FOOLC@ -DINPUT=${PROGRAM_ENTRY} -DNAME=${PROGRAM_NAME}
-                      -DCLANG=${FOOL_CLANG} -DWORK=@BINARY@/tests_run -P @SOURCE@/tests/run_program.cmake)
+                      -DCLANG=${FOOL_CLANG} -DWORK=@BINARY@/tests_programs -P @SOURCE@/tests/run_program.cmake)   # not tests_run: tests/run/vec.fl and programs/vec would share one executable
         endforeach()
         # Build steps and link settings of fool.toml (tests/build_steps/basic is copied and built several times).
         fool_case(programs ok "build steps" @CMAKE@ -DFOOLC=@FOOLC@ -DCLANG=${FOOL_CLANG}

@@ -1,0 +1,13 @@
+/*
+   Run test: popping an empty Vec is a panic (its length would wrap around otherwise).
+*/
+// expect-abort: Vec::pop: the vector is empty
+
+module tests:run:vec_pop_empty;
+
+#import @std:core;
+
+fn main() -> i32 {
+    var v: Vec<i32> = Vec<i32>::create();
+    return v.pop();
+}

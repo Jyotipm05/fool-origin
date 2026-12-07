@@ -1,0 +1,50 @@
+/*
+   Program test: `Vec<T>` of the standard library (`@std:core`), built and run: it grows from no memory, holds `i32`, `i64` and a
+   struct, and gives its memory back.
+*/
+// expect-exit: 0
+
+module tests:programs:vec:main;
+
+#import @std:core;
+
+struct Pair {
+    left: i32;
+    right: i64;
+}
+
+fn main() -> i32 {
+    var failures: i32 = 0;
+
+    var numbers: Vec<i32> = Vec<i32>::create();
+    if (!numbers.is_empty()) { failures = failures + 1; }
+    var i: i32 = 0;
+    while (i < 100) {
+        numbers.push(i * 2);
+        i = i + 1;
+    }
+    if (numbers.len() != 100) { failures = failures + 1; }
+    if (numbers.get(0) != 0 || numbers.get(50) != 100 || numbers.get(99) != 198) { failures = failures + 1; }
+    numbers.set(1, 7);
+    if (numbers.get(1) != 7) { failures = failures + 1; }
+    if (numbers.pop() != 198 || numbers.len() != 99) { failures = failures + 1; }
+    numbers.clear();
+    if (!numbers.is_empty()) { failures = failures + 1; }
+    numbers.destroy();
+
+    var wide: Vec<i64> = Vec<i64>::with_capacity(2);
+    wide.push(5000000000);
+    wide.push(1);
+    wide.push(2);
+    if (wide.get(0) != 5000000000 || wide.get(2) != 2 || wide.len() != 3) { failures = failures + 1; }
+    wide.destroy();
+
+    var pairs: Vec<Pair> = Vec<Pair>::create();
+    pairs.push(Pair { left: 1, right: 2 });
+    pairs.push(Pair { left: 3, right: 4 });
+    var second: Pair = pairs.get(1);
+    if (second.left != 3 || second.right != 4) { failures = failures + 1; }
+    pairs.destroy();
+
+    return failures;
+}

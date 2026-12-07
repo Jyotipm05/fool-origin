@@ -1,0 +1,15 @@
+/*
+   Run test: writing past the end of a Vec is a panic, not a write to memory it does not own.
+*/
+// expect-abort: Vec::set: index out of bounds
+
+module tests:run:vec_set_out_of_bounds;
+
+#import @std:core;
+
+fn main() -> i32 {
+    var v: Vec<i32> = Vec<i32>::create();
+    v.push(1);
+    v.set(1, 5);
+    return 0;
+}

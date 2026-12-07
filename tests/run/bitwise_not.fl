@@ -1,0 +1,27 @@
+/*
+   Run test: `!` is the bitwise complement on an integer (the alignment mask of an allocator, `x & !(align - 1)`) and the logical
+   not on a `bool`.
+*/
+// expect-exit: 0
+
+module tests:run:bitwise_not;
+
+fn align_up(offset: usize, align: usize) -> usize {
+    return (offset + align - 1) & !(align - 1);
+}
+
+fn main() -> i32 {
+    var failures: i32 = 0;
+    if (align_up(13, 8) != 16) { failures = failures + 1; }
+    if (align_up(16, 8) != 16) { failures = failures + 1; }
+    var low: u8 = 0x0F;
+    var mask: u8 = !low;
+    if (mask != 0xF0) { failures = failures + 1; }
+    var flag: bool = false;
+    if (!flag == false) { failures = failures + 1; }
+    var small: i16 = 5;
+    if (!small != -6) { failures = failures + 1; }
+    var folded: i32 = !0x0F;   /* folded by the compiler */
+    if (folded != -16) { failures = failures + 1; }
+    return failures;
+}

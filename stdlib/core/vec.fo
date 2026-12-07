@@ -1,0 +1,24 @@
+module std:core;
+
+/*
+   A growable array. `data` points at `capacity` slots of which the first `length` hold values; a vector that never held a value owns
+   no memory (`capacity` is 0). The memory is the C heap's: call `destroy` when the vector is done.
+*/
+pub class Vec<T> {
+    data: *T;           /* private: only the methods below touch the buffer, its length and its capacity */
+    length: usize;
+    capacity: usize;
+
+    pub fn create() -> Vec<T>;
+    pub fn with_capacity(capacity: usize) -> Vec<T>;
+    pub fn len(this &const self) -> usize;
+    pub fn is_empty(this &const self) -> bool;
+    pub fn reserve(this &self, capacity: usize);
+    pub fn push(this &self, value: T);
+    pub fn pop(this &self) -> T;
+    pub fn get(this &const self, index: usize) -> T;
+    pub fn set(this &self, index: usize, value: T);
+    pub fn as_ptr(this &const self) -> *T;
+    pub fn clear(this &self);
+    pub fn destroy(this &self);
+}

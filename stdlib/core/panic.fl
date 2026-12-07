@@ -1,0 +1,12 @@
+module std:core;
+
+#import @std:core:sys:sys_panic;
+
+fn Panic::abort(message: StringView) -> ! {
+    var prefix: StringView = "fool panic: ";
+    var newline: StringView = "\n";
+    sys_panic::write_error(prefix.bytes, prefix.length);
+    sys_panic::write_error(message.bytes, message.length);
+    sys_panic::write_error(newline.bytes, newline.length);
+    sys_panic::abort();
+}

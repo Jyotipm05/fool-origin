@@ -1,0 +1,17 @@
+module std:core:sys_panic;
+
+/* The C library's error output and abort: every hosted target and WASI have them. */
+
+@extern("C", link_name = "write")
+fn c_write(descriptor: i32, data: *const u8, length: usize) -> isize;
+
+@extern("C", link_name = "abort")
+fn c_abort() -> !;
+
+pub fn write_error(data: *const u8, length: usize) {
+    c_write(2, data, length);
+}
+
+pub fn abort() -> ! {
+    c_abort();
+}

@@ -444,8 +444,8 @@ fool-origin/
 │   ├── Module/                # `.flbmi` cache: SHA-256, binary parse-tree codec, on-disk cache manager
 │   └── main.cpp               # Driver CLI (file / project / expect-error test modes)
 ├── docs/                      # language.md (the language) and source-structure.md (the compiler's source tree)
-├── stdlib/                    # Standard Library (52 files across 7 subsystems)
-│   ├── core/                  # memory, span, atomic, rulesets
+├── stdlib/                    # Standard Library (63 files across 7 subsystems)
+│   ├── core/                  # memory, span, vec, string, panic, atomic, rulesets
 │   ├── io/                    # file I/O, platform syscall bindings
 │   ├── sync/                  # mutex, channel, platform futex/wait
 │   ├── async/                 # event loops (epoll, kqueue, iocp, wasm), futures
@@ -734,7 +734,7 @@ is a `clang` (`--clang <path>`, else `$FOOL_CLANG`, else `clang` on the PATH; `-
 
 The standard library provides foundational primitives implemented across the `.fo`, `.fl`, and `.fex` triad:
 
-- **`std::core`**: Memory management, bump allocation, `Span<T>`, `Atomic<T>`, and fundamental capability rulesets (`Equatable`, `Comparable`, `Hashable`, `Clone`).
+- **`std::core`**: Memory management, bump allocation, `Span<T>`, `Vec<T>` (a growable array on the C heap; the first collection that is built and run by `foolc --build`, see `tests/programs/vec`) and `String` (an owned, growable byte string, `tests/programs/string`) whose buffer, length and capacity are private so that the bounds cannot be broken from outside, and `Panic::abort` (a rule broken, such as an index out of bounds, an empty `pop` or a capacity that overflows, prints a message and aborts instead of going on with bad memory), `Atomic<T>`, and fundamental capability rulesets (`Equatable`, `Comparable`, `Hashable`, `Clone`).
 - **`std::io`**: High-performance buffered I/O with platform-specific syscall overlays (`posix`, `win32`, `wasi`).
 - **`std::sync`**: Cross-platform lightweight `Mutex<T>` (using Futex on Linux, `WaitOnAddress` on Windows, `ulock` on macOS) and thread-safe MPMC `Channel<T>`.
 - **`std::async`**: Async runtimes and event loops optimized for `epoll` (Linux), `iocp` (Windows), `kqueue` (macOS), and WebAssembly.
@@ -829,7 +829,7 @@ foolc --build main.fl -o prog           # compile a program (main.fl and the mod
 foolc --build main.fl --no-build-steps -o prog   # skip the [build.steps] of fool.toml (see "Build steps" in docs/language.md)
 foolc --dump-reflection file.fl         # $serialize metadata: fields and why a field is not serializable
 foolc --cache                           # reuse parsed files from .fool_cache/bmi (see "The .flbmi cache")
-foolc --target windows-x86_64 --project # check a different target (default: linux-x86_64)
+foolc --target windows-x86_64 --project # check a different target (default: linux-x86_64; --build targets the host)
 foolc examples/01_basics.fl             # parse + local checks for single files
 ```
 

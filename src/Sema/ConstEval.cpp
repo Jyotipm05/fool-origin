@@ -213,7 +213,11 @@ std::optional<ConstValue> ConstEvaluator::eval_unary(const UnaryExpr* expr, bool
     }
     auto operand = evaluate(expr->m_operand, report);
     if (!operand) return std::nullopt;
-    if (expr->m_op == TokenKind::Bang) return ConstValue::from_bool(!operand->truthy());
+    if (expr->m_op == TokenKind::Bang) {
+        // Logical not on a bool, bitwise complement on an integer.
+        if (operand->m_kind == ConstValue::Kind::Int) return ConstValue::from_int(~operand->as_int());
+        return ConstValue::from_bool(!operand->truthy());
+    }
     if (operand->m_kind == ConstValue::Kind::Float) return ConstValue::from_float(-operand->m_float);
     int64_t negated = 0;
     if (__builtin_sub_overflow(int64_t{0}, operand->as_int(), &negated)) {

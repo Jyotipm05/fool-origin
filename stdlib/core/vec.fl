@@ -1,0 +1,104 @@
+module std:core;
+
+#import @std:core:sys:sys_heap;
+
+fn Vec<T>::create() -> Vec<T> {
+    /* A pointer to nothing: never read or freed while capacity is 0 (it is the alignment, as the Rust standard library does). */
+    return Vec<T> { data: @reinterpret_cast<*T>(@align_of<T>()), length: 0, capacity: 0 };
+}
+
+fn Vec<T>::with_capacity(capacity: usize) -> Vec<T> {
+    var vec: Vec<T> = Vec<T>::create();
+    vec.reserve(capacity);
+    return vec;
+}
+
+fn Vec<T>::len(this &const self) -> usize {
+    return self.length;
+}
+
+fn Vec<T>::is_empty(this &const self) -> bool {
+    return self.length == 0;
+}
+
+fn Vec<T>::reserve(this &self, capacity: usize) {
+    if (capacity <= self.capacity) {
+        return;
+    }
+    var element: usize = @size_of<T>();
+    if (element == 0) {
+        self.capacity = capacity;   /* nothing to store: no memory */
+        return;
+    }
+    var most: usize = (!(0 as usize)) / element;
+    if (capacity > most) {
+        Panic::abort("Vec::reserve: the capacity overflows the address space");
+    }
+    var bytes: usize = capacity * element;
+    var block: *u8 = @reinterpret_cast<*u8>(0);
+    if (self.capacity == 0) {
+        block = sys_heap::heap_alloc(bytes);
+    } else {
+        block = sys_heap::heap_resize(@reinterpret_cast<*u8>(self.data), bytes);
+    }
+    if (@reinterpret_cast<usize>(block) == 0) {
+        Panic::abort("Vec::reserve: out of memory");
+    }
+    self.data = @reinterpret_cast<*T>(block);
+    self.capacity = capacity;
+}
+
+fn Vec<T>::push(this &self, value: T) {
+    if (self.length == self.capacity) {
+        if (self.capacity == 0) {
+            self.reserve(4);
+        } else {
+            var doubled: usize = self.capacity * 2;   /* read before `self` is borrowed for the call */
+            if (doubled < self.capacity) {
+                Panic::abort("Vec::push: the capacity overflows");
+            }
+            self.reserve(doubled);
+        }
+    }
+    self.data[self.length] = value;
+    self.length = self.length + 1;
+}
+
+fn Vec<T>::pop(this &self) -> T {
+    if (self.length == 0) {
+        Panic::abort("Vec::pop: the vector is empty");
+    }
+    self.length = self.length - 1;
+    return self.data[self.length];
+}
+
+fn Vec<T>::get(this &const self, index: usize) -> T {
+    if (index >= self.length) {
+        Panic::abort("Vec::get: index out of bounds");
+    }
+    return self.data[index];
+}
+
+fn Vec<T>::set(this &self, index: usize, value: T) {
+    if (index >= self.length) {
+        Panic::abort("Vec::set: index out of bounds");
+    }
+    self.data[index] = value;
+}
+
+fn Vec<T>::as_ptr(this &const self) -> *T {
+    return self.data;
+}
+
+fn Vec<T>::clear(this &self) {
+    self.length = 0;
+}
+
+fn Vec<T>::destroy(this &self) {
+    if (self.capacity != 0 && @size_of<T>() != 0) {
+        sys_heap::heap_free(@reinterpret_cast<*u8>(self.data));
+    }
+    self.data = @reinterpret_cast<*T>(@align_of<T>());
+    self.length = 0;
+    self.capacity = 0;
+}

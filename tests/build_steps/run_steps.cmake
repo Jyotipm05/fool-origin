@@ -17,6 +17,16 @@ file(REMOVE_RECURSE "${PROJECT}")
 file(COPY "${FIXTURE}/" DESTINATION "${PROJECT}")
 set(EXE "${PROJECT}/steps${CMAKE_EXECUTABLE_SUFFIX}")
 
+# The step of "another operating system" must name one that is not the host, which `--build` targets.
+if(CMAKE_HOST_WIN32)
+    set(OTHER_OS "linux")
+else()
+    set(OTHER_OS "windows")
+endif()
+file(READ "${PROJECT}/fool.toml" MANIFEST)
+string(REPLACE "@OTHER_OS@" "${OTHER_OS}" MANIFEST "${MANIFEST}")
+file(WRITE "${PROJECT}/fool.toml" "${MANIFEST}")
+
 # Runs `foolc --build` on the project; sets BUILD_RC and BUILD_LOG (stdout and stderr).
 function(build)
     execute_process(COMMAND "${FOOLC}" --build --clang "${CLANG}" ${ARGN} "${PROJECT}/src/main.fl" -o "${EXE}"

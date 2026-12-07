@@ -1,0 +1,24 @@
+module std:core:sys_heap;
+
+/* The C library's heap: every hosted target and WASI have it. Memory of a collection that grows comes from here. */
+
+@extern("C", link_name = "malloc")
+fn c_malloc(bytes: usize) -> *u8;
+
+@extern("C", link_name = "realloc")
+fn c_realloc(block: *u8, bytes: usize) -> *u8;
+
+@extern("C", link_name = "free")
+fn c_free(block: *u8);
+
+pub fn heap_alloc(bytes: usize) -> *u8 {
+    return c_malloc(bytes);
+}
+
+pub fn heap_resize(block: *u8, bytes: usize) -> *u8 {
+    return c_realloc(block, bytes);
+}
+
+pub fn heap_free(block: *u8) {
+    c_free(block);
+}

@@ -1,0 +1,25 @@
+module std:core;
+
+/*
+   An owned, growable string of bytes (no terminating zero). The buffer, the length and the capacity are private: only these methods
+   change them, so the text can never be read or written past the memory that was allocated for it. A string that never held a byte
+   owns no memory. The memory is the C heap's: call `destroy` when the string is done. `as_view` borrows the text as a
+   `StringView`, which is valid until the string grows, clears or is destroyed.
+*/
+pub class String {
+    data: *u8;
+    length: usize;
+    capacity: usize;
+
+    pub fn create() -> String;
+    pub fn from_view(view: StringView) -> String;
+    pub fn len(this &const self) -> usize;
+    pub fn is_empty(this &const self) -> bool;
+    pub fn reserve(this &self, capacity: usize);
+    pub fn push(this &self, byte: u8);
+    pub fn append(this &self, view: StringView);
+    pub fn as_view(this &const self) -> StringView;
+    pub fn equals(this &const self, other: StringView) -> bool;
+    pub fn clear(this &self);
+    pub fn destroy(this &self);
+}

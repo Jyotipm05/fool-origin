@@ -1,0 +1,14 @@
+/*
+   Run test: a capacity whose byte size overflows the address space is a panic, not a small allocation that is then overrun.
+*/
+// expect-abort: Vec::reserve: the capacity overflows the address space
+
+module tests:run:vec_reserve_overflow;
+
+#import @std:core;
+
+fn main() -> i32 {
+    var v: Vec<i64> = Vec<i64>::create();
+    v.reserve(!(0 as usize));
+    return 0;
+}
