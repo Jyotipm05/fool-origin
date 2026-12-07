@@ -7,12 +7,22 @@ pub enum FileMode {
     Append,
 }
 
+/*
+   An open file of the operating system. The handle is private: it is only made by `open` and only `close` gives it back, so a
+   `File` cannot be forged from outside. `open` takes any `StringView` (the path need not end in a zero) and `is_open` tells
+   whether it worked. `read_to_string` and `write_all` do a whole file at once, `remove` deletes one; all three tell whether
+   they worked.
+*/
 pub class File {
-    pub handle: i64;
-    pub is_open: bool;
+    handle: i64;
+    opened: bool;
 
     pub fn open(path: StringView, mode: FileMode = FileMode::Read) -> File;
+    pub fn is_open(this &const self) -> bool;
     pub fn read(this &self, buffer: &Span<u8>) -> isize;
     pub fn write(this &self, data: &const Span<u8>) -> isize;
     pub fn close(this &self);
+    pub fn read_to_string(path: StringView, out: &String) -> bool;
+    pub fn write_all(path: StringView, text: StringView) -> bool;
+    pub fn remove(path: StringView) -> bool;
 }

@@ -1,0 +1,64 @@
+/*
+   Program test: the input and output of `@std:io`, built and run. It prints text and numbers (also the extremes of `i64` and `u64`),
+   writes to the error output, reads the lines of its input, and writes, reads and removes a file whose path is a view of a longer
+   text (no terminating zero).
+*/
+// expect-input: first line\nsecond\r\n\nlast without end
+// expect-exit: 0
+// expect-output: text 42 -7 0\n
+// expect-output: -9223372036854775808 18446744073709551615\n
+// expect-output: [first line][second][][last without end]4 lines\n
+// expect-output: file: hello\nfile\n
+// expect-output: more\n
+
+module tests:programs:io:main;
+
+#import @std:core;
+#import @std:io;
+
+fn main() -> i32 {
+    var failures: i32 = 0;
+
+    IO::print("text ");
+    IO::print_i64(42);
+    IO::print(" ");
+    IO::print_i64(-7);
+    IO::print(" ");
+    IO::println_u64(0);
+    IO::print_i64(-9223372036854775807 - 1);
+    IO::print(" ");
+    IO::println_u64(18446744073709551615);
+    IO::eprintln("this goes to the error output");
+
+    var line: String = String::create();
+    var count: i32 = 0;
+    while (IO::read_line(&line)) {
+        IO::print("[");
+        IO::print(line.as_view());
+        IO::print("]");
+        count = count + 1;
+    }
+    IO::print_i64(count as i64);
+    IO::println(" lines");
+
+    /* The path is the first 12 bytes of a longer text: "io_test.tmp" followed by more text that must not be seen. */
+    var path_text: StringView = "io_test.tmpXXXXXXXX";
+    var path: StringView = StringView::from_raw(path_text.bytes, 11);
+    if (!File::write_all(path, "file: hello\nfile\n")) { failures = failures + 1; }
+    var content: String = String::create();
+    if (!File::read_to_string(path, &content)) { failures = failures + 1; }
+    IO::print(content.as_view());
+    var appender: File = File::open(path, FileMode::Append);
+    if (!appender.is_open()) { failures = failures + 1; }
+    appender.close();
+    if (appender.is_open()) { failures = failures + 1; }
+    if (!File::remove(path)) { failures = failures + 1; }
+    if (File::remove(path)) { failures = failures + 1; }
+    var missing: File = File::open("no/such/dir/file", FileMode::Read);
+    if (missing.is_open()) { failures = failures + 1; }
+    IO::println("more");
+
+    content.destroy();
+    line.destroy();
+    return failures;
+}

@@ -19,3 +19,7 @@ pub fn CloseHandle(h: *void) -> i32;
 @target(os = "windows")
 @extern("C", link_name = "GetStdHandle")
 pub fn GetStdHandle(nStdHandle: u32) -> *void;
+
+@target(os = "windows")
+@extern("C", link_name = "DeleteFileA")
+pub fn DeleteFileA(name: *const u8) -> i32;

@@ -73,6 +73,49 @@ fn String::as_view(this &const self) -> StringView {
     return StringView::from_raw(@reinterpret_cast<*const u8>(self.data), self.length);
 }
 
+fn String::as_c_str(this &self) -> *const u8 {
+    /* One byte past the text holds the terminating zero that C functions expect; the length does not count it. */
+    var needed: usize = self.length + 1;
+    if (needed > self.capacity) {
+        self.reserve(needed);
+    }
+    self.data[self.length] = 0;
+    return @reinterpret_cast<*const u8>(self.data);
+}
+
+fn String::append_u64(this &self, value: u64) {
+    var count: usize = 1;
+    var rest: u64 = value / 10;
+    while (rest != 0) {
+        count = count + 1;
+        rest = rest / 10;
+    }
+    var start: usize = self.length;
+    var placed: usize = 0;
+    while (placed < count) {
+        self.push(48);
+        placed = placed + 1;
+    }
+    var current: u64 = value;
+    var position: usize = start + count;
+    while (position > start) {
+        position = position - 1;
+        self.data[position] = (48 + current % 10) as u8;
+        current = current / 10;
+    }
+}
+
+fn String::append_i64(this &self, value: i64) {
+    if (value < 0) {
+        self.push(45);
+        /* Two's complement negation in unsigned arithmetic: right for the most negative value too. */
+        var magnitude: u64 = (!(value as u64)) + 1;
+        self.append_u64(magnitude);
+    } else {
+        self.append_u64(value as u64);
+    }
+}
+
 fn String::equals(this &const self, other: StringView) -> bool {
     var view: StringView = self.as_view();
     return view.equals(other);

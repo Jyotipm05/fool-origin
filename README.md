@@ -444,7 +444,7 @@ fool-origin/
 │   ├── Module/                # `.flbmi` cache: SHA-256, binary parse-tree codec, on-disk cache manager
 │   └── main.cpp               # Driver CLI (file / project / expect-error test modes)
 ├── docs/                      # language.md (the language) and source-structure.md (the compiler's source tree)
-├── stdlib/                    # Standard Library (63 files across 7 subsystems)
+├── stdlib/                    # Standard Library (64 files across 7 subsystems)
 │   ├── core/                  # memory, span, vec, string, panic, atomic, rulesets
 │   ├── io/                    # file I/O, platform syscall bindings
 │   ├── sync/                  # mutex, channel, platform futex/wait
@@ -735,7 +735,7 @@ is a `clang` (`--clang <path>`, else `$FOOL_CLANG`, else `clang` on the PATH; `-
 The standard library provides foundational primitives implemented across the `.fo`, `.fl`, and `.fex` triad:
 
 - **`std::core`**: Memory management, bump allocation, `Span<T>`, `Vec<T>` (a growable array on the C heap; the first collection that is built and run by `foolc --build`, see `tests/programs/vec`) and `String` (an owned, growable byte string, `tests/programs/string`) whose buffer, length and capacity are private so that the bounds cannot be broken from outside, and `Panic::abort` (a rule broken, such as an index out of bounds, an empty `pop` or a capacity that overflows, prints a message and aborts instead of going on with bad memory), `Atomic<T>`, and fundamental capability rulesets (`Equatable`, `Comparable`, `Hashable`, `Clone`).
-- **`std::io`**: High-performance buffered I/O with platform-specific syscall overlays (`posix`, `win32`, `wasi`).
+- **`std::io`**: Basic input and output over platform-specific syscall overlays (`posix`, `win32`, `wasi`): `IO::print`/`println` and `eprint`/`eprintln` (text), `print_i64`/`print_u64` (numbers), `IO::read_line` (standard input), and `File` (`open`, `read`, `write`, `close`, and whole-file `read_to_string`, `write_all`, `remove`; its handle is private). Unbuffered for now; files on WASI are not implemented yet. See `tests/programs/io`.
 - **`std::sync`**: Cross-platform lightweight `Mutex<T>` (using Futex on Linux, `WaitOnAddress` on Windows, `ulock` on macOS) and thread-safe MPMC `Channel<T>`.
 - **`std::async`**: Async runtimes and event loops optimized for `epoll` (Linux), `iocp` (Windows), `kqueue` (macOS), and WebAssembly.
 - **`std::net`**: Non-blocking TCP sockets.

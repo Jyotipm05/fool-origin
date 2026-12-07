@@ -10,3 +10,57 @@ fn IO::println(msg: StringView) {
     IO::print(msg);
     IO::print("\n");
 }
+
+fn IO::eprint(msg: StringView) {
+    sys_file::stderr_write(msg.bytes, msg.length);
+}
+
+fn IO::eprintln(msg: StringView) {
+    IO::eprint(msg);
+    IO::eprint("\n");
+}
+
+fn IO::print_i64(value: i64) {
+    var text: String = String::create();
+    text.append_i64(value);
+    IO::print(text.as_view());
+    text.destroy();
+}
+
+fn IO::println_i64(value: i64) {
+    IO::print_i64(value);
+    IO::print("\n");
+}
+
+fn IO::print_u64(value: u64) {
+    var text: String = String::create();
+    text.append_u64(value);
+    IO::print(text.as_view());
+    text.destroy();
+}
+
+fn IO::println_u64(value: u64) {
+    IO::print_u64(value);
+    IO::print("\n");
+}
+
+/* One byte per call to the system: simple and correct, not fast. */
+fn IO::read_line(line: &String) -> bool {
+    line.clear();
+    var any: bool = false;
+    var cell: u8 = 0;
+    while (true) {
+        var got: isize = sys_file::stdin_read(&cell, 1);
+        if (got <= 0) {
+            return any;
+        }
+        any = true;
+        if (cell == 10) {
+            return true;
+        }
+        if (cell != 13) {
+            line.push(cell);
+        }
+    }
+    return any;
+}

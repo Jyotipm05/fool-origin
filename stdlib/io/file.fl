@@ -1,0 +1,52 @@
+module std:io;
+#import @std:core;
+
+fn File::is_open(this &const self) -> bool {
+    return self.opened;
+}
+
+/* The whole file is appended to `out`; false (and `out` as it was) when the file cannot be opened or read. */
+fn File::read_to_string(path: StringView, out: &String) -> bool {
+    var file: File = File::open(path, FileMode::Read);
+    if (!file.is_open()) {
+        return false;
+    }
+    var chunk: Vec<u8> = Vec<u8>::with_capacity(4096);
+    var window: Span<u8> = Span<u8> { ptr: chunk.as_ptr(), length: 4096 };
+    var ok: bool = true;
+    while (true) {
+        var got: isize = file.read(&window);
+        if (got < 0) {
+            ok = false;
+            break;
+        }
+        if (got == 0) {
+            break;
+        }
+        out.append(StringView::from_raw(@reinterpret_cast<*const u8>(chunk.as_ptr()), got as usize));
+    }
+    file.close();
+    chunk.destroy();
+    return ok;
+}
+
+/* The file is created or emptied, then `text` is written to it. */
+fn File::write_all(path: StringView, text: StringView) -> bool {
+    var file: File = File::open(path, FileMode::Write);
+    if (!file.is_open()) {
+        return false;
+    }
+    var ok: bool = true;
+    var offset: usize = 0;
+    while (offset < text.length) {
+        var window: Span<u8> = Span<u8> { ptr: @reinterpret_cast<*u8>(@reinterpret_cast<usize>(text.bytes) + offset), length: text.length - offset };
+        var wrote: isize = file.write(&window);
+        if (wrote <= 0) {
+            ok = false;
+            break;
+        }
+        offset = offset + wrote as usize;
+    }
+    file.close();
+    return ok;
+}

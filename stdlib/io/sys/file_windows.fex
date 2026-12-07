@@ -7,3 +7,19 @@ pub fn stdout_write(buf: *const u8, len: usize) {
     var written: u32 = 0;
     win32_ffi::WriteFile(out_h, buf, len as u32, &written, 0 as*void);
 }
+
+@target(os = "windows")
+pub fn stderr_write(buf: *const u8, len: usize) {
+    var err_h = win32_ffi::GetStdHandle(0xFFFFFFF4); // STD_ERROR_HANDLE
+    var written: u32 = 0;
+    win32_ffi::WriteFile(err_h, buf, len as u32, &written, 0 as*void);
+}
+
+@target(os = "windows")
+pub fn stdin_read(buf: *u8, len: usize) -> isize {
+    var in_h = win32_ffi::GetStdHandle(0xFFFFFFF6); // STD_INPUT_HANDLE
+    var read_bytes: u32 = 0;
+    var ok = win32_ffi::ReadFile(in_h, buf, len as u32, &read_bytes, 0 as*void);
+    if ok == 0 { return -1; }
+    return read_bytes as isize;
+}

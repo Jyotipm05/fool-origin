@@ -1,10 +1,10 @@
 module std:io;
+#import @std:core;
 #import @std:io:sys:ffi;
 
+/* Files on WASI need a preopened directory (path_open); not done yet, so every file operation fails. */
 fn File::open(path: StringView, mode: FileMode) -> File {
-    var fd: i32 = -1;
-    // WASI path_open call
-    return File { handle: fd as i64, is_open: false };
+    return File { handle: -1, opened: false };
 }
 
 fn File::read(this &self, buffer: &Span<u8>) -> isize {
@@ -16,5 +16,9 @@ fn File::write(this &self, data: &const Span<u8>) -> isize {
 }
 
 fn File::close(this &self) {
-    self.is_open = false;
+    self.opened = false;
+}
+
+fn File::remove(path: StringView) -> bool {
+    return false;
 }

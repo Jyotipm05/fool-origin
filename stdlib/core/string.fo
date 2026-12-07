@@ -19,6 +19,9 @@ pub class String {
     pub fn push(this &self, byte: u8);
     pub fn append(this &self, view: StringView);
     pub fn as_view(this &const self) -> StringView;
+    pub fn as_c_str(this &self) -> *const u8;
+    pub fn append_u64(this &self, value: u64);
+    pub fn append_i64(this &self, value: i64);
     pub fn equals(this &const self, other: StringView) -> bool;
     pub fn clear(this &self);
     pub fn destroy(this &self);

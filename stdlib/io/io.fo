@@ -10,7 +10,19 @@ pub ruleset Writer {
     fn flush(this &self);
 }
 
+/*
+   The standard streams. `print` and `println` write to the output, `eprint` and `eprintln` to the error output; the number forms
+   print an integer in decimal. `read_line` reads one line of the input into `line` (its end-of-line is dropped) and tells whether
+   it got anything: false at the end of the input.
+*/
 pub class IO {
     pub fn print(msg: StringView);
     pub fn println(msg: StringView);
+    pub fn eprint(msg: StringView);
+    pub fn eprintln(msg: StringView);
+    pub fn print_i64(value: i64);
+    pub fn println_i64(value: i64);
+    pub fn print_u64(value: u64);
+    pub fn println_u64(value: u64);
+    pub fn read_line(line: &String) -> bool;
 }
