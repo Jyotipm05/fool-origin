@@ -92,6 +92,18 @@ const char* token_kind_to_str(TokenKind kind) {
         case TokenKind::Caret: return "^";
         case TokenKind::Percent: return "%";
         case TokenKind::Bang: return "!";
+        case TokenKind::LessLess: return "<<";
+        case TokenKind::GreaterGreater: return ">>";
+        case TokenKind::PlusEqual: return "+=";
+        case TokenKind::MinusEqual: return "-=";
+        case TokenKind::StarEqual: return "*=";
+        case TokenKind::SlashEqual: return "/=";
+        case TokenKind::PercentEqual: return "%=";
+        case TokenKind::AmpEqual: return "&=";
+        case TokenKind::PipeEqual: return "|=";
+        case TokenKind::CaretEqual: return "^=";
+        case TokenKind::LessLessEqual: return "<<=";
+        case TokenKind::GreaterGreaterEqual: return ">>=";
         default: return "Invalid";
     }
 }
@@ -299,25 +311,33 @@ Token Lexer::next_token() {
         case ']': return make_token(TokenKind::CloseBracket, start);
         case ';': return make_token(TokenKind::Semicolon, start);
         case ',': return make_token(TokenKind::Comma, start);
-        case '+': return make_token(TokenKind::Plus, start);
-        case '*': return make_token(TokenKind::Star, start);
-        case '/': return make_token(TokenKind::Slash, start);
-        case '%': return make_token(TokenKind::Percent, start);
-        case '^': return make_token(TokenKind::Caret, start);
-        case '&': return make_token(match('&') ? TokenKind::AmpAmp : TokenKind::Ampersand, start);
-        case '|': return make_token(match('|') ? TokenKind::PipePipe : TokenKind::Pipe, start);
+        case '+': return make_token(match('=') ? TokenKind::PlusEqual : TokenKind::Plus, start);
+        case '*': return make_token(match('=') ? TokenKind::StarEqual : TokenKind::Star, start);
+        case '/': return make_token(match('=') ? TokenKind::SlashEqual : TokenKind::Slash, start);
+        case '%': return make_token(match('=') ? TokenKind::PercentEqual : TokenKind::Percent, start);
+        case '^': return make_token(match('=') ? TokenKind::CaretEqual : TokenKind::Caret, start);
+        case '&':
+            if (match('&')) return make_token(TokenKind::AmpAmp, start);
+            return make_token(match('=') ? TokenKind::AmpEqual : TokenKind::Ampersand, start);
+        case '|':
+            if (match('|')) return make_token(TokenKind::PipePipe, start);
+            return make_token(match('=') ? TokenKind::PipeEqual : TokenKind::Pipe, start);
         case '"': return make_string(start);
         case ':': {
             if (match(':')) return make_token(TokenKind::DoubleColon, start);
             return make_token(TokenKind::Colon, start);
         }
         case '.': return make_token(match('.') ? TokenKind::DotDot : TokenKind::Dot, start);
-        case '-': return make_token(match('>') ? TokenKind::Arrow : TokenKind::Minus, start);
+        case '-':
+            if (match('>')) return make_token(TokenKind::Arrow, start);
+            return make_token(match('=') ? TokenKind::MinusEqual : TokenKind::Minus, start);
         case '=':
             if (match('>')) return make_token(TokenKind::FatArrow, start);
             return make_token(match('=') ? TokenKind::EqualEqual : TokenKind::Equal, start);
         case '!': return make_token(match('=') ? TokenKind::ExclaimEqual : TokenKind::Bang, start);
-        case '<': return make_token(match('=') ? TokenKind::LessEqual : TokenKind::Less, start);
+        case '<':
+            if (match('<')) return make_token(match('=') ? TokenKind::LessLessEqual : TokenKind::LessLess, start);
+            return make_token(match('=') ? TokenKind::LessEqual : TokenKind::Less, start);
         case '>': return make_token(match('=') ? TokenKind::GreaterEqual : TokenKind::Greater, start);
         default: break;
     }

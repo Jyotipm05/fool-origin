@@ -14,11 +14,17 @@ pub class Vec<T> {
     pub fn len(this &const self) -> usize;
     pub fn is_empty(this &const self) -> bool;
     pub fn reserve(this &self, capacity: usize);
-    pub fn push(this &self, value: T);
+    pub fn push(this &self, value: T) -> &Vec<T>;
     pub fn pop(this &self) -> T;
     pub fn get(this &const self, index: usize) -> T;
     pub fn set(this &self, index: usize, value: T);
     pub fn as_ptr(this &const self) -> *T;
     pub fn clear(this &self);
     pub fn destroy(this &self);
+
+    /* Operators: `v << a << b` pushes both (it returns the vector), `v += a` pushes one, `v[i]` is the element (checked, and a
+       place: `v[i] = x`, `v[i] += 1`). */
+    pub fn operator<<(this &self, value: T) -> &Vec<T>;
+    pub fn operator+=(this &self, value: T);
+    pub fn operator[](this &self, index: usize) -> &T;
 }

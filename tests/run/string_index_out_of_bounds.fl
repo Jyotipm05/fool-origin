@@ -1,0 +1,14 @@
+/*
+   Run test: `text[i]` past the end of a String is a panic.
+*/
+// expect-abort: String: index out of bounds
+
+module tests:run:string_index_out_of_bounds;
+
+#import @std:core;
+
+fn main() -> i32 {
+    var text: String = String::create();
+    text << "abc";
+    return text[3] as i32;
+}

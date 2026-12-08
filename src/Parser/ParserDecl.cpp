@@ -54,6 +54,16 @@ bool is_operator_token(TokenKind k) {
         case TokenKind::Pipe:
         case TokenKind::Caret:
         case TokenKind::Bang:
+        case TokenKind::LessLess:
+        case TokenKind::PlusEqual:
+        case TokenKind::MinusEqual:
+        case TokenKind::StarEqual:
+        case TokenKind::SlashEqual:
+        case TokenKind::PercentEqual:
+        case TokenKind::AmpEqual:
+        case TokenKind::PipeEqual:
+        case TokenKind::CaretEqual:
+        case TokenKind::LessLessEqual:
             return true;
         default:
             return false;
@@ -512,6 +522,18 @@ SymbolID Parser::parse_function_name_token() {
         Token op = advance();
         std::string full = "operator" + std::string(op.m_raw_lexeme);
         return StringInterner::get().intern(full);
+    }
+    if (name.m_raw_lexeme == "operator" && check(TokenKind::OpenBracket) && peek().m_kind == TokenKind::CloseBracket) {
+        advance();
+        advance();
+        return StringInterner::get().intern("operator[]");
+    }
+    // `operator>>` and `operator>>=`: written with adjacent '>' tokens, as in expressions.
+    if (name.m_raw_lexeme == "operator" && check(TokenKind::Greater) && peek().m_span.m_start.m_offset == current().m_span.m_end.m_offset &&
+        (peek().m_kind == TokenKind::Greater || peek().m_kind == TokenKind::GreaterEqual)) {
+        advance();
+        const bool assign = advance().m_kind == TokenKind::GreaterEqual;
+        return StringInterner::get().intern(assign ? "operator>>=" : "operator>>");
     }
     return name.m_symbol_id;
 }

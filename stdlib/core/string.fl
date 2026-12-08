@@ -38,7 +38,7 @@ fn String::reserve(this &self, capacity: usize) {
     self.capacity = capacity;
 }
 
-fn String::push(this &self, byte: u8) {
+fn String::push(this &self, byte: u8) -> &String {
     if (self.length == self.capacity) {
         var grown: usize = self.capacity * 2;   /* read before `self` is borrowed for the call */
         if (grown < self.capacity) {
@@ -49,11 +49,12 @@ fn String::push(this &self, byte: u8) {
     }
     self.data[self.length] = byte;
     self.length = self.length + 1;
+    return self;
 }
 
-fn String::append(this &self, view: StringView) {
+fn String::append(this &self, view: StringView) -> &String {
     if (view.length == 0) {
-        return;
+        return self;
     }
     var needed: usize = self.length + view.length;
     if (needed < self.length) {
@@ -67,6 +68,7 @@ fn String::append(this &self, view: StringView) {
     }
     RawMemory::copy(@reinterpret_cast<*u8>(@reinterpret_cast<usize>(self.data) + self.length), view.bytes, view.length);
     self.length = needed;
+    return self;
 }
 
 fn String::as_view(this &const self) -> StringView {
@@ -83,7 +85,7 @@ fn String::as_c_str(this &self) -> *const u8 {
     return @reinterpret_cast<*const u8>(self.data);
 }
 
-fn String::append_u64(this &self, value: u64) {
+fn String::append_u64(this &self, value: u64) -> &String {
     var count: usize = 1;
     var rest: u64 = value / 10;
     while (rest != 0) {
@@ -103,9 +105,10 @@ fn String::append_u64(this &self, value: u64) {
         self.data[position] = (48 + current % 10) as u8;
         current = current / 10;
     }
+    return self;
 }
 
-fn String::append_i64(this &self, value: i64) {
+fn String::append_i64(this &self, value: i64) -> &String {
     if (value < 0) {
         self.push(45);
         /* Two's complement negation in unsigned arithmetic: right for the most negative value too. */
@@ -114,6 +117,7 @@ fn String::append_i64(this &self, value: i64) {
     } else {
         self.append_u64(value as u64);
     }
+    return self;
 }
 
 fn String::equals(this &const self, other: StringView) -> bool {
@@ -132,4 +136,27 @@ fn String::destroy(this &self) {
     self.data = @reinterpret_cast<*u8>(1);
     self.length = 0;
     self.capacity = 0;
+}
+
+fn String::operator<<(this &self, text: StringView) -> &String {
+    return self.append(text);
+}
+
+fn String::operator+=(this &self, text: StringView) {
+    self.append(text);
+}
+
+fn String::operator[](this &self, index: usize) -> &u8 {
+    if (index >= self.length) {
+        Panic::abort("String: index out of bounds");
+    }
+    return &self.data[index];
+}
+
+fn String::operator==(this &const self, other: StringView) -> bool {
+    return self.equals(other);
+}
+
+fn String::operator!=(this &const self, other: StringView) -> bool {
+    return !self.equals(other);
 }

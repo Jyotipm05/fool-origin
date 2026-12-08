@@ -663,6 +663,15 @@ private:
             case TokenKind::Ampersand: bitwise("and"); break;
             case TokenKind::Pipe: bitwise("or"); break;
             case TokenKind::Caret: bitwise("xor"); break;
+            case TokenKind::LessLess:
+            case TokenKind::GreaterGreater: {
+                if (!integer) throw Unsupported("a shift of '" + m_module.m_types.text(operand_type) + "'");
+                // The amount is taken modulo the width of the value (as Rust's wrapping shifts do): never an undefined shift.
+                const std::string amount = temp();
+                line(amount + " = and " + t + " " + b + ", " + std::to_string(info(operand_type).m_bits - 1));
+                line(result + " = " + (rv.m_op == TokenKind::LessLess ? "shl" : (sign ? "ashr" : "lshr")) + " " + t + " " + a + ", " + amount);
+                break;
+            }
             case TokenKind::EqualEqual: compare("eq", "eq", "oeq"); break;
             case TokenKind::ExclaimEqual: compare("ne", "ne", "une"); break;
             case TokenKind::Less: compare("slt", "ult", "olt"); break;

@@ -124,7 +124,17 @@ Token Parser::consume(TokenKind k, std::string_view err_msg) {
 /// Binding power of binary operators; -1 for tokens that are not binary operators here.
 int Parser::get_precedence(TokenKind k) {
     switch (k) {
-        case TokenKind::Equal:         return 1;  // assignment (right associative)
+        case TokenKind::Equal:         // assignments (right associative)
+        case TokenKind::PlusEqual:
+        case TokenKind::MinusEqual:
+        case TokenKind::StarEqual:
+        case TokenKind::SlashEqual:
+        case TokenKind::PercentEqual:
+        case TokenKind::AmpEqual:
+        case TokenKind::PipeEqual:
+        case TokenKind::CaretEqual:
+        case TokenKind::LessLessEqual:
+        case TokenKind::GreaterGreaterEqual: return 1;
         case TokenKind::DotDot:        return 2;  // range
         case TokenKind::PipePipe:      return 3;
         case TokenKind::AmpAmp:        return 4;
@@ -137,6 +147,8 @@ int Parser::get_precedence(TokenKind k) {
         case TokenKind::Pipe:          return 6;
         case TokenKind::Caret:         return 7;
         case TokenKind::Ampersand:     return 8;
+        case TokenKind::LessLess:
+        case TokenKind::GreaterGreater: return 9;
         case TokenKind::Plus:
         case TokenKind::Minus:         return 10;
         case TokenKind::Star:
@@ -155,9 +167,16 @@ ExprNode* Parser::parse_expression(int min_precedence) {
     while (true) {
         TokenKind op = current().m_kind;
         if (op == TokenKind::Greater && m_in_angle_list) break; // '>' closes a generic list
+        // '>>' and '>>=' are two adjacent tokens ('>' and '>' or '>='): the lexer keeps them apart so that `Vec<Vec<T>>` closes twice.
+        size_t extra_tokens = 0;
+        if (op == TokenKind::Greater && peek().m_span.m_start.m_offset == current().m_span.m_end.m_offset) {
+            if (peek().m_kind == TokenKind::Greater) { op = TokenKind::GreaterGreater; extra_tokens = 1; }
+            else if (peek().m_kind == TokenKind::GreaterEqual) { op = TokenKind::GreaterGreaterEqual; extra_tokens = 1; }
+        }
         int prec = get_precedence(op);
         if (prec < 0 || prec <= min_precedence) break;
         advance();
+        while (extra_tokens-- > 0) advance();
 
         if (op == TokenKind::KwAs) {
             TypeNode* target = parse_type(/*allow_generic_args=*/false);
@@ -167,7 +186,7 @@ ExprNode* Parser::parse_expression(int min_precedence) {
             continue;
         }
 
-        bool right_assoc = (op == TokenKind::Equal);
+        bool right_assoc = is_assignment_token(op);
         ExprNode* rhs = parse_expression(right_assoc ? prec - 1 : prec);
         if (rhs == nullptr) return lhs;
         auto* bin = m_arena.create<BinaryExpr>(op, lhs, rhs);

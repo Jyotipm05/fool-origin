@@ -105,7 +105,48 @@ enum class TokenKind : uint16_t {
     Caret,           ///< '^'
     Percent,         ///< '%'
     Bang,            ///< '!' logical not / never type
+    LessLess,        ///< '<<' shift left
+    GreaterGreater,  ///< '>>' shift right (made by the parser from two adjacent '>': a closing '>>' of generics stays two tokens)
+    PlusEqual,       ///< '+='
+    MinusEqual,      ///< '-='
+    StarEqual,       ///< '*='
+    SlashEqual,      ///< '/='
+    PercentEqual,    ///< '%='
+    AmpEqual,        ///< '&='
+    PipeEqual,       ///< '|='
+    CaretEqual,      ///< '^='
+    LessLessEqual,   ///< '<<='
+    GreaterGreaterEqual, ///< '>>=' (made by the parser from '>' and an adjacent '>=')
 };
+
+/// True for '=' and the compound assignments ('+=', '<<=', ...).
+[[nodiscard]] constexpr bool is_assignment_token(TokenKind kind) {
+    switch (kind) {
+        case TokenKind::Equal: case TokenKind::PlusEqual: case TokenKind::MinusEqual: case TokenKind::StarEqual:
+        case TokenKind::SlashEqual: case TokenKind::PercentEqual: case TokenKind::AmpEqual: case TokenKind::PipeEqual:
+        case TokenKind::CaretEqual: case TokenKind::LessLessEqual: case TokenKind::GreaterGreaterEqual:
+            return true;
+        default:
+            return false;
+    }
+}
+
+/// The operator a compound assignment applies (`+=` -> '+'); Invalid for the others.
+[[nodiscard]] constexpr TokenKind compound_operator(TokenKind kind) {
+    switch (kind) {
+        case TokenKind::PlusEqual: return TokenKind::Plus;
+        case TokenKind::MinusEqual: return TokenKind::Minus;
+        case TokenKind::StarEqual: return TokenKind::Star;
+        case TokenKind::SlashEqual: return TokenKind::Slash;
+        case TokenKind::PercentEqual: return TokenKind::Percent;
+        case TokenKind::AmpEqual: return TokenKind::Ampersand;
+        case TokenKind::PipeEqual: return TokenKind::Pipe;
+        case TokenKind::CaretEqual: return TokenKind::Caret;
+        case TokenKind::LessLessEqual: return TokenKind::LessLess;
+        case TokenKind::GreaterGreaterEqual: return TokenKind::GreaterGreater;
+        default: return TokenKind::Invalid;
+    }
+}
 
 /**
  * @struct Token

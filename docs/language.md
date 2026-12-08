@@ -672,17 +672,38 @@ The condition is a compile-time constant. Only the selected branch is compiled a
 | 3 | `as` (explicit unchecked cast) |
 | 4 | `*  /  %` |
 | 5 | `+  -` |
-| 6 | `&` |
-| 7 | `^` |
-| 8 | `\|` |
-| 9 | `==  !=  <  <=  >  >=` |
-| 10 | `&&` |
-| 11 | `\|\|` |
-| 12 | `..` (parsed; has no meaning now that `for` does not use it) |
-| 13 | `=` assignment, right associative |
+| 6 | `<<  >>` |
+| 7 | `&` |
+| 8 | `^` |
+| 9 | `\|` |
+| 10 | `==  !=  <  <=  >  >=` |
+| 11 | `&&` |
+| 12 | `\|\|` |
+| 13 | `..` (parsed; has no meaning now that `for` does not use it) |
+| 14 | `=  +=  -=  *=  /=  %=  &=  \|=  ^=  <<=  >>=` assignments, right associative |
 
-`!` is logical not on a `bool` and bitwise complement on an integer. There are no compound assignments (`+=`) and no
-`++` / `--`: write `i = i + 1`.
+`!` is logical not on a `bool` and bitwise complement on an integer. There is no `++` / `--`: write `i += 1`.
+
+`<<` and `>>` shift an integer (`>>` keeps the sign of a signed value). The amount may be of any integer type; it is taken modulo
+the width of the value, so a shift is never undefined. The lexer keeps `>>` as two `>` so that `Vec<Vec<T>>` closes two lists;
+two adjacent `>` in an expression are one shift. `a op= b` means `a = a op b` for built-in types, and reads and writes `a` as two
+evaluations, so `a` must be a place without effects (a variable, fields, `*p`, `p[i]` with simple indices); otherwise write it out.
+
+### Operators of classes
+
+A class gives meaning to an operator by declaring a method named `operator<op>` (the receiver is the left operand):
+
+| Written | Means | Declared as |
+| :--- | :--- | :--- |
+| `a + b` (also `- * / % & \| ^ << >> == != < <= > >=`) | `a.operator+(b)` | `fn operator+(this &const self, other: T) -> R` |
+| `a += b` (also `-= *= ...`) | `a.operator+=(b)` | `fn operator+=(this &self, other: T)` |
+| `a[i]` | `*a.operator[](i)` | `fn operator[](this &self, index: usize) -> &E` |
+
+The parameter may be a value or a reference (`&const T`; the operand is then passed by reference, so it must be a place). A class
+declares one `operator<op>`: there is no overloading by argument type. `operator[]` returns a reference, which is why `a[i] = x`
+and `a[i] += x` work. An operator that returns `&Self` (`return self;`) can be chained: `text << "a" << "b"`. The left operand
+may be any expression whose class is known: a variable, a field (`scanner.text << "x"`), a call's result or `*p`; the same
+holds for ordinary method calls. `this &self` operators need a mutable left operand, as a call of the method would.
 
 ### Casts
 
@@ -767,7 +788,7 @@ missed error is possible but a wrong one should not be.
   no matching on integers or strings, and no guards.
 - **Ruleset conformance** (declaring and checking that a class satisfies a ruleset) and the runtime test behind
   `@dynamic_cast`.
-- **Iteration over collections** and any use of `in`; compound assignment and `++` / `--`.
+- **Iteration over collections** and any use of `in`; `++` / `--`. Operators declared by a class cannot be overloaded by argument type, and unary operators (`-x`, `!x`) cannot be declared.
 - **`deserialize`**, compile-time evaluation of reflection, serialization code.
 - **Generics:** constant generic arguments, instantiation across modules, constraints enforced on
   arguments.

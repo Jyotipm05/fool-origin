@@ -63,10 +63,14 @@ bool is_arithmetic(TokenKind op) {
         case TokenKind::Percent:
         case TokenKind::Ampersand:
         case TokenKind::Pipe:
-        case TokenKind::Caret: return true;
+        case TokenKind::Caret:
+        case TokenKind::LessLess:
+        case TokenKind::GreaterGreater: return true;
         default: return false;
     }
 }
+
+bool is_shift(TokenKind op) { return op == TokenKind::LessLess || op == TokenKind::GreaterGreater; }
 
 bool is_comparison(TokenKind op) {
     switch (op) {
@@ -78,6 +82,22 @@ bool is_comparison(TokenKind op) {
         case TokenKind::GreaterEqual: return true;
         default: return false;
     }
+}
+
+/// A place whose evaluation has no effect, so that `a[i] += 1` can read and write it as two evaluations.
+bool is_pure_place(const ExprNode* node) {
+    if (dynamic_cast<const IdentifierExpr*>(node) != nullptr || dynamic_cast<const IntegerLiteralExpr*>(node) != nullptr ||
+        dynamic_cast<const PathExpr*>(node) != nullptr) {
+        return true;
+    }
+    if (const auto* member = dynamic_cast<const MemberExpr*>(node)) return is_pure_place(member->m_object);
+    if (const auto* unary = dynamic_cast<const UnaryExpr*>(node)) return unary->m_op == TokenKind::Star && is_pure_place(unary->m_operand);
+    if (const auto* index = dynamic_cast<const IndexExpr*>(node)) return is_pure_place(index->m_base) && is_pure_place(index->m_index);
+    if (const auto* binary = dynamic_cast<const BinaryExpr*>(node)) {
+        return is_arithmetic(binary->m_op) && is_pure_place(binary->m_lhs) && is_pure_place(binary->m_rhs);
+    }
+    if (const auto* cast = dynamic_cast<const CastExpr*>(node)) return is_pure_place(cast->m_operand);
+    return false;
 }
 
 /// A literal (or arithmetic on literals, or `null`) whose type comes from the other operand or the context.
@@ -142,6 +162,7 @@ class Lowerer {
     bool m_isolated{false};   ///< lowering a parameter default: the caller's locals are not visible
     std::unordered_map<LocalId, TypeId> m_retypes;   ///< literal-initialized locals of the current function and the type their uses demand
     std::unordered_set<LocalId> m_defaulted;         ///< locals of the current attempt whose type came from an untyped literal
+    std::vector<std::unique_ptr<BinaryExpr>> m_compound_nodes;   ///< `a += b` read as `a = a + b`: the `a + b` the lowering builds
     Bindings m_subst;                                ///< type arguments of the function being lowered
     std::vector<Instantiation> m_queue;              ///< instantiations requested so far; lowered after the non-generic functions
     std::vector<PendingLambda> m_pending;            ///< lambdas met in the function being lowered; their bodies are lowered when it is done
@@ -1543,7 +1564,9 @@ private:
 
     [[nodiscard]] ExprPtr lower_binary(const BinaryExpr* binary, TypeId expected) {
         const SourceSpan span = binary->m_span;
+        if (const CallExpr* overloaded = m_checker->find_operator_call(binary)) return lower_call(overloaded, expected);   // `a op b` of a class: its `operator`
         if (binary->m_op == TokenKind::Equal) return lower_assignment(binary);
+        if (is_assignment_token(binary->m_op)) return lower_compound_assignment(binary);
         if (binary->m_op == TokenKind::AmpAmp || binary->m_op == TokenKind::PipePipe) {
             ExprPtr lhs = as_condition(lower_expr(binary->m_lhs, bool_type()), binary->m_lhs->m_span);
             ExprPtr rhs = as_condition(lower_expr(binary->m_rhs, bool_type()), binary->m_rhs->m_span);
@@ -1555,6 +1578,24 @@ private:
         }
         const bool comparison = is_comparison(binary->m_op);
         if (!comparison && !is_arithmetic(binary->m_op)) fail("unsupported binary operator", span);
+        if (is_shift(binary->m_op)) {
+            // The amount may be of another integer type than the value that is shifted; the result has the value's type.
+            ExprPtr value = lower_expr(binary->m_lhs, expected);
+            if (ty(value->m_type).m_kind != TypeKind::Int) fail("a shift of '" + m_module.m_types.text(value->m_type) + "' (only integers can be shifted)", span);
+            ExprPtr amount = lower_expr(binary->m_rhs, value->m_type);
+            if (ty(amount->m_type).m_kind != TypeKind::Int) fail("a shift by '" + m_module.m_types.text(amount->m_type) + "' (the amount must be an integer)", binary->m_rhs->m_span);
+            if (amount->m_type != value->m_type) {
+                ExprPtr cast = node(ExprKind::Cast, value->m_type, binary->m_rhs->m_span);
+                cast->m_cast = CastKind::Unchecked;
+                cast->m_operands.push_back(std::move(amount));
+                amount = std::move(cast);
+            }
+            ExprPtr out = node(ExprKind::Binary, value->m_type, span);
+            out->m_op = binary->m_op;
+            out->m_operands.push_back(std::move(value));
+            out->m_operands.push_back(std::move(amount));
+            return out;
+        }
 
         // A literal takes its type from the other operand (or from the context when both are literals).
         const bool lhs_untyped = is_untyped(binary->m_lhs);
@@ -1612,6 +1653,24 @@ private:
         return out;
     }
 
+    /// `a += b` of a built-in type: `a = a + b`, which reads and writes `a` as two evaluations (so `a` must have no effect).
+    [[nodiscard]] ExprPtr lower_compound_assignment(const BinaryExpr* assign) {
+        if (!is_pure_place(assign->m_lhs)) {
+            fail("compound assignment to a place that calls a function or has another effect; write 'place = place " +
+                     std::string(token_kind_to_str(compound_operator(assign->m_op))) + " value' with the place in a variable",
+                 assign->m_lhs->m_span);
+        }
+        auto& read = m_compound_nodes.emplace_back(std::make_unique<BinaryExpr>(compound_operator(assign->m_op), assign->m_lhs, assign->m_rhs));
+        read->m_span = assign->m_span;
+        ExprPtr place = lower_place(assign->m_lhs);
+        ExprPtr value = lower_binary(read.get(), place->m_type);
+        value = coerce(std::move(value), place->m_type, assign->m_rhs->m_span);
+        ExprPtr out = node(ExprKind::Assign, void_type(), assign->m_span);
+        out->m_operands.push_back(std::move(place));
+        out->m_operands.push_back(std::move(value));
+        return out;
+    }
+
     /// The type of a field of the class behind `cls`, written in terms of the class's own type parameters.
     [[nodiscard]] TypeId field_type(const ClassView& cls, const ParameterDecl& field) {
         SubstScope scope(*this, cls.m_bindings);
@@ -1633,6 +1692,16 @@ private:
     }
 
     [[nodiscard]] ExprPtr lower_index(const IndexExpr* index) {
+        if (const CallExpr* overloaded = m_checker->find_operator_call(index)) {
+            // `a[i]` of a class is `*a.operator[](i)`: the operator returns a reference, which is the place.
+            ExprPtr reference = lower_call(overloaded);
+            const Type& reference_type = ty(reference->m_type);
+            if (reference_type.m_kind != TypeKind::Reference && reference_type.m_kind != TypeKind::Pointer) {
+                fail("'operator[]' of '" + m_module.m_types.text(reference->m_type) + "' must return a reference (&T)", index->m_span);
+            }
+            const TypeId element = reference_type.m_inner;
+            return wrap_one(ExprKind::Deref, element, std::move(reference));
+        }
         ExprPtr base = lower_expr(index->m_base, NO_TYPE);
         if (ty(base->m_type).m_kind == TypeKind::Optional) {
             const TypeId inner = ty(base->m_type).m_inner;

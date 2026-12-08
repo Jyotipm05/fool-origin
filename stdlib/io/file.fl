@@ -50,3 +50,21 @@ fn File::write_all(path: StringView, text: StringView) -> bool {
     file.close();
     return ok;
 }
+
+fn File::none() -> File {
+    return File { handle: -1, opened: false };
+}
+
+/* All of `text` is written (a write may take only a part of it), or false when the system refuses. */
+fn File::write_text(this &self, text: StringView) -> bool {
+    var offset: usize = 0;
+    while (offset < text.length) {
+        var window: Span<u8> = Span<u8> { ptr: @reinterpret_cast<*u8>(@reinterpret_cast<usize>(text.bytes) + offset), length: text.length - offset };
+        var wrote: isize = self.write(&window);
+        if (wrote <= 0) {
+            return false;
+        }
+        offset = offset + wrote as usize;
+    }
+    return true;
+}

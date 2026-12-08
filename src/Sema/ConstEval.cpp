@@ -297,6 +297,11 @@ std::optional<ConstValue> ConstEvaluator::eval_binary(const BinaryExpr* expr, bo
         case TokenKind::Ampersand: return ConstValue::from_int(a & b);
         case TokenKind::Pipe: return ConstValue::from_int(a | b);
         case TokenKind::Caret: return ConstValue::from_int(a ^ b);
+        case TokenKind::LessLess:
+        case TokenKind::GreaterGreater:
+            if (b < 0 || b > 63) return fail(expr, report, "shift amount out of range in constant expression");
+            if (expr->m_op == TokenKind::GreaterGreater) return ConstValue::from_int(a >> b);
+            return ConstValue::from_int(static_cast<int64_t>(static_cast<uint64_t>(a) << b));
         default:
             return fail(expr, report, "operator is not allowed in a compile-time constant");
     }

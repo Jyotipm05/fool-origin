@@ -15,6 +15,7 @@ module;
 #include <cstddef>
 #endif
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -546,6 +547,10 @@ class TypeCheckerPass2 {
     std::unordered_map<const ExprNode*, StaticType> m_expr_types;     ///< inferred type of every expression checked
     std::vector<ResolvedCall> m_resolved_calls;                       ///< in the order the calls were checked
     std::unordered_map<const CallExpr*, size_t> m_resolved_call_index;
+    std::deque<CallExpr> m_operator_calls;                            ///< `a + b` of a class read as `a.operator+(b)`: the calls the checker builds (stable addresses)
+    std::deque<MemberExpr> m_operator_callees;                        ///< their callees
+    std::deque<UnaryExpr> m_operator_references;                      ///< `&b` of an argument whose parameter is a reference
+    std::unordered_map<const ExprNode*, const CallExpr*> m_operator_call_of;   ///< operator expression -> the call it means
 
 public:
     // 2. Constructors in the MIDDLE
@@ -566,6 +571,8 @@ public:
     /// Calls whose arguments were bound without errors, with canonical slot order and defaults filled.
     [[nodiscard]] const std::vector<ResolvedCall>& resolved_calls() const { return m_resolved_calls; }
     [[nodiscard]] const ResolvedCall* find_resolved_call(const CallExpr* call) const;
+    /// The call an operator expression (`a + b`, `a += b`, `a[i]`) of a class means: `a.operator+(b)`; null for a built-in operator.
+    [[nodiscard]] const CallExpr* find_operator_call(const ExprNode* expr) const;
     /// The branch of a compile-time `@if` / `@elif` / `@else` statement that is active for the target, or nullptr when none is.
     [[nodiscard]] const ConditionalBranch* active_branch(const ConditionalStmt* stmt) const { return select_branch(stmt, false); }
     /// Inferred type of every expression the checker visited (Unknown entries are kept: "could not tell").
@@ -654,6 +661,13 @@ private:
     void check_assignment(const BinaryExpr* assign);
     void check_mutation_target(const ExprNode* target, SourceSpan span);
     void check_call(const CallExpr* call);
+    /// The class a type is written as, through pointers, references and optionals (a type parameter is no class).
+    [[nodiscard]] const ClassDeclNode* class_named(const TypeNode* node) const;
+    /// The class of a receiver expression, from the declared types of the variables, fields and callees it is made of; null if unknown.
+    [[nodiscard]] const ClassDeclNode* receiver_class(const ExprNode* expr);
+    void check_mutable_receiver_chain(const MemberExpr* call_member, const std::string& display);
+    /// Builds `lhs.operator<op>(rhs)` when the class of `lhs` declares it (`rhs` is null for no argument); null otherwise.
+    const CallExpr* make_operator_call(const ExprNode* expr, ExprNode* lhs, ExprNode* rhs, std::string_view operator_name);
     // Lambdas and function values (TypeCheckerLambda.cpp)
     void check_lambda(const LambdaExpr* lambda);
     void check_function_value_call(const CallExpr* call, const StaticType& callee, const LambdaExpr* lambda, const std::string& display);

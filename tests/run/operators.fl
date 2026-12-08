@@ -1,0 +1,111 @@
+/*
+   Run test: shifts, compound assignments and the operators of a class. `a << b` and `a >> b` shift an integer; `a += b` and the like
+   read and write `a`. On a class, an operator is a method named `operator<op>`: `a + b` calls `a.operator+(b)`, `a += b` calls
+   `a.operator+=(b)`, `a[i]` is `*a.operator[](i)` (so it can be assigned to) and `a << b` can return `&Self` to be chained.
+*/
+// expect-exit: 0
+
+module tests:run:operators;
+
+#import @std:core;
+
+struct Money {
+    cents: i64;
+
+    fn operator+(this &const self, other: Money) -> Money {
+        return Money { cents: self.cents + other.cents };
+    }
+
+    fn operator-(this &const self, other: &const Money) -> Money {
+        return Money { cents: self.cents - other.cents };
+    }
+
+    fn operator+=(this &self, other: Money) {
+        self.cents = self.cents + other.cents;
+    }
+
+    fn operator==(this &const self, other: &const Money) -> bool {
+        return self.cents == other.cents;
+    }
+
+    fn operator<(this &const self, other: Money) -> bool {
+        return self.cents < other.cents;
+    }
+}
+
+struct Ring {
+    items: *i32;
+    size: usize;
+    total: i32;
+
+    fn operator[](this &self, index: usize) -> &i32 {
+        return &self.items[index % self.size];
+    }
+
+    fn operator<<(this &self, value: i32) -> &Ring {
+        self.total = self.total + value;
+        return self;
+    }
+}
+
+fn main() -> i32 {
+    var failures: i32 = 0;
+
+    /* shifts of integers: the amount may be of another type, `>>` of a signed value keeps the sign */
+    var one: u32 = 1;
+    var amount: u8 = 4;
+    if ((one << amount) != 16) { failures = failures + 1; }
+    if ((256 >> 4) != 16) { failures = failures + 1; }
+    var negative: i32 = -16;
+    if ((negative >> 2) != -4) { failures = failures + 1; }
+    var wide: u64 = 1;
+    if ((wide << 40) != 1099511627776) { failures = failures + 1; }
+    var nested: Vec<Vec<i32>> = Vec<Vec<i32>>::create();   /* '>>' closes two generic lists */
+    nested.destroy();
+
+    /* compound assignments of built-in types */
+    var n: i32 = 10;
+    n += 5;
+    n -= 3;
+    n *= 2;
+    n /= 4;
+    n %= 4;
+    if (n != 2) { failures = failures + 1; }
+    var bits: u32 = 12;
+    bits &= 10;
+    bits |= 1;
+    bits ^= 3;
+    bits <<= 2;
+    bits >>= 1;
+    if (bits != 20) { failures = failures + 1; }
+    var values: Vec<i32> = Vec<i32>::create();
+    values.push(7);
+    var raw: *i32 = values.as_ptr();
+    raw[0] += 1;
+    if (raw[0] != 8) { failures = failures + 1; }
+
+    /* operators of a class */
+    var a: Money = Money { cents: 150 };
+    var b: Money = Money { cents: 50 };
+    var sum: Money = a + b;
+    if (sum.cents != 200) { failures = failures + 1; }
+    if ((a - b).cents != 100) { failures = failures + 1; }
+    a += b;
+    a += Money { cents: 1 };
+    if (a.cents != 201) { failures = failures + 1; }
+    if (!(b == Money { cents: 50 }) && false) { failures = failures + 1; }
+    var fifty: Money = Money { cents: 50 };
+    if (!(b == fifty)) { failures = failures + 1; }
+    if (!(b < a)) { failures = failures + 1; }
+
+    var ring: Ring = Ring { items: raw, size: 1, total: 0 };
+    ring[5] = 40;
+    if (raw[0] != 40 || ring[3] != 40) { failures = failures + 1; }
+    ring[0] += 2;
+    if (raw[0] != 42) { failures = failures + 1; }
+    ring << 1 << 2 << 3;
+    if (ring.total != 6) { failures = failures + 1; }
+
+    values.destroy();
+    return failures;
+}

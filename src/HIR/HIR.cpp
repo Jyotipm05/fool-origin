@@ -56,6 +56,8 @@ std::string op_text(TokenKind op, bool unary) {
         case TokenKind::Ampersand: return "&";
         case TokenKind::Pipe: return "|";
         case TokenKind::Caret: return "^";
+        case TokenKind::LessLess: return "<<";
+        case TokenKind::GreaterGreater: return ">>";
         case TokenKind::EqualEqual: return "==";
         case TokenKind::ExclaimEqual: return "!=";
         case TokenKind::Less: return "<";

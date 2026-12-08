@@ -92,7 +92,7 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
         TypeCheckerPass2& m_self;
         const ExprNode* m_expr;
         ~RecordType() {
-            if (const auto* assign = dynamic_cast<const BinaryExpr*>(m_expr); assign != nullptr && assign->m_op == TokenKind::Equal) {
+            if (const auto* assign = dynamic_cast<const BinaryExpr*>(m_expr); assign != nullptr && is_assignment_token(assign->m_op)) {
                 (void)m_self.infer_type(assign->m_lhs);
             }
             (void)m_self.infer_type(m_expr);
@@ -163,7 +163,25 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
         check_expression(unary->m_operand);
         if (unary->m_op == TokenKind::Star) require_non_null(unary->m_operand, unary->m_span);
     } else if (const auto* binary = dynamic_cast<const BinaryExpr*>(expr)) {
+        const bool overloadable = binary->m_op != TokenKind::Equal && binary->m_op != TokenKind::AmpAmp && binary->m_op != TokenKind::PipePipe;
+        bool lhs_checked = false;
+        if (overloadable) {
+            // An operator on a class is a call of its `operator<op>` method: `a + b` is `a.operator+(b)`, `a += b` is `a.operator+=(b)`.
+            const size_t errors_before = m_diag.error_count();
+            check_expression(binary->m_lhs);
+            lhs_checked = true;
+            if (m_diag.error_count() == errors_before) {
+                const std::string name = "operator" + std::string(token_kind_to_str(binary->m_op));
+                if (const CallExpr* call = make_operator_call(binary, binary->m_lhs, binary->m_rhs, name)) {
+                    check_call(call);
+                    return;
+                }
+            }
+        }
         if (binary->m_op == TokenKind::Equal) {
+            check_assignment(binary);
+        } else if (is_assignment_token(binary->m_op)) {
+            // `a += b` of a built-in type reads `a` and writes it.
             check_assignment(binary);
         } else if (binary->m_op == TokenKind::AmpAmp || binary->m_op == TokenKind::PipePipe) {
             // `a && a.ready`: the right operand only runs when the left one was true (`||`: false).
@@ -176,7 +194,7 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
             unnarrow_to(mark);
             check_operands(binary);
         } else {
-            check_expression(binary->m_lhs);
+            if (!lhs_checked) check_expression(binary->m_lhs);
             check_expression(binary->m_rhs);
             check_operands(binary);
         }
@@ -187,7 +205,14 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
     } else if (const auto* member = dynamic_cast<const MemberExpr*>(expr)) {
         check_member_access(member);
     } else if (const auto* index = dynamic_cast<const IndexExpr*>(expr)) {
+        const size_t errors_before = m_diag.error_count();
         check_expression(index->m_base);
+        if (m_diag.error_count() == errors_before) {
+            if (const CallExpr* call = make_operator_call(index, index->m_base, index->m_index, "operator[]")) {
+                check_call(call);   // `a[i]` of a class is `*a.operator[](i)`
+                return;
+            }
+        }
         check_expression(index->m_index);
         require_non_null(index->m_base, index->m_span);
     } else if (const auto* call = dynamic_cast<const CallExpr*>(expr)) {
@@ -433,6 +458,92 @@ void TypeCheckerPass2::bind_arguments(const FunctionDeclNode* fn, const CallExpr
     m_resolved_calls.push_back(std::move(resolved));
 }
 
+const CallExpr* TypeCheckerPass2::find_operator_call(const ExprNode* expr) const {
+    auto it = m_operator_call_of.find(expr);
+    return it == m_operator_call_of.end() ? nullptr : it->second;
+}
+
+const CallExpr* TypeCheckerPass2::make_operator_call(const ExprNode* expr, ExprNode* lhs, ExprNode* rhs, std::string_view operator_name) {
+    if (const CallExpr* made = find_operator_call(expr)) return made;
+    const ClassDeclNode* cls = receiver_class(lhs);
+    if (cls == nullptr) return nullptr;
+    const SymbolID name = StringInterner::get().intern(std::string(operator_name));
+    const FunctionDeclNode* method = m_pass0.find_method(cls->m_name, name);
+    if (method == nullptr || method->m_receiver.m_kind == ReceiverKind::None || method->m_receiver.m_kind == ReceiverKind::ByValue) return nullptr;
+
+    ExprNode* argument = rhs;
+    if (rhs != nullptr && !method->m_params.empty() && method->m_params[0].m_type != nullptr &&
+        method->m_params[0].m_type->m_kind == TypeNodeKind::Reference) {
+        // A parameter of type `&T` or `&const T` takes the operand by reference: `a == b` passes `&b` (the operand must be a place).
+        const StaticType given = infer_type(rhs);
+        if (!given.is_view()) {
+            UnaryExpr& reference = m_operator_references.emplace_back(TokenKind::Ampersand, rhs);
+            reference.m_span = rhs->m_span;
+            argument = &reference;
+        }
+    }
+    MemberExpr& callee = m_operator_callees.emplace_back(lhs, name);
+    callee.m_span = lhs->m_span;
+    CallExpr& call = m_operator_calls.emplace_back();
+    call.m_callee = &callee;
+    if (argument != nullptr) call.m_args.emplace_back(INVALID_SYMBOL_ID, argument);
+    call.m_span = expr->m_span;
+    m_operator_call_of.emplace(expr, &call);
+    return &call;
+}
+
+const ClassDeclNode* TypeCheckerPass2::class_named(const TypeNode* node) const {
+    while (node != nullptr && (node->m_kind == TypeNodeKind::Pointer || node->m_kind == TypeNodeKind::Reference || node->m_kind == TypeNodeKind::Optional)) {
+        node = node->m_inner;
+    }
+    if (node == nullptr || node->m_kind != TypeNodeKind::Path || node->m_path.empty()) return nullptr;
+    return m_pass0.find_class(node->m_path.back());
+}
+
+const ClassDeclNode* TypeCheckerPass2::receiver_class(const ExprNode* expr) {
+    if (const auto* id = dynamic_cast<const IdentifierExpr*>(expr)) {
+        if (const SymbolBinding* binding = lookup(id->m_identifier)) return class_of_binding(*binding);
+        const VarDeclNode* global = m_pass0.find_global_from(m_namespace, id->m_identifier);
+        return global != nullptr ? class_named(global->m_type) : nullptr;
+    }
+    if (const auto* member = dynamic_cast<const MemberExpr*>(expr)) {
+        const ClassDeclNode* holder = receiver_class(member->m_object);
+        if (holder == nullptr) return nullptr;
+        for (const ParameterDecl& field : holder->m_fields) {
+            if (field.m_name == member->m_member) return class_named(field.m_type);
+        }
+        return nullptr;
+    }
+    if (const auto* call = dynamic_cast<const CallExpr*>(expr)) {
+        const ResolvedCall* resolved = find_resolved_call(call);
+        return resolved != nullptr ? class_named(resolved->m_callee->m_return_type) : nullptr;
+    }
+    if (const auto* unary = dynamic_cast<const UnaryExpr*>(expr); unary != nullptr && unary->m_op == TokenKind::Star) {
+        return receiver_class(unary->m_operand);   // `*p`: the class of what `p` points to
+    }
+    if (const CallExpr* call = find_operator_call(expr)) return receiver_class(call);   // `(v << 1) << 2`: the class `operator<<` returns
+    StaticType type = infer_type(expr);
+    while (type.is_view() && type.m_pointee) type = *type.m_pointee;
+    return type.m_kind == StaticType::Kind::Named ? m_pass0.find_class(type.m_name) : nullptr;
+}
+
+/// `this &self` on a chain of fields (`a.b.c.method()`): the variable at its root must be mutable, and no pointer or reference may
+/// lie on the way (the pointee decides there, which is not tracked).
+void TypeCheckerPass2::check_mutable_receiver_chain(const MemberExpr* call_member, const std::string& display) {
+    const ExprNode* current = call_member->m_object;
+    while (const auto* field = dynamic_cast<const MemberExpr*>(current)) {
+        const StaticType holder = infer_type(field->m_object);
+        if (holder.is_view()) return;
+        current = field->m_object;
+    }
+    const auto* root = dynamic_cast<const IdentifierExpr*>(current);
+    const SymbolBinding* binding = root != nullptr ? lookup(root->m_identifier) : nullptr;
+    if (binding == nullptr || current == call_member->m_object) return;
+    if (binding->m_is_view ? binding->m_is_const_view : binding->m_binding_kind != BindingKind::Mutable) {
+        m_diag.error(call_member->m_span, "cannot call '" + display + "' (takes 'this &self') on a field of immutable '" + name_of(binding->m_name) + "'");
+    }
+}
+
 void TypeCheckerPass2::check_call(const CallExpr* call) {
     const FunctionDeclNode* target = nullptr;
     std::string display;
@@ -512,6 +623,18 @@ void TypeCheckerPass2::check_call(const CallExpr* call) {
                         receiver_name = binding->m_name;
                     }
                 }
+            }
+        } else {
+            // A receiver that is not a plain variable (a field, a call's result, an element, ...): its class comes from the declared
+            // types it is made of. The mutability of a `this &self` receiver is checked along a chain of fields of a variable.
+            const ClassDeclNode* object_class = receiver_class(member->m_object);
+            const FunctionDeclNode* method = object_class != nullptr ? m_pass0.find_method(object_class->m_name, member->m_member) : nullptr;
+            if (method != nullptr && method->m_receiver.m_kind != ReceiverKind::None && method->m_receiver.m_kind != ReceiverKind::ByValue) {
+                target = method;
+                check_method_access(method, object_class->m_name, member->m_span);
+                receiver_object = member->m_object;
+                display = name_of(object_class->m_name) + "::" + display;
+                if (method->m_receiver.m_kind == ReceiverKind::ByMutRef) check_mutable_receiver_chain(member, display);
             }
         }
     } else {

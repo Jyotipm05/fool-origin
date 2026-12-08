@@ -16,13 +16,23 @@ pub class String {
     pub fn len(this &const self) -> usize;
     pub fn is_empty(this &const self) -> bool;
     pub fn reserve(this &self, capacity: usize);
-    pub fn push(this &self, byte: u8);
-    pub fn append(this &self, view: StringView);
+    pub fn push(this &self, byte: u8) -> &String;
+    pub fn append(this &self, view: StringView) -> &String;
     pub fn as_view(this &const self) -> StringView;
     pub fn as_c_str(this &self) -> *const u8;
-    pub fn append_u64(this &self, value: u64);
-    pub fn append_i64(this &self, value: i64);
+    pub fn append_u64(this &self, value: u64) -> &String;
+    pub fn append_i64(this &self, value: i64) -> &String;
     pub fn equals(this &const self, other: StringView) -> bool;
     pub fn clear(this &self);
     pub fn destroy(this &self);
+
+    /* Operators: `text << "a" << "b"` appends both (it returns the string), `text += "a"` appends one, `text[i]` is a byte
+       (checked, and a place), `text == other` and `text != other` compare the bytes with a view. Numbers and single bytes are
+       appended by `append_i64`, `append_u64` and `push`, which return the string too, so they chain with the operators:
+       `text.append("n = ").append_i64(5).append("\n")` or `(text << "n = ").append_i64(5)`. */
+    pub fn operator<<(this &self, text: StringView) -> &String;
+    pub fn operator+=(this &self, text: StringView);
+    pub fn operator[](this &self, index: usize) -> &u8;
+    pub fn operator==(this &const self, other: StringView) -> bool;
+    pub fn operator!=(this &const self, other: StringView) -> bool;
 }

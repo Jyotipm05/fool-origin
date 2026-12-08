@@ -215,8 +215,18 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
             default: return {};
         }
     }
+    if (const CallExpr* overloaded = find_operator_call(expr)) {
+        StaticType result = infer_type(overloaded);
+        if (dynamic_cast<const IndexExpr*>(expr) != nullptr) return (result.is_view() && result.m_pointee) ? *result.m_pointee : StaticType{};
+        return result;
+    }
     if (const auto* binary = dynamic_cast<const BinaryExpr*>(expr)) {
         switch (binary->m_op) {
+            case TokenKind::LessLess:
+            case TokenKind::GreaterGreater: {
+                const StaticType value = infer_type(binary->m_lhs);   // the amount does not decide the type
+                return value.m_kind == Kind::Int ? value : StaticType{};
+            }
             case TokenKind::Plus:
             case TokenKind::Minus:
             case TokenKind::Star:
@@ -290,6 +300,14 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
             }
         }
         const FunctionDeclNode* fn = resolve_callee(call);
+        if (fn == nullptr) {
+            // A method called on an expression: the call was bound when it was checked. A method of a generic class is left out
+            // (its result may mention the class's parameters).
+            if (const ResolvedCall* resolved = find_resolved_call(call)) {
+                const ClassDeclNode* owner = resolved->m_callee->m_owner != INVALID_SYMBOL_ID ? m_pass0.find_class(resolved->m_callee->m_owner) : nullptr;
+                if (owner == nullptr || owner->m_type_params.empty()) fn = resolved->m_callee;
+            }
+        }
         if (fn == nullptr || !fn->m_type_params.empty() || fn->m_return_type == nullptr) return {};
         return static_type_of(fn->m_return_type);
     }

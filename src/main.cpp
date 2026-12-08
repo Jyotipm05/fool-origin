@@ -239,6 +239,14 @@ bool build_program(const Options& options, const fs::path& source, const std::ve
     }
     if (diag.has_errors()) return false;
     if (mains == 0) {
+        // A `main` that the compiler cannot lower or emit yet is reported with its reason, not as missing.
+        for (const ModuleIR& module : modules) {
+            for (const fool::llvm::SkippedFunction& fn : module.m_result.m_skipped) {
+                if (fn.m_symbol != "main" && !fn.m_symbol.ends_with(".main") && !fn.m_symbol.ends_with("::main")) continue;
+                diag.error(fool::SourceSpan{}, "cannot build: 'fn main()' cannot be compiled to LLVM yet: " + fn.m_reason);
+                return false;
+            }
+        }
         diag.error(fool::SourceSpan{}, "cannot build: the program has no 'fn main()' (it takes no parameters and returns nothing or i32)");
         return false;
     }

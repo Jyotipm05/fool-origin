@@ -221,7 +221,7 @@ void BorrowCheckerPass::walk_expr(const ExprNode* expr) {
     } else if (const auto* call = dynamic_cast<const CallExpr*>(expr)) {
         walk_call(call);
     } else if (const auto* binary = dynamic_cast<const BinaryExpr*>(expr)) {
-        if (binary->m_op == TokenKind::Equal) {
+        if (is_assignment_token(binary->m_op)) {
             walk_assignment(binary);
         } else {
             walk_expr(binary->m_lhs);

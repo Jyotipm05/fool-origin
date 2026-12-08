@@ -1,0 +1,15 @@
+/*
+   Run test: `v[i]` past the end of a Vec is a panic, like `get` and `set`.
+*/
+// expect-abort: Vec: index out of bounds
+
+module tests:run:vec_index_out_of_bounds;
+
+#import @std:core;
+
+fn main() -> i32 {
+    var v: Vec<i32> = Vec<i32>::create();
+    v << 1;
+    v[1] = 5;
+    return 0;
+}

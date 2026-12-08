@@ -1,0 +1,112 @@
+module std:io;
+#import @std:core;
+#import @std:io:sys:file;
+
+/* About how much a buffered output collects before it hands the text over. */
+constx BUFFER_LIMIT: usize = 4096;
+
+fn Output::stdout(mode: OutputMode) -> Output {
+    return Output { target: OutputTarget::Stdout, mode: mode, file: File::none(), buffer: String::create() };
+}
+
+fn Output::stderr(mode: OutputMode) -> Output {
+    return Output { target: OutputTarget::Stderr, mode: mode, file: File::none(), buffer: String::create() };
+}
+
+fn Output::to_file(path: StringView, mode: OutputMode, file_mode: FileMode) -> Output {
+    return Output { target: OutputTarget::Destination, mode: mode, file: File::open(path, file_mode), buffer: String::create() };
+}
+
+fn Output::is_open(this &const self) -> bool {
+    if self.target == OutputTarget::Destination {
+        return self.file.is_open();
+    }
+    return true;
+}
+
+fn Output::buffering(this &const self) -> OutputMode {
+    return self.mode;
+}
+
+fn Output::set_mode(this &self, mode: OutputMode) {
+    self.flush();
+    self.mode = mode;
+}
+
+fn Output::write(this &self, text: StringView) -> &Output {
+    if self.mode == OutputMode::Unbuffered {
+        self.emit(text);
+        return self;
+    }
+    self.buffer.append(text);
+    var hand_over: bool = self.buffer.len() >= BUFFER_LIMIT;
+    if self.mode == OutputMode::LineBuffered {
+        var index: usize = 0;
+        while (index < text.length) {
+            if text.bytes[index] == 10 {
+                hand_over = true;
+            }
+            index = index + 1;
+        }
+    }
+    if hand_over {
+        self.flush();
+    }
+    return self;
+}
+
+fn Output::write_line(this &self, text: StringView) -> &Output {
+    self.write(text);
+    return self.write("\n");
+}
+
+fn Output::write_i64(this &self, value: i64) -> &Output {
+    var text: String = String::create();
+    text.append_i64(value);
+    self.write(text.as_view());
+    text.destroy();
+    return self;
+}
+
+fn Output::write_u64(this &self, value: u64) -> &Output {
+    var text: String = String::create();
+    text.append_u64(value);
+    self.write(text.as_view());
+    text.destroy();
+    return self;
+}
+
+fn Output::operator<<(this &self, text: StringView) -> &Output {
+    return self.write(text);
+}
+
+fn Output::operator+=(this &self, text: StringView) {
+    self.write(text);
+}
+
+fn Output::flush(this &self) {
+    if self.buffer.len() == 0 {
+        return;
+    }
+    var pending: StringView = self.buffer.as_view();   /* a local: `emit` borrows `self` mutably */
+    self.emit(pending);
+    self.buffer.clear();
+}
+
+fn Output::close(this &self) {
+    self.flush();
+    if self.target == OutputTarget::Destination {
+        self.file.close();
+    }
+    self.buffer.destroy();
+}
+
+fn Output::emit(this &self, text: StringView) {
+    if self.target == OutputTarget::Stdout {
+        sys_file::stdout_write(text.bytes, text.length);
+    } else if self.target == OutputTarget::Stderr {
+        sys_file::stderr_write(text.bytes, text.length);
+    } else {
+        self.file.write_text(text);
+    }
+}

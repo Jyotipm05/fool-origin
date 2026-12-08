@@ -1,0 +1,52 @@
+/*
+   Program test: `Output` with its three bufferings. The unbuffered stream shows its text at once; the buffered one only at `flush`;
+   the line-buffered one after a line end. The order of the expected text proves it: the unbuffered `IO::print` calls between the
+   writes come out first while the buffered text waits. A file output is written and read back, and the operators chain.
+*/
+// expect-exit: 0
+// expect-output: a1|a2|buffered text\nline one\nline two\ndone\n
+// expect-output: file: 1 -2 3\nx y\n
+
+module tests:programs:output:main;
+
+#import @std:core;
+#import @std:io;
+
+fn main() -> i32 {
+    var failures: i32 = 0;
+
+    var unbuffered: Output = Output::stdout(OutputMode::Unbuffered);
+    var buffered: Output = Output::stdout(OutputMode::Buffered);
+    buffered << "buffered text\n";
+    unbuffered << "a1|";
+    IO::print("a2|");
+    buffered.flush();
+
+    var lines: Output = Output::stdout(OutputMode::LineBuffered);
+    lines << "line one";            /* waits: no line end yet */
+    IO::print("");                  /* nothing */
+    lines << "\n";                  /* handed over */
+    lines.write_line("line two");
+    lines.close();
+    buffered.write_line("done");
+    buffered.close();
+    unbuffered.close();
+
+    var path: StringView = "output_test.tmp";
+    var file: Output = Output::to_file(path);
+    if (!file.is_open()) { failures = failures + 1; }
+    file << "file: ";
+    file.write_i64(1).write(" ").write_i64(-2).write(" ").write_u64(3).write_line("");
+    file += "x y\n";
+    file.close();
+    var content: String = String::create();
+    if (!File::read_to_string(path, &content)) { failures = failures + 1; }
+    IO::print(content.as_view());
+    content.destroy();
+    File::remove(path);
+
+    var missing: Output = Output::to_file("no/such/dir/file");
+    if (missing.is_open()) { failures = failures + 1; }
+    missing.close();
+    return failures;
+}

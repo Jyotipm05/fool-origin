@@ -48,7 +48,7 @@ fn Vec<T>::reserve(this &self, capacity: usize) {
     self.capacity = capacity;
 }
 
-fn Vec<T>::push(this &self, value: T) {
+fn Vec<T>::push(this &self, value: T) -> &Vec<T> {
     if (self.length == self.capacity) {
         if (self.capacity == 0) {
             self.reserve(4);
@@ -62,6 +62,7 @@ fn Vec<T>::push(this &self, value: T) {
     }
     self.data[self.length] = value;
     self.length = self.length + 1;
+    return self;
 }
 
 fn Vec<T>::pop(this &self) -> T {
@@ -84,6 +85,21 @@ fn Vec<T>::set(this &self, index: usize, value: T) {
         Panic::abort("Vec::set: index out of bounds");
     }
     self.data[index] = value;
+}
+
+fn Vec<T>::operator<<(this &self, value: T) -> &Vec<T> {
+    return self.push(value);
+}
+
+fn Vec<T>::operator+=(this &self, value: T) {
+    self.push(value);
+}
+
+fn Vec<T>::operator[](this &self, index: usize) -> &T {
+    if (index >= self.length) {
+        Panic::abort("Vec: index out of bounds");
+    }
+    return &self.data[index];
 }
 
 fn Vec<T>::as_ptr(this &const self) -> *T {

@@ -109,7 +109,7 @@ void TypeCheckerPass2::kill_narrowing(SymbolID name) {
 void TypeCheckerPass2::kill_assigned_in(const ExprNode* expr) {
     if (expr == nullptr) return;
     if (const auto* binary = dynamic_cast<const BinaryExpr*>(expr)) {
-        if (binary->m_op == TokenKind::Equal) {
+        if (is_assignment_token(binary->m_op)) {
             if (const auto* id = as_identifier(binary->m_lhs)) kill_narrowing(id->m_identifier);
         }
         kill_assigned_in(binary->m_lhs);

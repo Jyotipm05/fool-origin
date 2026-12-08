@@ -1,0 +1,50 @@
+/*
+   Run test: the operators of `Vec` and `String`: `<<` and `+=` append, `[]` reads and writes an element with a bounds check, `==`
+   and `!=` compare a string with a view, and the append methods return the collection so that they chain.
+*/
+// expect-exit: 0
+
+module tests:run:collection_operators;
+
+#import @std:core;
+
+struct Scanner {
+    tokens: Vec<i32>;
+    text: String;
+}
+
+fn main() -> i32 {
+    var failures: i32 = 0;
+
+    var numbers: Vec<i32> = Vec<i32>::create();
+    numbers << 1 << 2 << 3;
+    numbers += 4;
+    numbers.push(5).push(6);
+    if (numbers.len() != 6 || numbers[0] != 1 || numbers[5] != 6) { failures = failures + 1; }
+    numbers[2] = 30;
+    numbers[3] += 10;
+    numbers[0] <<= 3;
+    if (numbers[2] != 30 || numbers[3] != 14 || numbers[0] != 8) { failures = failures + 1; }
+
+    var text: String = String::create();
+    text << "one" << ", " << "two";
+    text += "!";
+    if (text != "one, two!" || !(text == "one, two!")) { failures = failures + 1; }
+    text.append("\n").append_i64(-42).append(" ").append_u64(7).push(46);
+    if (text != "one, two!\n-42 7.") { failures = failures + 1; }
+    text[0] = 79;                                       /* 'O' */
+    if (text[0] != 79 || text.len() != 16) { failures = failures + 1; }
+
+    /* the receiver can be a field */
+    var scanner: Scanner = Scanner { tokens: Vec<i32>::create(), text: String::create() };
+    scanner.tokens << 10 << 20;
+    scanner.text << "ab" << "cd";
+    scanner.tokens[1] += 5;
+    if (scanner.tokens[1] != 25 || scanner.text != "abcd" || scanner.text.len() != 4) { failures = failures + 1; }
+
+    numbers.destroy();
+    text.destroy();
+    scanner.tokens.destroy();
+    scanner.text.destroy();
+    return failures;
+}
