@@ -1,0 +1,83 @@
+/*
+   Run test: `Parse::to_u64`, `to_i64` and `to_f64`: the accepted forms, the limits of the types, and what is refused.
+*/
+// expect-exit: 0
+
+module tests:run:parse;
+
+#import @std:core;
+
+fn u(text: StringView, want: u64) -> bool {
+    var got: u64 = 7;
+    return Parse::to_u64(text, &got) && got == want;
+}
+
+fn i(text: StringView, want: i64) -> bool {
+    var got: i64 = 7;
+    return Parse::to_i64(text, &got) && got == want;
+}
+
+fn f(text: StringView, want: f64) -> bool {
+    var got: f64 = 7.0;
+    return Parse::to_f64(text, &got) && got == want;
+}
+
+fn bad_u(text: StringView) -> bool {
+    var got: u64 = 7;
+    return !Parse::to_u64(text, &got) && got == 7;
+}
+
+fn bad_i(text: StringView) -> bool {
+    var got: i64 = 7;
+    return !Parse::to_i64(text, &got) && got == 7;
+}
+
+fn bad_f(text: StringView) -> bool {
+    var got: f64 = 7.0;
+    return !Parse::to_f64(text, &got) && got == 7.0;
+}
+
+fn main() -> i32 {
+    var failures: i32 = 0;
+    if !u("0", 0) { failures = failures + 1; }
+    if !u("0042", 42) { failures = failures + 1; }
+    if !u("18446744073709551615", 18446744073709551615) { failures = failures + 1; }
+    if !bad_u("18446744073709551616") { failures = failures + 1; }
+    if !bad_u("99999999999999999999") { failures = failures + 1; }
+    if !bad_u("") { failures = failures + 1; }
+    if !bad_u("-1") { failures = failures + 1; }
+    if !bad_u("12a") { failures = failures + 1; }
+
+    if !i("-7", -7) { failures = failures + 1; }
+    if !i("+7", 7) { failures = failures + 1; }
+    if !i("9223372036854775807", 9223372036854775807) { failures = failures + 1; }
+    if !i("-9223372036854775808", -9223372036854775807 - 1) { failures = failures + 1; }
+    if !bad_i("9223372036854775808") { failures = failures + 1; }
+    if !bad_i("-9223372036854775809") { failures = failures + 1; }
+    if !bad_i("-") { failures = failures + 1; }
+    if !bad_i("") { failures = failures + 1; }
+    if !bad_i("1 2") { failures = failures + 1; }
+
+    if !f("3.5", 3.5) { failures = failures + 1; }
+    if !f("-0.25", -0.25) { failures = failures + 1; }
+    if !f(".5", 0.5) { failures = failures + 1; }
+    if !f("2.", 2.0) { failures = failures + 1; }
+    if !f("42", 42.0) { failures = failures + 1; }
+    if !f("1e3", 1000.0) { failures = failures + 1; }
+    if !f("1.5E+2", 150.0) { failures = failures + 1; }
+    if !f("2.5e-1", 0.25) { failures = failures + 1; }
+    if !f("0.001", 0.001) { failures = failures + 1; }
+    if !f("000123.5", 123.5) { failures = failures + 1; }
+    if !f("0.0", 0.0) { failures = failures + 1; }
+    var huge: f64 = 0.0;
+    if !Parse::to_f64("1e400", &huge) || huge < 1000000000000000000.0 { failures = failures + 1; }   /* too large for f64: infinity */
+    if !f("1e-400", 0.0) { failures = failures + 1; }
+    if !bad_f("") { failures = failures + 1; }
+    if !bad_f(".") { failures = failures + 1; }
+    if !bad_f("-") { failures = failures + 1; }
+    if !bad_f("e5") { failures = failures + 1; }
+    if !bad_f("1e") { failures = failures + 1; }
+    if !bad_f("1.2.3") { failures = failures + 1; }
+    if !bad_f("1x") { failures = failures + 1; }
+    return failures;
+}

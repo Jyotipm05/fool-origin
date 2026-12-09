@@ -1,0 +1,177 @@
+module std:io;
+#import @std:core;
+#import @std:io:sys:file;
+
+/* How many bytes are asked of the system at once. */
+constx BLOCK_SIZE: usize = 4096;
+
+fn Input::stdin() -> Input {
+    return Input { source: InputSource::Stdin, file: File::none(), block: Vec<u8>::with_capacity(BLOCK_SIZE), position: 0, filled: 0 };
+}
+
+fn Input::from_file(path: StringView) -> Input {
+    return Input { source: InputSource::Disk, file: File::open(path, FileMode::Read), block: Vec<u8>::with_capacity(BLOCK_SIZE), position: 0, filled: 0 };
+}
+
+fn Input::from_text(text: StringView) -> Input {
+    var input: Input = Input { source: InputSource::Memory, file: File::none(), block: Vec<u8>::with_capacity(text.length), position: 0, filled: text.length };
+    var index: usize = 0;
+    while (index < text.length) {
+        input.block.push(text.bytes[index]);
+        index = index + 1;
+    }
+    return input;
+}
+
+fn Input::is_open(this &const self) -> bool {
+    if self.source == InputSource::Disk {
+        return self.file.is_open();
+    }
+    return true;
+}
+
+/* More bytes are available at `position`, asking the system for the next block when the last one is used up. */
+fn Input::fill(this &self) -> bool {
+    if self.position < self.filled {
+        return true;
+    }
+    if self.source == InputSource::Memory {
+        return false;
+    }
+    var base: *u8 = self.block.as_ptr();
+    var got: isize = 0;
+    if self.source == InputSource::Stdin {
+        got = sys_file::stdin_read(base, BLOCK_SIZE);
+    } else {
+        var window: Span<u8> = Span<u8> { ptr: base, length: BLOCK_SIZE };
+        got = self.file.read(&window);
+    }
+    self.position = 0;
+    if got <= 0 {
+        self.filled = 0;
+        return false;
+    }
+    self.filled = got as usize;
+    return true;
+}
+
+fn Input::at_end(this &self) -> bool {
+    return !self.fill();
+}
+
+fn Input::peek_byte(this &self) -> i32 {
+    if !self.fill() {
+        return -1;
+    }
+    var base: *u8 = self.block.as_ptr();
+    return base[self.position] as i32;
+}
+
+fn Input::read_byte(this &self) -> i32 {
+    var byte: i32 = self.peek_byte();
+    if byte >= 0 {
+        self.position = self.position + 1;
+    }
+    return byte;
+}
+
+fn Input::skip_blanks(this &self) {
+    while (true) {
+        var byte: i32 = self.peek_byte();
+        if byte != 32 && byte != 9 && byte != 10 && byte != 13 {
+            return;
+        }
+        self.position = self.position + 1;
+    }
+}
+
+fn Input::read_line(this &self, line: &String) -> bool {
+    line.clear();
+    if self.at_end() {
+        return false;
+    }
+    while (true) {
+        var byte: i32 = self.read_byte();
+        if byte < 0 || byte == 10 {
+            return true;
+        }
+        if byte == 13 && self.peek_byte() == 10 {
+            continue;           /* the `\r` of a `\r\n` */
+        }
+        line.push(byte as u8);
+    }
+    return true;
+}
+
+fn Input::read_word(this &self, word: &String) -> bool {
+    word.clear();
+    self.skip_blanks();
+    if self.at_end() {
+        return false;
+    }
+    while (true) {
+        var byte: i32 = self.peek_byte();
+        if byte < 0 || byte == 32 || byte == 9 || byte == 10 || byte == 13 {
+            return true;
+        }
+        word.push(byte as u8);
+        self.position = self.position + 1;
+    }
+    return true;
+}
+
+fn Input::read_bytes(this &self, out: &String, count: usize) -> bool {
+    out.clear();
+    var taken: usize = 0;
+    while (taken < count) {
+        var byte: i32 = self.read_byte();
+        if byte < 0 {
+            break;
+        }
+        out.push(byte as u8);
+        taken = taken + 1;
+    }
+    return taken > 0;
+}
+
+fn Input::read_all(this &self, out: &String) -> bool {
+    out.clear();
+    var any: bool = false;
+    while (true) {
+        var byte: i32 = self.read_byte();
+        if byte < 0 {
+            return any;
+        }
+        out.push(byte as u8);
+        any = true;
+    }
+    return any;
+}
+
+fn Input::read_i64(this &self, out: &i64) -> bool {
+    var word: String = String::create();
+    var ok: bool = self.read_word(&word) && Parse::to_i64(word.as_view(), out);
+    word.destroy();
+    return ok;
+}
+
+fn Input::read_u64(this &self, out: &u64) -> bool {
+    var word: String = String::create();
+    var ok: bool = self.read_word(&word) && Parse::to_u64(word.as_view(), out);
+    word.destroy();
+    return ok;
+}
+
+fn Input::read_f64(this &self, out: &f64) -> bool {
+    var word: String = String::create();
+    var ok: bool = self.read_word(&word) && Parse::to_f64(word.as_view(), out);
+    word.destroy();
+    return ok;
+}
+
+fn Input::close(this &self) {
+    if self.source == InputSource::Disk {
+        self.file.close();
+    }
+    self.block.destroy();
+}

@@ -1,0 +1,47 @@
+module std:io;
+#import @std:core;
+
+enum InputSource {
+    Stdin,
+    Disk,
+    Memory,
+}
+
+/*
+   A buffered reader over the standard input, a file, or a text in memory, with the readings a program needs most:
+     read_line    the next line without its line end (`\n`, or `\r\n`)
+     read_word    the next run of non-blank bytes, after skipping blanks (spaces, tabs, line ends)
+     read_i64, read_u64, read_f64   the next word as a number: false when there is no word or it is not a number of that type; the
+                  word is consumed either way, and the number is only written on success
+     read_byte, peek_byte   one byte as 0..255, or -1 at the end of the input
+     read_bytes   up to `count` bytes     read_all   everything that is left
+   Every `read_*` that fills a `String` clears it first and returns false (leaving it empty) when there was nothing to read, so the
+   usual loop is `while (input.read_line(&line)) { ... }`. `Input::stdin()` reads the standard input in blocks: do not mix it with
+   `IO::read_line`, which reads byte by byte and would miss what the block already took. An `Input` must be closed once.
+*/
+pub class Input {
+    source: InputSource;
+    file: File;
+    block: Vec<u8>;     /* the bytes read from the system, `filled` of them are valid; for a text in memory, all of it */
+    position: usize;
+    filled: usize;
+
+    pub fn stdin() -> Input;
+    pub fn from_file(path: StringView) -> Input;
+    pub fn from_text(text: StringView) -> Input;
+    pub fn is_open(this &const self) -> bool;
+    pub fn at_end(this &self) -> bool;
+    pub fn peek_byte(this &self) -> i32;
+    pub fn read_byte(this &self) -> i32;
+    pub fn skip_blanks(this &self);
+    pub fn read_line(this &self, line: &String) -> bool;
+    pub fn read_word(this &self, word: &String) -> bool;
+    pub fn read_bytes(this &self, out: &String, count: usize) -> bool;
+    pub fn read_all(this &self, out: &String) -> bool;
+    pub fn read_i64(this &self, out: &i64) -> bool;
+    pub fn read_u64(this &self, out: &u64) -> bool;
+    pub fn read_f64(this &self, out: &f64) -> bool;
+    pub fn close(this &self);
+
+    fn fill(this &self) -> bool;
+}

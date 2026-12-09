@@ -1,0 +1,103 @@
+/*
+   Program test: the `Input` reader. The standard input holds numbers, words and lines in a mixed order (with `\r\n` and blanks);
+   a file and a text in memory are read too, and a long input crosses the block size of the reader.
+*/
+// expect-input: 3 -4 18446744073709551615 2.5e1\n  hello   world\r\nthe rest of this line\n\nlast
+// expect-exit: 0
+// expect-output: 3 -4 18446744073709551615 25\nhello|world|[the rest of this line][][last]\n
+// expect-output: text: 12+30=42 end=true\nfile: 6000 bytes, 1000 lines\n
+
+module tests:programs:input:main;
+
+#import @std:core;
+#import @std:io;
+
+fn main() -> i32 {
+    var failures: i32 = 0;
+    var input: Input = Input::stdin();
+    var a: i64 = 0;
+    var b: i64 = 0;
+    var c: u64 = 0;
+    var d: f64 = 0.0;
+    if !input.read_i64(&a) || !input.read_i64(&b) || !input.read_u64(&c) || !input.read_f64(&d) { failures = failures + 1; }
+    IO::print_i64(a);
+    IO::print(" ");
+    IO::print_i64(b);
+    IO::print(" ");
+    IO::print_u64(c);
+    IO::print(" ");
+    IO::println_i64(d as i64);
+
+    var word: String = String::create();
+    var line: String = String::create();
+    if !input.read_word(&word) { failures = failures + 1; }
+    IO::print(word.as_view());
+    IO::print("|");
+    if !input.read_word(&word) { failures = failures + 1; }
+    IO::print(word.as_view());
+    IO::print("|");
+    if !input.read_line(&line) || line.len() != 0 { failures = failures + 1; }   /* what is left of the line with "world" */
+    while (input.read_line(&line)) {
+        IO::print("[");
+        IO::print(line.as_view());
+        IO::print("]");
+    }
+    IO::println("");
+    if !input.at_end() || input.read_byte() != -1 || input.read_word(&word) || word.len() != 0 { failures = failures + 1; }
+    input.close();
+
+    var numbers: Input = Input::from_text("  12 +30 oops 7");
+    var x: i64 = 0;
+    var y: i64 = 0;
+    var z: i64 = 0;
+    var w: i64 = 0;
+    if !numbers.read_i64(&x) || !numbers.read_i64(&y) { failures = failures + 1; }
+    if numbers.read_i64(&z) { failures = failures + 1; }            /* "oops" is consumed, z untouched */
+    if !numbers.read_i64(&w) || w != 7 { failures = failures + 1; }
+    IO::print("text: ");
+    IO::print_i64(x);
+    IO::print("+");
+    IO::print_i64(y);
+    IO::print("=");
+    IO::print_i64(x + y);
+    IO::print(" end=");
+    if numbers.at_end() { IO::println("true"); } else { IO::println("false"); }
+    numbers.close();
+
+    /* a file of 1000 lines of 5 letters and a line end: 6000 bytes, more than one block */
+    var big: String = String::create();
+    var n: i32 = 0;
+    while (n < 1000) {
+        big << "abcde\n";
+        n = n + 1;
+    }
+    var path: StringView = "input_test.tmp";
+    if !File::write_all(path, big.as_view()) { failures = failures + 1; }
+    var file: Input = Input::from_file(path);
+    if !file.is_open() { failures = failures + 1; }
+    var lines: i32 = 0;
+    while (file.read_line(&line)) {
+        if line != "abcde" { failures = failures + 1; }
+        lines = lines + 1;
+    }
+    file.close();
+    var again: Input = Input::from_file(path);
+    var all: String = String::create();
+    if !again.read_all(&all) { failures = failures + 1; }
+    again.close();
+    IO::print("file: ");
+    IO::print_u64(all.len() as u64);
+    IO::print(" bytes, ");
+    IO::print_i64(lines as i64);
+    IO::println(" lines");
+    File::remove(path);
+    var missing: Input = Input::from_file("no/such/file");
+    if missing.is_open() || missing.read_line(&line) { failures = failures + 1; }
+    missing.close();
+
+    word.destroy();
+    line.destroy();
+    big.destroy();
+    all.destroy();
+    return failures;
+}

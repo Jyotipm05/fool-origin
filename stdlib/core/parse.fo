@@ -1,0 +1,17 @@
+module std:core;
+
+/*
+   Numbers read from text. Each function takes the whole text (no spaces around it) and tells whether it was a number that fits
+   the type; `out` is only written on success.
+     to_u64  decimal digits.
+     to_i64  an optional `+` or `-`, then decimal digits; the whole range of i64 is accepted, one more is not.
+     to_f64  an optional sign, digits with an optional `.` and fraction, an optional exponent (`e` or `E`, a sign, digits): `-12`,
+             `3.5`, `.5`, `2.`, `1e-3`. Up to 19 significant digits count. The result is exact when the digits fit 53 bits and the
+             exponent is within 22 of the decimal point; beyond that it can be off by a unit in the last place. A value too large for
+             f64 becomes infinity.
+*/
+pub class Parse {
+    pub fn to_u64(text: StringView, out: &u64) -> bool;
+    pub fn to_i64(text: StringView, out: &i64) -> bool;
+    pub fn to_f64(text: StringView, out: &f64) -> bool;
+}
