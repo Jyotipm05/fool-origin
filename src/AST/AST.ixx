@@ -31,7 +31,8 @@ enum class ReceiverKind {
     None,       ///< Free function
     ByValue,    ///< Consuming move receiver: 'this self'
     ByConstRef, ///< Read-only borrowed receiver: 'this &const self'
-    ByMutRef    ///< Mutable borrowed receiver: 'this &self' (default)
+    ByMutRef,   ///< Mutable borrowed receiver: 'this &self' (default)
+    Inherited   ///< A method in an `impl` block that writes no receiver: the symbol table copies it from the declaration in the class
 };
 
 /**
@@ -168,6 +169,7 @@ class IntegerLiteralExpr : public ExprNode {
 public:
     // 1. Member variables
     int64_t m_value{0};
+    bool m_is_char{false};   ///< written `'x'`: the Unicode scalar value, `u32` unless its context asks for another integer type
 
     // 2. Constructors
     explicit IntegerLiteralExpr(int64_t val) : m_value(val) {}
@@ -185,7 +187,7 @@ public:
 class StringLiteralExpr : public ExprNode {
 public:
     // 1. Member variables
-    std::string_view m_value; ///< Interned text including the surrounding quotes
+    std::string_view m_value; ///< Interned text including the surrounding quotes, and the prefix `u8` of a UTF-8 literal (`u8"..."`)
 
     // 2. Constructors
     explicit StringLiteralExpr(std::string_view val) : m_value(val) {}

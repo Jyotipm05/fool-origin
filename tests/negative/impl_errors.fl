@@ -1,0 +1,36 @@
+/*
+   The rules of `impl` blocks that the checker enforces: the methods are the ones the class declares, and a receiver that is
+   written must be the declared one.
+*/
+
+module tests:negative:impl_errors;
+
+class Counter {
+    total: i32;
+
+    pub fn read(this &const self) -> i32;
+    pub fn bump(this &self);
+    pub fn start() -> Counter;
+}
+
+impl Counter {
+    fn read() -> i32 {
+        return self.total;
+    }
+
+    fn start() -> Counter {
+        return Counter { total: 0 };
+    }
+
+    fn bump(this &const self) {                 // expect-error: declaration of 'Counter::bump' this &const self() -> void does not match its earlier declaration
+        return;
+    }
+
+    fn ghost() -> i32 {                         // expect-error: method 'ghost' is not declared in class 'Counter'
+        return 0;
+    }
+}
+
+fn main() -> i32 {
+    return 0;
+}

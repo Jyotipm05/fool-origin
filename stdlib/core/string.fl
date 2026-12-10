@@ -2,161 +2,163 @@ module std:core;
 
 #import @std:core:sys:sys_heap;
 
-fn String::create() -> String {
-    /* A pointer to nothing: never read or freed while capacity is 0. */
-    return String { data: @reinterpret_cast<*u8>(1), length: 0, capacity: 0 };
-}
-
-fn String::from_view(view: StringView) -> String {
-    var text: String = String::create();
-    text.append(view);
-    return text;
-}
-
-fn String::len(this &const self) -> usize {
-    return self.length;
-}
-
-fn String::is_empty(this &const self) -> bool {
-    return self.length == 0;
-}
-
-fn String::reserve(this &self, capacity: usize) {
-    if (capacity <= self.capacity) {
-        return;
+impl String {
+    fn create() -> String {
+        /* A pointer to nothing: never read or freed while capacity is 0. */
+        return String { data: @reinterpret_cast<*u8>(1), length: 0, capacity: 0 };
     }
-    var block: *u8 = @reinterpret_cast<*u8>(0);
-    if (self.capacity == 0) {
-        block = sys_heap::heap_alloc(capacity);
-    } else {
-        block = sys_heap::heap_resize(self.data, capacity);
-    }
-    if (@reinterpret_cast<usize>(block) == 0) {
-        Panic::abort("String::reserve: out of memory");
-    }
-    self.data = block;
-    self.capacity = capacity;
-}
 
-fn String::push(this &self, byte: u8) -> &String {
-    if (self.length == self.capacity) {
-        var grown: usize = self.capacity * 2;   /* read before `self` is borrowed for the call */
-        if (grown < self.capacity) {
-            Panic::abort("String::push: the capacity overflows");
+    fn from_view(view: StringView) -> String {
+        var text: String = String::create();
+        text.append(view);
+        return text;
+    }
+
+    fn len() -> usize {
+        return self.length;
+    }
+
+    fn is_empty() -> bool {
+        return self.length == 0;
+    }
+
+    fn reserve(capacity: usize) {
+        if (capacity <= self.capacity) {
+            return;
         }
-        if (grown < 16) { grown = 16; }
-        self.reserve(grown);
+        var block: *u8 = @reinterpret_cast<*u8>(0);
+        if (self.capacity == 0) {
+            block = sys_heap::heap_alloc(capacity);
+        } else {
+            block = sys_heap::heap_resize(self.data, capacity);
+        }
+        if (@reinterpret_cast<usize>(block) == 0) {
+            Panic::abort("String::reserve: out of memory");
+        }
+        self.data = block;
+        self.capacity = capacity;
     }
-    self.data[self.length] = byte;
-    self.length = self.length + 1;
-    return self;
-}
 
-fn String::append(this &self, view: StringView) -> &String {
-    if (view.length == 0) {
+    fn push(byte: u8) -> &String {
+        if (self.length == self.capacity) {
+            var grown: usize = self.capacity * 2;   /* read before `self` is borrowed for the call */
+            if (grown < self.capacity) {
+                Panic::abort("String::push: the capacity overflows");
+            }
+            if (grown < 16) { grown = 16; }
+            self.reserve(grown);
+        }
+        self.data[self.length] = byte;
+        self.length = self.length + 1;
         return self;
     }
-    var needed: usize = self.length + view.length;
-    if (needed < self.length) {
-        Panic::abort("String::append: the length overflows");
+
+    fn append(view: StringView) -> &String {
+        if (view.length == 0) {
+            return self;
+        }
+        var needed: usize = self.length + view.length;
+        if (needed < self.length) {
+            Panic::abort("String::append: the length overflows");
+        }
+        if (needed > self.capacity) {
+            var grown: usize = self.capacity * 2;
+            if (grown < needed) { grown = needed; }
+            if (grown < 16) { grown = 16; }
+            self.reserve(grown);
+        }
+        RawMemory::copy(@reinterpret_cast<*u8>(@reinterpret_cast<usize>(self.data) + self.length), view.bytes, view.length);
+        self.length = needed;
+        return self;
     }
-    if (needed > self.capacity) {
-        var grown: usize = self.capacity * 2;
-        if (grown < needed) { grown = needed; }
-        if (grown < 16) { grown = 16; }
-        self.reserve(grown);
+
+    fn as_view() -> StringView {
+        return StringView::from_raw(@reinterpret_cast<*const u8>(self.data), self.length);
     }
-    RawMemory::copy(@reinterpret_cast<*u8>(@reinterpret_cast<usize>(self.data) + self.length), view.bytes, view.length);
-    self.length = needed;
-    return self;
-}
 
-fn String::as_view(this &const self) -> StringView {
-    return StringView::from_raw(@reinterpret_cast<*const u8>(self.data), self.length);
-}
-
-fn String::as_c_str(this &self) -> *const u8 {
-    /* One byte past the text holds the terminating zero that C functions expect; the length does not count it. */
-    var needed: usize = self.length + 1;
-    if (needed > self.capacity) {
-        self.reserve(needed);
+    fn as_c_str() -> *const u8 {
+        /* One byte past the text holds the terminating zero that C functions expect; the length does not count it. */
+        var needed: usize = self.length + 1;
+        if (needed > self.capacity) {
+            self.reserve(needed);
+        }
+        self.data[self.length] = 0;
+        return @reinterpret_cast<*const u8>(self.data);
     }
-    self.data[self.length] = 0;
-    return @reinterpret_cast<*const u8>(self.data);
-}
 
-fn String::append_u64(this &self, value: u64) -> &String {
-    var count: usize = 1;
-    var rest: u64 = value / 10;
-    while (rest != 0) {
-        count = count + 1;
-        rest = rest / 10;
+    fn append_u64(value: u64) -> &String {
+        var count: usize = 1;
+        var rest: u64 = value / 10;
+        while (rest != 0) {
+            count = count + 1;
+            rest = rest / 10;
+        }
+        var start: usize = self.length;
+        var placed: usize = 0;
+        while (placed < count) {
+            self.push(48);
+            placed = placed + 1;
+        }
+        var current: u64 = value;
+        var position: usize = start + count;
+        while (position > start) {
+            position = position - 1;
+            self.data[position] = (48 + current % 10) as u8;
+            current = current / 10;
+        }
+        return self;
     }
-    var start: usize = self.length;
-    var placed: usize = 0;
-    while (placed < count) {
-        self.push(48);
-        placed = placed + 1;
+
+    fn append_i64(value: i64) -> &String {
+        if (value < 0) {
+            self.push(45);
+            /* Two's complement negation in unsigned arithmetic: right for the most negative value too. */
+            var magnitude: u64 = (!(value as u64)) + 1;
+            self.append_u64(magnitude);
+        } else {
+            self.append_u64(value as u64);
+        }
+        return self;
     }
-    var current: u64 = value;
-    var position: usize = start + count;
-    while (position > start) {
-        position = position - 1;
-        self.data[position] = (48 + current % 10) as u8;
-        current = current / 10;
+
+    fn equals(other: StringView) -> bool {
+        var view: StringView = self.as_view();
+        return view.equals(other);
     }
-    return self;
-}
 
-fn String::append_i64(this &self, value: i64) -> &String {
-    if (value < 0) {
-        self.push(45);
-        /* Two's complement negation in unsigned arithmetic: right for the most negative value too. */
-        var magnitude: u64 = (!(value as u64)) + 1;
-        self.append_u64(magnitude);
-    } else {
-        self.append_u64(value as u64);
+    fn clear() {
+        self.length = 0;
     }
-    return self;
-}
 
-fn String::equals(this &const self, other: StringView) -> bool {
-    var view: StringView = self.as_view();
-    return view.equals(other);
-}
-
-fn String::clear(this &self) {
-    self.length = 0;
-}
-
-fn String::destroy(this &self) {
-    if (self.capacity != 0) {
-        sys_heap::heap_free(self.data);
+    fn destroy() {
+        if (self.capacity != 0) {
+            sys_heap::heap_free(self.data);
+        }
+        self.data = @reinterpret_cast<*u8>(1);
+        self.length = 0;
+        self.capacity = 0;
     }
-    self.data = @reinterpret_cast<*u8>(1);
-    self.length = 0;
-    self.capacity = 0;
-}
 
-fn String::operator<<(this &self, text: StringView) -> &String {
-    return self.append(text);
-}
-
-fn String::operator+=(this &self, text: StringView) {
-    self.append(text);
-}
-
-fn String::operator[](this &self, index: usize) -> &u8 {
-    if (index >= self.length) {
-        Panic::abort("String: index out of bounds");
+    fn operator<<(text: StringView) -> &String {
+        return self.append(text);
     }
-    return &self.data[index];
-}
 
-fn String::operator==(this &const self, other: StringView) -> bool {
-    return self.equals(other);
-}
+    fn operator+=(text: StringView) {
+        self.append(text);
+    }
 
-fn String::operator!=(this &const self, other: StringView) -> bool {
-    return !self.equals(other);
+    fn operator[](index: usize) -> &u8 {
+        if (index >= self.length) {
+            Panic::abort("String: index out of bounds");
+        }
+        return &self.data[index];
+    }
+
+    fn operator==(other: StringView) -> bool {
+        return self.equals(other);
+    }
+
+    fn operator!=(other: StringView) -> bool {
+        return !self.equals(other);
+    }
 }

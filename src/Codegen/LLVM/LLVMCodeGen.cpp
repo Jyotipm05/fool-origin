@@ -57,37 +57,12 @@ std::string quoted(const std::string& text) {
     return out + "\"";
 }
 
-/// The bytes a string literal stands for (its text still has the quotes): `\n \r \t \0 \\ \" \'` and `\xHH`.
+/// The bytes a string literal stands for (its text still has the quotes): the escapes of `decode_string_body`.
 std::string decode_string(std::string_view literal) {
     std::string bytes;
+    std::string error;
     const std::string_view body = literal.size() >= 2 ? literal.substr(1, literal.size() - 2) : std::string_view();
-    for (size_t i = 0; i < body.size(); ++i) {
-        if (body[i] != '\\') {
-            bytes += body[i];
-            continue;
-        }
-        if (++i == body.size()) throw Unsupported("a string literal that ends in a backslash");
-        switch (body[i]) {
-            case 'n': bytes += '\n'; break;
-            case 'r': bytes += '\r'; break;
-            case 't': bytes += '\t'; break;
-            case '0': bytes += '\0'; break;
-            case '\\': bytes += '\\'; break;
-            case '"': bytes += '"'; break;
-            case '\'': bytes += '\''; break;
-            case 'x': {
-                const auto digit = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
-                if (i + 2 >= body.size()) throw Unsupported("a string literal with an incomplete \\x escape");
-                const int high = digit(body[i + 1]);
-                const int low = digit(body[i + 2]);
-                if (high < 0 || low < 0) throw Unsupported("a string literal with a bad \\x escape");
-                bytes += static_cast<char>(high * 16 + low);
-                i += 2;
-                break;
-            }
-            default: throw Unsupported(std::string("a string literal with the unknown escape '\\") + body[i] + "'");
-        }
-    }
+    if (!decode_string_body(body, bytes, error)) throw Unsupported("a string literal with " + error);
     return bytes;
 }
 

@@ -319,6 +319,15 @@ fn ByteBuffer::destroy(this self) {
 }
 ```
 
+Definitions can also be grouped in an `impl` block, where a method writes neither the type nor its receiver (it takes the one of its declaration in the class):
+
+```fool
+impl ByteBuffer {
+    fn length() -> usize { return self.len; }        // `this &const self`, as declared
+    fn append(byte: u8) -> bool { self.len = self.len + 1; return true; }
+}
+```
+
 ---
 
 ### 4. Middle & Trailing Parameter Defaults
@@ -734,7 +743,7 @@ is a `clang` (`--clang <path>`, else `$FOOL_CLANG`, else `clang` on the PATH; `-
 
 The standard library provides foundational primitives implemented across the `.fo`, `.fl`, and `.fex` triad:
 
-- **`std::core`**: Memory management, bump allocation, `Span<T>`, `Vec<T>` (a growable array on the C heap; the first collection that is built and run by `foolc --build`, see `tests/programs/vec`) and `String` (an owned, growable byte string, `tests/programs/string`) whose buffer, length and capacity are private so that the bounds cannot be broken from outside, and operators on both (`v << 1 << 2`, `v += 3`, `v[i] = x`, `text << "a" << "b"`, `text += "c"`, `text == "abc"`, `text[i]`; the `push`/`append` methods stay and return the collection, so `text.append("n = ").append_i64(5)` chains too), and `Panic::abort` (a rule broken, such as an index out of bounds, an empty `pop` or a capacity that overflows, prints a message and aborts instead of going on with bad memory), `Atomic<T>`, and fundamental capability rulesets (`Equatable`, `Comparable`, `Hashable`, `Clone`).
+- **`std::core`**: Memory management, bump allocation, `Span<T>`, `Vec<T>` (a growable array on the C heap; the first collection that is built and run by `foolc --build`, see `tests/programs/vec`) and `String` (an owned, growable byte string, `tests/programs/string`) whose buffer, length and capacity are private so that the bounds cannot be broken from outside, and operators on both (`v << 1 << 2`, `v += 3`, `v[i] = x`, `text << "a" << "b"`, `text += "c"`, `text == "abc"`, `text[i]`; the `push`/`append` methods stay and return the collection, so `text.append("n = ").append_i64(5)` chains too), `Parse::to_u64`/`to_i64`/`to_f64` (text to numbers, range checked), UTF-8 (`Utf8View`, the type of the literal `u8"héllo"`, and `Utf8String` hold only well-formed UTF-8, with `char_count`, `next_char`, `slice` and `push_char`; the literal `'é'` is a Unicode scalar value as a `u32`; `Utf8::is_valid`/`encode`/`decode`; see `tests/run/utf8.fl`), and `Panic::abort` (a rule broken, such as an index out of bounds, an empty `pop` or a capacity that overflows, prints a message and aborts instead of going on with bad memory), `Atomic<T>`, and fundamental capability rulesets (`Equatable`, `Comparable`, `Hashable`, `Clone`).
 - **`std::io`**: Basic input and output over platform-specific syscall overlays (`posix`, `win32`, `wasi`): `IO::print`/`println` and `eprint`/`eprintln` (text), `print_i64`/`print_u64` (numbers), `IO::read_line` (standard input), and `File` (`open`, `read`, `write`, `close`, and whole-file `read_to_string`, `write_all`, `remove`; its handle is private). `IO::print*` is unbuffered; `Output` (`Output::stdout`, `stderr`, `to_file`) is a stream with a chosen `OutputMode` (`Unbuffered`, `Buffered`, `LineBuffered`), chainable `write`/`write_line`/`write_i64`/`write_u64`, the operators `<<` and `+=`, `flush`, `set_mode` and `close`. `Input` (`Input::stdin`, `from_file`, `from_text`) is a buffered reader: `read_line`, `read_word`, `read_i64`/`read_u64`/`read_f64`, `read_byte`, `peek_byte`, `read_bytes`, `read_all`, `at_end`, `close`; it fills a `String` and returns false at the end, so `while (input.read_line(&line))` is the loop. `Parse::to_u64`/`to_i64`/`to_f64` (in `std::core`) turn text into numbers with range checks. Files on WASI are not implemented yet. See `tests/programs/io`, `output` and `input`.
 - **`std::sync`**: Cross-platform lightweight `Mutex<T>` (using Futex on Linux, `WaitOnAddress` on Windows, `ulock` on macOS) and thread-safe MPMC `Channel<T>`.
 - **`std::async`**: Async runtimes and event loops optimized for `epoll` (Linux), `iocp` (Windows), `kqueue` (macOS), and WebAssembly.

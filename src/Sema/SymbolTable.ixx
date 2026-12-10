@@ -254,6 +254,9 @@ public:
     void define_parameters(const std::vector<ModuleParam>& params, const ConstTable& overrides = {});
     /// Collects the active declarations of `module`; only those of `section` when it is valid.
     void collect_declarations(const ModuleAST* module, SymbolID section = INVALID_SYMBOL_ID);
+    /// Gives each method of an `impl` block that wrote no receiver the receiver of its declaration in the class (or blueprint).
+    /// Call it once after every file of the module was collected.
+    void resolve_inherited_receivers();
     /// Adds one module an import resolved to. `units` are the privacy units the import's path named (empty: all files).
     void add_import(const ImportDeclNode* decl, SymbolID module, const SymbolTablePass0* table, std::set<std::string> units);
     /// Checks the names of every `#import {a, b} from path`: each must exist in the imported files and be usable here.

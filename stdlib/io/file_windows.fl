@@ -2,49 +2,51 @@ module std:io;
 #import @std:core;
 #import @std:io:sys:ffi;
 
-fn File::open(path: StringView, mode: FileMode) -> File {
-    var access = 0x80000000; // GENERIC_READ
-    var creation = 3;        // OPEN_EXISTING
-    if mode == FileMode::Write {
-        access = 0x40000000; // GENERIC_WRITE
-        creation = 2;        // CREATE_ALWAYS
+impl File {
+    fn open(path: StringView, mode: FileMode) -> File {
+        var access = 0x80000000; // GENERIC_READ
+        var creation = 3;        // OPEN_EXISTING
+        if mode == FileMode::Write {
+            access = 0x40000000; // GENERIC_WRITE
+            creation = 2;        // CREATE_ALWAYS
+        }
+        if mode == FileMode::Append {
+            access = 0x4;        // FILE_APPEND_DATA: every write goes to the end
+            creation = 4;        // OPEN_ALWAYS
+        }
+        var native: String = String::from_view(path);
+        var h = win32_ffi::CreateFileA(native.as_c_str(), access, 0, 0 as *void, creation, 128, 0 as*void);
+        native.destroy();
+        return File { handle: h as i64, opened: (h as i64 != -1) };
     }
-    if mode == FileMode::Append {
-        access = 0x4;        // FILE_APPEND_DATA: every write goes to the end
-        creation = 4;        // OPEN_ALWAYS
+
+    fn read(buffer: &Span<u8>) -> isize {
+        if !self.opened { return -1; }
+        var read_bytes: u32 = 0;
+        var ok = win32_ffi::ReadFile(self.handle as *void, buffer.ptr, buffer.length as u32, &read_bytes, 0 as*void);
+        if ok == 0 { return -1; }
+        return read_bytes as isize;
     }
-    var native: String = String::from_view(path);
-    var h = win32_ffi::CreateFileA(native.as_c_str(), access, 0, 0 as *void, creation, 128, 0 as*void);
-    native.destroy();
-    return File { handle: h as i64, opened: (h as i64 != -1) };
-}
 
-fn File::read(this &self, buffer: &Span<u8>) -> isize {
-    if !self.opened { return -1; }
-    var read_bytes: u32 = 0;
-    var ok = win32_ffi::ReadFile(self.handle as *void, buffer.ptr, buffer.length as u32, &read_bytes, 0 as*void);
-    if ok == 0 { return -1; }
-    return read_bytes as isize;
-}
-
-fn File::write(this &self, data: &const Span<u8>) -> isize {
-    if !self.opened { return -1; }
-    var written: u32 = 0;
-    var ok = win32_ffi::WriteFile(self.handle as *void, data.ptr, data.length as u32, &written, 0 as*void);
-    if ok == 0 { return -1; }
-    return written as isize;
-}
-
-fn File::close(this &self) {
-    if self.opened {
-        win32_ffi::CloseHandle(self.handle as *void);
-        self.opened = false;
+    fn write(data: &const Span<u8>) -> isize {
+        if !self.opened { return -1; }
+        var written: u32 = 0;
+        var ok = win32_ffi::WriteFile(self.handle as *void, data.ptr, data.length as u32, &written, 0 as*void);
+        if ok == 0 { return -1; }
+        return written as isize;
     }
-}
 
-fn File::remove(path: StringView) -> bool {
-    var native: String = String::from_view(path);
-    var ok = win32_ffi::DeleteFileA(native.as_c_str());
-    native.destroy();
-    return ok != 0;
+    fn close() {
+        if self.opened {
+            win32_ffi::CloseHandle(self.handle as *void);
+            self.opened = false;
+        }
+    }
+
+    fn remove(path: StringView) -> bool {
+        var native: String = String::from_view(path);
+        var ok = win32_ffi::DeleteFileA(native.as_c_str());
+        native.destroy();
+        return ok != 0;
+    }
 }

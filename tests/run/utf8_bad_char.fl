@@ -1,0 +1,15 @@
+/*
+   Run test: a character that is not a scalar value is a panic when it is pushed to a Utf8String.
+*/
+// expect-abort: Utf8String::push_char: not a Unicode scalar value
+
+module tests:run:utf8_bad_char;
+
+#import @std:core;
+
+fn main() -> i32 {
+    var text: Utf8String = Utf8String::create();
+    var rune: u32 = 55296;
+    text.push_char(rune);
+    return 0;
+}

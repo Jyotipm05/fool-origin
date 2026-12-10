@@ -270,6 +270,29 @@ void SymbolTablePass0::collect_declarations(const ModuleAST* module, SymbolID se
     }
 }
 
+void SymbolTablePass0::resolve_inherited_receivers() {
+    for (auto& [owner, group] : m_methods) {
+        const ClassDeclNode* cls = find_class(owner);
+        const BlueprintDeclNode* blueprint = find_blueprint(owner);
+        for (FunctionDeclNode* fn : group) {
+            if (fn->m_receiver.m_kind != ReceiverKind::Inherited) continue;
+            const FunctionDeclNode* declared = nullptr;
+            if (cls != nullptr) {
+                for (const FunctionDeclNode* method : cls->m_methods) {
+                    if (method->m_name == fn->m_name) { declared = method; break; }
+                }
+            } else if (blueprint != nullptr) {
+                for (const DeclNode* member : blueprint->m_declarations) {
+                    const auto* member_fn = dynamic_cast<const FunctionDeclNode*>(member);
+                    if (member_fn != nullptr && member_fn->m_name == fn->m_name) { declared = member_fn; break; }
+                }
+            }
+            // Not declared: the checker reports that; a plain `this &self` lets it go on meanwhile.
+            fn->m_receiver = declared != nullptr ? declared->m_receiver : ReceiverDecl{ReceiverKind::ByMutRef, StringInterner::get().intern("self")};
+        }
+    }
+}
+
 void SymbolTablePass0::collect_one(DeclNode* decl, SymbolID section) {
     if (decl == nullptr) return;
     if (section != INVALID_SYMBOL_ID && decl->m_module != section) return;

@@ -24,5 +24,7 @@ pub class IO {
     pub fn println_i64(value: i64);
     pub fn print_u64(value: u64);
     pub fn println_u64(value: u64);
+    pub fn print_utf8(text: Utf8View);
+    pub fn println_utf8(text: Utf8View);
     pub fn read_line(line: &String) -> bool;
 }

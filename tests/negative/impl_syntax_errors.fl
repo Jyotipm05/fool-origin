@@ -1,0 +1,35 @@
+/*
+   The rules of `impl` blocks that the parser enforces: visibility belongs to the class, the long form `fn Type::name` does not go
+   inside, and a method has its body there.
+*/
+
+module tests:negative:impl_syntax_errors;
+
+class Counter {
+    total: i32;
+
+    pub fn start() -> Counter;
+    pub fn again() -> i32;
+    pub fn pending();
+}
+
+impl Counter {
+    pub fn start() -> Counter {                 // expect-error: visibility is declared in the class: remove 'pub' from a method of an 'impl'
+        return Counter { total: 0 };
+    }
+
+    fn Counter::again() -> i32 {                // expect-error: inside an 'impl' a method is written 'fn name(...)', without the type and '::'
+        return 0;
+    }
+
+    fn pending();                               // expect-error: a method of an 'impl' has a body; its declaration is in the class
+}
+
+namespace tools {
+    impl Counter {                              // expect-error: an 'impl' block is written at the top level of a file
+    }
+}
+
+fn main() -> i32 {
+    return 0;
+}

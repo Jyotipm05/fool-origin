@@ -46,3 +46,9 @@ public:
 ## 5. Automated Build Tool Constraint
 - **NEVER** run `cmake`, `ctest`, or any build commands without the user's explicit permission.
 
+## 6. Test Scripts Must Read Child Output as UTF-8 (Windows)
+- In the CMake test scripts under `tests/` (`run_program.cmake`, `run_cases.cmake`, `cache/cache_cycle.cmake`, `build_steps/run_steps.cmake`, ...), every `execute_process` that captures `OUTPUT_VARIABLE` / `ERROR_VARIABLE` and compares or prints it **must pass `ENCODING UTF-8`**.
+- Why: on Windows, `execute_process` defaults to `ENCODING AUTO`, which decodes child output with the console code page (e.g. CP437). Fool programs and `foolc` write UTF-8 bytes, so any non-ASCII text (`é`, `€`, emoji) is re-encoded into mojibake and the comparison fails, while the same test passes on Linux/macOS.
+- Symptom: an "output differs" failure where expected and actual differ only in non-ASCII characters (seen in `programs/utf8_io`).
+- Diagnose by dumping the program's raw output bytes (`./prog < prog.stdin | od -An -tx1`): if the bytes are valid UTF-8, the bug is in the test harness, not the compiler or runtime.
+- Also read expectation sources with `file(STRINGS ... ENCODING UTF-8)`.

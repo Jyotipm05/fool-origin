@@ -1,0 +1,95 @@
+/*
+   Run test: `impl Type { ... }` writes the methods of a class without repeating its name or its receiver; the receiver (`this &self`,
+   `this &const self`, `this self`, or none for a static function) comes from the declaration in the class. It works for generic
+   classes (`impl Pair<T>`), methods with their own type parameters, an explicitly written receiver that agrees with the declaration,
+   and next to definitions written the long way (`fn Type::name(...)`).
+*/
+// expect-exit: 0
+
+module tests:run:impl_blocks;
+
+#import @std:core;
+
+class Counter {
+    total: i64;
+    step: i64;
+
+    pub fn create(step: i64) -> Counter;
+    pub fn bump(this &self) -> &Counter;
+    pub fn read(this &const self) -> i64;
+    pub fn into_total(this self) -> i64;
+    pub fn describe(this &const self) -> i64;
+    pub fn long_form(this &const self) -> i64;
+}
+
+class Pair<T> {
+    first: T;
+    second: T;
+
+    pub fn make(first: T, second: T) -> Pair<T>;
+    pub fn swap(this &self);
+    pub fn first_of(this &const self) -> T;
+    pub fn pick<U>(this &const self, other: U) -> U;
+}
+
+impl Counter {
+    fn create(step: i64) -> Counter {
+        return Counter { total: 0, step: step };
+    }
+
+    fn bump() -> &Counter {
+        self.total = self.total + self.step;
+        return self;
+    }
+
+    fn read() -> i64 {
+        return self.total;
+    }
+
+    fn into_total() -> i64 {
+        return self.total;
+    }
+
+    fn describe(this &const self) -> i64 {      /* the receiver may be written, when it agrees */
+        return self.total * 100 + self.step;
+    }
+}
+
+fn Counter::long_form(this &const self) -> i64 {
+    return self.read() + 1;
+}
+
+impl Pair<T> {
+    fn make(first: T, second: T) -> Pair<T> {
+        return Pair<T> { first: first, second: second };
+    }
+
+    fn swap() {
+        var kept: T = self.first;
+        self.first = self.second;
+        self.second = kept;
+    }
+
+    fn first_of() -> T {
+        return self.first;
+    }
+
+    fn pick<U>(other: U) -> U {
+        return other;
+    }
+}
+
+fn main() -> i32 {
+    var failures: i32 = 0;
+    var counter: Counter = Counter::create(5);
+    counter.bump().bump();
+    if (counter.read() != 10) { failures = failures + 1; }
+    if (counter.describe() != 1005) { failures = failures + 1; }
+    if (counter.long_form() != 11) { failures = failures + 1; }
+    if (counter.into_total() != 10) { failures = failures + 1; }
+
+    var pair: Pair<i32> = Pair<i32>::make(1, 2);
+    pair.swap();
+    if (pair.first_of() != 2) { failures = failures + 1; }
+    return failures;
+}

@@ -41,6 +41,7 @@ pub class Output {
     pub fn set_mode(this &self, mode: OutputMode);
     pub fn write(this &self, text: StringView) -> &Output;
     pub fn write_line(this &self, text: StringView) -> &Output;
+    pub fn write_utf8(this &self, text: Utf8View) -> &Output;
     pub fn write_i64(this &self, value: i64) -> &Output;
     pub fn write_u64(this &self, value: u64) -> &Output;
     pub fn operator<<(this &self, text: StringView) -> &Output;

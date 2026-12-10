@@ -1,8 +1,8 @@
 /*
-   Program test: the `Input` reader. The standard input holds numbers, words and lines in a mixed order (with `\r\n` and blanks);
+   Program test: the `Input` reader. The standard input holds numbers, words and lines in a mixed order (with blanks);
    a file and a text in memory are read too, and a long input crosses the block size of the reader.
 */
-// expect-input: 3 -4 18446744073709551615 2.5e1\n  hello   world\r\nthe rest of this line\n\nlast
+// expect-input: 3 -4 18446744073709551615 2.5e1\n  hello   world\nthe rest of this line\n\nlast
 // expect-exit: 0
 // expect-output: 3 -4 18446744073709551615 25\nhello|world|[the rest of this line][][last]\n
 // expect-output: text: 12+30=42 end=true\nfile: 6000 bytes, 1000 lines\n
@@ -12,6 +12,14 @@ module tests:programs:input:main;
 #import @std:core;
 #import @std:io;
 
+/* A failed check says which one it was (the output shows it when the test fails on a platform), and counts as one failure. */
+fn note(id: i32) -> i32 {
+    IO::print("check ");
+    IO::print_i64(id as i64);
+    IO::println(" failed");
+    return 1;
+}
+
 fn main() -> i32 {
     var failures: i32 = 0;
     var input: Input = Input::stdin();
@@ -19,7 +27,7 @@ fn main() -> i32 {
     var b: i64 = 0;
     var c: u64 = 0;
     var d: f64 = 0.0;
-    if !input.read_i64(&a) || !input.read_i64(&b) || !input.read_u64(&c) || !input.read_f64(&d) { failures = failures + 1; }
+    if !input.read_i64(&a) || !input.read_i64(&b) || !input.read_u64(&c) || !input.read_f64(&d) { failures = failures + note(1); }
     IO::print_i64(a);
     IO::print(" ");
     IO::print_i64(b);
@@ -30,30 +38,43 @@ fn main() -> i32 {
 
     var word: String = String::create();
     var line: String = String::create();
-    if !input.read_word(&word) { failures = failures + 1; }
+    if !input.read_word(&word) { failures = failures + note(2); }
     IO::print(word.as_view());
     IO::print("|");
-    if !input.read_word(&word) { failures = failures + 1; }
+    if !input.read_word(&word) { failures = failures + note(3); }
     IO::print(word.as_view());
     IO::print("|");
-    if !input.read_line(&line) || line.len() != 0 { failures = failures + 1; }   /* what is left of the line with "world" */
+    if !input.read_line(&line) || line.len() != 0 { failures = failures + note(4); }   /* what is left of the line with "world" */
     while (input.read_line(&line)) {
         IO::print("[");
         IO::print(line.as_view());
         IO::print("]");
     }
     IO::println("");
-    if !input.at_end() || input.read_byte() != -1 || input.read_word(&word) || word.len() != 0 { failures = failures + 1; }
+    if !input.at_end() || input.read_byte() != -1 || input.read_word(&word) || word.len() != 0 { failures = failures + note(5); }
     input.close();
+
+    /* line ends of both kinds, from a text: the test harness writes the standard input in text mode on Windows, which turns every
+       line end into "\r\n", so the "\r\n" of the standard input can only be tested here */
+    var crlf: Input = Input::from_text("a\r\nb\r\n\r\nc\rd\r\n");
+    var seen: i32 = 0;
+    var joined: String = String::create();
+    while (crlf.read_line(&line)) {
+        joined << line.as_view() << "|";
+        seen = seen + 1;
+    }
+    crlf.close();
+    if (seen != 4 || joined != "a|b||c\rd|") { failures = failures + note(14); }
+    joined.destroy();
 
     var numbers: Input = Input::from_text("  12 +30 oops 7");
     var x: i64 = 0;
     var y: i64 = 0;
     var z: i64 = 0;
     var w: i64 = 0;
-    if !numbers.read_i64(&x) || !numbers.read_i64(&y) { failures = failures + 1; }
-    if numbers.read_i64(&z) { failures = failures + 1; }            /* "oops" is consumed, z untouched */
-    if !numbers.read_i64(&w) || w != 7 { failures = failures + 1; }
+    if !numbers.read_i64(&x) || !numbers.read_i64(&y) { failures = failures + note(6); }
+    if numbers.read_i64(&z) { failures = failures + note(7); }            /* "oops" is consumed, z untouched */
+    if !numbers.read_i64(&w) || w != 7 { failures = failures + note(8); }
     IO::print("text: ");
     IO::print_i64(x);
     IO::print("+");
@@ -72,18 +93,18 @@ fn main() -> i32 {
         n = n + 1;
     }
     var path: StringView = "input_test.tmp";
-    if !File::write_all(path, big.as_view()) { failures = failures + 1; }
+    if !File::write_all(path, big.as_view()) { failures = failures + note(9); }
     var file: Input = Input::from_file(path);
-    if !file.is_open() { failures = failures + 1; }
+    if !file.is_open() { failures = failures + note(10); }
     var lines: i32 = 0;
     while (file.read_line(&line)) {
-        if line != "abcde" { failures = failures + 1; }
+        if line != "abcde" { failures = failures + note(11); }
         lines = lines + 1;
     }
     file.close();
     var again: Input = Input::from_file(path);
     var all: String = String::create();
-    if !again.read_all(&all) { failures = failures + 1; }
+    if !again.read_all(&all) { failures = failures + note(12); }
     again.close();
     IO::print("file: ");
     IO::print_u64(all.len() as u64);
@@ -92,7 +113,7 @@ fn main() -> i32 {
     IO::println(" lines");
     File::remove(path);
     var missing: Input = Input::from_file("no/such/file");
-    if missing.is_open() || missing.read_line(&line) { failures = failures + 1; }
+    if missing.is_open() || missing.read_line(&line) { failures = failures + note(13); }
     missing.close();
 
     word.destroy();

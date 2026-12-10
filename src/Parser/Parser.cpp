@@ -611,6 +611,16 @@ ExprNode* Parser::parse_primary() {
         case TokenKind::IntegerLiteral:
         case TokenKind::FloatLiteral:
             return parse_number();
+        case TokenKind::CharLiteral: {
+            Token tok = advance();
+            uint32_t scalar = 0;
+            std::string problem;
+            if (!decode_char_body(tok.m_raw_lexeme.substr(1, tok.m_raw_lexeme.size() - 2), scalar, problem)) scalar = 0;   // the lexer reported it
+            auto* lit = m_arena.create<IntegerLiteralExpr>(static_cast<int64_t>(scalar));
+            lit->m_is_char = true;
+            lit->m_span = span_from(start);
+            return lit;
+        }
         case TokenKind::StringLiteral: {
             Token tok = advance();
             auto* lit = m_arena.create<StringLiteralExpr>(stable_text(tok.m_raw_lexeme));

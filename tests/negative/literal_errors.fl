@@ -1,0 +1,21 @@
+/*
+   String and character literals are checked by the lexer: the escapes, `u8"..."` being valid UTF-8, and a character literal
+   holding exactly one Unicode scalar value.
+*/
+
+module tests:negative:literal_errors;
+
+fn main() -> i32 {
+    var a = "unknown escape \q";                // expect-error: unknown escape '\q'
+    var b = "bad hex \xZZ";                     // expect-error: a bad \x escape (two hex digits follow)
+    var c = "surrogate \u{D800}";               // expect-error: is not a Unicode scalar value
+    var d = "too big \u{110000}";               // expect-error: is not a Unicode scalar value
+    var e = "no braces \u0041";                 // expect-error: a \u escape is written \u{...} with one to six hex digits
+    var f = u8"a lone byte \xFF";               // expect-error: a u8 string literal must be valid UTF-8
+    var g = u8"cut sequence \xC3";              // expect-error: a u8 string literal must be valid UTF-8
+    var h = '';                                 // expect-error: an empty character literal
+    var i = 'ab';                               // expect-error: a character literal holds exactly one character
+    var j = '\u{D800}';                         // expect-error: is not a Unicode scalar value
+    var k = '\z';                               // expect-error: unknown escape '\z'
+    return 0;
+}

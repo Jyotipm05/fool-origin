@@ -158,7 +158,7 @@
         },
         {
           "name": "storage.type.declaration.fool",
-          "match": "\\b(module|namespace|ruleset|blueprint|class|enum)\\b"
+          "match": "\\b(module|namespace|ruleset|blueprint|class|enum|impl)\\b"
         },
         {
           "name": "keyword.declaration.function.fool",

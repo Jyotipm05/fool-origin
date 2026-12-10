@@ -75,6 +75,7 @@ bool starts_declaration(TokenKind k) {
         case TokenKind::KwFn:
         case TokenKind::KwAsync:
         case TokenKind::KwClass:
+        case TokenKind::KwImpl:
         case TokenKind::KwStruct:
         case TokenKind::KwRuleset:
         case TokenKind::KwBlueprint:
@@ -108,6 +109,8 @@ ModuleAST* Parser::parse_module() {
         size_t before = m_cursor;
         if (check(TokenKind::KwModule)) {
             parse_module_header();
+        } else if (check(TokenKind::KwImpl)) {
+            parse_impl(module_ast);
         } else if (DeclNode* decl = parse_declaration()) {
             module_ast->m_declarations.push_back(decl);
         }
@@ -395,6 +398,10 @@ DeclNode* Parser::parse_declaration() {
         case TokenKind::KwModule:
             parse_module_header();
             return nullptr;
+        case TokenKind::KwImpl:
+            error_here("an 'impl' block is written at the top level of a file, not inside a namespace or an '@if'");
+            parse_impl(m_arena.create<ModuleAST>());   // read it anyway, so that the braces after it still match
+            return nullptr;
         case TokenKind::Eof:
             if (!attrs.empty()) error_here("Attribute is not followed by a declaration");
             return nullptr;
@@ -645,6 +652,49 @@ FunctionDeclNode* Parser::parse_function(bool is_async) {
     }
     fn->m_span = span_from(start);
     return fn;
+}
+
+/// `impl Owner<T> { fn name(params) -> R { body } ... }`: the definitions of methods that the class `Owner` declares, each exactly
+/// like `fn Owner<T>::name(this ...) -> R { body }`. A method that writes no receiver takes the one of its declaration (which the
+/// symbol table fills in), so `this &self` is written once, in the class. The functions join the module as ordinary definitions.
+void Parser::parse_impl(ModuleAST* module_ast) {
+    advance();   // 'impl'
+    Token owner = consume(TokenKind::Identifier, "Expected the name of a type after 'impl'");
+    std::vector<GenericArg> args;
+    if (check(TokenKind::Less)) args = parse_generic_args();
+    consume(TokenKind::OpenBrace, "Expected '{' after the type of an 'impl'");
+    while (!check(TokenKind::CloseBrace) && !is_at_end()) {
+        size_t before = m_cursor;
+        std::vector<AttributeNode> attrs;
+        while (check(TokenKind::At) || check(TokenKind::Dollar)) attrs.push_back(parse_attribute());
+        if (check(TokenKind::KwPub)) {
+            error_here("visibility is declared in the class: remove 'pub' from a method of an 'impl'");
+            advance();
+        }
+        const bool is_async = match(TokenKind::KwAsync);
+        if (match(TokenKind::KwFn)) {
+            const SourceLocation fn_start = current().m_span.m_start;
+            if (FunctionDeclNode* fn = parse_function(is_async)) {
+                if (fn->m_owner != INVALID_SYMBOL_ID || !fn->m_owner_args.empty()) {
+                    error(fn->m_span, "inside an 'impl' a method is written 'fn name(...)', without the type and '::'");
+                } else if (!fn->m_has_body) {
+                    error(fn->m_span, "a method of an 'impl' has a body; its declaration is in the class");
+                }
+                fn->m_owner = owner.m_symbol_id;
+                fn->m_owner_args = args;
+                if (fn->m_receiver.m_kind == ReceiverKind::None) fn->m_receiver.m_kind = ReceiverKind::Inherited;
+                fn->m_attributes = std::move(attrs);
+                fn->m_namespace = m_current_namespace;
+                fn->m_span.m_start = fn_start;
+                module_ast->m_declarations.push_back(fn);
+            }
+        } else {
+            error_here("Expected 'fn' inside 'impl', found '" + describe(current()) + "'");
+            synchronize_statement();
+        }
+        if (m_cursor == before) advance();
+    }
+    consume(TokenKind::CloseBrace, "Expected '}' to close 'impl'");
 }
 
 RulesetDeclNode* Parser::parse_ruleset() {

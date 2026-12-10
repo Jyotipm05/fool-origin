@@ -1241,7 +1241,7 @@ private:
                 return out;
             }
             const bool fits_i32 = literal->m_value >= INT32_MIN && literal->m_value <= INT32_MAX;
-            ExprPtr out = node(ExprKind::IntLit, literal_type(expected, TypeKind::Int, prim(fits_i32 ? "i32" : "i64")), e->m_span);
+            ExprPtr out = node(ExprKind::IntLit, literal_type(expected, TypeKind::Int, prim(literal->m_is_char ? "u32" : fits_i32 ? "i32" : "i64")), e->m_span);
             out->m_int = literal->m_value;
             return out;
         }
@@ -1256,13 +1256,15 @@ private:
             return out;
         }
         if (const auto* literal = dynamic_cast<const StringLiteralExpr*>(e)) {
-            TypeId text_type = named(StringInterner::get().intern("StringView"));
-            if (expected != NO_TYPE && ty(expected).m_kind == TypeKind::Pointer) {
+            // `u8"..."` (valid UTF-8, checked by the lexer) is a Utf8View, a plain literal a StringView or, in a `*const u8` context, a pointer.
+            const bool utf8 = literal->m_value.starts_with("u8");
+            TypeId text_type = named(StringInterner::get().intern(utf8 ? "Utf8View" : "StringView"));
+            if (!utf8 && expected != NO_TYPE && ty(expected).m_kind == TypeKind::Pointer) {
                 const Type& pointee = ty(ty(expected).m_inner);
                 if (pointee.m_kind == TypeKind::Int && pointee.m_bits == 8) text_type = expected;   // a literal doubles as `*const u8`
             }
             ExprPtr out = node(ExprKind::StrLit, text_type, e->m_span);
-            out->m_text = std::string(literal->m_value);
+            out->m_text = std::string(utf8 ? literal->m_value.substr(2) : literal->m_value);
             return out;
         }
         if (dynamic_cast<const NullLiteralExpr*>(e) != nullptr) {

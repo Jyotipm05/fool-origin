@@ -1,0 +1,278 @@
+module std:core;
+
+impl Utf8 {
+    fn is_valid(bytes: StringView) -> bool {
+        var offset: usize = 0;
+        var rune: u32 = 0;
+        while (offset < bytes.length) {
+            var taken: usize = Utf8::decode(bytes, offset, &rune);
+            if taken == 0 {
+                return false;
+            }
+            offset = offset + taken;
+        }
+        return true;
+    }
+
+    fn is_scalar(rune: u32) -> bool {
+        return rune <= 1114111 && (rune < 55296 || rune > 57343);
+    }
+
+    /* How many bytes `rune` takes, or 0 when it is not a scalar value. */
+    fn encoded_len(rune: u32) -> usize {
+        if !Utf8::is_scalar(rune) {
+            return 0;
+        }
+        if rune < 128 {
+            return 1;
+        }
+        if rune < 2048 {
+            return 2;
+        }
+        if rune < 65536 {
+            return 3;
+        }
+        return 4;
+    }
+
+    /* Appends the bytes of `rune` to `out`; false (and nothing appended) when it is not a scalar value. */
+    fn encode(rune: u32, out: &String) -> bool {
+        var count: usize = Utf8::encoded_len(rune);
+        if count == 0 {
+            return false;
+        }
+        if count == 1 {
+            out.push(rune as u8);
+        } else if count == 2 {
+            out.push(((rune >> 6) | 192) as u8);
+            out.push(((rune & 63) | 128) as u8);
+        } else if count == 3 {
+            out.push(((rune >> 12) | 224) as u8);
+            out.push((((rune >> 6) & 63) | 128) as u8);
+            out.push(((rune & 63) | 128) as u8);
+        } else {
+            out.push(((rune >> 18) | 240) as u8);
+            out.push((((rune >> 12) & 63) | 128) as u8);
+            out.push((((rune >> 6) & 63) | 128) as u8);
+            out.push(((rune & 63) | 128) as u8);
+        }
+        return true;
+    }
+
+    /* The character that starts at `offset`: its length in bytes, with its value in `rune`; 0 (and `rune` untouched) when
+       `offset` is at the end or what is there is not a well-formed character (a continuation byte, a cut or overlong sequence,
+       a surrogate, a value above 0x10FFFF). */
+    fn decode(bytes: StringView, offset: usize, rune: &u32) -> usize {
+        if offset >= bytes.length {
+            return 0;
+        }
+        var lead: u32 = bytes.bytes[offset] as u32;
+        if lead < 128 {
+            *rune = lead;
+            return 1;
+        }
+        var length: usize = 0;
+        var value: u32 = 0;
+        var low: u32 = 128;     /* the range of the second byte rules out overlong forms and surrogates */
+        var high: u32 = 191;
+        if lead >= 194 && lead <= 223 {
+            length = 2;
+            value = lead & 31;
+        } else if lead >= 224 && lead <= 239 {
+            length = 3;
+            value = lead & 15;
+            if lead == 224 { low = 160; }
+            if lead == 237 { high = 159; }
+        } else if lead >= 240 && lead <= 244 {
+            length = 4;
+            value = lead & 7;
+            if lead == 240 { low = 144; }
+            if lead == 244 { high = 143; }
+        } else {
+            return 0;
+        }
+        if bytes.length - offset < length {
+            return 0;
+        }
+        var index: usize = 1;
+        while (index < length) {
+            var next: u32 = bytes.bytes[offset + index] as u32;
+            var floor: u32 = 128;
+            var ceiling: u32 = 191;
+            if index == 1 {
+                floor = low;
+                ceiling = high;
+            }
+            if next < floor || next > ceiling {
+                return 0;
+            }
+            value = (value << 6) | (next & 63);
+            index = index + 1;
+        }
+        *rune = value;
+        return length;
+    }
+}
+
+impl Utf8View {
+    fn empty() -> Utf8View {
+        return Utf8View { bytes: "" , length: 0 };
+    }
+
+    fn from_bytes(text: StringView, out: &Utf8View) -> bool {
+        if !Utf8::is_valid(text) {
+            return false;
+        }
+        *out = Utf8View { bytes: text.bytes, length: text.length };
+        return true;
+    }
+
+    fn as_bytes() -> StringView {
+        return StringView::from_raw(self.bytes, self.length);
+    }
+
+    fn len() -> usize {
+        return self.length;
+    }
+
+    fn is_empty() -> bool {
+        return self.length == 0;
+    }
+
+    /* The characters: every byte that is not a continuation byte starts one. */
+    fn char_count() -> usize {
+        var count: usize = 0;
+        var index: usize = 0;
+        while (index < self.length) {
+            if (self.bytes[index] & 192) != 128 {
+                count = count + 1;
+            }
+            index = index + 1;
+        }
+        return count;
+    }
+
+    fn is_boundary(offset: usize) -> bool {
+        if offset == self.length {
+            return true;
+        }
+        if offset > self.length {
+            return false;
+        }
+        return (self.bytes[offset] & 192) != 128;
+    }
+
+    fn next_char(offset: usize, rune: &u32) -> usize {
+        return Utf8::decode(self.as_bytes(), offset, rune);
+    }
+
+    fn slice(start: usize, end: usize, out: &Utf8View) -> bool {
+        if start > end || end > self.length || !self.is_boundary(start) || !self.is_boundary(end) {
+            return false;
+        }
+        var first: *const u8 = @reinterpret_cast<*const u8>(@reinterpret_cast<usize>(self.bytes) + start);
+        *out = Utf8View { bytes: first, length: end - start };
+        return true;
+    }
+
+    fn starts_with(prefix: Utf8View) -> bool {
+        return self.as_bytes().starts_with(prefix.as_bytes());
+    }
+
+    fn equals(other: Utf8View) -> bool {
+        return self.as_bytes().equals(other.as_bytes());
+    }
+
+    fn operator==(other: Utf8View) -> bool {
+        return self.equals(other);
+    }
+
+    fn operator!=(other: Utf8View) -> bool {
+        return !self.equals(other);
+    }
+}
+
+impl Utf8String {
+    fn create() -> Utf8String {
+        return Utf8String { text: String::create() };
+    }
+
+    fn from_view(view: Utf8View) -> Utf8String {
+        return Utf8String { text: String::from_view(view.as_bytes()) };
+    }
+
+    /* Replaces the content of `out` with `bytes` when they are well-formed UTF-8; false (and `out` unchanged) otherwise. */
+    fn from_bytes(bytes: StringView, out: &Utf8String) -> bool {
+        if !Utf8::is_valid(bytes) {
+            return false;
+        }
+        out.text.clear();
+        out.text.append(bytes);
+        return true;
+    }
+
+    fn len() -> usize {
+        return self.text.len();
+    }
+
+    fn is_empty() -> bool {
+        return self.text.len() == 0;
+    }
+
+    fn char_count() -> usize {
+        return self.as_view().char_count();
+    }
+
+    fn as_view() -> Utf8View {
+        var bytes: StringView = self.text.as_view();
+        return Utf8View { bytes: bytes.bytes, length: bytes.length };
+    }
+
+    fn as_bytes() -> StringView {
+        return self.text.as_view();
+    }
+
+    fn append(view: Utf8View) -> &Utf8String {
+        self.text.append(view.as_bytes());
+        return self;
+    }
+
+    fn push_char(rune: u32) -> &Utf8String {
+        if !self.try_push_char(rune) {
+            Panic::abort("Utf8String::push_char: not a Unicode scalar value");
+        }
+        return self;
+    }
+
+    fn try_push_char(rune: u32) -> bool {
+        return Utf8::encode(rune, &self.text);
+    }
+
+    fn equals(other: Utf8View) -> bool {
+        return self.as_view().equals(other);
+    }
+
+    fn clear() {
+        self.text.clear();
+    }
+
+    fn destroy() {
+        self.text.destroy();
+    }
+
+    fn operator<<(view: Utf8View) -> &Utf8String {
+        return self.append(view);
+    }
+
+    fn operator+=(view: Utf8View) {
+        self.append(view);
+    }
+
+    fn operator==(other: Utf8View) -> bool {
+        return self.equals(other);
+    }
+
+    fn operator!=(other: Utf8View) -> bool {
+        return !self.equals(other);
+    }
+}

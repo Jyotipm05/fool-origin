@@ -10,6 +10,7 @@ module;
 
 #include <cctype>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -104,6 +105,8 @@ const char* token_kind_to_str(TokenKind kind) {
         case TokenKind::CaretEqual: return "^=";
         case TokenKind::LessLessEqual: return "<<=";
         case TokenKind::GreaterGreaterEqual: return ">>=";
+        case TokenKind::KwImpl: return "impl";
+        case TokenKind::CharLiteral: return "CharLiteral";
         default: return "Invalid";
     }
 }
@@ -219,6 +222,7 @@ TokenKind Lexer::classify_keyword(std::string_view text) {
     if (text == "struct")    return TokenKind::KwStruct;
     if (text == "break")     return TokenKind::KwBreak;
     if (text == "continue")  return TokenKind::KwContinue;
+    if (text == "impl")      return TokenKind::KwImpl;
     return TokenKind::Identifier;
 }
 
@@ -228,6 +232,10 @@ Token Lexer::make_identifier_or_keyword(SourceLocation start) {
     }
     size_t length = m_loc.m_offset - start.m_offset;
     std::string_view lexeme = m_source.substr(start.m_offset, length);
+    if (lexeme == "u8" && peek() == '"') {   // `u8"text"`: a string literal of valid UTF-8 (type Utf8View)
+        advance();
+        return make_string(start);
+    }
     TokenKind kind = classify_keyword(lexeme);
     SymbolID sym = StringInterner::get().intern(lexeme);
     return Token{kind, sym, lexeme, SourceSpan{start, m_loc}};
@@ -281,10 +289,38 @@ Token Lexer::make_string(SourceLocation start) {
     }
     if (peek() == '"') {
         advance();
-        return make_token(TokenKind::StringLiteral, start);
+        Token token = make_token(TokenKind::StringLiteral, start);
+        // The escapes are checked here, and a `u8"..."` literal must be valid UTF-8 once they are decoded.
+        const bool utf8 = token.m_raw_lexeme.starts_with("u8");
+        const std::string_view body = token.m_raw_lexeme.substr(utf8 ? 3 : 1, token.m_raw_lexeme.size() - (utf8 ? 4 : 2));
+        std::string bytes;
+        std::string error;
+        if (!decode_string_body(body, bytes, error)) {
+            m_diag.error(token.m_span, error);
+        } else if (utf8 && !is_valid_utf8(bytes)) {
+            m_diag.error(token.m_span, "a u8 string literal must be valid UTF-8 (use \\u{...} for a character, not a lone \\x byte of a sequence that is cut)");
+        }
+        return token;
     }
     m_diag.error(SourceSpan{start, m_loc}, "unterminated string literal");
     return make_token(TokenKind::Invalid, start);
+}
+
+Token Lexer::make_char(SourceLocation start) {
+    while (peek() != '\'' && peek() != '\0' && peek() != '\n') {
+        if (peek() == '\\') advance();
+        advance();
+    }
+    if (peek() != '\'') {
+        m_diag.error(SourceSpan{start, m_loc}, "unterminated character literal");
+        return make_token(TokenKind::Invalid, start);
+    }
+    advance();
+    Token token = make_token(TokenKind::CharLiteral, start);
+    uint32_t scalar = 0;
+    std::string error;
+    if (!decode_char_body(token.m_raw_lexeme.substr(1, token.m_raw_lexeme.size() - 2), scalar, error)) m_diag.error(token.m_span, error);
+    return token;
 }
 
 Token Lexer::next_token() {
@@ -323,6 +359,7 @@ Token Lexer::next_token() {
             if (match('|')) return make_token(TokenKind::PipePipe, start);
             return make_token(match('=') ? TokenKind::PipeEqual : TokenKind::Pipe, start);
         case '"': return make_string(start);
+        case '\'': return make_char(start);
         case ':': {
             if (match(':')) return make_token(TokenKind::DoubleColon, start);
             return make_token(TokenKind::Colon, start);
@@ -352,6 +389,169 @@ std::vector<Token> Lexer::tokenize_all() {
         if (tok.m_kind == TokenKind::Eof) break;
     }
     return tokens;
+}
+
+// ---------------------------------------------------------------------------------------------
+// UTF-8 and the escapes of string and character literals
+// ---------------------------------------------------------------------------------------------
+
+void append_utf8(std::string& out, uint32_t scalar) {
+    if (scalar < 0x80) {
+        out += static_cast<char>(scalar);
+    } else if (scalar < 0x800) {
+        out += static_cast<char>(0xC0 | (scalar >> 6));
+        out += static_cast<char>(0x80 | (scalar & 0x3F));
+    } else if (scalar < 0x10000) {
+        out += static_cast<char>(0xE0 | (scalar >> 12));
+        out += static_cast<char>(0x80 | ((scalar >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (scalar & 0x3F));
+    } else {
+        out += static_cast<char>(0xF0 | (scalar >> 18));
+        out += static_cast<char>(0x80 | ((scalar >> 12) & 0x3F));
+        out += static_cast<char>(0x80 | ((scalar >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (scalar & 0x3F));
+    }
+}
+
+namespace {
+
+/// The length of the well-formed UTF-8 sequence at the start of `bytes`, or 0 when it is not well-formed.
+size_t utf8_sequence_length(std::string_view bytes) {
+    if (bytes.empty()) return 0;
+    const auto at = [&](size_t i) { return static_cast<unsigned char>(bytes[i]); };
+    const unsigned char lead = at(0);
+    if (lead < 0x80) return 1;
+    size_t length = 0;
+    unsigned char low = 0x80;    // the range allowed for the second byte (excludes overlong forms and surrogates)
+    unsigned char high = 0xBF;
+    if (lead >= 0xC2 && lead <= 0xDF) {
+        length = 2;
+    } else if (lead >= 0xE0 && lead <= 0xEF) {
+        length = 3;
+        if (lead == 0xE0) low = 0xA0;
+        if (lead == 0xED) high = 0x9F;
+    } else if (lead >= 0xF0 && lead <= 0xF4) {
+        length = 4;
+        if (lead == 0xF0) low = 0x90;
+        if (lead == 0xF4) high = 0x8F;
+    } else {
+        return 0;
+    }
+    if (bytes.size() < length) return 0;
+    if (at(1) < low || at(1) > high) return 0;
+    for (size_t i = 2; i < length; ++i) {
+        if (at(i) < 0x80 || at(i) > 0xBF) return 0;
+    }
+    return length;
+}
+
+} // namespace
+
+bool is_valid_utf8(std::string_view bytes) {
+    while (!bytes.empty()) {
+        const size_t length = utf8_sequence_length(bytes);
+        if (length == 0) return false;
+        bytes.remove_prefix(length);
+    }
+    return true;
+}
+
+uint32_t decode_utf8(std::string_view bytes, size_t& length) {
+    length = utf8_sequence_length(bytes);
+    if (length == 0) {
+        length = 1;
+        return 0xFFFD;
+    }
+    const auto at = [&](size_t i) { return static_cast<uint32_t>(static_cast<unsigned char>(bytes[i])); };
+    switch (length) {
+        case 1: return at(0);
+        case 2: return ((at(0) & 0x1F) << 6) | (at(1) & 0x3F);
+        case 3: return ((at(0) & 0x0F) << 12) | ((at(1) & 0x3F) << 6) | (at(2) & 0x3F);
+        default: return ((at(0) & 0x07) << 18) | ((at(1) & 0x3F) << 12) | ((at(2) & 0x3F) << 6) | (at(3) & 0x3F);
+    }
+}
+
+bool decode_string_body(std::string_view body, std::string& bytes, std::string& error) {
+    const auto digit = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
+    for (size_t i = 0; i < body.size(); ++i) {
+        if (body[i] != '\\') {
+            bytes += body[i];
+            continue;
+        }
+        if (++i == body.size()) {
+            error = "a literal that ends in a backslash";
+            return false;
+        }
+        switch (body[i]) {
+            case 'n': bytes += '\n'; break;
+            case 'r': bytes += '\r'; break;
+            case 't': bytes += '\t'; break;
+            case '0': bytes += '\0'; break;
+            case '\\': bytes += '\\'; break;
+            case '"': bytes += '"'; break;
+            case '\'': bytes += '\''; break;
+            case 'x': {
+                const int high = i + 1 < body.size() ? digit(body[i + 1]) : -1;
+                const int low = i + 2 < body.size() ? digit(body[i + 2]) : -1;
+                if (high < 0 || low < 0) {
+                    error = "a bad \\x escape (two hex digits follow)";
+                    return false;
+                }
+                bytes += static_cast<char>(high * 16 + low);
+                i += 2;
+                break;
+            }
+            case 'u': {
+                if (i + 1 >= body.size() || body[i + 1] != '{') {
+                    error = "a \\u escape is written \\u{...} with one to six hex digits";
+                    return false;
+                }
+                size_t j = i + 2;
+                uint32_t value = 0;
+                size_t digits = 0;
+                while (j < body.size() && digit(body[j]) >= 0 && digits < 7) {
+                    value = value * 16 + static_cast<uint32_t>(digit(body[j]));
+                    ++digits;
+                    ++j;
+                }
+                if (j >= body.size() || body[j] != '}' || digits == 0 || digits > 6) {
+                    error = "a \\u escape is written \\u{...} with one to six hex digits";
+                    return false;
+                }
+                if (value > 0x10FFFF || (value >= 0xD800 && value <= 0xDFFF)) {
+                    error = "\\u{" + std::string(body.substr(i + 2, digits)) + "} is not a Unicode scalar value (not above U+10FFFF, not a surrogate)";
+                    return false;
+                }
+                append_utf8(bytes, value);
+                i = j;
+                break;
+            }
+            default:
+                error = std::string("unknown escape '\\") + body[i] + "'";
+                return false;
+        }
+    }
+    return true;
+}
+
+bool decode_char_body(std::string_view body, uint32_t& scalar, std::string& error) {
+    if (body.empty()) {
+        error = "an empty character literal";
+        return false;
+    }
+    std::string bytes;
+    if (!decode_string_body(body, bytes, error)) return false;
+    size_t length = 0;
+    if (!is_valid_utf8(bytes)) {
+        error = "a character literal must be one valid UTF-8 character";
+        return false;
+    }
+    scalar = decode_utf8(bytes, length);
+    if (length != bytes.size()) {
+        error = "a character literal holds exactly one character (a string is written with double quotes)";
+        return false;
+    }
+    return true;
 }
 
 } // namespace fool

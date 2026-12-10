@@ -428,6 +428,7 @@ void check_single_file(const fs::path& path, const std::string& source, const fo
     fool::SymbolTablePass0 pass0(target, diag);
     pass0.define_parameters(module->m_parameters);
     pass0.collect_declarations(module);
+    pass0.resolve_inherited_receivers();
 
     fool::TypeCheckerPass2 checker(pass0, diag);
     checker.set_warn_shadow(options.m_warn_shadow);
@@ -575,6 +576,7 @@ check_module_group(const fool::ModuleGraphPass1& graph, const fool::ModuleNode& 
     for (const fool::ModuleFile& file : node.m_files) {
         table->collect_declarations(file.m_ast, node.m_name);
     }
+    table->resolve_inherited_receivers();
     for (fool::ImportDeclNode* imp : table->import_declarations()) {
         const fool::ResolvedImport* resolved = graph.resolved_import(imp);
         if (resolved == nullptr) continue;   // did not resolve: the graph already reported it

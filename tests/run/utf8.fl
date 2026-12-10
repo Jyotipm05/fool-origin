@@ -1,0 +1,97 @@
+/*
+   Run test: UTF-8 text. Character literals are scalar values (`u32`), `u8"..."` literals are `Utf8View`s that the compiler
+   checked, `\u{...}` escapes encode, and `Utf8View`, `Utf8String` and `Utf8` count, walk, slice, compare and validate text.
+*/
+// expect-exit: 0
+
+module tests:run:utf8;
+
+#import @std:core;
+
+fn main() -> i32 {
+    var failures: i32 = 0;
+
+    /* character literals: the value of the scalar */
+    var a: u32 = 'a';
+    var e: u32 = 'é';
+    var euro: u32 = '€';
+    var smile: u32 = '😀';
+    var tab: u32 = '\t';
+    var escaped: u32 = '\u{1F600}';
+    var quote: u32 = '\'';
+    if (a != 97 || e != 233 || euro != 8364 || smile != 128512 || tab != 9 || escaped != smile || quote != 39) { failures = failures + 1; }
+    var byte: u8 = 'z';
+    if (byte != 122) { failures = failures + 1; }
+    var untyped = 'x';
+    var as_u32: u32 = untyped;                 /* a char literal without a context is a u32 */
+    if (as_u32 != 120) { failures = failures + 1; }
+
+    /* u8 literals */
+    var text: Utf8View = u8"héllo €😀";
+    if (text.len() != 14 || text.char_count() != 8) { failures = failures + 1; }   /* h é(2) l l o ' ' €(3) 😀(4) */
+    if (text != u8"héllo €😀" || text == u8"hello") { failures = failures + 1; }
+    var escaped_text: Utf8View = u8"h\u{E9}llo \u{20AC}\u{1F600}";
+    if (escaped_text != text) { failures = failures + 1; }
+    if (!text.starts_with(u8"hé")) { failures = failures + 1; }
+    var blank: Utf8View = u8"";
+    var nothing: Utf8View = Utf8View::empty();
+    if (blank.len() != 0 || !nothing.is_empty() || blank != nothing) { failures = failures + 1; }
+
+    /* walking characters */
+    var offset: usize = 0;
+    var seen: u32 = 0;
+    var total: u32 = 0;
+    var taken: usize = text.next_char(offset, &seen);
+    while (taken != 0) {
+        total = total + seen;
+        offset = offset + taken;
+        taken = text.next_char(offset, &seen);
+    }
+    if (offset != 14 || total != 104 + 233 + 108 + 108 + 111 + 32 + 8364 + 128512) { failures = failures + 1; }
+    if (!text.is_boundary(0) || !text.is_boundary(1) || text.is_boundary(2) || !text.is_boundary(3) || !text.is_boundary(14) || text.is_boundary(15)) { failures = failures + 1; }
+
+    /* slicing at boundaries only */
+    var part: Utf8View = Utf8View::empty();
+    if (!text.slice(0, 3, &part) || part != u8"hé") { failures = failures + 1; }
+    if (text.slice(0, 2, &part)) { failures = failures + 1; }
+    if (text.slice(3, 1, &part) || text.slice(0, 99, &part)) { failures = failures + 1; }
+    if (!text.slice(10, 14, &part) || part != u8"😀") { failures = failures + 1; }
+
+    /* validation of arbitrary bytes */
+    var checked: Utf8View = Utf8View::empty();
+    if (!Utf8View::from_bytes("plain ascii", &checked) || checked.len() != 11) { failures = failures + 1; }
+    if (!Utf8View::from_bytes("caf\xC3\xA9", &checked) || checked.char_count() != 4) { failures = failures + 1; }
+    if (Utf8View::from_bytes("bad \xFF byte", &checked)) { failures = failures + 1; }
+    if (Utf8View::from_bytes("cut \xC3", &checked)) { failures = failures + 1; }
+    if (Utf8View::from_bytes("overlong \xC0\x80", &checked)) { failures = failures + 1; }
+    if (Utf8View::from_bytes("overlong \xE0\x80\x80", &checked)) { failures = failures + 1; }
+    if (Utf8View::from_bytes("surrogate \xED\xA0\x80", &checked)) { failures = failures + 1; }
+    if (Utf8View::from_bytes("too big \xF4\x90\x80\x80", &checked)) { failures = failures + 1; }
+    if (Utf8View::from_bytes("stray \x80", &checked)) { failures = failures + 1; }
+    if (!Utf8View::from_bytes("max \xF4\x8F\xBF\xBF", &checked)) { failures = failures + 1; }
+    if (Utf8::is_scalar(55296) || Utf8::is_scalar(57343) || !Utf8::is_scalar(55295) || !Utf8::is_scalar(57344) || Utf8::is_scalar(1114112) || !Utf8::is_scalar(1114111)) { failures = failures + 1; }
+
+    /* encoding */
+    var bytes: String = String::create();
+    if (!Utf8::encode('a', &bytes) || !Utf8::encode('é', &bytes) || !Utf8::encode('€', &bytes) || !Utf8::encode('😀', &bytes)) { failures = failures + 1; }
+    if (Utf8::encode(55296, &bytes) || Utf8::encode(1114112, &bytes)) { failures = failures + 1; }
+    if (bytes != "a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80" || Utf8::encoded_len('😀') != 4 || Utf8::encoded_len(55296) != 0) { failures = failures + 1; }
+    bytes.destroy();
+
+    /* the owning string */
+    var owned: Utf8String = Utf8String::create();
+    owned << u8"na" << u8"ï" << u8"ve";
+    owned += u8" ";
+    owned.push_char('☃').push_char('!');
+    if (owned != u8"naïve ☃!" || owned.char_count() != 8 || owned.len() != 11) { failures = failures + 1; }
+    if (owned.try_push_char(55296) || owned.len() != 11) { failures = failures + 1; }
+    var copy: Utf8String = Utf8String::from_view(owned.as_view());
+    owned.clear();
+    if (!owned.is_empty() || copy != u8"naïve ☃!") { failures = failures + 1; }
+    if (!Utf8String::from_bytes("ok \xE2\x82\xAC", &owned) || owned != u8"ok €") { failures = failures + 1; }
+    if (Utf8String::from_bytes("no \xFF", &owned) || owned != u8"ok €") { failures = failures + 1; }   /* unchanged on failure */
+    if (owned.as_bytes().length != 6) { failures = failures + 1; }
+    owned.destroy();
+    copy.destroy();
+    return failures;
+}

@@ -43,3 +43,6 @@ public:
 ## 3. Command Execution Policy
 - Never run `cmake` or `ctest` without explicit user permission.
 
+## 4. Writing / Changing CMake Test Scripts (`tests/*.cmake`)
+- Add `ENCODING UTF-8` to every `execute_process` that captures output; otherwise Windows decodes it with the console code page and non-ASCII output fails to match. See rule 6 in `.agent/rules/foolc-compiler-rules.md`.
+- When a test fails only on Windows with garbled non-ASCII text, check the raw bytes the program writes before touching the compiler or runtime.

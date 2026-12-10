@@ -11,6 +11,7 @@ module;
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -117,7 +118,29 @@ enum class TokenKind : uint16_t {
     CaretEqual,      ///< '^='
     LessLessEqual,   ///< '<<='
     GreaterGreaterEqual, ///< '>>=' (made by the parser from '>' and an adjacent '>=')
+
+    KwImpl,          ///< 'impl' a block of the methods of one type
+
+    CharLiteral,     ///< 'x' one Unicode scalar value, written as a character or an escape
 };
+
+/// Appends the UTF-8 bytes of a Unicode scalar value (0..0x10FFFF, not a surrogate; the caller checked).
+void append_utf8(std::string& out, uint32_t scalar);
+
+/// Whether the bytes are well-formed UTF-8: no overlong forms, no surrogates, nothing above U+10FFFF, no cut sequence.
+[[nodiscard]] bool is_valid_utf8(std::string_view bytes);
+
+/// Decodes the scalar value at the start of `bytes` (valid UTF-8 assumed): its value, and `length` its bytes.
+[[nodiscard]] uint32_t decode_utf8(std::string_view bytes, size_t& length);
+
+/// The bytes the body of a string literal (the text between its quotes) stands for. The escapes are `\n \r \t \0 \\ \" \'`,
+/// `\xHH` (one byte) and `\u{H...}` (one to six hex digits: a Unicode scalar value, written as UTF-8). Returns false and sets
+/// `error` when an escape is not one of these.
+[[nodiscard]] bool decode_string_body(std::string_view body, std::string& bytes, std::string& error);
+
+/// The Unicode scalar value that the body of a character literal stands for: exactly one character or one escape. Returns false
+/// and sets `error` otherwise.
+[[nodiscard]] bool decode_char_body(std::string_view body, uint32_t& scalar, std::string& error);
 
 /// True for '=' and the compound assignments ('+=', '<<=', ...).
 [[nodiscard]] constexpr bool is_assignment_token(TokenKind kind) {
@@ -208,6 +231,7 @@ private:
     Token make_directive(SourceLocation start);
     Token make_number(SourceLocation start);
     Token make_string(SourceLocation start);
+    Token make_char(SourceLocation start);
     Token make_invalid(SourceLocation start, const char* message);
 
     static TokenKind classify_keyword(std::string_view text);

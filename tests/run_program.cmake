@@ -25,7 +25,7 @@ file(MAKE_DIRECTORY "${WORK}")
 set(EXE "${WORK}/${NAME}${CMAKE_EXECUTABLE_SUFFIX}")
 file(REMOVE "${EXE}")
 
-file(STRINGS "${INPUT}" LINES)
+file(STRINGS "${INPUT}" LINES ENCODING UTF-8)
 set(WANT_EXIT 0)
 set(WANT_OUTPUT "")
 set(WANT_INPUT "")
@@ -61,13 +61,16 @@ if(DEFINED CLANG AND NOT CLANG STREQUAL "")
     set(CLANG_ARGS --clang "${CLANG}")
 endif()
 
+# ENCODING UTF-8: on Windows execute_process otherwise decodes the output with the console code page (AUTO),
+# which turns the UTF-8 bytes the programs write into mojibake before they are compared.
 execute_process(COMMAND "${FOOLC}" -q --build ${CLANG_ARGS} "${INPUT}" -o "${EXE}"
-                OUTPUT_VARIABLE BUILD_OUT ERROR_VARIABLE BUILD_ERR RESULT_VARIABLE BUILD_RC)
+                OUTPUT_VARIABLE BUILD_OUT ERROR_VARIABLE BUILD_ERR RESULT_VARIABLE BUILD_RC ENCODING UTF-8)
 if(NOT BUILD_RC EQUAL 0)
     message(FATAL_ERROR "foolc --build failed (${BUILD_RC}) on ${INPUT}:\n${BUILD_OUT}${BUILD_ERR}")
 endif()
 
-execute_process(COMMAND "${EXE}" ${INPUT_ARGS} WORKING_DIRECTORY "${WORK}" OUTPUT_VARIABLE RUN_OUT ERROR_VARIABLE RUN_ERR RESULT_VARIABLE RUN_RC)
+execute_process(COMMAND "${EXE}" ${INPUT_ARGS} WORKING_DIRECTORY "${WORK}" OUTPUT_VARIABLE RUN_OUT ERROR_VARIABLE RUN_ERR RESULT_VARIABLE RUN_RC
+                ENCODING UTF-8)
 string(REPLACE "\r\n" "\n" RUN_OUT "${RUN_OUT}")
 if(WANT_ABORT)
     # abort() ends the process with a signal (cmake reports "Child aborted"; some systems report 134, Windows 3).

@@ -33,9 +33,14 @@ the stem suffix: `memory_posix.fex`, `mutex_linux.fex`, `file_windows.fl`, `..._
 - **Identifiers:** letters, digits and `_`, not starting with a digit. Names are case-sensitive.
 - **Integer literals:** decimal (`4096`), hexadecimal (`0xFF`), binary (`0b1010`); `_` may separate digits (`5_000_000`).
 - **Float literals:** `2.5`, `1.0`.
-- **Strings:** `"text"`. A string literal has type `*const u8`. The escapes `\n \r \t \0 \\ \" \'` and `\xHH` stand for one
-  byte each (the LLVM backend decodes them; the checker does not validate them yet).
-- **Keywords:** `import module pub namespace class struct enum ruleset blueprint fn async await this var const constx ref
+- **Strings:** `"text"` is a `StringView` of any bytes (in a `*const u8` context, the address of its bytes, which end in a zero).
+  The escapes `\n \r \t \0 \\ \" \'` and `\xHH` stand for one byte each, and `\u{H...}` (one to six hex digits) for the UTF-8 bytes of a Unicode scalar
+  value. The lexer checks them; an unknown escape or a `\u{...}` that is a surrogate or above U+10FFFF is an error.
+- **UTF-8 strings:** `u8"h\u{E9}llo €"` is a `Utf8View` (`@std:core`): text that is well-formed UTF-8, which the lexer checks once the escapes
+  are decoded (`u8"\xFF"` is an error). Plain `"..."` literals are not checked, so they can hold C strings and binary data.
+- **Characters:** `'a'`, `'é'`, `'\u{1F600}'`, `'\n'` is one Unicode scalar value: an integer literal that is a `u32` unless its context asks
+  for another integer type (`var b: u8 = 'z'`). The escapes are the ones of strings; exactly one character is allowed.
+- **Keywords:** `import module pub namespace class struct enum ruleset blueprint impl fn async await this var const constx ref
   return if else for in while break continue true false null as`. `in` and `ref` are reserved and not used by any construct yet.
 - **Marker characters:** `#import` (import directive), `@` (compile-time directive, never an operator),
   `$` (the `$serialize` attribute), `&` (address-of, reference types, and reflection when followed by
@@ -486,6 +491,34 @@ Methods have no hidden `this`; the receiver is the first parameter and says how 
 | `this &const self` | read-only borrow |
 | `this &self` | mutable borrow |
 | `this self` | consumes the object; it cannot be used afterwards (checked) |
+
+### `impl` blocks
+
+The receiver is written once, in the class, where the method is declared. The definitions of a type's methods can then be grouped
+in an `impl` block, where a method writes neither the type nor its receiver:
+
+```fool
+class Counter {
+    total: i64;
+    step: i64;
+
+    pub fn create(step: i64) -> Counter;
+    pub fn bump(this &self) -> &Counter;
+    pub fn read(this &const self) -> i64;
+}
+
+impl Counter {
+    fn create(step: i64) -> Counter { return Counter { total: 0, step: step }; }
+    fn bump() -> &Counter { self.total = self.total + self.step; return self; }   /* `this &self`, from the declaration */
+    fn read() -> i64 { return self.total; }                                       /* `this &const self` */
+}
+```
+
+`impl Pair<T> { ... }` is the block of a generic class. A method of the block is exactly the definition `fn Counter::bump(this &self)
+-> &Counter { ... }`: it must be declared in the class, it may still write its receiver (which must then agree with the
+declaration), it cannot be `pub` (visibility is the class's) and it has a body. `self` is the receiver's name, as always. The
+long form `fn Type::name(...)` stays valid and can be mixed with `impl` blocks. An `impl` block is written at the top level of a
+file (not in a namespace or an `@if`); `@target` and other attributes go on its methods.
 
 ### Defaults and named arguments
 

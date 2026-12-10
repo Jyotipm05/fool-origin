@@ -1,41 +1,43 @@
 module std:core;
 
-fn StringView::from_raw(raw: *const u8, len: usize) -> StringView {
-    return StringView { bytes: raw, length: len };
-}
-
-fn StringView::len(this &const self) -> usize {
-    return self.length;
-}
-
-fn StringView::equals(this &const self, other: StringView) -> bool {
-    if self.length != other.length {
-        return false;
+impl StringView {
+    fn from_raw(raw: *const u8, len: usize) -> StringView {
+        return StringView { bytes: raw, length: len };
     }
-    for (var i: usize = 0; i < self.length; i = i + 1) {
-        if self.bytes[i] != other.bytes[i] {
+
+    fn len() -> usize {
+        return self.length;
+    }
+
+    fn equals(other: StringView) -> bool {
+        if self.length != other.length {
             return false;
         }
+        for (var i: usize = 0; i < self.length; i = i + 1) {
+            if self.bytes[i] != other.bytes[i] {
+                return false;
+            }
+        }
+        return true;
     }
-    return true;
-}
 
-fn StringView::starts_with(this &const self, prefix: StringView) -> bool {
-    if prefix.length > self.length {
-        return false;
-    }
-    for (var i: usize = 0; i < prefix.length; i = i + 1) {
-        if self.bytes[i] != prefix.bytes[i] {
+    fn starts_with(prefix: StringView) -> bool {
+        if prefix.length > self.length {
             return false;
         }
+        for (var i: usize = 0; i < prefix.length; i = i + 1) {
+            if self.bytes[i] != prefix.bytes[i] {
+                return false;
+            }
+        }
+        return true;
     }
-    return true;
-}
 
-fn StringView::subview(this &const self, offset: usize, count: usize) -> StringView {
-    if offset + count > self.length {
-        return StringView::from_raw(0 as *const u8, 0);
+    fn subview(offset: usize, count: usize) -> StringView {
+        if offset + count > self.length {
+            return StringView::from_raw(0 as *const u8, 0);
+        }
+        var new_ptr = (self.bytes as usize + offset) as *const u8;
+        return StringView::from_raw(new_ptr, count);
     }
-    var new_ptr = (self.bytes as usize + offset) as *const u8;
-    return StringView::from_raw(new_ptr, count);
 }

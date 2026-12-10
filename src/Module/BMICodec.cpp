@@ -42,7 +42,7 @@ constexpr int MAX_DEPTH = 1000;
 enum Tag : uint8_t {
     // expressions
     ExprNull = 0, ExprInt = 1, ExprFloat, ExprString, ExprBool, ExprIdent, ExprPath, ExprUnary, ExprBinary,
-    ExprCast, ExprMember, ExprIndex, ExprCall, ExprIntrinsic, ExprStruct, ExprNullLiteral, ExprLambda, ExprMatch,
+    ExprCast, ExprMember, ExprIndex, ExprCall, ExprIntrinsic, ExprStruct, ExprNullLiteral, ExprLambda, ExprMatch, ExprChar,
     // statements
     StmtReturn = 1, StmtExpr, StmtDecl, StmtBlock, StmtIf, StmtWhile, StmtFor, StmtBreak, StmtContinue, StmtConditional, StmtMatch,
     // declarations
@@ -197,7 +197,7 @@ private:
         DepthGuard guard(*this);
         if (guard.too_deep()) return;
         if (auto* n = dynamic_cast<const IntegerLiteralExpr*>(e)) {
-            u8(ExprInt); span(n->m_span); u64(static_cast<uint64_t>(n->m_value));
+            u8(n->m_is_char ? ExprChar : ExprInt); span(n->m_span); u64(static_cast<uint64_t>(n->m_value));
         } else if (auto* n = dynamic_cast<const FloatLiteralExpr*>(e)) {
             u8(ExprFloat); span(n->m_span); u64(std::bit_cast<uint64_t>(n->m_value));
         } else if (auto* n = dynamic_cast<const StringLiteralExpr*>(e)) {
@@ -608,6 +608,13 @@ private:
         SourceSpan sp;
         switch (tag) {
         case ExprInt: { sp = span(); result = m_arena.create<IntegerLiteralExpr>(static_cast<int64_t>(u64())); break; }
+        case ExprChar: {
+            sp = span();
+            auto* literal = m_arena.create<IntegerLiteralExpr>(static_cast<int64_t>(u64()));
+            literal->m_is_char = true;
+            result = literal;
+            break;
+        }
         case ExprFloat: { sp = span(); result = m_arena.create<FloatLiteralExpr>(std::bit_cast<double>(u64())); break; }
         case ExprString: { sp = span(); result = m_arena.create<StringLiteralExpr>(raw()); break; }
         case ExprBool: { sp = span(); result = m_arena.create<BooleanLiteralExpr>(boolean()); break; }
@@ -940,7 +947,7 @@ private:
             n->m_type_params = generic_params();
             n->m_is_async = boolean();
             n->m_has_body = boolean();
-            n->m_receiver.m_kind = enum8<ReceiverKind>(static_cast<uint8_t>(ReceiverKind::ByMutRef));
+            n->m_receiver.m_kind = enum8<ReceiverKind>(static_cast<uint8_t>(ReceiverKind::Inherited));
             n->m_receiver.m_self_name = sym();
             n->m_params = parameters();
             n->m_return_type = type();

@@ -2,39 +2,41 @@ module std:io;
 #import @std:core;
 #import @std:io:sys:ffi;
 
-fn File::open(path: StringView, mode: FileMode) -> File {
-    var flags = 0;
-    if mode == FileMode::Read { flags = 0; }
-    if mode == FileMode::Write { flags = 577; } // O_WRONLY | O_CREAT | O_TRUNC
-    if mode == FileMode::Append { flags = 1089; } // O_WRONLY | O_CREAT | O_APPEND
+impl File {
+    fn open(path: StringView, mode: FileMode) -> File {
+        var flags = 0;
+        if mode == FileMode::Read { flags = 0; }
+        if mode == FileMode::Write { flags = 577; } // O_WRONLY | O_CREAT | O_TRUNC
+        if mode == FileMode::Append { flags = 1089; } // O_WRONLY | O_CREAT | O_APPEND
 
-    /* The system wants a path that ends in a zero; a view of a longer text does not. */
-    var native: String = String::from_view(path);
-    var fd = posix_ffi::c_open(native.as_c_str(), flags, 438 /* 0666 */);
-    native.destroy();
-    return File { handle: fd as i64, opened: (fd >= 0) };
-}
-
-fn File::read(this &self, buffer: &Span<u8>) -> isize {
-    if !self.opened { return -1; }
-    return posix_ffi::c_read(self.handle as i32, buffer.ptr, buffer.length);
-}
-
-fn File::write(this &self, data: &const Span<u8>) -> isize {
-    if !self.opened { return -1; }
-    return posix_ffi::c_write(self.handle as i32, data.ptr, data.length);
-}
-
-fn File::close(this &self) {
-    if self.opened {
-        posix_ffi::c_close(self.handle as i32);
-        self.opened = false;
+        /* The system wants a path that ends in a zero; a view of a longer text does not. */
+        var native: String = String::from_view(path);
+        var fd = posix_ffi::c_open(native.as_c_str(), flags, 438 /* 0666 */);
+        native.destroy();
+        return File { handle: fd as i64, opened: (fd >= 0) };
     }
-}
 
-fn File::remove(path: StringView) -> bool {
-    var native: String = String::from_view(path);
-    var status: i32 = posix_ffi::c_unlink(native.as_c_str());
-    native.destroy();
-    return status == 0;
+    fn read(buffer: &Span<u8>) -> isize {
+        if !self.opened { return -1; }
+        return posix_ffi::c_read(self.handle as i32, buffer.ptr, buffer.length);
+    }
+
+    fn write(data: &const Span<u8>) -> isize {
+        if !self.opened { return -1; }
+        return posix_ffi::c_write(self.handle as i32, data.ptr, data.length);
+    }
+
+    fn close() {
+        if self.opened {
+            posix_ffi::c_close(self.handle as i32);
+            self.opened = false;
+        }
+    }
+
+    fn remove(path: StringView) -> bool {
+        var native: String = String::from_view(path);
+        var status: i32 = posix_ffi::c_unlink(native.as_c_str());
+        native.destroy();
+        return status == 0;
+    }
 }

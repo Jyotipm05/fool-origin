@@ -63,6 +63,7 @@ namespace fool {
                 case ReceiverKind::ByValue: return "this self";
                 case ReceiverKind::ByConstRef: return "this &const self";
                 case ReceiverKind::ByMutRef: return "this &self";
+                case ReceiverKind::Inherited: return "(receiver of the declaration)";
             }
             return "";
         }

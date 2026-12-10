@@ -1,0 +1,38 @@
+/*
+   Program test: UTF-8 text goes out as its bytes (`IO::print_utf8`, `Output::write_utf8`) and comes back in through `Input`, where
+   `Utf8View::from_bytes` and `Utf8String::from_bytes` check it.
+*/
+// expect-input: héllo wörld\nbad
+// expect-exit: 0
+// expect-output: héllo €😀 😀|naïve ☃\nwords: 2, characters: 11\n
+
+module tests:programs:utf8_io:main;
+
+#import @std:core;
+#import @std:io;
+
+fn main() -> i32 {
+    var failures: i32 = 0;
+    IO::print_utf8(u8"héllo €😀 ");
+    IO::print("\u{1F600}|");
+    var out: Output = Output::stdout(OutputMode::Buffered);
+    out.write_utf8(u8"naïve ").write_utf8(u8"☃").write("\n");
+    out.close();
+
+    var input: Input = Input::stdin();
+    var line: String = String::create();
+    var good: Utf8String = Utf8String::create();
+    if (!input.read_line(&line) || !Utf8String::from_bytes(line.as_view(), &good)) { failures = failures + 1; }
+    if (good != u8"héllo wörld" || good.char_count() != 11) { failures = failures + 1; }
+    if (!input.read_line(&line) || !Utf8String::from_bytes(line.as_view(), &good) || good != u8"bad") { failures = failures + 1; }
+    line.push(255);                                     /* a byte that no UTF-8 text holds: refused, `good` unchanged */
+    if (Utf8String::from_bytes(line.as_view(), &good) || good != u8"bad") { failures = failures + 1; }
+    good.clear();
+    good << u8"héllo wörld";
+    IO::print("words: 2, characters: ");
+    IO::println_u64(good.char_count() as u64);
+    input.close();
+    line.destroy();
+    good.destroy();
+    return failures;
+}

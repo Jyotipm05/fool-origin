@@ -111,6 +111,7 @@ private:
     SymbolID parse_function_name_token();
     RulesetDeclNode* parse_ruleset();
     ClassDeclNode* parse_class(bool is_struct);
+    void parse_impl(ModuleAST* module_ast);
     BlueprintDeclNode* parse_blueprint();
     NamespaceDeclNode* parse_namespace(bool is_pub);
     EnumDeclNode* parse_enum();
