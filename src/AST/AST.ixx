@@ -718,6 +718,7 @@ public:
     std::vector<GenericParam> m_type_params;
     std::vector<ParameterDecl> m_fields;
     std::vector<FunctionDeclNode*> m_methods;
+    std::vector<VarDeclNode*> m_statics;   ///< `static var` / `static const` / `static constx` members: module-level variables named `Class::name`
 
     // 2. Constructors
     ClassDeclNode() = default;

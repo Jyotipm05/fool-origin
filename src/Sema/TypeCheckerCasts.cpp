@@ -194,6 +194,12 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
         if (const VarDeclNode* global = m_pass0.find_global_from(m_namespace, id->m_identifier)) return static_type_of(global->m_type);
         return {};
     }
+    if (const auto* path = dynamic_cast<const PathExpr*>(expr)) {
+        if (path->m_segments.size() >= 2) {
+            if (const VarDeclNode* global = m_pass0.find_namespace_global(path_segments(path), m_namespace)) return static_type_of(global->m_type);
+        }
+        return {};
+    }
     if (const auto* cast = dynamic_cast<const CastExpr*>(expr)) return static_type_of(cast->m_target);
     if (const auto* unary = dynamic_cast<const UnaryExpr*>(expr)) {
         StaticType operand = infer_type(unary->m_operand);

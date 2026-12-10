@@ -1,0 +1,24 @@
+/*
+   Using static members: a constant cannot be assigned, a name the type does not have is an error.
+*/
+
+module tests:negative:static_use_errors;
+
+class Registry {
+    id: i32;
+
+    pub static const LIMIT: i32 = 3;
+    pub static var created: i32 = 0;
+    pub static fn make() -> Registry;
+}
+
+fn Registry::make() -> Registry {
+    return Registry { id: 0 };
+}
+
+fn main() -> i32 {
+    Registry::LIMIT = 4;                                    // expect-error: cannot assign to immutable binding 'Registry::LIMIT'
+    Registry::created = true;                               // expect-error: assignment to 'Registry::created'
+    var n: i32 = Registry::missing;                         // expect-error: 'Registry' has no function or static variable 'missing'
+    return n;
+}

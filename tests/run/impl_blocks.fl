@@ -14,7 +14,7 @@ class Counter {
     total: i64;
     step: i64;
 
-    pub fn create(step: i64) -> Counter;
+    pub static fn create(step: i64) -> Counter;
     pub fn bump(this &self) -> &Counter;
     pub fn read(this &const self) -> i64;
     pub fn into_total(this self) -> i64;
@@ -26,7 +26,7 @@ class Pair<T> {
     first: T;
     second: T;
 
-    pub fn make(first: T, second: T) -> Pair<T>;
+    pub static fn make(first: T, second: T) -> Pair<T>;
     pub fn swap(this &self);
     pub fn first_of(this &const self) -> T;
     pub fn pick<U>(this &const self, other: U) -> U;

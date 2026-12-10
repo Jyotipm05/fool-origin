@@ -1,0 +1,72 @@
+/*
+   Run test: static members. A `static fn` has no receiver and is called as `Type::name(...)`; a `static var`, `static const` or
+   `static constx` is a variable of the type itself, shared by every object, and is reached as `Type::name`.
+*/
+// expect-exit: 0
+
+module tests:run:static_members;
+
+class Registry {
+    id: i32;
+
+    pub static var created: i32 = 0;
+    pub static const LIMIT: i32 = 3;
+    pub static constx BASE: i32 = 100;
+    static var secret: i32 = 7;
+
+    pub static fn create() -> Registry;
+    pub static fn secret_value() -> i32;
+    pub fn id_of(this &const self) -> i32;
+    pub fn describe(this &const self) -> i32;
+}
+
+impl Registry {
+    fn create() -> Registry {
+        Registry::created += 1;
+        return Registry { id: Registry::BASE + Registry::created };
+    }
+
+    fn secret_value() -> i32 {
+        Registry::secret = Registry::secret * 2;
+        return Registry::secret;
+    }
+
+    fn id_of() -> i32 {
+        return self.id;
+    }
+
+    fn describe() -> i32 {
+        return self.id + Registry::LIMIT;
+    }
+}
+
+struct Pixel {
+    x: i32;
+    y: i32;
+
+    pub static var drawn: i64 = 0;
+    pub static fn origin() -> Pixel;
+}
+
+fn Pixel::origin() -> Pixel {
+    Pixel::drawn = Pixel::drawn + 1;
+    return Pixel { x: 0, y: 0 };
+}
+
+fn main() -> i32 {
+    var failures: i32 = 0;
+    var first: Registry = Registry::create();
+    var second: Registry = Registry::create();
+    if (first.id_of() != 101 || second.id_of() != 102) { failures = failures + 1; }
+    if (Registry::created != 2 || Registry::LIMIT != 3 || Registry::BASE != 100) { failures = failures + 1; }
+    if (second.describe() != 105) { failures = failures + 1; }
+    Registry::created = 10;
+    var third: Registry = Registry::create();
+    if (third.id_of() != 111 || Registry::created != 11) { failures = failures + 1; }
+    if (Registry::secret_value() != 14 || Registry::secret_value() != 28) { failures = failures + 1; }
+
+    var p: Pixel = Pixel::origin();
+    Pixel::origin();
+    if (Pixel::drawn != 2 || p.x != 0) { failures = failures + 1; }
+    return failures;
+}

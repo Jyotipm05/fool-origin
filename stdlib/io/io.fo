@@ -16,15 +16,15 @@ pub ruleset Writer {
    it got anything: false at the end of the input.
 */
 pub class IO {
-    pub fn print(msg: StringView);
-    pub fn println(msg: StringView);
-    pub fn eprint(msg: StringView);
-    pub fn eprintln(msg: StringView);
-    pub fn print_i64(value: i64);
-    pub fn println_i64(value: i64);
-    pub fn print_u64(value: u64);
-    pub fn println_u64(value: u64);
-    pub fn print_utf8(text: Utf8View);
-    pub fn println_utf8(text: Utf8View);
-    pub fn read_line(line: &String) -> bool;
+    pub static fn print(msg: StringView);
+    pub static fn println(msg: StringView);
+    pub static fn eprint(msg: StringView);
+    pub static fn eprintln(msg: StringView);
+    pub static fn print_i64(value: i64);
+    pub static fn println_i64(value: i64);
+    pub static fn print_u64(value: u64);
+    pub static fn println_u64(value: u64);
+    pub static fn print_utf8(text: Utf8View);
+    pub static fn println_utf8(text: Utf8View);
+    pub static fn read_line(line: &String) -> bool;
 }

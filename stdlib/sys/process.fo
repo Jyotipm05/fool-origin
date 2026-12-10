@@ -2,7 +2,7 @@ module std:sys;
 #import @std:core;
 
 pub class Process {
-    pub fn exit(code: i32) -> !;
-    pub fn args_count() -> usize;
-    pub fn get_arg(index: usize) -> StringView;
+    pub static fn exit(code: i32) -> !;
+    pub static fn args_count() -> usize;
+    pub static fn get_arg(index: usize) -> StringView;
 }

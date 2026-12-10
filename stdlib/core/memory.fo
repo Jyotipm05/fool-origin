@@ -1,8 +1,8 @@
 module std:core;
 
 pub class RawMemory {
-    pub fn copy(dest: *u8, src: *const u8, bytes: usize);
-    pub fn set(dest: *u8, value: u8, bytes: usize);
+    pub static fn copy(dest: *u8, src: *const u8, bytes: usize);
+    pub static fn set(dest: *u8, value: u8, bytes: usize);
 }
 
 pub class ArenaAllocator {
@@ -10,7 +10,7 @@ pub class ArenaAllocator {
     pub capacity: usize;
     pub offset: usize;
 
-    pub fn create(capacity: usize) -> ArenaAllocator;
+    pub static fn create(capacity: usize) -> ArenaAllocator;
     pub fn allocate(this &self, bytes: usize, align: usize = 8) -> *u8;
     pub fn reset(this &self);
     pub fn destroy(this self);

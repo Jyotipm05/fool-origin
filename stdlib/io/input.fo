@@ -26,9 +26,9 @@ pub class Input {
     position: usize;
     filled: usize;
 
-    pub fn stdin() -> Input;
-    pub fn from_file(path: StringView) -> Input;
-    pub fn from_text(text: StringView) -> Input;
+    pub static fn stdin() -> Input;
+    pub static fn from_file(path: StringView) -> Input;
+    pub static fn from_text(text: StringView) -> Input;
     pub fn is_open(this &const self) -> bool;
     pub fn at_end(this &self) -> bool;
     pub fn peek_byte(this &self) -> i32;

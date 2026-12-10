@@ -345,6 +345,7 @@ void SymbolTablePass0::register_declaration(DeclNode* decl) {
         else m_functions[key].push_back(fn);
     } else if (auto* cls = dynamic_cast<ClassDeclNode*>(decl)) {
         if (!m_classes.emplace(cls->m_name, cls).second) redefinition(cls->m_is_struct ? "struct" : "class", cls->m_name);
+        for (VarDeclNode* member : cls->m_statics) register_declaration(member);   // `Class::name`, like a variable of a namespace `Class`
     } else if (auto* ruleset = dynamic_cast<RulesetDeclNode*>(decl)) {
         if (!m_rulesets.emplace(ruleset->m_name, ruleset).second) redefinition("ruleset", ruleset->m_name);
     } else if (auto* blueprint = dynamic_cast<BlueprintDeclNode*>(decl)) {

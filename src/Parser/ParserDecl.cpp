@@ -732,15 +732,36 @@ ClassDeclNode* Parser::parse_class(bool is_struct) {
         std::vector<AttributeNode> attrs;
         while (check(TokenKind::At) || check(TokenKind::Dollar)) attrs.push_back(parse_attribute());
 
+        const SourceLocation member_start = current().m_span.m_start;
         const bool is_pub = match(TokenKind::KwPub);   // members are private to the file unit unless written `pub`
+        const bool is_static = match(TokenKind::KwStatic);
         bool is_async = check(TokenKind::KwAsync);
         if (is_async) advance();
-        if (match(TokenKind::KwFn)) {
+        if (is_static && (check(TokenKind::KwVar) || check(TokenKind::KwConst) || check(TokenKind::KwConstx))) {
+            // `static var count: i64 = 0;` is a variable of the type: a module-level variable that is reached as `Class::count`.
+            if (VarDeclNode* var = parse_var_decl()) {
+                var->m_is_pub = is_pub;
+                var->m_span = SourceSpan{member_start, previous_end()};
+                const std::string outer = m_current_namespace == INVALID_SYMBOL_ID ? std::string() : std::string(StringInterner::get().resolve(m_current_namespace)) + "::";
+                var->m_namespace = StringInterner::get().intern(outer + std::string(StringInterner::get().resolve(cls->m_name)));
+                if (!cls->m_type_params.empty()) error(var->m_span, "a static variable of a generic type is not supported (it would need one per instantiation)");
+                cls->m_statics.push_back(var);
+            }
+        } else if (match(TokenKind::KwFn)) {
             if (FunctionDeclNode* fn = parse_function(is_async)) {
                 fn->m_attributes = std::move(attrs);
                 fn->m_is_pub = is_pub;
+                // The receiver tells a method from a static function; `static` makes the second kind easy to see.
+                if (is_static && fn->m_receiver.m_kind != ReceiverKind::None) {
+                    error(fn->m_span, "a 'static fn' has no receiver: remove 'static' or the 'this' parameter of '" + std::string(StringInterner::get().resolve(fn->m_name)) + "'");
+                } else if (!is_static && fn->m_receiver.m_kind == ReceiverKind::None) {
+                    error(fn->m_span, "'" + std::string(StringInterner::get().resolve(fn->m_name)) + "' has no receiver, so it is a static function: write 'static fn'");
+                }
                 cls->m_methods.push_back(fn);
             }
+        } else if (is_static) {
+            error_here("Expected 'fn', 'var', 'const' or 'constx' after 'static', found '" + describe(current()) + "'");
+            synchronize_statement();
         } else if (check(TokenKind::Identifier) && peek().m_kind == TokenKind::Colon) {
             ParameterDecl field;
             field.m_is_pub = is_pub;

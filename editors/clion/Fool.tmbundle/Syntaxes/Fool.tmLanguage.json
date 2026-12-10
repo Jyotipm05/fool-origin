@@ -162,7 +162,7 @@
         },
         {
           "name": "keyword.declaration.function.fool",
-          "match": "\\b(fn|async|await|pub)\\b"
+          "match": "\\b(fn|async|await|pub|static)\\b"
         },
         {
           "name": "keyword.control.flow.fool",

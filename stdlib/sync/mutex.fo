@@ -10,7 +10,7 @@ pub class Mutex<T> {
     pub state: Atomic<u32>;
     pub data: T;
 
-    pub fn create(value: T) -> Mutex<T>;
+    pub static fn create(value: T) -> Mutex<T>;
     pub fn lock(this &self) -> MutexGuard<T>;
     pub fn unlock(this &self);
 }

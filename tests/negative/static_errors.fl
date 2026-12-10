@@ -1,0 +1,28 @@
+/*
+   The rules of static members: a function without a receiver is written `static fn`, a `static fn` has no receiver, a static
+   variable is not assigned when it is a constant, and a static of a generic type is refused.
+*/
+
+module tests:negative:static_errors;
+
+class Registry {
+    id: i32;
+
+    pub static const LIMIT: i32 = 3;
+    pub static var created: i32 = 0;
+
+    pub fn make() -> Registry;                              // expect-error: 'make' has no receiver, so it is a static function: write 'static fn'
+    pub static fn read(this &const self) -> i32;            // expect-error: a 'static fn' has no receiver: remove 'static' or the 'this' parameter of 'read'
+    pub static fn fine() -> i32;
+    pub static type_of;                                     // expect-error: Expected 'fn', 'var', 'const' or 'constx' after 'static'
+}
+
+class Box<T> {
+    value: T;
+
+    static var made: i32 = 0;                               // expect-error: a static variable of a generic type is not supported
+}
+
+fn main() -> i32 {
+    return 0;
+}

@@ -5,5 +5,5 @@ module std:core;
    output and the process aborts. It never returns, so nothing goes on with bad state.
 */
 pub class Panic {
-    pub fn abort(message: StringView) -> !;
+    pub static fn abort(message: StringView) -> !;
 }

@@ -223,6 +223,13 @@ public:
                 for (const FunctionDeclNode* method : cls->m_methods) {
                     if (method->m_has_body) add_function(method, cls);
                 }
+                for (const VarDeclNode* member : cls->m_statics) {
+                    if (member->m_type == nullptr) continue;
+                    try {
+                        register_global(member, global_key(member), lower_type(member->m_type));
+                    } catch (const NotLowerable&) {
+                    }
+                }
             } else if (const auto* var = dynamic_cast<const VarDeclNode*>(decl)) {
                 // Every module-level variable of this module is recorded, used here or not: other modules may use it.
                 if (var->m_type != nullptr) {
@@ -1630,7 +1637,7 @@ private:
     /// A place that can be assigned to or have its address taken: a local, a global, a field, a dereference or an index.
     [[nodiscard]] ExprPtr lower_place(const ExprNode* target) {
         if (dynamic_cast<const IdentifierExpr*>(target) != nullptr || dynamic_cast<const MemberExpr*>(target) != nullptr ||
-            dynamic_cast<const IndexExpr*>(target) != nullptr) {
+            dynamic_cast<const IndexExpr*>(target) != nullptr || dynamic_cast<const PathExpr*>(target) != nullptr) {
             return lower_expr(target, NO_TYPE);
         }
         if (const auto* unary = dynamic_cast<const UnaryExpr*>(target); unary != nullptr && unary->m_op == TokenKind::Star) {

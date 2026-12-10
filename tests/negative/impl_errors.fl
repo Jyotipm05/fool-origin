@@ -10,7 +10,7 @@ class Counter {
 
     pub fn read(this &const self) -> i32;
     pub fn bump(this &self);
-    pub fn start() -> Counter;
+    pub static fn start() -> Counter;
 }
 
 impl Counter {

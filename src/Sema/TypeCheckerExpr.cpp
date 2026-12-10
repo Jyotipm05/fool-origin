@@ -150,7 +150,11 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
                     m_diag.error(expr->m_span, "enum '" + name_of(first) + "' has no variant or function '" + name_of(second) + "'");
                 }
             } else if (m_pass0.find_class(first) != nullptr && m_pass0.find_method(first, second) == nullptr) {
-                m_diag.error(expr->m_span, "'" + name_of(first) + "' has no function '" + name_of(second) + "'");
+                if (const VarDeclNode* member = m_pass0.find_namespace_global(path_segments(path), m_namespace)) {
+                    check_access(member, expr->m_span, member->m_kind == BindingKind::Constx ? "constant" : "static variable", name_of(first) + "::" + name_of(second));
+                } else {
+                    m_diag.error(expr->m_span, "'" + name_of(first) + "' has no function or static variable '" + name_of(second) + "'");
+                }
             }
         }
         if (m_strict_names && !known_type && !m_pass0.is_import_alias(first) && !is_generic_parameter(first) &&
@@ -350,6 +354,20 @@ void TypeCheckerPass2::check_assignment(const BinaryExpr* assign) {
         return;
     }
 
+    if (const auto* path = dynamic_cast<const PathExpr*>(lhs)) {
+        // `Counter::count = 3;` or `limits::depth = 3;`: a static variable or a variable of a namespace.
+        if (const VarDeclNode* global = m_pass0.find_namespace_global(path_segments(path), m_namespace)) {
+            check_expression(lhs);
+            std::string text;
+            for (SymbolID segment : path->m_segments) text += (text.empty() ? "" : "::") + name_of(segment);
+            if (global->m_kind != BindingKind::Mutable) {
+                m_diag.error(lhs->m_span, "cannot assign to " + std::string(global->m_kind == BindingKind::Constx ? "constant" : "immutable binding") + " '" + text + "'");
+            } else {
+                check_assignable(static_type_of(global->m_type), assign->m_rhs, "assignment to '" + text + "'");
+            }
+            return;
+        }
+    }
     bool is_place = dynamic_cast<const MemberExpr*>(lhs) != nullptr || dynamic_cast<const IndexExpr*>(lhs) != nullptr;
     if (const auto* unary = dynamic_cast<const UnaryExpr*>(lhs)) is_place = unary->m_op == TokenKind::Star;
     if (!is_place) {

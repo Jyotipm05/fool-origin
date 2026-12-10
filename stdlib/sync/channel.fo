@@ -3,7 +3,7 @@ module std:sync;
 pub class Channel<T> {
     pub capacity: usize;
 
-    pub fn create(capacity: usize) -> Channel<T>;
+    pub static fn create(capacity: usize) -> Channel<T>;
     pub fn send(this &self, item: T) -> bool;
     pub fn receive(this &self) -> T;
 }

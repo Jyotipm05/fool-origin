@@ -401,6 +401,7 @@ namespace fool {
                     check_extern_rules(method);
                     if (method->m_has_body) check_function(method, cls);
                 }
+                for (const VarDeclNode *member: cls->m_statics) check_global_variable(member);
             }
         }
         return m_diag.error_count() == errors_before;

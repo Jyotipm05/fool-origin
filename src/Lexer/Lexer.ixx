@@ -122,6 +122,8 @@ enum class TokenKind : uint16_t {
     KwImpl,          ///< 'impl' a block of the methods of one type
 
     CharLiteral,     ///< 'x' one Unicode scalar value, written as a character or an escape
+
+    KwStatic,        ///< 'static' a member of a type that belongs to the type, not to an object
 };
 
 /// Appends the UTF-8 bytes of a Unicode scalar value (0..0x10FFFF, not a surrogate; the caller checked).

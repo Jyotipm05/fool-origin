@@ -17,14 +17,14 @@ pub class File {
     handle: i64;
     opened: bool;
 
-    pub fn open(path: StringView, mode: FileMode = FileMode::Read) -> File;
-    pub fn none() -> File;
+    pub static fn open(path: StringView, mode: FileMode = FileMode::Read) -> File;
+    pub static fn none() -> File;
     pub fn is_open(this &const self) -> bool;
     pub fn read(this &self, buffer: &Span<u8>) -> isize;
     pub fn write(this &self, data: &const Span<u8>) -> isize;
     pub fn write_text(this &self, text: StringView) -> bool;
     pub fn close(this &self);
-    pub fn read_to_string(path: StringView, out: &String) -> bool;
-    pub fn write_all(path: StringView, text: StringView) -> bool;
-    pub fn remove(path: StringView) -> bool;
+    pub static fn read_to_string(path: StringView, out: &String) -> bool;
+    pub static fn write_all(path: StringView, text: StringView) -> bool;
+    pub static fn remove(path: StringView) -> bool;
 }

@@ -19,7 +19,7 @@ pub fn wrap<T>(x: T) -> Maybe<T> {
 pub class Box<T> {
     pub item: T;
 
-    pub fn make(item: T) -> Box<T>;
+    pub static fn make(item: T) -> Box<T>;
 }
 
 fn Box<T>::make(item: T) -> Box<T> {

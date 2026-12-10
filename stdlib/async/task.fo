@@ -8,6 +8,6 @@ pub class TaskHandle {
 }
 
 pub class TaskScheduler {
-    pub fn spawn(task_id: u64);
-    pub fn run_ready();
+    pub static fn spawn(task_id: u64);
+    pub static fn run_ready();
 }

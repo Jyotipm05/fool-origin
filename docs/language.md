@@ -351,7 +351,7 @@ class Counter {                       // fields, then method declarations (bodie
     step: Vec2?;
 
     fn bump(this &self, by: i32 = 1) -> i32;
-    fn make(start: i32) -> Counter;   // no receiver: a static function
+    static fn make(start: i32) -> Counter;   // no receiver: a static function
 }
 
 enum Shape {
@@ -492,6 +492,25 @@ Methods have no hidden `this`; the receiver is the first parameter and says how 
 | `this &self` | mutable borrow |
 | `this self` | consumes the object; it cannot be used afterwards (checked) |
 
+### Static and non-static members
+
+A member either belongs to the *objects* of a type or to the *type itself*, and the declaration says which:
+
+| Declaration in the class body | Kind | Used as |
+|---|---|---|
+| `fn bump(this &self)`, `this &const self`, `this self` | method: has a receiver | `object.bump()` |
+| `static fn create(step: i64) -> Counter;` | static function: no receiver | `Counter::create(5)` |
+| `value: i64;` | field: one per object | `object.value` |
+| `static var created: i64 = 0;` | static variable: one for the type | `Counter::created` |
+| `static const LIMIT: i64 = 10;`, `static constx BASE: i64 = 100;` | static constant | `Counter::LIMIT` |
+
+A function without a receiver must be written `static fn`, and a `static fn` must not have one, so the two kinds are told apart
+by reading the first words of the declaration. A static variable is a module-level variable that is named inside the type: it
+needs a literal or `constx` initial value like any module-level variable, it is `pub` or private to the file unit like any
+member, it can be assigned (`Counter::created += 1`) unless it is `const` / `constx`, and it is not allowed in a generic type
+(there would have to be one per instantiation). Inside an `impl` block a method writes neither `static` nor a receiver: both come
+from the declaration. The long form `fn Type::name(...)` follows the declaration as well.
+
 ### `impl` blocks
 
 The receiver is written once, in the class, where the method is declared. The definitions of a type's methods can then be grouped
@@ -502,7 +521,7 @@ class Counter {
     total: i64;
     step: i64;
 
-    pub fn create(step: i64) -> Counter;
+    pub static fn create(step: i64) -> Counter;
     pub fn bump(this &self) -> &Counter;
     pub fn read(this &const self) -> i64;
 }

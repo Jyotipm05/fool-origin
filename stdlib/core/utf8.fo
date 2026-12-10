@@ -11,11 +11,11 @@ module std:core;
    (a C string or binary data); `Utf8View::from_bytes` is the way from it to a `Utf8View`, and `as_bytes` the way back.
 */
 pub class Utf8 {
-    pub fn is_valid(bytes: StringView) -> bool;
-    pub fn is_scalar(rune: u32) -> bool;
-    pub fn encoded_len(rune: u32) -> usize;
-    pub fn encode(rune: u32, out: &String) -> bool;
-    pub fn decode(bytes: StringView, offset: usize, rune: &u32) -> usize;
+    pub static fn is_valid(bytes: StringView) -> bool;
+    pub static fn is_scalar(rune: u32) -> bool;
+    pub static fn encoded_len(rune: u32) -> usize;
+    pub static fn encode(rune: u32, out: &String) -> bool;
+    pub static fn decode(bytes: StringView, offset: usize, rune: &u32) -> usize;
 }
 
 /*
@@ -28,8 +28,8 @@ pub class Utf8View {
     bytes: *const u8;
     length: usize;
 
-    pub fn empty() -> Utf8View;
-    pub fn from_bytes(text: StringView, out: &Utf8View) -> bool;
+    pub static fn empty() -> Utf8View;
+    pub static fn from_bytes(text: StringView, out: &Utf8View) -> bool;
     pub fn as_bytes(this &const self) -> StringView;
     pub fn len(this &const self) -> usize;
     pub fn is_empty(this &const self) -> bool;
@@ -51,9 +51,9 @@ pub class Utf8View {
 pub class Utf8String {
     text: String;
 
-    pub fn create() -> Utf8String;
-    pub fn from_view(view: Utf8View) -> Utf8String;
-    pub fn from_bytes(bytes: StringView, out: &Utf8String) -> bool;
+    pub static fn create() -> Utf8String;
+    pub static fn from_view(view: Utf8View) -> Utf8String;
+    pub static fn from_bytes(bytes: StringView, out: &Utf8String) -> bool;
     pub fn len(this &const self) -> usize;
     pub fn is_empty(this &const self) -> bool;
     pub fn char_count(this &const self) -> usize;

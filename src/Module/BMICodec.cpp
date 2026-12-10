@@ -293,6 +293,11 @@ private:
         for (const FunctionDeclNode* f : v) decl(f);
     }
 
+    void variables(const std::vector<VarDeclNode*>& v) {
+        count(v.size());
+        for (const VarDeclNode* var : v) decl(var);
+    }
+
     void decl(const DeclNode* d) {
         if (d == nullptr) { u8(0); return; }
         DepthGuard guard(*this);
@@ -374,7 +379,7 @@ private:
         case DeclClass: {
             const auto* n = static_cast<const ClassDeclNode*>(d);
             sym(n->m_name); boolean(n->m_is_struct); generic_params(n->m_type_params);
-            parameters(n->m_fields); methods(n->m_methods);
+            parameters(n->m_fields); methods(n->m_methods); variables(n->m_statics);
             break;
         }
         case DeclBlueprint: {
@@ -849,6 +854,17 @@ private:
         return out;
     }
 
+    std::vector<VarDeclNode*> variables() {
+        std::vector<VarDeclNode*> out;
+        uint32_t n = count(1);
+        for (uint32_t i = 0; i < n && m_ok; ++i) {
+            auto* var = dynamic_cast<VarDeclNode*>(decl());
+            if (var == nullptr) { fail(); break; }
+            out.push_back(var);
+        }
+        return out;
+    }
+
     std::vector<FunctionDeclNode*> methods() {
         std::vector<FunctionDeclNode*> out;
         uint32_t n = count(1);
@@ -974,6 +990,7 @@ private:
             n->m_type_params = generic_params();
             n->m_fields = parameters();
             n->m_methods = methods();
+            n->m_statics = variables();
             break;
         }
         case DeclBlueprint: {

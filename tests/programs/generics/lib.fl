@@ -40,7 +40,7 @@ pub class Box<T> {
 
     pub fn get(this &const self) -> T;
     pub fn put(this &self, item: T);
-    pub fn make(item: T) -> Box<T>;
+    pub static fn make(item: T) -> Box<T>;
 }
 
 fn Box<T>::get(this &const self) -> T {

@@ -33,9 +33,9 @@ pub class Output {
     file: File;
     buffer: String;
 
-    pub fn stdout(mode: OutputMode = OutputMode::Buffered) -> Output;
-    pub fn stderr(mode: OutputMode = OutputMode::Unbuffered) -> Output;
-    pub fn to_file(path: StringView, mode: OutputMode = OutputMode::Buffered, file_mode: FileMode = FileMode::Write) -> Output;
+    pub static fn stdout(mode: OutputMode = OutputMode::Buffered) -> Output;
+    pub static fn stderr(mode: OutputMode = OutputMode::Unbuffered) -> Output;
+    pub static fn to_file(path: StringView, mode: OutputMode = OutputMode::Buffered, file_mode: FileMode = FileMode::Write) -> Output;
     pub fn is_open(this &const self) -> bool;
     pub fn buffering(this &const self) -> OutputMode;
     pub fn set_mode(this &self, mode: OutputMode);

@@ -11,7 +11,7 @@ pub enum MemoryOrder {
 pub class Atomic<T> {
     pub value: T;
 
-    pub fn new(initial: T) -> Atomic<T>;
+    pub static fn new(initial: T) -> Atomic<T>;
     pub fn load(this &const self, order: MemoryOrder = MemoryOrder::SeqCst) -> T;
     pub fn store(this &self, val: T, order: MemoryOrder = MemoryOrder::SeqCst);
     pub fn compare_exchange(this &self, expected: T, desired: T, order: MemoryOrder = MemoryOrder::SeqCst) -> bool;

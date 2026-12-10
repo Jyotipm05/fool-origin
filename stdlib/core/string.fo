@@ -11,8 +11,8 @@ pub class String {
     length: usize;
     capacity: usize;
 
-    pub fn create() -> String;
-    pub fn from_view(view: StringView) -> String;
+    pub static fn create() -> String;
+    pub static fn from_view(view: StringView) -> String;
     pub fn len(this &const self) -> usize;
     pub fn is_empty(this &const self) -> bool;
     pub fn reserve(this &self, capacity: usize);
