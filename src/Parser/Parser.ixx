@@ -43,6 +43,8 @@ class Parser {
     bool m_speculation_failed{false};
     bool m_no_struct_literal{false};               ///< Inside if/while/for headers: '{' opens the body
     bool m_in_angle_list{false};                   ///< Inside '<...>': '>' closes the list, not an operator
+    bool m_in_impl{false};                         ///< Parsing a method of an `impl` block (its receiver is the declaration's)
+    bool m_allow_auto{false};                      ///< The return type being parsed may be `&auto T` (a method with a deduced receiver)
     std::vector<CaptureName> m_pending_captures;   ///< `capture=[...]` of the call whose arguments were just parsed
     bool m_pending_has_capture{false};
 

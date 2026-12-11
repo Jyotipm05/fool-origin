@@ -170,6 +170,7 @@ private:
         span(t->m_span);
         u8(static_cast<uint8_t>(t->m_kind));
         boolean(t->m_is_const);
+        boolean(t->m_is_auto);
         syms(t->m_path);
         generic_args(t->m_generic_args);
         type(t->m_inner);
@@ -589,6 +590,7 @@ private:
         t->m_span = span();
         t->m_kind = enum8<TypeNodeKind>(static_cast<uint8_t>(TypeNodeKind::Function));
         t->m_is_const = boolean();
+        t->m_is_auto = boolean();
         t->m_path = syms();
         t->m_generic_args = generic_args();
         t->m_inner = type();
@@ -963,7 +965,7 @@ private:
             n->m_type_params = generic_params();
             n->m_is_async = boolean();
             n->m_has_body = boolean();
-            n->m_receiver.m_kind = enum8<ReceiverKind>(static_cast<uint8_t>(ReceiverKind::Inherited));
+            n->m_receiver.m_kind = enum8<ReceiverKind>(static_cast<uint8_t>(ReceiverKind::Deduced));
             n->m_receiver.m_self_name = sym();
             n->m_params = parameters();
             n->m_return_type = type();

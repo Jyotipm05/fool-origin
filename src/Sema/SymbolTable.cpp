@@ -90,7 +90,7 @@ std::string type_to_string(const TypeNode* type) {
         case TypeNodeKind::Pointer:
             return std::string(type->m_is_const ? "*const " : "*") + type_to_string(type->m_inner);
         case TypeNodeKind::Reference:
-            return std::string(type->m_is_const ? "&const " : "&") + type_to_string(type->m_inner);
+            return std::string(type->m_is_auto ? "&auto " : type->m_is_const ? "&const " : "&") + type_to_string(type->m_inner);
         case TypeNodeKind::Path: {
             std::string out = join(type->m_path, "::", [](SymbolID segment) { return std::string(text_of(segment)); });
             if (!type->m_generic_args.empty()) {

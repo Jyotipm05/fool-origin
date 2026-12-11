@@ -1,0 +1,22 @@
+/*
+   Misplaced `&auto`: it is only the result of a method that has a `this &auto self` receiver.
+*/
+
+module tests:negative:deduced_syntax_errors;
+
+class Slot {
+    value: i32;
+
+    pub fn plain(this &self) -> &auto i32;                  // expect-error: '&auto' is only for the result of a method with a 'this &auto self' receiver
+    pub static fn make() -> &auto i32;                      // expect-error: '&auto' is only for the result of a method with a 'this &auto self' receiver
+    pub fn param(this &auto self, other: &auto i32);        // expect-error: '&auto' is only for the result of a method with a 'this &auto self' receiver
+}
+
+fn free(value: &i32) -> &auto i32 {                          // expect-error: '&auto' is only for the result of a method with a 'this &auto self' receiver
+    return value;
+}
+
+fn main() -> i32 {
+    var local: &auto i32 = null;                            // expect-error: '&auto' is only for the result of a method with a 'this &auto self' receiver
+    return 0;
+}

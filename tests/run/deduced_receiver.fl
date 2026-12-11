@@ -1,0 +1,105 @@
+/*
+   Run test: the deduced receiver `this &auto self`. One method serves mutable and const objects: inside it `self` is read-only, and
+   its result `&auto T` is `&T` when the object can be modified (`*bag.at(0) = 10`) and `&const T` when it cannot (so a const object
+   can be read and not written). `Vec` and `String` declare `operator[]` this way: `v[i]` reads an element of a const vector.
+*/
+// expect-exit: 0
+
+module tests:run:deduced_receiver;
+
+#import @std:core;
+
+class Bag {
+    items: Vec<i32>;
+
+    pub static fn create() -> Bag;
+    pub fn add(this &self, value: i32);
+    pub fn at(this &auto self, index: usize) -> &auto i32;
+    pub fn first(this &auto self) -> &auto i32;
+    pub fn sum(this &const self) -> i32;
+    pub fn destroy(this &self);
+}
+
+impl Bag {
+    fn create() -> Bag {
+        return Bag { items: Vec<i32>::create() };
+    }
+
+    fn add(value: i32) {
+        self.items.push(value);
+    }
+
+    fn at(index: usize) -> &auto i32 {          /* `self` is read-only here, whatever the object is */
+        return &self.items[index];
+    }
+
+    fn first(this &auto self) -> &auto i32 {    /* the receiver may be written again, when it agrees */
+        return self.at(0);                      /* a deduced method calls another one: the answer stays read-only */
+    }
+
+    fn sum() -> i32 {
+        var total: i32 = 0;
+        var i: usize = 0;
+        while (i < self.items.len()) {
+            total = total + *self.at(i);
+            i = i + 1;
+        }
+        return total;
+    }
+
+    fn destroy() {
+        self.items.destroy();
+    }
+}
+
+fn filled() -> Bag {
+    var bag: Bag = Bag::create();
+    bag.add(1);
+    bag.add(2);
+    bag.add(3);
+    return bag;
+}
+
+fn read_through(bag: &const Bag) -> i32 {
+    return *bag.at(1) + *bag.first();
+}
+
+fn squares() -> Vec<i32> {
+    var out: Vec<i32> = Vec<i32>::create();
+    out << 1 << 4 << 9;
+    return out;
+}
+
+fn main() -> i32 {
+    var failures: i32 = 0;
+
+    /* a mutable object: the result is `&i32` and can be written through */
+    var bag: Bag = filled();
+    *bag.at(0) = 10;
+    var slot: &i32 = bag.at(2);
+    *slot = 30;
+    var head: &i32 = bag.first();
+    *head += 5;
+    if (bag.sum() != 15 + 2 + 30) { failures = failures + 1; }
+
+    /* a const object: the same method, a read-only result */
+    const frozen: Bag = filled();
+    var seen: &const i32 = frozen.at(1);
+    if (*seen != 2 || *frozen.first() != 1 || frozen.sum() != 6) { failures = failures + 1; }
+
+    /* a read-only borrow of a mutable object, and a field of a const holder */
+    if (read_through(&bag) != 2 + 15) { failures = failures + 1; }
+    if (read_through(&frozen) != 2 + 1) { failures = failures + 1; }
+
+    /* Vec and String index through a deduced receiver: reading a const one works */
+    const table: Vec<i32> = squares();
+    if (table[0] != 1 || table[2] != 9 || table.len() != 3) { failures = failures + 1; }
+    var copy: Vec<i32> = squares();
+    copy[1] = 40;
+    copy[2] += 1;
+    if (copy[1] != 40 || copy[2] != 10) { failures = failures + 1; }
+
+    bag.destroy();
+    copy.destroy();
+    return failures;
+}

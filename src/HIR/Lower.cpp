@@ -1008,6 +1008,7 @@ private:
             switch (decl->m_receiver.m_kind) {
                 case ReceiverKind::ByValue: declare(decl->m_receiver.m_self_name, self_type, true, true); break;
                 case ReceiverKind::ByConstRef:
+                case ReceiverKind::Deduced:   // read-only inside: one body serves mutable and const objects
                     declare(decl->m_receiver.m_self_name, view(TypeKind::Reference, true, self_type), true, true);
                     break;
                 default: declare(decl->m_receiver.m_self_name, view(TypeKind::Reference, false, self_type), true, true); break;
@@ -1841,6 +1842,10 @@ private:
             const ContextScope context(*this, generic_owner || generic_fn ? callee : nullptr);
             SubstScope scope(*this, bindings);
             return_type = lower_type(callee->m_return_type);
+            if (callee->m_return_type != nullptr && callee->m_return_type->m_is_auto && m_checker->deduced_call_is_mutable(call)) {
+                // `&auto T` of a method called on a mutable object is `&T` (the method itself is compiled with `&const T`)
+                return_type = view(TypeKind::Reference, false, ty(return_type).m_inner);
+            }
             for (size_t i = 0; i < count; ++i) param_types[i] = lower_type(callee->m_params[i].m_type);
         }
 
@@ -1885,7 +1890,7 @@ private:
                     receiver = wrap_one(ExprKind::AddrOf, ref_type, std::move(receiver));
                 }
                 const TypeId inner = ty(receiver->m_type).m_inner;
-                const TypeId target_view = view(TypeKind::Reference, kind == ReceiverKind::ByConstRef, inner);
+                const TypeId target_view = view(TypeKind::Reference, kind == ReceiverKind::ByConstRef || kind == ReceiverKind::Deduced, inner);
                 out->m_operands.push_back(coerce(std::move(receiver), target_view, call->m_span));
             }
         }

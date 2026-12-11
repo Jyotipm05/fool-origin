@@ -147,7 +147,7 @@ impl String {
         self.append(text);
     }
 
-    fn operator[](index: usize) -> &u8 {
+    fn operator[](index: usize) -> &auto u8 {
         if (index >= self.length) {
             Panic::abort("String: index out of bounds");
         }

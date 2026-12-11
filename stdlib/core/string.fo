@@ -32,7 +32,7 @@ pub class String {
        `text.append("n = ").append_i64(5).append("\n")` or `(text << "n = ").append_i64(5)`. */
     pub fn operator<<(this &self, text: StringView) -> &String;
     pub fn operator+=(this &self, text: StringView);
-    pub fn operator[](this &self, index: usize) -> &u8;
+    pub fn operator[](this &auto self, index: usize) -> &auto u8;
     pub fn operator==(this &const self, other: StringView) -> bool;
     pub fn operator!=(this &const self, other: StringView) -> bool;
 }

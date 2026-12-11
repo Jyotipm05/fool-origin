@@ -491,6 +491,35 @@ Methods have no hidden `this`; the receiver is the first parameter and says how 
 | `this &const self` | read-only borrow |
 | `this &self` | mutable borrow |
 | `this self` | consumes the object; it cannot be used afterwards (checked) |
+| `this &auto self` | deduced: read-only inside; the result `&auto T` takes the constness of the object (see below) |
+
+#### Deduced receiver: `this &auto self`
+
+Some methods only hand out a reference into the object: the element of a vector, a field of a struct. For a mutable object the
+caller should get a mutable reference, for a const object a read-only one, and writing both versions of the method would be
+repetition. `&auto` says that, and it can be read as "`&` or `&const`, whichever the object allows":
+
+```fool
+class Bag {
+    items: Vec<i32>;
+    pub fn at(this &auto self, index: usize) -> &auto i32;   /* the receiver and the result are deduced together */
+}
+impl Bag {
+    fn at(index: usize) -> &auto i32 { return &self.items[index]; }
+}
+
+var bag = Bag::create();
+*bag.at(0) = 10;                  /* bag is mutable: the result is &i32 */
+const frozen = Bag::create();
+var seen: &const i32 = frozen.at(0);   /* frozen is const: the result is &const i32; `*frozen.at(0) = 1` is an error */
+```
+
+The method is compiled once, with `self` read-only, so inside it `self.field = x` and calls of `this &self` methods are errors
+(a deduced method calling another deduced one keeps the answer read-only). At the call the object decides: a mutable variable,
+a field of one, or `*p` of a `*T` / `&T` gives `&T`; a `const` variable, a `&const T` or a `*const T` gives `&const T`. `&auto` is
+only allowed as the outermost type of the result of a method whose receiver is `this &auto self`; an `impl` block writes it the
+same way as the declaration. `Vec` and `String` declare `operator[]` like this, so `v[i]` works on a const vector and `v[i] = x`
+needs a mutable one.
 
 ### Static and non-static members
 
@@ -749,7 +778,7 @@ A class gives meaning to an operator by declaring a method named `operator<op>` 
 | :--- | :--- | :--- |
 | `a + b` (also `- * / % & \| ^ << >> == != < <= > >=`) | `a.operator+(b)` | `fn operator+(this &const self, other: T) -> R` |
 | `a += b` (also `-= *= ...`) | `a.operator+=(b)` | `fn operator+=(this &self, other: T)` |
-| `a[i]` | `*a.operator[](i)` | `fn operator[](this &self, index: usize) -> &E` |
+| `a[i]` | `*a.operator[](i)` | `fn operator[](this &auto self, index: usize) -> &auto E` (or `this &self` / `-> &E`) |
 
 The parameter may be a value or a reference (`&const T`; the operand is then passed by reference, so it must be a place). A class
 declares one `operator<op>`: there is no overloading by argument type. `operator[]` returns a reference, which is why `a[i] = x`

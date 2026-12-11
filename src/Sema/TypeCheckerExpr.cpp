@@ -293,7 +293,15 @@ void TypeCheckerPass2::check_struct_literal(const StructLiteralExpr* lit) {
 
 void TypeCheckerPass2::check_mutation_target(const ExprNode* target, SourceSpan span) {
     const SymbolBinding* root = root_binding(target);
-    if (root == nullptr) return;
+    if (root == nullptr) {
+        // `*call() = x`: the reference or pointer the call returns decides (`&auto T` of a const object is `&const T`)
+        if (const auto* unary = dynamic_cast<const UnaryExpr*>(target); unary != nullptr && unary->m_op == TokenKind::Star) {
+            if (const StaticType view = infer_type(unary->m_operand); view.is_view() && view.m_const) {
+                m_diag.error(span, "cannot assign through a const reference or pointer returned by a call");
+            }
+        }
+        return;
+    }
     std::string root_name = name_of(root->m_name);
     if (root->m_is_view) {
         // Writing through a reference or pointer depends on the view's constness only.
@@ -545,6 +553,22 @@ const ClassDeclNode* TypeCheckerPass2::receiver_class(const ExprNode* expr) {
     return type.m_kind == StaticType::Kind::Named ? m_pass0.find_class(type.m_name) : nullptr;
 }
 
+bool TypeCheckerPass2::receiver_is_mutable(const ExprNode* expr) {
+    if (const auto* id = dynamic_cast<const IdentifierExpr*>(expr)) {
+        if (const SymbolBinding* binding = lookup(id->m_identifier)) {
+            return binding->m_is_view ? !binding->m_is_const_view : binding->m_binding_kind == BindingKind::Mutable;
+        }
+        const VarDeclNode* global = m_pass0.find_global_from(m_namespace, id->m_identifier);
+        return global != nullptr && global->m_kind == BindingKind::Mutable;
+    }
+    const StaticType type = infer_type(expr);
+    if (type.is_view()) return !type.m_const;   // reached through a pointer or reference: that view decides
+    if (const auto* member = dynamic_cast<const MemberExpr*>(expr)) return receiver_is_mutable(member->m_object);
+    if (const auto* index = dynamic_cast<const IndexExpr*>(expr)) return receiver_is_mutable(index->m_base);
+    if (const auto* unary = dynamic_cast<const UnaryExpr*>(expr); unary != nullptr && unary->m_op == TokenKind::Star) return receiver_is_mutable(unary->m_operand);
+    return false;
+}
+
 /// `this &self` on a chain of fields (`a.b.c.method()`): the variable at its root must be mutable, and no pointer or reference may
 /// lie on the way (the pointee decides there, which is not tracked).
 void TypeCheckerPass2::check_mutable_receiver_chain(const MemberExpr* call_member, const std::string& display) {
@@ -664,6 +688,9 @@ void TypeCheckerPass2::check_call(const CallExpr* call) {
         check_serialize_call(call);
     } else if (target != nullptr) {
         bind_arguments(target, call, display, receiver_object);
+        if (target->m_receiver.m_kind == ReceiverKind::Deduced && receiver_object != nullptr && receiver_is_mutable(receiver_object)) {
+            m_mutable_deduced_calls.insert(call);   // `&auto T` is `&T` here (and `&const T` on a const object)
+        }
     } else if (const StaticType callee_type = infer_type(call->m_callee); callee_type.m_kind == StaticType::Kind::Function) {
         check_function_value_call(call, callee_type, callee_lambda, display);
     }

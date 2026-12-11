@@ -24,6 +24,7 @@ module;
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -554,6 +555,7 @@ class TypeCheckerPass2 {
     std::deque<MemberExpr> m_operator_callees;                        ///< their callees
     std::deque<UnaryExpr> m_operator_references;                      ///< `&b` of an argument whose parameter is a reference
     std::unordered_map<const ExprNode*, const CallExpr*> m_operator_call_of;   ///< operator expression -> the call it means
+    std::unordered_set<const CallExpr*> m_mutable_deduced_calls;      ///< calls of a `this &auto self` method on an object that can be modified
 
 public:
     // 2. Constructors in the MIDDLE
@@ -576,6 +578,8 @@ public:
     [[nodiscard]] const ResolvedCall* find_resolved_call(const CallExpr* call) const;
     /// The call an operator expression (`a + b`, `a += b`, `a[i]`) of a class means: `a.operator+(b)`; null for a built-in operator.
     [[nodiscard]] const CallExpr* find_operator_call(const ExprNode* expr) const;
+    /// A call of a `this &auto self` method: true when its receiver is a mutable object, so its `&auto T` result is `&T` (else `&const T`).
+    [[nodiscard]] bool deduced_call_is_mutable(const CallExpr* call) const { return m_mutable_deduced_calls.contains(call); }
     /// The branch of a compile-time `@if` / `@elif` / `@else` statement that is active for the target, or nullptr when none is.
     [[nodiscard]] const ConditionalBranch* active_branch(const ConditionalStmt* stmt) const { return select_branch(stmt, false); }
     /// Inferred type of every expression the checker visited (Unknown entries are kept: "could not tell").
@@ -669,6 +673,8 @@ private:
     /// The class of a receiver expression, from the declared types of the variables, fields and callees it is made of; null if unknown.
     [[nodiscard]] const ClassDeclNode* receiver_class(const ExprNode* expr);
     void check_mutable_receiver_chain(const MemberExpr* call_member, const std::string& display);
+    /// Whether the object an expression designates can be modified: its variable is mutable and no const pointer or reference is on the way.
+    [[nodiscard]] bool receiver_is_mutable(const ExprNode* expr);
     /// Builds `lhs.operator<op>(rhs)` when the class of `lhs` declares it (`rhs` is null for no argument); null otherwise.
     const CallExpr* make_operator_call(const ExprNode* expr, ExprNode* lhs, ExprNode* rhs, std::string_view operator_name);
     // Lambdas and function values (TypeCheckerLambda.cpp)

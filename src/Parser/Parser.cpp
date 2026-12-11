@@ -731,7 +731,19 @@ TypeNode* Parser::parse_type_without_optional(bool allow_generic_args) {
         TypeNodeKind kind = check(TokenKind::Star) ? TypeNodeKind::Pointer : TypeNodeKind::Reference;
         advance();
         auto* view = m_arena.create<TypeNode>(kind);
-        view->m_is_const = match(TokenKind::KwConst);   // `*const T` / `&const T`: nothing reachable through the view can be modified
+        if (kind == TypeNodeKind::Reference && current().m_kind == TokenKind::Identifier &&
+            current().m_symbol_id == StringInterner::get().intern("auto") &&
+            (peek().m_kind == TokenKind::Identifier || peek().m_kind == TokenKind::Star || peek().m_kind == TokenKind::Ampersand)) {
+            if (!m_allow_auto) {
+                error_here("'&auto' is only for the result of a method with a 'this &auto self' receiver (it is '&const' for a const object, '&' for a mutable one)");
+            }
+            advance();
+            m_allow_auto = false;   // only the outermost reference of the result
+            view->m_is_const = true;   // seen from inside the method, the result is read-only
+            view->m_is_auto = true;
+        } else {
+            view->m_is_const = match(TokenKind::KwConst);
+        }   // `*const T` / `&const T`: nothing reachable through the view can be modified
         view->m_inner = parse_type_without_optional(allow_generic_args);
         view->m_span = span_from(start);
         return view->m_inner ? view : nullptr;

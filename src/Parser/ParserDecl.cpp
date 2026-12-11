@@ -555,7 +555,13 @@ void Parser::parse_parameters(FunctionDeclNode* fn) {
             advance();
             kind = ReceiverKind::ByConstRef;
         } else if (match(TokenKind::Ampersand)) {
-            kind = match(TokenKind::KwConst) ? ReceiverKind::ByConstRef : ReceiverKind::ByMutRef;
+            if (current().m_kind == TokenKind::Identifier && current().m_symbol_id == StringInterner::get().intern("auto") &&
+                peek().m_kind == TokenKind::Identifier) {
+                advance();   // `this &auto self`: `&self` for a mutable object, `&const self` for a const one
+                kind = ReceiverKind::Deduced;
+            } else {
+                kind = match(TokenKind::KwConst) ? ReceiverKind::ByConstRef : ReceiverKind::ByMutRef;
+            }
         }
         Token self_name = consume(TokenKind::Identifier, "Expected receiver name after 'this'");
         fn->m_receiver = ReceiverDecl{kind, self_name.m_symbol_id};
@@ -641,7 +647,10 @@ FunctionDeclNode* Parser::parse_function(bool is_async) {
     consume(TokenKind::CloseParen, "Expected ')' after parameter list");
 
     if (match(TokenKind::Arrow)) {
+        // `-> &auto T` belongs to a method that has a deduced receiver (or one in an `impl` block, which inherits it)
+        m_allow_auto = fn->m_receiver.m_kind == ReceiverKind::Deduced || (m_in_impl && fn->m_receiver.m_kind == ReceiverKind::None);
         fn->m_return_type = parse_type();
+        m_allow_auto = false;
     }
 
     if (check(TokenKind::OpenBrace)) {
@@ -674,7 +683,10 @@ void Parser::parse_impl(ModuleAST* module_ast) {
         const bool is_async = match(TokenKind::KwAsync);
         if (match(TokenKind::KwFn)) {
             const SourceLocation fn_start = current().m_span.m_start;
-            if (FunctionDeclNode* fn = parse_function(is_async)) {
+            m_in_impl = true;
+            FunctionDeclNode* parsed = parse_function(is_async);
+            m_in_impl = false;
+            if (FunctionDeclNode* fn = parsed) {
                 if (fn->m_owner != INVALID_SYMBOL_ID || !fn->m_owner_args.empty()) {
                     error(fn->m_span, "inside an 'impl' a method is written 'fn name(...)', without the type and '::'");
                 } else if (!fn->m_has_body) {

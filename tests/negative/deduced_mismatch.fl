@@ -1,0 +1,19 @@
+/*
+   An `impl` method must agree with the declaration on `&auto`: the result of a deduced method is written `&auto T` in both.
+*/
+
+module tests:negative:deduced_mismatch;
+
+class Box {
+    value: i32;
+
+    pub fn view(this &auto self) -> &auto i32;
+}
+
+impl Box {
+    fn view() -> &i32 { return &self.value; }               // expect-error: declaration of 'Box::view' this &auto self() -> &i32 does not match its earlier declaration this &auto self() -> &auto i32
+}
+
+fn main() -> i32 {
+    return 0;
+}

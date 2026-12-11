@@ -64,6 +64,7 @@ namespace fool {
                 case ReceiverKind::ByConstRef: return "this &const self";
                 case ReceiverKind::ByMutRef: return "this &self";
                 case ReceiverKind::Inherited: return "(receiver of the declaration)";
+                case ReceiverKind::Deduced: return "this &auto self";
             }
             return "";
         }
@@ -608,7 +609,9 @@ namespace fool {
                                    ? fn->m_owner
                                    : (owner != nullptr ? owner->m_name : INVALID_SYMBOL_ID);
             self.m_is_view = fn->m_receiver.m_kind != ReceiverKind::ByValue;
-            self.m_is_const_view = fn->m_receiver.m_kind == ReceiverKind::ByConstRef;
+            // `this &auto self` is read-only inside: the body is compiled once, for mutable and const objects alike
+            const bool read_only_receiver = fn->m_receiver.m_kind == ReceiverKind::ByConstRef || fn->m_receiver.m_kind == ReceiverKind::Deduced;
+            self.m_is_const_view = read_only_receiver;
             if (self.m_type_name != INVALID_SYMBOL_ID) {
                 StaticType owner_type;
                 owner_type.m_kind = StaticType::Kind::Named;
@@ -617,7 +620,7 @@ namespace fool {
                     self.m_static_type = owner_type;
                 } else {
                     self.m_static_type.m_kind = StaticType::Kind::Reference;
-                    self.m_static_type.m_const = fn->m_receiver.m_kind == ReceiverKind::ByConstRef;
+                    self.m_static_type.m_const = read_only_receiver;
                     self.m_static_type.m_pointee = std::make_shared<StaticType>(owner_type);
                 }
             }

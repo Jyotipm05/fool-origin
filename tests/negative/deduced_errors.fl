@@ -1,0 +1,47 @@
+/*
+   The deduced receiver `this &auto self`: its result `&auto T` is read-only for a const object, and `self` is read-only inside.
+*/
+
+module tests:negative:deduced_errors;
+
+class Cell {
+    value: i32;
+    cells: *i32;
+
+    pub fn at(this &auto self, index: usize) -> &auto i32;
+    pub fn poke(this &auto self);
+    pub fn set(this &self, value: i32);
+    pub fn plain(this &self) -> &i32;
+}
+
+impl Cell {
+    fn at(index: usize) -> &auto i32 {
+        return &self.cells[index];
+    }
+
+    fn poke() {
+        self.value = 1;                                     // expect-error: cannot assign through 'self': it is a const reference or pointer
+        self.set(2);                                        // expect-error: cannot call 'Cell::set' (takes 'this &self') on immutable 'self'
+    }
+
+    fn set(value: i32) {
+        self.value = value;
+    }
+
+    fn plain() -> &i32 {
+        return &self.value;
+    }
+}
+
+fn main() -> i32 {
+    var data: i32 = 1;
+    var mutable: Cell = Cell { value: 0, cells: &data };
+    const frozen: Cell = Cell { value: 0, cells: &data };
+
+    *mutable.at(0) = 5;
+    var ok: &i32 = mutable.at(0);
+    *frozen.at(0) = 6;                                      // expect-error: cannot assign through a const reference or pointer returned by a call
+    var bad: &i32 = frozen.at(0);                           // expect-error: cannot convert '&const i32' to '&i32'
+    var fine: &const i32 = frozen.at(0);
+    return *ok + *fine + *bad;
+}

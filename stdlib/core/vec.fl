@@ -96,7 +96,7 @@ impl Vec<T> {
         self.push(value);
     }
 
-    fn operator[](index: usize) -> &T {
+    fn operator[](index: usize) -> &auto T {
         if (index >= self.length) {
             Panic::abort("Vec: index out of bounds");
         }

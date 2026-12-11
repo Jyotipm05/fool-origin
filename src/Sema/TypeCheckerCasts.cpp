@@ -315,7 +315,9 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
             }
         }
         if (fn == nullptr || !fn->m_type_params.empty() || fn->m_return_type == nullptr) return {};
-        return static_type_of(fn->m_return_type);
+        StaticType result = static_type_of(fn->m_return_type);
+        if (fn->m_return_type->m_is_auto) result.m_const = !deduced_call_is_mutable(call);   // `&auto T`: the receiver decides
+        return result;
     }
     return {};
 }

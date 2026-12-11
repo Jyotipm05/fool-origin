@@ -32,7 +32,8 @@ enum class ReceiverKind {
     ByValue,    ///< Consuming move receiver: 'this self'
     ByConstRef, ///< Read-only borrowed receiver: 'this &const self'
     ByMutRef,   ///< Mutable borrowed receiver: 'this &self' (default)
-    Inherited   ///< A method in an `impl` block that writes no receiver: the symbol table copies it from the declaration in the class
+    Inherited,  ///< A method in an `impl` block that writes no receiver: the symbol table copies it from the declaration in the class
+    Deduced     ///< 'this &auto self': read-only inside, and the result `&auto T` is `&T` for a mutable object and `&const T` otherwise
 };
 
 /**
@@ -141,6 +142,7 @@ public:
     // 1. Member variables
     TypeNodeKind m_kind{TypeNodeKind::Path};
     bool m_is_const{false};              ///< '*const' / '&const'
+    bool m_is_auto{false};               ///< '&auto T' (return type of a 'this &auto self' method): the constness of the receiver decides
     std::vector<SymbolID> m_path;        ///< Path segments (Path only)
     std::vector<GenericArg> m_generic_args;
     TypeNode* m_inner{nullptr};          ///< Pointee / referent (Pointer, Reference), wrapped type (Optional), result (Function)

@@ -26,5 +26,5 @@ pub class Vec<T> {
        place: `v[i] = x`, `v[i] += 1`). */
     pub fn operator<<(this &self, value: T) -> &Vec<T>;
     pub fn operator+=(this &self, value: T);
-    pub fn operator[](this &self, index: usize) -> &T;
+    pub fn operator[](this &auto self, index: usize) -> &auto T;
 }

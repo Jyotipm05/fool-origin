@@ -319,7 +319,7 @@ fn ByteBuffer::destroy(this self) {
 }
 ```
 
-A member without a receiver belongs to the type, not to an object, and is declared `static` (`static fn create() -> ByteBuffer;`, called `ByteBuffer::create()`); the same goes for variables of the type (`static var created: i64 = 0;`, read and written as `ByteBuffer::created`). See [Static and non-static members](docs/language.md).
+A receiver `this &auto self` with a result `&auto T` takes the constness of the object (`&T` for a mutable one, `&const T` for a const one), which is how `Vec` and `String` declare `operator[]`. A member without a receiver belongs to the type, not to an object, and is declared `static` (`static fn create() -> ByteBuffer;`, called `ByteBuffer::create()`); the same goes for variables of the type (`static var created: i64 = 0;`, read and written as `ByteBuffer::created`). See [Static and non-static members](docs/language.md).
 
 Definitions can also be grouped in an `impl` block, where a method writes neither the type nor its receiver (it takes the one of its declaration in the class):
 
