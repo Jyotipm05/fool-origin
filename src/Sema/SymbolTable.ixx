@@ -461,6 +461,7 @@ struct StaticType {
     SymbolID m_name{INVALID_SYMBOL_ID};     ///< Primitive or nominal type name
     unsigned m_bits{0};                     ///< Int/Float width in bits; 0 for an untyped literal
     bool m_signed{false};
+    bool m_char{false};                     ///< Int that is a character (`char8`, `char`): not an integer for conversions and arithmetic
     bool m_literal{false};                  ///< Type of a literal: adapts to its context
     bool m_const{false};                    ///< Pointer/Reference: the pointee is read-only
     std::shared_ptr<StaticType> m_pointee;  ///< Pointer/Reference target, the wrapped type of an Optional, the result of a Function (Void when none)
@@ -573,6 +574,8 @@ public:
     /// Checks every active declaration known to the Pass 0 table. Returns true if no errors were reported.
     bool check_module();
     bool check_function(const FunctionDeclNode* fn, const ClassDeclNode* owner);
+    /// A constructor body: every field is assigned once before `self` is used and before the constructor ends (CtorChecker.cpp).
+    void check_constructor_init(const FunctionDeclNode* fn, const ClassDeclNode* owner);
     /// Calls whose arguments were bound without errors, with canonical slot order and defaults filled.
     [[nodiscard]] const std::vector<ResolvedCall>& resolved_calls() const { return m_resolved_calls; }
     [[nodiscard]] const ResolvedCall* find_resolved_call(const CallExpr* call) const;

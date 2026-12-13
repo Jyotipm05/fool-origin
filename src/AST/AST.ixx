@@ -667,6 +667,9 @@ public:
     std::vector<GenericParam> m_type_params;    ///< `fn name<T>(...)`
     bool m_is_async{false};                     ///< Lowers to a poll-based state machine
     bool m_has_body{false};                     ///< false for interface declarations ending in ';'
+    bool m_is_ctor{false};                      ///< `ctor name(this &out self, ...)`: builds a value of the owner, the result type is the owner
+    bool m_is_dtor{false};                      ///< `dtor(this &self)`: runs when a value of the owner is dropped
+    SymbolID m_ctor_self{INVALID_SYMBOL_ID};    ///< a constructor: the name of the object under construction (`self`)
     ReceiverDecl m_receiver;
     std::vector<ParameterDecl> m_params;
     TypeNode* m_return_type{nullptr};           ///< nullptr means void

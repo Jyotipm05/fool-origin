@@ -17,7 +17,6 @@ class Bag {
     pub fn at(this &auto self, index: usize) -> &auto i32;
     pub fn first(this &auto self) -> &auto i32;
     pub fn sum(this &const self) -> i32;
-    pub fn destroy(this &self);
 }
 
 impl Bag {
@@ -45,10 +44,6 @@ impl Bag {
             i = i + 1;
         }
         return total;
-    }
-
-    fn destroy() {
-        self.items.destroy();
     }
 }
 
@@ -99,7 +94,5 @@ fn main() -> i32 {
     copy[2] += 1;
     if (copy[1] != 40 || copy[2] != 10) { failures = failures + 1; }
 
-    bag.destroy();
-    copy.destroy();
     return failures;
 }

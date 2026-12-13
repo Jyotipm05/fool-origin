@@ -17,7 +17,7 @@ enum InputSource {
      read_bytes   up to `count` bytes     read_all   everything that is left
    Every `read_*` that fills a `String` clears it first and returns false (leaving it empty) when there was nothing to read, so the
    usual loop is `while (input.read_line(&line)) { ... }`. `Input::stdin()` reads the standard input in blocks: do not mix it with
-   `IO::read_line`, which reads byte by byte and would miss what the block already took. An `Input` must be closed once.
+   `IO::read_line`, which reads byte by byte and would miss what the block already took. An `Input` closes its file when it is dropped; `close` does it earlier.
 */
 pub class Input {
     source: InputSource;

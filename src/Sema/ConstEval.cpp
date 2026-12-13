@@ -104,6 +104,8 @@ ScalarType scalar_type_of(const TypeNode* type, unsigned pointer_width) {
     if (name == "u32") return {Kind::Int, 32, false};
     if (name == "u64") return {Kind::Int, 64, false};
     if (name == "usize") return {Kind::Int, pointer_width, false};
+    if (name == "char8") return {Kind::Int, 8, false};
+    if (name == "char") return {Kind::Int, 32, false};
     if (name == "f32") return {Kind::Float, 32, true};
     if (name == "f64") return {Kind::Float, 64, true};
     if (name == "bool") return {Kind::Bool, 8, false};

@@ -150,17 +150,20 @@ struct ClassView {
     std::vector<TypeId> m_args;
 };
 
-class Lowerer {
+class Lowerer final : public DropHost {
     // 1. Member variables
     const TypeCheckerPass2* m_checker;               ///< of the module whose function is being lowered (an instance uses its template's)
     const SymbolTablePass0* m_pass0;                 ///< likewise
     const ModuleContext m_own;                       ///< the module being lowered
     std::unordered_map<const DeclNode*, ModuleContext> m_home;   ///< function and class declarations (of this and the imported modules) -> their module
     Module& m_module;
+    DropPass m_drops;                                ///< destructor calls and move checking, run on every lowered function
     Function* m_fn{nullptr};
     std::vector<std::vector<std::pair<SymbolID, LocalId>>> m_scopes;
     bool m_isolated{false};   ///< lowering a parameter default: the caller's locals are not visible
     std::unordered_map<LocalId, TypeId> m_retypes;   ///< literal-initialized locals of the current function and the type their uses demand
+    LocalId m_ctor_self{NO_LOCAL};                   ///< the object a constructor under lowering builds
+    Function* m_ctor_fn{nullptr};                    ///< the function that constructor is (a lambda inside it has its own returns)
     std::unordered_set<LocalId> m_defaulted;         ///< locals of the current attempt whose type came from an untyped literal
     std::vector<std::unique_ptr<BinaryExpr>> m_compound_nodes;   ///< `a += b` read as `a = a + b`: the `a + b` the lowering builds
     Bindings m_subst;                                ///< type arguments of the function being lowered
@@ -208,7 +211,7 @@ class Lowerer {
 public:
     // 2. Constructors
     Lowerer(const TypeCheckerPass2& checker, const SymbolTablePass0& pass0, std::span<const ModuleContext> imported, Module& module)
-        : m_checker(&checker), m_pass0(&pass0), m_own{&pass0, &checker}, m_module(module) {
+        : m_checker(&checker), m_pass0(&pass0), m_own{&pass0, &checker}, m_module(module), m_drops(module, *this) {
         // Imported modules first, so that this module's own declarations win if one pointer were ever listed twice.
         for (const ModuleContext& context : imported) index_declarations(context);
         index_declarations(m_own);
@@ -245,6 +248,54 @@ public:
             const Instantiation instantiation = m_queue[i];   // copied: lowering may request more and move the queue
             lower_function(instantiation.m_decl, instantiation.m_owner, &instantiation);
         }
+    }
+
+    // 4. DropHost
+    [[nodiscard]] const ClassInfo* class_of(TypeId type) override {
+        const Type& shape = ty(type);
+        if (shape.m_kind != TypeKind::Named) return nullptr;
+        const SymbolID name = shape.m_name;
+        if (const ClassInfo* known = m_module.find_class(name)) return known;
+        const std::optional<ClassView> view = lookup_class(type);
+        if (!view.has_value()) return nullptr;
+        register_class(view->m_decl, name, view->m_args);
+        return m_module.find_class(name);
+    }
+
+    [[nodiscard]] ExprPtr destructor_call(TypeId class_type, ExprPtr address, SourceSpan span) override {
+        const ClassView cls = class_view(class_type, span);
+        const FunctionDeclNode* declaration = nullptr;
+        for (const FunctionDeclNode* method : cls.m_decl->m_methods) {
+            if (method->m_is_dtor) declaration = method;
+        }
+        if (declaration == nullptr) fail("'" + m_module.m_types.text(class_type) + "' has no destructor", span);
+        const FunctionDeclNode* callee = find_definition(declaration);
+        if (callee == nullptr) fail("the destructor of '" + m_module.m_types.text(class_type) + "' has no definition", span);
+        std::string display = canonical_name(callee, cls.m_decl);
+        if (!cls.m_decl->m_type_params.empty()) {
+            std::vector<SymbolID> owner_params;   // the owner's parameters as the definition spells them
+            if (!callee->m_owner_args.empty()) {
+                for (const GenericArg& arg : callee->m_owner_args) {
+                    if (arg.m_type == nullptr || arg.m_type->m_kind != TypeNodeKind::Path || arg.m_type->m_path.size() != 1) {
+                        fail("destructor of a generic type whose owner arguments are not plain type parameters", span);
+                    }
+                    owner_params.push_back(arg.m_type->m_path[0]);
+                }
+            } else {
+                for (const GenericParam& param : cls.m_decl->m_type_params) owner_params.push_back(param.m_name);
+            }
+            if (owner_params.size() != cls.m_args.size()) fail("owner arguments of the destructor do not match the type's parameters", span);
+            Bindings bindings;
+            for (const auto& [name, arg] : std::views::zip(owner_params, cls.m_args)) bindings[name] = arg;
+            display = m_module.m_types.text(class_type) + "::dtor";
+            request_instance(callee, cls.m_decl, std::move(bindings), class_type, display, span);
+        }
+        ExprPtr out = node(ExprKind::Call, void_type(), span);
+        out->m_callee = callee;
+        out->m_text = display;
+        out->m_name = callee->m_name;
+        out->m_operands.push_back(std::move(address));
+        return out;
     }
 
 private:
@@ -341,6 +392,8 @@ private:
         if (name == "u32") return integer(32, false);
         if (name == "u64") return integer(64, false);
         if (name == "usize") return integer(pointer_bits, false);
+        if (name == "char8") return integer(8, false);    // a UTF-8 code unit: an 8-bit unsigned integer that is a distinct type
+        if (name == "char") return integer(32, false);    // a Unicode scalar value
         if (name == "f32") return real(32);
         if (name == "f64") return real(64);
         return std::nullopt;
@@ -582,6 +635,11 @@ private:
         }
         if (const ClassDeclNode* cls = m_pass0->find_class(type.m_name); cls != nullptr && cls->m_type_params.empty()) {
             result.m_decl = cls;
+            return result;
+        }
+        // A class of another module (the instance of a generic from a library lowered with the library's names): already recorded.
+        if (const ClassInfo* info = m_module.find_class(type.m_name); info != nullptr && info->m_decl != nullptr && info->m_decl->m_type_params.empty()) {
+            result.m_decl = info->m_decl;
             return result;
         }
         return std::nullopt;
@@ -908,11 +966,26 @@ private:
             m_retypes.clear();
             lower_attempts(instantiation != nullptr ? instantiation->m_bindings : Bindings{},
                            [&] { lower_body(decl, owner, owner_name, instantiation); });
+            if (m_fn->m_lowered) run_drops();
         }
         m_fn = nullptr;
         // The lambdas written in the function (and in those lambdas) are functions of their own, lowered now.
         for (size_t i = 0; i < m_pending.size(); ++i) lower_pending_lambda(m_pending[i]);
         m_pending.clear();
+    }
+
+    /// Inserts the destructor calls of the function just lowered and checks its moves.
+    void run_drops() {
+        try {
+            m_drops.run(*m_fn);
+        } catch (const NotLowerable& reason) {
+            m_fn->m_lowered = false;
+            m_fn->m_reason = reason.m_reason;
+            m_fn->m_reason_span = reason.m_span;
+            m_fn->m_body.clear();
+            m_fn->m_locals.clear();
+            m_fn->m_param_count = 0;
+        }
     }
 
     /// Runs `lower` on the current function (`m_fn`) until it settles: once per literal-initialized local that turns out to
@@ -986,6 +1059,7 @@ private:
             lower_statements(decl->m_body, m_fn->m_body);
             pop_scope();
         });
+        if (m_fn->m_lowered) run_drops();
         m_checker = saved_checker;
         m_pass0 = saved_pass0;
         m_fn = nullptr;
@@ -1016,8 +1090,35 @@ private:
         }
         for (const ParameterDecl& param : decl->m_params) declare(param.m_name, lower_type(param.m_type), true, true);
         m_fn->m_param_count = m_fn->m_locals.size();
+        if (decl->m_is_ctor) {
+            // A constructor fills the object `self` field by field (the checker proved that every field is set) and hands it back.
+            TypeId self_type = instantiation != nullptr ? instantiation->m_self : NO_TYPE;
+            if (self_type == NO_TYPE) {
+                if (owner_name == INVALID_SYMBOL_ID) fail("constructor without an owner type", decl->m_span);
+                self_type = named(owner_name);
+            }
+            Stmt let = make_stmt(StmtKind::Let, decl->m_span);
+            let.m_local = declare(decl->m_ctor_self, self_type, true, false);
+            m_ctor_self = let.m_local;
+            m_fn->m_ctor_self = let.m_local;
+            m_ctor_fn = m_fn;
+            m_fn->m_body.push_back(std::move(let));
+        }
         lower_statements(decl->m_body, m_fn->m_body);
+        if (decl->m_is_ctor && (m_fn->m_body.empty() || m_fn->m_body.back().m_kind != StmtKind::Return)) {
+            m_fn->m_body.push_back(return_self(decl->m_span));
+        }
+        m_ctor_self = NO_LOCAL;
+        m_ctor_fn = nullptr;
         pop_scope();
+    }
+
+    /// `return self;` of a constructor.
+    [[nodiscard]] Stmt return_self(SourceSpan span) {
+        Stmt ret = make_stmt(StmtKind::Return, span);
+        ret.m_expr = node(ExprKind::Local, m_fn->m_locals[m_ctor_self].m_type, span);
+        ret.m_expr->m_local = m_ctor_self;
+        return ret;
     }
 
     // ---- statements ----------------------------------------------------------------------------
@@ -1042,6 +1143,10 @@ private:
 
     void lower_statement(const StmtNode* stmt, std::vector<Stmt>& out) {
         if (const auto* ret = dynamic_cast<const ReturnStmt*>(stmt)) {
+            if (m_ctor_self != NO_LOCAL && m_ctor_fn == m_fn) {   // `return;` in a constructor hands back the finished object
+                out.push_back(return_self(stmt->m_span));
+                return;
+            }
             Stmt s = make_stmt(StmtKind::Return, stmt->m_span);
             if (ret->m_value != nullptr) {
                 if (ty(m_fn->m_return).m_kind == TypeKind::Never) fail("'return' in a function that never returns", stmt->m_span);
@@ -1242,14 +1347,14 @@ private:
     [[nodiscard]] ExprPtr lower_expr(const ExprNode* e, TypeId expected) {
         if (e == nullptr) fail("missing expression", SourceSpan{});
         if (const auto* literal = dynamic_cast<const IntegerLiteralExpr*>(e)) {
-            if (const TypeId real = literal_type(expected, TypeKind::Float, NO_TYPE); real != NO_TYPE) {
+            if (const TypeId real = literal_type(expected, TypeKind::Float, NO_TYPE); real != NO_TYPE && !literal->m_is_char) {
                 // An integer literal adapts to a floating-point context (`scale: f32 = 1`).
                 ExprPtr out = node(ExprKind::FloatLit, real, e->m_span);
                 out->m_float = static_cast<double>(literal->m_value);
                 return out;
             }
             const bool fits_i32 = literal->m_value >= INT32_MIN && literal->m_value <= INT32_MAX;
-            ExprPtr out = node(ExprKind::IntLit, literal_type(expected, TypeKind::Int, prim(literal->m_is_char ? "u32" : fits_i32 ? "i32" : "i64")), e->m_span);
+            ExprPtr out = node(ExprKind::IntLit, literal_type(expected, TypeKind::Int, prim(literal->m_is_char ? "char" : fits_i32 ? "i32" : "i64")), e->m_span);
             out->m_int = literal->m_value;
             return out;
         }
@@ -1302,6 +1407,14 @@ private:
         if (const auto* literal = dynamic_cast<const StructLiteralExpr*>(e)) return lower_struct_literal(literal);
         if (const auto* match = dynamic_cast<const MatchExpr*>(e)) return lower_match_expr(match, expected);
         if (const auto* lambda = dynamic_cast<const LambdaExpr*>(e)) return lower_lambda(lambda);
+        if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(e); intrinsic != nullptr && intrinsic->m_type != nullptr && name_of(intrinsic->m_name) == "needs_drop") {
+            ExprPtr out = node(ExprKind::BoolLit, bool_type(), e->m_span);
+            out->m_int = m_drops.kind_of(lower_type(intrinsic->m_type)) != DropKind::None ? 1 : 0;
+            return out;
+        }
+        if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(e); intrinsic != nullptr && intrinsic->m_type == nullptr) {
+            if (ExprPtr out = lower_pointer_intrinsic(intrinsic)) return out;
+        }
         if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(e); intrinsic != nullptr && intrinsic->m_type != nullptr) {
             ExprPtr out = node(ExprKind::SizeOf, prim("usize"), e->m_span);
             out->m_subject = lower_type(intrinsic->m_type);
@@ -1318,6 +1431,36 @@ private:
             fail("qualified paths other than enum variants and namespace constants (not lowerable yet)", e->m_span);
         }
         fail("unsupported expression", e->m_span);
+    }
+
+    /// `@ptr_write(p, value)`, `@ptr_read(p)` and `@drop_in_place(p)`: the operations of a container that owns elements in raw memory.
+    /// A write initializes the memory without dropping what was there; a read moves the value out and leaves the memory as it was;
+    /// the drop pass turns `@drop_in_place` into the destructor calls of the element (or nothing, for plain data).
+    [[nodiscard]] ExprPtr lower_pointer_intrinsic(const IntrinsicCallExpr* intrinsic) {
+        const std::string name = name_of(intrinsic->m_name);
+        const bool write = name == "ptr_write";
+        if (!write && name != "ptr_read" && name != "drop_in_place") return nullptr;
+        const size_t expected = write ? 2 : 1;
+        if (intrinsic->m_args.size() != expected) fail("'@" + name + "' takes " + std::to_string(expected) + " argument(s)", intrinsic->m_span);
+        ExprPtr pointer = lower_expr(intrinsic->m_args[0], NO_TYPE);
+        const TypeKind pointer_kind = ty(pointer->m_type).m_kind;
+        if (pointer_kind != TypeKind::Pointer && pointer_kind != TypeKind::Reference) fail("'@" + name + "' needs a pointer", intrinsic->m_span);
+        const TypeId element = ty(pointer->m_type).m_inner;
+        if (name == "drop_in_place") {
+            ExprPtr out = node(ExprKind::Call, void_type(), intrinsic->m_span);
+            out->m_text = "@drop_in_place";
+            out->m_operands.push_back(std::move(pointer));
+            return out;
+        }
+        ExprPtr place = wrap_one(ExprKind::Deref, element, std::move(pointer));
+        place->m_index = 1;   // raw: the value is not dropped / moved by the usual rules
+        if (!write) return place;
+        ExprPtr value = coerce(lower_expr(intrinsic->m_args[1], element), element, intrinsic->m_args[1]->m_span);
+        ExprPtr out = node(ExprKind::Assign, void_type(), intrinsic->m_span);
+        out->m_index = 1;
+        out->m_operands.push_back(std::move(place));
+        out->m_operands.push_back(std::move(value));
+        return out;
     }
 
     /// A read of a module-level variable; the variable is recorded (once) for the backend.

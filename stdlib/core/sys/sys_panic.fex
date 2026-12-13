@@ -8,8 +8,8 @@ fn c_write(descriptor: i32, data: *const u8, length: usize) -> isize;
 @extern("C", link_name = "abort")
 fn c_abort() -> !;
 
-pub fn write_error(data: *const u8, length: usize) {
-    c_write(2, data, length);
+pub fn write_error(data: *const char8, length: usize) {
+    c_write(2, @reinterpret_cast<*const u8>(data), length);
 }
 
 pub fn abort() -> ! {

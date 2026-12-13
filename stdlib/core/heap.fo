@@ -1,0 +1,14 @@
+module std:core;
+
+/*
+   Typed access to the C heap: `T` objects, not bytes. `allocate` and `reallocate` take a count of objects and return a null
+   pointer when the memory is not there or when `count * size_of<T>()` does not fit in an address. `release` gives a block back.
+   `dangling` is the pointer of a container that owns no memory yet: it is not null and it is aligned for `T` (its address is
+   `align_of<T>()`, as `NonNull::dangling` in Rust), it is never read or written, and it is never passed to `release`.
+*/
+pub class Heap<T> {
+    pub static fn allocate(count: usize) -> *T;
+    pub static fn reallocate(block: *T, count: usize) -> *T;
+    pub static fn release(block: *T);
+    pub static fn dangling() -> *T;
+}

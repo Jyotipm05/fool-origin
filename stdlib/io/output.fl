@@ -44,7 +44,7 @@ impl Output {
         if self.mode == OutputMode::LineBuffered {
             var index: usize = 0;
             while (index < text.length) {
-                if text.bytes[index] == 10 {
+                if text.bytes[index] == '\n' {
                     hand_over = true;
                 }
                 index = index + 1;
@@ -69,7 +69,6 @@ impl Output {
         var text: String = String::create();
         text.append_i64(value);
         self.write(text.as_view());
-        text.destroy();
         return self;
     }
 
@@ -77,7 +76,6 @@ impl Output {
         var text: String = String::create();
         text.append_u64(value);
         self.write(text.as_view());
-        text.destroy();
         return self;
     }
 
@@ -103,7 +101,10 @@ impl Output {
         if self.target == OutputTarget::Destination {
             self.file.close();
         }
-        self.buffer.destroy();
+    }
+
+    dtor() {
+        self.flush();   /* the file closes and the buffer is freed with the fields */
     }
 
     fn emit(text: StringView) {

@@ -108,6 +108,8 @@ const char* token_kind_to_str(TokenKind kind) {
         case TokenKind::KwImpl: return "impl";
         case TokenKind::CharLiteral: return "CharLiteral";
         case TokenKind::KwStatic: return "static";
+        case TokenKind::KwCtor: return "ctor";
+        case TokenKind::KwDtor: return "dtor";
         default: return "Invalid";
     }
 }
@@ -225,6 +227,8 @@ TokenKind Lexer::classify_keyword(std::string_view text) {
     if (text == "continue")  return TokenKind::KwContinue;
     if (text == "impl")      return TokenKind::KwImpl;
     if (text == "static")    return TokenKind::KwStatic;
+    if (text == "ctor")      return TokenKind::KwCtor;
+    if (text == "dtor")      return TokenKind::KwDtor;
     return TokenKind::Identifier;
 }
 

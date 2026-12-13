@@ -1,0 +1,90 @@
+/*
+   Values with a destructor have one owner. Reading the whole variable moves it; using it afterwards, or on a path where it may have
+   been moved, is an error. A value cannot be moved out of a field, a reference or a pointer, and a value without a name cannot be
+   borrowed (store it in a variable first).
+*/
+
+module tests:negative:drop_errors;
+
+class Guard {
+    id: i32;
+
+    pub ctor make(this &out self, id: i32);
+    pub fn peek(this &const self) -> i32;
+    dtor(this &self);
+}
+
+impl Guard {
+    ctor make(id: i32) {
+        self.id = id;
+    }
+
+    fn peek() -> i32 {
+        return self.id;
+    }
+
+    dtor() {
+    }
+}
+
+struct Holder {
+    inner: Guard;
+}
+
+fn eat(guard: Guard) {
+}
+
+fn twice() {
+    var a = Guard::make(1);
+    eat(a);
+    eat(a);                                              // expect-error: use of moved value 'a'
+}
+
+fn after_move() -> i32 {
+    var a = Guard::make(1);
+    var b = a;
+    return a.peek();                                     // expect-error: use of moved value 'a'
+}
+
+fn one_branch(flag: bool) {
+    var a = Guard::make(1);
+    if (flag) { eat(a); }
+    eat(a);                                              // expect-error: use of 'a', which may have been moved
+}
+
+fn in_loop() {
+    var a = Guard::make(1);
+    var n = 0;
+    while (n < 3) {
+        eat(a);                                          // expect-error: use of 'a', which may have been moved
+        n = n + 1;
+    }
+}
+
+fn from_field(holder: &Holder) {
+    var g = holder.inner;                                // expect-error: cannot move 'inner' out of its object
+}
+
+fn from_reference(r: &Guard) {
+    var g = *r;                                          // expect-error: cannot move a value out of a reference or pointer
+}
+
+fn temporary() -> i32 {
+    return Guard::make(2).peek();                        // expect-error: a value that needs dropping has no name here
+}
+
+fn conditional(flag: bool) {
+    var a = Guard::make(1);
+    var ok = flag && accept(a);                          // expect-error: cannot move 'a' where the expression may not run
+}
+
+fn accept(guard: Guard) -> bool {
+    return true;
+}
+
+fn reassign_is_fine() {
+    var a = Guard::make(1);
+    eat(a);
+    a = Guard::make(2);
+    eat(a);
+}

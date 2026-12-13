@@ -1,0 +1,101 @@
+/*
+   Constructors: every field is set exactly once, before `self` is used and before the constructor ends; braces never build a type
+   that has constructors, and a destructor is never called by hand.
+*/
+
+module tests:negative:constructor_errors;
+
+class Gauge {
+    low: i32;
+    high: i32;
+
+    pub ctor ok(this &out self, low: i32, high: i32);
+    pub ctor forgets(this &out self);
+    pub ctor reads_early(this &out self);
+    pub ctor uses_self(this &out self);
+    pub ctor twice(this &out self);
+    pub ctor returns_early(this &out self, flag: bool);
+    pub ctor with_value(this &out self);
+    pub ctor in_loop(this &out self, count: i32);
+    pub ctor in_branch(this &out self, flag: bool);
+    pub ctor whole_after(this &out self);
+    pub fn width(this &const self) -> i32;
+    dtor(this &self);
+}
+
+impl Gauge {
+    ctor ok(low: i32, high: i32) {
+        self.low = low;
+        self.high = high;
+    }
+
+    ctor forgets() {                                        // expect-error: before the field(s) 'high' of 'Gauge' are initialized
+        self.low = 1;
+    }
+
+    ctor reads_early() {
+        self.low = self.high;                               // expect-error: field 'high' is read before it is initialized
+        self.high = 2;
+    }
+
+    ctor uses_self() {
+        self.low = 1;
+        var w: i32 = self.width();                          // expect-error: a method of 'self' is called before the field(s) 'high' are initialized
+        self.high = w;
+    }
+
+    ctor twice() {
+        self.low = 1;
+        self.low = 2;                                       // expect-error: field 'low' is already initialized; a constructor sets each field once
+        self.high = 3;
+    }
+
+    ctor returns_early(flag: bool) {
+        self.low = 1;
+        if (flag) {
+            return;                                         // expect-error: the constructor returns before the field(s) 'high' of 'Gauge' are initialized
+        }
+        self.high = 2;
+    }
+
+    ctor with_value() {
+        self.low = 1;
+        self.high = 2;
+        return 3;                                           // expect-error: a constructor builds its object field by field and returns nothing
+    }
+
+    ctor in_loop(count: i32) {                              // expect-error: before the field(s) 'low', 'high' of 'Gauge' are initialized
+        var i: i32 = 0;
+        while (i < count) {
+            self.low = i;
+            self.high = i;
+            i = i + 1;
+        }
+    }
+
+    ctor in_branch(flag: bool) {                            // expect-error: before the field(s) 'high' of 'Gauge' are initialized
+        self.low = 0;
+        if (flag) {
+            self.high = 1;
+        }
+    }
+
+    ctor whole_after() {
+        self.low = 1;
+        self = Gauge::ok(1, 2);                             // expect-error: 'self' is assigned as a whole after some of its fields are initialized
+    }
+
+    fn width() -> i32 {
+        return self.high - self.low;
+    }
+
+    dtor() {
+    }
+}
+
+fn main() -> i32 {
+    var built: Gauge = Gauge::ok(1, 5);
+    var literal: Gauge = Gauge { low: 1, high: 2 };         // expect-error: 'Gauge' is built by its constructors (ok, forgets, reads_early, uses_self, twice, returns_early, with_value, in_loop, in_branch, whole_after), not by a '{ ... }' literal
+    var wrong: Gauge = built.ok(1, 2);                      // expect-error: 'Gauge::ok' is a constructor: write 'Gauge::ok(...)' to build a new object
+    return built.width();
+}

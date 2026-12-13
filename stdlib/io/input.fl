@@ -18,7 +18,7 @@ impl Input {
         var input: Input = Input { source: InputSource::Memory, file: File::none(), block: Vec<u8>::with_capacity(text.length), position: 0, filled: text.length };
         var index: usize = 0;
         while (index < text.length) {
-            input.block.push(text.bytes[index]);
+            input.block.push(text.bytes[index] as u8);
             index = index + 1;
         }
         return input;
@@ -99,7 +99,7 @@ impl Input {
             if byte == 13 && self.peek_byte() == 10 {
                 continue;           /* the `\r` of a `\r\n` */
             }
-            line.push(byte as u8);
+            line.push(byte as char8);
         }
         return true;
     }
@@ -115,7 +115,7 @@ impl Input {
             if byte < 0 || byte == 32 || byte == 9 || byte == 10 || byte == 13 {
                 return true;
             }
-            word.push(byte as u8);
+            word.push(byte as char8);
             self.position = self.position + 1;
         }
         return true;
@@ -129,7 +129,7 @@ impl Input {
             if byte < 0 {
                 break;
             }
-            out.push(byte as u8);
+            out.push(byte as char8);
             taken = taken + 1;
         }
         return taken > 0;
@@ -143,7 +143,7 @@ impl Input {
             if byte < 0 {
                 return any;
             }
-            out.push(byte as u8);
+            out.push(byte as char8);
             any = true;
         }
         return any;
@@ -152,21 +152,18 @@ impl Input {
     fn read_i64(out: &i64) -> bool {
         var word: String = String::create();
         var ok: bool = self.read_word(&word) && Parse::to_i64(word.as_view(), out);
-        word.destroy();
         return ok;
     }
 
     fn read_u64(out: &u64) -> bool {
         var word: String = String::create();
         var ok: bool = self.read_word(&word) && Parse::to_u64(word.as_view(), out);
-        word.destroy();
         return ok;
     }
 
     fn read_f64(out: &f64) -> bool {
         var word: String = String::create();
         var ok: bool = self.read_word(&word) && Parse::to_f64(word.as_view(), out);
-        word.destroy();
         return ok;
     }
 
@@ -174,6 +171,5 @@ impl Input {
         if self.source == InputSource::Disk {
             self.file.close();
         }
-        self.block.destroy();
     }
 }

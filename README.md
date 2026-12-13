@@ -313,13 +313,13 @@ fn ByteBuffer::append(this &self, byte: u8) -> bool {
 }
 
 // 3. Consuming Receiver (Destructive move / ownership transfer)
-fn ByteBuffer::destroy(this self) {
-    // self is consumed and invalidated at the caller
+fn ByteBuffer::finish(this self) {
+    // self is consumed and invalidated at the caller (its destructor runs at the end of the function)
     return;
 }
 ```
 
-A receiver `this &auto self` with a result `&auto T` takes the constness of the object (`&T` for a mutable one, `&const T` for a const one), which is how `Vec` and `String` declare `operator[]`. A member without a receiver belongs to the type, not to an object, and is declared `static` (`static fn create() -> ByteBuffer;`, called `ByteBuffer::create()`); the same goes for variables of the type (`static var created: i64 = 0;`, read and written as `ByteBuffer::created`). See [Static and non-static members](docs/language.md).
+A receiver `this &auto self` with a result `&auto T` takes the constness of the object (`&T` for a mutable one, `&const T` for a const one), which is how `Vec` and `String` declare `operator[]`. A member without a receiver belongs to the type, not to an object, and is declared `static` (`static fn create() -> ByteBuffer;`, called `ByteBuffer::create()`); the same goes for variables of the type (`static var created: i64 = 0;`, read and written as `ByteBuffer::created`). See [Static and non-static members](docs/language.md). An owning type is built by a constructor, `ctor name(this &out self, ...)`, whose body assigns every field exactly once before `self` can be used (checked, like Rust's struct literal), and gets a destructor `dtor(this &self)` that the compiler runs when the value goes away; such a value has one owner and moves instead of being copied. Braces never call a constructor. See [Constructors and destructors](docs/language.md) and [Ownership, moves and drops](docs/language.md).
 
 Definitions can also be grouped in an `impl` block, where a method writes neither the type nor its receiver (it takes the one of its declaration in the class):
 
@@ -414,9 +414,10 @@ Dependent modules cleanly supply configuration values down to dependencies witho
 
 ## Documentation
 
-Two documents in [`docs/`](docs/) go deeper than this README:
+Three documents in [`docs/`](docs/) go deeper than this README:
 
 - [`docs/language.md`](docs/language.md): the Fool language itself, from lexical rules to modules, types, statements and directives.
+- [`docs/macros.md`](docs/macros.md): the design of declarative and procedural macros (proposal): what C++, Rust and Jai teach, the `$` syntax, hygiene, expansion pipeline and the debugging tools.
 - [`docs/source-structure.md`](docs/source-structure.md): how the `foolc` source tree is organised, which module does what, and how a file travels through the passes.
 
 ---

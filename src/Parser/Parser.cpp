@@ -327,6 +327,12 @@ ExprNode* Parser::parse_postfix(ExprNode* base) {
     while (true) {
         if (check(TokenKind::Dot)) {
             advance();
+            if (check(TokenKind::KwDtor)) {   // `value.dtor()`: the one call that is never written
+                error_here("a destructor is not called: the value is dropped when it goes out of scope");
+                advance();
+                if (match(TokenKind::OpenParen)) consume(TokenKind::CloseParen, "Expected ')'");
+                continue;
+            }
             Token member = consume(TokenKind::Identifier, "Expected member name after '.'");
             if (member.m_kind == TokenKind::Invalid) return base;
             auto* mem = m_arena.create<MemberExpr>(base, member.m_symbol_id);
@@ -445,7 +451,7 @@ ExprNode* Parser::parse_intrinsic_call() {
 
     auto* call = m_arena.create<IntrinsicCallExpr>();
     call->m_name = name.m_symbol_id;
-    if (!reflection && (intrinsic_name == "size_of" || intrinsic_name == "align_of")) {
+    if (!reflection && (intrinsic_name == "size_of" || intrinsic_name == "align_of" || intrinsic_name == "needs_drop")) {
         // `@size_of<T>()` and `@align_of<T>()`: the type is written like the target of a cast.
         const std::string spelling = "@" + std::string(intrinsic_name);
         if (!check(TokenKind::Less)) {

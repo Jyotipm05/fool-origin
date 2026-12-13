@@ -61,7 +61,6 @@ fn main() -> i32 {
     var wide: u64 = 1;
     if ((wide << 40) != 1099511627776) { failures = failures + 1; }
     var nested: Vec<Vec<i32>> = Vec<Vec<i32>>::create();   /* '>>' closes two generic lists */
-    nested.destroy();
 
     /* compound assignments of built-in types */
     var n: i32 = 10;
@@ -106,6 +105,5 @@ fn main() -> i32 {
     ring << 1 << 2 << 3;
     if (ring.total != 6) { failures = failures + 1; }
 
-    values.destroy();
     return failures;
 }

@@ -35,7 +35,6 @@ impl IO {
         var text: String = String::create();
         text.append_i64(value);
         IO::print(text.as_view());
-        text.destroy();
     }
 
     fn println_i64(value: i64) {
@@ -47,7 +46,6 @@ impl IO {
         var text: String = String::create();
         text.append_u64(value);
         IO::print(text.as_view());
-        text.destroy();
     }
 
     fn println_u64(value: u64) {
@@ -70,7 +68,7 @@ impl IO {
                 return true;
             }
             if (cell != 13) {
-                line.push(cell);
+                line.push(cell as char8);
             }
         }
         return any;

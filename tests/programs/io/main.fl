@@ -58,7 +58,5 @@ fn main() -> i32 {
     if (missing.is_open()) { failures = failures + 1; }
     IO::println("more");
 
-    content.destroy();
-    line.destroy();
     return failures;
 }

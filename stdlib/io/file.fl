@@ -2,6 +2,10 @@ module std:io;
 #import @std:core;
 
 impl File {
+    dtor() {
+        self.close();
+    }
+
     fn is_open() -> bool {
         return self.opened;
     }
@@ -24,10 +28,8 @@ impl File {
             if (got == 0) {
                 break;
             }
-            out.append(StringView::from_raw(@reinterpret_cast<*const u8>(chunk.as_ptr()), got as usize));
+            out.append(StringView::from_raw(@reinterpret_cast<*const char8>(chunk.as_ptr()), got as usize));
         }
-        file.close();
-        chunk.destroy();
         return ok;
     }
 
@@ -48,7 +50,6 @@ impl File {
             }
             offset = offset + wrote as usize;
         }
-        file.close();
         return ok;
     }
 

@@ -24,7 +24,7 @@ enum OutputTarget {
    An output stream with a chosen buffering. `Output::stdout`, `Output::stderr` and `Output::to_file` make one; `write`, `write_line`,
    `write_i64` and `write_u64` add to it and return it, so they chain, and so do the operators: `out << "n = " << "five" << "\n"`
    and `out += "text"`. `flush` hands the buffered text over, `set_mode` changes the buffering (the buffer is flushed first), and
-   `close` flushes, closes a file and frees the buffer; an `Output` must be closed once. `IO::print` and the others of `IO` stay
+   `close` flushes and closes a file early; an `Output` also flushes and closes when it is dropped. `IO::print` and the others of `IO` stay
    unbuffered; mixing them with a buffered `Output` on the same stream puts the text in the order of the hand-overs, so flush first.
 */
 pub class Output {
@@ -48,6 +48,7 @@ pub class Output {
     pub fn operator+=(this &self, text: StringView);
     pub fn flush(this &self);
     pub fn close(this &self);
+    dtor(this &self);
 
     fn emit(this &self, text: StringView);
 }

@@ -1,0 +1,66 @@
+/*
+   Run test: `char8` (one UTF-8 code unit) and `char` (one Unicode scalar value) are types of their own. A character literal is a
+   `char`, and it also fits a `char8` when it is ASCII. Characters compare with characters of the same type; every other conversion
+   (to an integer, between the two character types) is written with `as`.
+*/
+// expect-exit: 0
+
+module tests:run:chars;
+
+#import @std:core;
+
+fn is_digit(c: char8) -> bool {
+    return c >= '0' && c <= '9';
+}
+
+fn digit_value(c: char8) -> u32 {
+    return (c as u32) - ('0' as u32);
+}
+
+fn main() -> i32 {
+    var failures: i32 = 0;
+
+    /* sizes: a code unit is one byte, a scalar value four */
+    if (@size_of<char8>() != 1 || @size_of<char>() != 4 || @size_of<u8>() != 1) { failures = failures + 1; }
+
+    /* the literal adapts to its context */
+    var unit: char8 = 'k';
+    var scalar: char = 'k';
+    if ((unit as u32) != 107 || (scalar as u32) != 107) { failures = failures + 1; }
+    if (unit != 'k' || scalar != 'k' || unit == 'j' || scalar == 'j') { failures = failures + 1; }
+    if (!(unit < 'l') || !(scalar >= 'k')) { failures = failures + 1; }
+
+    /* casts between characters and integers go both ways */
+    var code: u32 = 'é' as u32;
+    var back: char = code as char;
+    if (code != 233 || back != 'é') { failures = failures + 1; }
+    var raw: u8 = 'A' as u8;
+    var named: char8 = (raw + 1) as char8;
+    if (named != 'B' || raw != 65) { failures = failures + 1; }
+    var narrow: char8 = scalar as char8;
+    var wide: char = narrow as char;
+    if (wide != scalar) { failures = failures + 1; }
+
+    /* parsing digits: arithmetic is done on the integers behind the characters */
+    var total: u32 = 0;
+    var digits: StringView = "40213";
+    var i: usize = 0;
+    while (i < digits.len()) {
+        var c: char8 = digits.bytes[i];
+        if (!is_digit(c)) { failures = failures + 1; }
+        total = total * 10 + digit_value(c);
+        i = i + 1;
+    }
+    if (total != 40213) { failures = failures + 1; }
+    if (is_digit('x') || is_digit(' ')) { failures = failures + 1; }
+
+    /* an owning string stores code units, and bytes stay bytes */
+    var text: String = String::create();
+    text.push('o').push('k');
+    text.push(33 as char8);
+    if (text != "ok!" || text[2] != '!') { failures = failures + 1; }
+    var bytes: Vec<u8> = Vec<u8>::create();
+    bytes.push(200);                              /* any byte value: a u8 is not text */
+    if (bytes[0] != 200) { failures = failures + 1; }
+    return failures;
+}

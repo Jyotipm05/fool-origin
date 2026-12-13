@@ -34,10 +34,12 @@ add_executable(foolc
         src/Sema/TypeCheckerCasts.cpp
         src/Sema/TypeCheckerOptional.cpp
         src/Sema/TypeCheckerLambda.cpp
+        src/Sema/CtorChecker.cpp
         src/Sema/TypeCheckerSerialize.cpp
         src/Sema/BorrowChecker.cpp
         src/HIR/HIR.cpp
         src/HIR/Lower.cpp
+        src/HIR/Drops.cpp
         src/MIR/MIR.cpp
         src/MIR/Build.cpp
         src/Codegen/LLVM/LLVMCodeGen.cpp

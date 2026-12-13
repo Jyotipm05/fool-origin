@@ -33,13 +33,14 @@ the stem suffix: `memory_posix.fex`, `mutex_linux.fex`, `file_windows.fl`, `..._
 - **Identifiers:** letters, digits and `_`, not starting with a digit. Names are case-sensitive.
 - **Integer literals:** decimal (`4096`), hexadecimal (`0xFF`), binary (`0b1010`); `_` may separate digits (`5_000_000`).
 - **Float literals:** `2.5`, `1.0`.
-- **Strings:** `"text"` is a `StringView` of any bytes (in a `*const u8` context, the address of its bytes, which end in a zero).
+- **Strings:** `"text"` is a `StringView` of any bytes (in a `*const u8` or `*const char8` context, the address of its bytes, which end in a zero).
   The escapes `\n \r \t \0 \\ \" \'` and `\xHH` stand for one byte each, and `\u{H...}` (one to six hex digits) for the UTF-8 bytes of a Unicode scalar
   value. The lexer checks them; an unknown escape or a `\u{...}` that is a surrogate or above U+10FFFF is an error.
 - **UTF-8 strings:** `u8"h\u{E9}llo €"` is a `Utf8View` (`@std:core`): text that is well-formed UTF-8, which the lexer checks once the escapes
   are decoded (`u8"\xFF"` is an error). Plain `"..."` literals are not checked, so they can hold C strings and binary data.
-- **Characters:** `'a'`, `'é'`, `'\u{1F600}'`, `'\n'` is one Unicode scalar value: an integer literal that is a `u32` unless its context asks
-  for another integer type (`var b: u8 = 'z'`). The escapes are the ones of strings; exactly one character is allowed.
+- **Characters:** `'a'`, `'é'`, `'\u{1F600}'`, `'\n'` is one Unicode scalar value, a `char`. An ASCII literal also fits a `char8` (one UTF-8
+  code unit) when its context asks for one (`var unit: char8 = 'z'`). A character literal is never an integer (`var n: u32 = 'a'` is an error:
+  write `'a' as u32`). The escapes are the ones of strings; exactly one character is allowed.
 - **Keywords:** `import module pub namespace class struct enum ruleset blueprint impl fn async await this var const constx ref
   return if else for in while break continue true false null as`. `in` and `ref` are reserved and not used by any construct yet.
 - **Marker characters:** `#import` (import directive), `@` (compile-time directive, never an operator),
@@ -278,7 +279,9 @@ fn run() -> i32 { return geo::area(2, 3) + geo::inner::perimeter(1, 2); }
 | Type | Meaning |
 | :--- | :--- |
 | `i8 i16 i32 i64` | signed integers |
-| `u8 u16 u32 u64` | unsigned integers |
+| `u8 u16 u32 u64` | unsigned integers (`u8` is a byte: raw data, never text) |
+| `char8` | one UTF-8 code unit: the element of text (`String`, `StringView`, C strings) |
+| `char` | one Unicode scalar value (U+0000..U+10FFFF without the surrogates), 32 bits wide |
 | `isize usize` | pointer-sized integers (width from `--target`) |
 | `f32 f64` | IEEE floats |
 | `bool` | `true` / `false` |
@@ -286,6 +289,15 @@ fn run() -> i32 { return geo::area(2, 3) + geo::inner::perimeter(1, 2); }
 
 An unannotated integer literal is `i32` (or `i64` when it does not fit), a float literal is `f64`; a literal adapts to
 the type its context asks for (`var byte: u8 = 7;`, `scale: f32 = 3`).
+
+`char8` and `char` are types of their own, not integers, even though they have the size of `u8` and `u32`: text is not bytes, and a
+byte is not a character, so a function that wants one cannot be called with the other by accident. There is no implicit conversion
+between a character type and an integer, or between `char8` and `char`; write `as` (`c as u32`, `233 as char`, `scalar as char8`).
+Characters of the same type compare (`==`, `!=`, `<`, `<=`, `>`, `>=`), and nothing else is defined on them: do arithmetic on the
+integer behind them (`(c as u32) - ('0' as u32)`). A `char` literal that is a surrogate or above U+10FFFF, and a `char8` literal above
+0x7F, are errors; `as` does not check (it is the way to build any value on purpose, as `Utf8::is_scalar` tests). Raw memory, files
+and sockets work with `u8` (`Span<u8>`, `Vec<u8>`, `File::read`), and text with `char8` (`String::push(unit: char8)`, `StringView.bytes`,
+`as_c_str() -> *const char8`); `@reinterpret_cast` moves between them where bytes become text.
 
 A type name must name something: a primitive, a class, struct, enum, ruleset or blueprint of this module or an imported one, or
 a type parameter in scope. Anything else is `unknown type 'Name'`. (Checking one file on its own, `foolc file.fl`, cannot see the
@@ -568,6 +580,108 @@ declaration), it cannot be `pub` (visibility is the class's) and it has a body. 
 long form `fn Type::name(...)` stays valid and can be mixed with `impl` blocks. An `impl` block is written at the top level of a
 file (not in a namespace or an `@if`); `@target` and other attributes go on its methods.
 
+### Constructors and destructors
+
+A type that owns something is built by a **constructor** and cleaned up by a **destructor**. Both are declared in the class, defined in
+its `impl`, and both make the same promise as Rust's struct literal: nobody ever sees a half-built object.
+
+```fool
+class Buffer {
+    data: *u8;
+    length: usize;
+    capacity: usize;
+
+    pub ctor with_capacity(this &out self, capacity: usize);   /* `this &out self`: the object being built, not initialized yet */
+    pub ctor empty(this &out self);
+    dtor(this &self);                                          /* one per type, no name, runs when the value goes away */
+}
+
+impl Buffer {
+    ctor with_capacity(capacity: usize) {
+        self.data = allocate(capacity);
+        self.length = 0;
+        self.capacity = capacity;      /* the last field: from here on `self` is a whole object */
+    }
+    ctor empty() {
+        self = Buffer::with_capacity(0);   /* or build the whole object at once */
+    }
+    dtor() { release(self.data); }
+}
+
+var buffer = Buffer::with_capacity(64);    /* the result of a constructor is a plain value of the type */
+```
+
+A constructor is a static function whose result is its type (`Buffer`, `Pair<T>`); it has no `-> T` and no `return value`, its
+body fills `self` and ends. The name is free (`new`, `create`, `with_capacity`, `from_view`...): there is no overloading, so
+different ways to build a value have different names. The checker proves, per path through the body:
+
+| Rule | Error |
+| :--- | :--- |
+| every field is assigned before the constructor ends and before every `return;` | `... before the field(s) 'capacity' of 'Buffer' are initialized` |
+| a field is assigned exactly once | `field 'length' is already initialized` |
+| a field is not read before it is assigned | `field 'length' is read before it is initialized` |
+| `self` as a whole (a method call, `&self`, passing it on, a lambda capture) is not used before all fields are set | `a method of 'self' is called before ...` |
+| an assignment in a loop does not count after it; in `if` / `match` it counts when every branch does it | `... before the field(s) ... are initialized` |
+| `self = Other::make(...)` builds the whole object, and only while no field is set yet | `'self' is assigned as a whole after some of its fields are initialized` |
+
+**Braces never call a constructor.** `Type { field: value }` always means "these named fields" (there are no positional braces and
+no list-initializer behaviour, so `{}` can never silently pick another meaning). A type that declares a constructor or a
+destructor can only be written as a literal inside its own methods and constructors; everyone else goes through a constructor, so
+the invariants of its private fields hold. A type without them (a plain `struct Point { x: i32; y: i32; }`) is built with a
+literal as before.
+
+The destructor is `dtor(this &self)`: no name, no parameters, no result. It is never called by hand (`value.dtor()` is a syntax
+error); the compiler calls it when the value goes away (next section).
+
+### Ownership, moves and drops
+
+A type **needs dropping** when it declares a `dtor` or has a field that needs dropping (a `struct Pair { a: Token; b: Token; }`
+needs it without writing anything: its glue drops the fields in the order they are declared, after the destructor of the type
+itself). Such a value has exactly one owner, and the compiler runs the destructor when the owner goes:
+
+| The value goes away when | Order |
+| :--- | :--- |
+| a block ends | the variables in reverse order of their declaration; parameters last |
+| `return`, `break`, `continue` leave blocks | the same, for the blocks they leave (the returned value is computed first) |
+| a variable is assigned (`x = other;`) | the old value, after the new one is made |
+| a result is discarded (`make();`) | at once |
+| the owner is dropped | the fields of a struct; the elements of a `Vec` |
+
+Reading a whole variable as a value **moves** it: passing it as an argument, `return x`, `var y = x;`, putting it in a field of a
+literal, `v.push(x)`. The new owner drops it and the old variable is empty: using it again is an error.
+
+```fool
+var a = Token::make(1);
+consume(a);          // moved: `consume` owns it and drops it
+a.value();           // error: use of moved value 'a'
+a = Token::make(2);  // fine: assigning gives the variable a value again
+```
+
+A move that only some paths take leaves the variable "maybe moved": using it afterwards is an error, and at the end of the scope the
+compiler drops it only when it still holds a value (a hidden `bool` flag per such variable; every other drop is unconditional).
+Loops are checked until the state settles, so moving a variable inside a loop that runs again is an error too. What cannot move:
+
+| Error | Use instead |
+| :--- | :--- |
+| `use of moved value 'a'` / `use of 'a', which may have been moved` | assign it again, or restructure the paths |
+| `cannot move 'inner' out of its object` (a field) | borrow it: `&holder.inner` |
+| `cannot move a value out of a reference or pointer` (`*r`, `v[i]`) | borrow it, or `v.pop()` |
+| `a value that needs dropping has no name here` (`make().peek()`) | `var m = make(); m.peek();` |
+| `cannot move 'a' where the expression may not run` (`ok && f(a)`) | an `if` statement |
+
+Values that do not need dropping (numbers, pointers, references, views, plain structs of them) are copied as before. An optional of
+a droppable type (`Token?`) and an enum payload that needs dropping are not supported yet and are errors.
+
+For a type that owns raw memory, three operations work on one element at a time without the rules above: `@ptr_write(p, value)`
+initializes the memory at `p` without dropping what was there; `@ptr_read(p)` moves the value out and leaves the memory as it
+was; `@drop_in_place(p)` runs the drop of the element at `p` (nothing for plain data); and `@needs_drop<T>()` is `true` when `T` has
+to be dropped. `Vec<T>` is written with them (`push` writes into the empty slot, `pop` reads the last one out, the destructor drops
+the elements and frees the buffer), and `Heap<T>` (`allocate`, `reallocate`, `release` of `T` objects, `dangling` for a container that
+owns no memory yet) keeps the standard library free of byte-pointer casts.
+
+Every owner of the standard library works this way: `Vec`, `String`, `Utf8String`, `Output` (flushes), `Input`, `File` (closes) and
+`ArenaAllocator` have no `destroy()` any more; a variable that goes out of scope gives its memory back.
+
 ### Defaults and named arguments
 
 Any parameter may have a default, including one in the middle:
@@ -810,7 +924,9 @@ the lambda's parameter names; through any other function value it is positional.
 
 ### Struct literals
 
-`Type { field: value, ... }` or `Type<Args> { ... }`. A struct literal is not allowed where it would be read as a block,
+`Type { field: value, ... }` or `Type<Args> { ... }`. Braces always name fields and never call a constructor; a type that
+declares a constructor or a destructor is built by them, and a literal of it is only allowed in its own code (see
+[Constructors and destructors](#constructors-and-destructors)). A struct literal is not allowed where it would be read as a block,
 for instance directly in an `if` / `while` condition.
 
 ---
@@ -860,6 +976,10 @@ missed error is possible but a wrong one should not be.
   structs, enums with `match`, optionals, string literals, control flow and calls through LLVM IR and clang (README, "LLVM backend").
   Globals with literal values, `constx` constants (stored with the value the compiler folded) and calls between modules work (a
   program of several modules builds from its entry file); other computed global values are not emitted yet. Lambdas and function values are (see "Lambdas and captures").
+- **More of ownership.** A droppable value cannot be held in an optional (`Token?`) or in an enum payload yet, cannot be moved out of
+  a field (no partial moves), cannot be a temporary that is borrowed (`make().peek()`), and a lambda cannot capture it by move; a
+  closure borrows what it captures. Loop conditions and `&&` / `||` operands cannot move a droppable variable. `Vec<T>::get` of a
+  droppable `T` is an error (use `v[i]` to borrow or `pop`).
 - **Optimization.**
 - **Dynamic linking and hot reloading.** `--build` links statically (a program, and C libraries named in `[link]`). Planned
   next: `--shared` / `[link] kind = "shared"` to build a shared library with an exported C ABI, `@export`, loading libraries

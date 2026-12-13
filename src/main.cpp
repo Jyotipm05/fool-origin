@@ -147,10 +147,18 @@ void dump_expression_types(const fool::TypeCheckerPass2& checker) {
     }
 }
 
+/// HIR for the checked module; the errors the drop pass found in the program (use after move, ...) become diagnostics.
+fool::hir::Module lower_checked(const fool::TypeCheckerPass2& checker, const fool::SymbolTablePass0& pass0, fool::DiagnosticEngine& diag,
+                                std::span<const fool::hir::ModuleContext> imported = {}) {
+    fool::hir::Module module = fool::hir::lower_module(checker, pass0, imported);
+    for (const fool::hir::Diagnostic& error : module.m_errors) diag.error(error.m_span, error.m_message);
+    return module;
+}
+
 /// HIR -> MIR for the checked module, verified: a verifier failure is a compiler bug and is reported as an error.
 std::string build_mir(const fool::TypeCheckerPass2& checker, const fool::SymbolTablePass0& pass0, fool::DiagnosticEngine& diag,
                       std::span<const fool::hir::ModuleContext> imported = {}) {
-    const fool::mir::Module module = fool::mir::lower(fool::hir::lower_module(checker, pass0, imported));
+    const fool::mir::Module module = fool::mir::lower(lower_checked(checker, pass0, diag, imported));
     for (const std::string& problem : fool::mir::verify(module)) diag.error(fool::SourceSpan{}, "internal error: invalid MIR: " + problem);
     return fool::mir::dump(module);
 }
@@ -158,7 +166,7 @@ std::string build_mir(const fool::TypeCheckerPass2& checker, const fool::SymbolT
 /// HIR -> MIR -> LLVM IR for the checked module. A verifier failure is a compiler bug and is reported as an error.
 fool::llvm::EmitResult emit_llvm(const fool::TypeCheckerPass2& checker, const fool::SymbolTablePass0& pass0, fool::DiagnosticEngine& diag,
                                  const std::string& module_name, std::span<const fool::hir::ModuleContext> imported = {}) {
-    const fool::mir::Module module = fool::mir::lower(fool::hir::lower_module(checker, pass0, imported));
+    const fool::mir::Module module = fool::mir::lower(lower_checked(checker, pass0, diag, imported));
     for (const std::string& problem : fool::mir::verify(module)) diag.error(fool::SourceSpan{}, "internal error: invalid MIR: " + problem);
     fool::llvm::EmitOptions emit_options;
     emit_options.m_module_name = module_name;
@@ -436,7 +444,9 @@ void check_single_file(const fs::path& path, const std::string& source, const fo
     if (options.m_dump_calls && !diag.has_errors()) dump_resolved_calls(checker);
     if (options.m_dump_types && !diag.has_errors()) dump_expression_types(checker);
     if (options.m_dump_reflection && !diag.has_errors()) std::cout << checker.reflection_report();
-    if (options.m_dump_hir && !diag.has_errors()) std::cout << fool::hir::dump(fool::hir::lower_module(checker, pass0));
+    if (options.m_dump_hir && !diag.has_errors()) std::cout << fool::hir::dump(lower_checked(checker, pass0, diag));
+    // A plain check also runs the drop pass (use after move, move out of a field, ...): those errors are found on the way to HIR.
+    if (!diag.has_errors() && !options.m_dump_hir && !options.m_dump_mir && !options.m_emit_llvm) (void)lower_checked(checker, pass0, diag);
     if (options.m_dump_mir && !diag.has_errors()) std::cout << build_mir(checker, pass0, diag);
     if (options.m_emit_llvm && !diag.has_errors()) {
         const fool::llvm::EmitResult result = emit_llvm(checker, pass0, diag, std::string(fool::StringInterner::get().resolve(module->m_module_name)));
@@ -608,9 +618,12 @@ check_module_group(const fool::ModuleGraphPass1& graph, const fool::ModuleNode& 
         std::cout << "module " << fool::StringInterner::get().resolve(node.m_name) << " reflection:\n";
         std::cout << checker.reflection_report();
     }
+    if (!diag.has_errors() && !options.m_dump_hir && !options.m_dump_mir && !options.m_emit_llvm && options.m_ir_sink == nullptr) {
+        (void)lower_checked(checker, *table, diag, imported);   // a plain check also runs the drop pass: its errors are the program's
+    }
     if (options.m_dump_hir && !diag.has_errors()) {
         std::cout << "module " << fool::StringInterner::get().resolve(node.m_name) << " hir:\n";
-        std::cout << fool::hir::dump(fool::hir::lower_module(checker, *table, imported));
+        std::cout << fool::hir::dump(lower_checked(checker, *table, diag, imported));
     }
     if (options.m_dump_mir && !diag.has_errors()) {
         std::cout << "module " << fool::StringInterner::get().resolve(node.m_name) << " mir:\n";

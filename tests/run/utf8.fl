@@ -1,5 +1,5 @@
 /*
-   Run test: UTF-8 text. Character literals are scalar values (`u32`), `u8"..."` literals are `Utf8View`s that the compiler
+   Run test: UTF-8 text. Character literals are `char`s (Unicode scalar values, distinct from `u32`), `u8"..."` literals are `Utf8View`s that the compiler
    checked, `\u{...}` escapes encode, and `Utf8View`, `Utf8String` and `Utf8` count, walk, slice, compare and validate text.
 */
 // expect-exit: 0
@@ -11,20 +11,26 @@ module tests:run:utf8;
 fn main() -> i32 {
     var failures: i32 = 0;
 
-    /* character literals: the value of the scalar */
-    var a: u32 = 'a';
-    var e: u32 = 'é';
-    var euro: u32 = '€';
-    var smile: u32 = '😀';
-    var tab: u32 = '\t';
-    var escaped: u32 = '\u{1F600}';
-    var quote: u32 = '\'';
-    if (a != 97 || e != 233 || euro != 8364 || smile != 128512 || tab != 9 || escaped != smile || quote != 39) { failures = failures + 1; }
-    var byte: u8 = 'z';
-    if (byte != 122) { failures = failures + 1; }
-    var untyped = 'x';
-    var as_u32: u32 = untyped;                 /* a char literal without a context is a u32 */
+    /* character literals: the value of the scalar, in a type of their own */
+    var a: char = 'a';
+    var e: char = 'é';
+    var euro: char = '€';
+    var smile: char = '😀';
+    var tab: char = '\t';
+    var escaped: char = '\u{1F600}';
+    var quote: char = '\'';
+    if (a != 'a' || e != 'é' || (euro as u32) != 8364 || (smile as u32) != 128512 || (tab as u32) != 9 || escaped != smile || (quote as u32) != 39) { failures = failures + 1; }
+    if ((a as u32) != 97 || (e as u32) != 233) { failures = failures + 1; }
+    var byte: char8 = 'z';                     /* an ASCII literal also fits one UTF-8 code unit */
+    if ((byte as u8) != 122 || byte != 'z') { failures = failures + 1; }
+    var untyped = 'x';                         /* a char literal without a context is a char */
+    var as_u32: u32 = untyped as u32;
     if (as_u32 != 120) { failures = failures + 1; }
+    var narrowed: char8 = a as char8;          /* char8 and char are different types: casts are explicit */
+    var widened: char = narrowed as char;
+    if (widened != a || (narrowed as u8) != 97) { failures = failures + 1; }
+    var from_number: char = 233 as char;
+    if (from_number != e) { failures = failures + 1; }
 
     /* u8 literals */
     var text: Utf8View = u8"héllo €😀";
@@ -39,11 +45,11 @@ fn main() -> i32 {
 
     /* walking characters */
     var offset: usize = 0;
-    var seen: u32 = 0;
+    var seen: char = 'a';
     var total: u32 = 0;
     var taken: usize = text.next_char(offset, &seen);
     while (taken != 0) {
-        total = total + seen;
+        total = total + (seen as u32);
         offset = offset + taken;
         taken = text.next_char(offset, &seen);
     }
@@ -69,14 +75,13 @@ fn main() -> i32 {
     if (Utf8View::from_bytes("too big \xF4\x90\x80\x80", &checked)) { failures = failures + 1; }
     if (Utf8View::from_bytes("stray \x80", &checked)) { failures = failures + 1; }
     if (!Utf8View::from_bytes("max \xF4\x8F\xBF\xBF", &checked)) { failures = failures + 1; }
-    if (Utf8::is_scalar(55296) || Utf8::is_scalar(57343) || !Utf8::is_scalar(55295) || !Utf8::is_scalar(57344) || Utf8::is_scalar(1114112) || !Utf8::is_scalar(1114111)) { failures = failures + 1; }
+    if (Utf8::is_scalar(55296 as char) || Utf8::is_scalar(57343 as char) || !Utf8::is_scalar(55295 as char) || !Utf8::is_scalar(57344 as char) || Utf8::is_scalar(1114112 as char) || !Utf8::is_scalar(1114111 as char)) { failures = failures + 1; }
 
     /* encoding */
     var bytes: String = String::create();
     if (!Utf8::encode('a', &bytes) || !Utf8::encode('é', &bytes) || !Utf8::encode('€', &bytes) || !Utf8::encode('😀', &bytes)) { failures = failures + 1; }
-    if (Utf8::encode(55296, &bytes) || Utf8::encode(1114112, &bytes)) { failures = failures + 1; }
-    if (bytes != "a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80" || Utf8::encoded_len('😀') != 4 || Utf8::encoded_len(55296) != 0) { failures = failures + 1; }
-    bytes.destroy();
+    if (Utf8::encode(55296 as char, &bytes) || Utf8::encode(1114112 as char, &bytes)) { failures = failures + 1; }
+    if (bytes != "a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80" || Utf8::encoded_len('😀') != 4 || Utf8::encoded_len(55296 as char) != 0) { failures = failures + 1; }
 
     /* the owning string */
     var owned: Utf8String = Utf8String::create();
@@ -84,14 +89,12 @@ fn main() -> i32 {
     owned += u8" ";
     owned.push_char('☃').push_char('!');
     if (owned != u8"naïve ☃!" || owned.char_count() != 8 || owned.len() != 11) { failures = failures + 1; }
-    if (owned.try_push_char(55296) || owned.len() != 11) { failures = failures + 1; }
+    if (owned.try_push_char(55296 as char) || owned.len() != 11) { failures = failures + 1; }
     var copy: Utf8String = Utf8String::from_view(owned.as_view());
     owned.clear();
     if (!owned.is_empty() || copy != u8"naïve ☃!") { failures = failures + 1; }
     if (!Utf8String::from_bytes("ok \xE2\x82\xAC", &owned) || owned != u8"ok €") { failures = failures + 1; }
     if (Utf8String::from_bytes("no \xFF", &owned) || owned != u8"ok €") { failures = failures + 1; }   /* unchanged on failure */
     if (owned.as_bytes().length != 6) { failures = failures + 1; }
-    owned.destroy();
-    copy.destroy();
     return failures;
 }

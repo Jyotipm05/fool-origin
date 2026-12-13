@@ -2,7 +2,7 @@ module std:core;
 
 /*
    UTF-8, the text encoding of Unicode. A character is a Unicode scalar value: a number from 0 to 0x10FFFF that is not a surrogate
-   (0xD800..0xDFFF); the character literal `'é'` has that number as a `u32`. A character takes one to four bytes. The text is
+   (0xD800..0xDFFF); the type `char` holds one, and the literal `'é'` is a `char`; a UTF-8 code unit (one byte of the text) is a `char8`, never a `u8`. A character takes one to four bytes. The text is
    well-formed when every byte belongs to a character in its shortest form.
 
    `Utf8` has the functions of the encoding itself. `Utf8View` borrows text that is known to be well-formed and `Utf8String` owns
@@ -12,10 +12,10 @@ module std:core;
 */
 pub class Utf8 {
     pub static fn is_valid(bytes: StringView) -> bool;
-    pub static fn is_scalar(rune: u32) -> bool;
-    pub static fn encoded_len(rune: u32) -> usize;
-    pub static fn encode(rune: u32, out: &String) -> bool;
-    pub static fn decode(bytes: StringView, offset: usize, rune: &u32) -> usize;
+    pub static fn is_scalar(rune: char) -> bool;
+    pub static fn encoded_len(rune: char) -> usize;
+    pub static fn encode(rune: char, out: &String) -> bool;
+    pub static fn decode(bytes: StringView, offset: usize, rune: &char) -> usize;
 }
 
 /*
@@ -25,7 +25,7 @@ pub class Utf8 {
      slice        the text between two byte offsets, which must be boundaries (false otherwise).
 */
 pub class Utf8View {
-    bytes: *const u8;
+    bytes: *const char8;
     length: usize;
 
     pub static fn empty() -> Utf8View;
@@ -35,7 +35,7 @@ pub class Utf8View {
     pub fn is_empty(this &const self) -> bool;
     pub fn char_count(this &const self) -> usize;
     pub fn is_boundary(this &const self, offset: usize) -> bool;
-    pub fn next_char(this &const self, offset: usize, rune: &u32) -> usize;
+    pub fn next_char(this &const self, offset: usize, rune: &char) -> usize;
     pub fn slice(this &const self, start: usize, end: usize, out: &Utf8View) -> bool;
     pub fn starts_with(this &const self, prefix: Utf8View) -> bool;
     pub fn equals(this &const self, other: Utf8View) -> bool;
@@ -44,15 +44,15 @@ pub class Utf8View {
 }
 
 /*
-   Owned, growable, well-formed UTF-8 text on the C heap: call `destroy` when it is done. Text is added by `append` and `<<` (a
+   Owned, growable, well-formed UTF-8 text on the C heap, given back when it is dropped. Text is added by `append` and `<<` (a
    `Utf8View`, so `text << u8"é" << u8"!"` chains) and by `push_char` (one character, which must be a scalar value: anything else
    is a panic; `try_push_char` tells instead). `from_bytes` checks bytes and copies them in when they are well-formed.
 */
 pub class Utf8String {
     text: String;
 
-    pub static fn create() -> Utf8String;
-    pub static fn from_view(view: Utf8View) -> Utf8String;
+    pub ctor create(this &out self);
+    pub ctor from_view(this &out self, view: Utf8View);
     pub static fn from_bytes(bytes: StringView, out: &Utf8String) -> bool;
     pub fn len(this &const self) -> usize;
     pub fn is_empty(this &const self) -> bool;
@@ -60,11 +60,10 @@ pub class Utf8String {
     pub fn as_view(this &const self) -> Utf8View;
     pub fn as_bytes(this &const self) -> StringView;
     pub fn append(this &self, view: Utf8View) -> &Utf8String;
-    pub fn push_char(this &self, rune: u32) -> &Utf8String;
-    pub fn try_push_char(this &self, rune: u32) -> bool;
+    pub fn push_char(this &self, rune: char) -> &Utf8String;
+    pub fn try_push_char(this &self, rune: char) -> bool;
     pub fn equals(this &const self, other: Utf8View) -> bool;
     pub fn clear(this &self);
-    pub fn destroy(this &self);
     pub fn operator<<(this &self, view: Utf8View) -> &Utf8String;
     pub fn operator+=(this &self, view: Utf8View);
     pub fn operator==(this &const self, other: Utf8View) -> bool;

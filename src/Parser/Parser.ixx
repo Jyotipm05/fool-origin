@@ -114,6 +114,7 @@ private:
     RulesetDeclNode* parse_ruleset();
     ClassDeclNode* parse_class(bool is_struct);
     void parse_impl(ModuleAST* module_ast);
+    FunctionDeclNode* parse_ctor_or_dtor(SymbolID owner, const std::vector<GenericArg>& owner_args, bool in_impl);
     BlueprintDeclNode* parse_blueprint();
     NamespaceDeclNode* parse_namespace(bool is_pub);
     EnumDeclNode* parse_enum();

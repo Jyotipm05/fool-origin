@@ -205,6 +205,10 @@ StaticType TypeCheckerPass2::reflection_result_type(const IntrinsicCallExpr* int
     using Kind = StaticType::Kind;
     const std::string_view name = text_of(intrinsic->m_name);
     StaticType result;
+    if (intrinsic->m_type != nullptr && name == "needs_drop") {   // @needs_drop<T>() is a bool
+        result.m_kind = Kind::Bool;
+        return result;
+    }
     if (intrinsic->m_type != nullptr) {   // @size_of<T>() and @align_of<T>() are usize
         result.m_kind = Kind::Int;
         result.m_name = StringInterner::get().intern("usize");

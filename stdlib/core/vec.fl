@@ -1,17 +1,15 @@
 module std:core;
 
-#import @std:core:sys:sys_heap;
-
 impl Vec<T> {
-    fn create() -> Vec<T> {
-        /* A pointer to nothing: never read or freed while capacity is 0 (it is the alignment, as the Rust standard library does). */
-        return Vec<T> { data: @reinterpret_cast<*T>(@align_of<T>()), length: 0, capacity: 0 };
+    ctor create() {
+        self.data = Heap<T>::dangling();   /* owns no memory while the capacity is 0 */
+        self.length = 0;
+        self.capacity = 0;
     }
 
-    fn with_capacity(capacity: usize) -> Vec<T> {
-        var vec: Vec<T> = Vec<T>::create();
-        vec.reserve(capacity);
-        return vec;
+    ctor with_capacity(capacity: usize) {
+        self = Vec<T>::create();     /* the whole object, then it can be used */
+        self.reserve(capacity);
     }
 
     fn len() -> usize {
@@ -35,17 +33,16 @@ impl Vec<T> {
         if (capacity > most) {
             Panic::abort("Vec::reserve: the capacity overflows the address space");
         }
-        var bytes: usize = capacity * element;
-        var block: *u8 = @reinterpret_cast<*u8>(0);
+        var block: *T = Heap<T>::dangling();
         if (self.capacity == 0) {
-            block = sys_heap::heap_alloc(bytes);
+            block = Heap<T>::allocate(capacity);
         } else {
-            block = sys_heap::heap_resize(@reinterpret_cast<*u8>(self.data), bytes);
+            block = Heap<T>::reallocate(self.data, capacity);
         }
         if (@reinterpret_cast<usize>(block) == 0) {
             Panic::abort("Vec::reserve: out of memory");
         }
-        self.data = @reinterpret_cast<*T>(block);
+        self.data = block;
         self.capacity = capacity;
     }
 
@@ -61,7 +58,7 @@ impl Vec<T> {
                 self.reserve(doubled);
             }
         }
-        self.data[self.length] = value;
+        @ptr_write(&self.data[self.length], value);   /* the slot is empty: nothing to drop */
         self.length = self.length + 1;
         return self;
     }
@@ -71,7 +68,7 @@ impl Vec<T> {
             Panic::abort("Vec::pop: the vector is empty");
         }
         self.length = self.length - 1;
-        return self.data[self.length];
+        return @ptr_read(&self.data[self.length]);   /* the element leaves the vector */
     }
 
     fn get(index: usize) -> T {
@@ -107,16 +104,22 @@ impl Vec<T> {
         return self.data;
     }
 
-    fn clear() {
-        self.length = 0;
+    /* Drops the elements from `length` on and keeps the first `length` of them (nothing happens when there are no more). */
+    fn truncate(length: usize) {
+        while (self.length > length) {
+            self.length = self.length - 1;
+            @drop_in_place(&self.data[self.length]);
+        }
     }
 
-    fn destroy() {
+    fn clear() {
+        self.truncate(0);
+    }
+
+    dtor() {
+        self.truncate(0);
         if (self.capacity != 0 && @size_of<T>() != 0) {
-            sys_heap::heap_free(@reinterpret_cast<*u8>(self.data));
+            Heap<T>::release(self.data);
         }
-        self.data = @reinterpret_cast<*T>(@align_of<T>());
-        self.length = 0;
-        self.capacity = 0;
     }
 }

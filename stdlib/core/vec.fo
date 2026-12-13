@@ -2,15 +2,15 @@ module std:core;
 
 /*
    A growable array. `data` points at `capacity` slots of which the first `length` hold values; a vector that never held a value owns
-   no memory (`capacity` is 0). The memory is the C heap's: call `destroy` when the vector is done.
+   no memory (`capacity` is 0). The memory is the C heap's: the vector gives it back (after dropping the elements) when it is dropped.
 */
 pub class Vec<T> {
     data: *T;           /* private: only the methods below touch the buffer, its length and its capacity */
     length: usize;
     capacity: usize;
 
-    pub static fn create() -> Vec<T>;
-    pub static fn with_capacity(capacity: usize) -> Vec<T>;
+    pub ctor create(this &out self);
+    pub ctor with_capacity(this &out self, capacity: usize);
     pub fn len(this &const self) -> usize;
     pub fn is_empty(this &const self) -> bool;
     pub fn reserve(this &self, capacity: usize);
@@ -19,8 +19,9 @@ pub class Vec<T> {
     pub fn get(this &const self, index: usize) -> T;
     pub fn set(this &self, index: usize, value: T);
     pub fn as_ptr(this &const self) -> *T;
+    pub fn truncate(this &self, length: usize);
     pub fn clear(this &self);
-    pub fn destroy(this &self);
+    dtor(this &self);
 
     /* Operators: `v << a << b` pushes both (it returns the vector), `v += a` pushes one, `v[i]` is the element (checked, and a
        place: `v[i] = x`, `v[i] += 1`). */

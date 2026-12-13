@@ -3,28 +3,28 @@ module std:core;
 /*
    An owned, growable string of bytes (no terminating zero). The buffer, the length and the capacity are private: only these methods
    change them, so the text can never be read or written past the memory that was allocated for it. A string that never held a byte
-   owns no memory. The memory is the C heap's: call `destroy` when the string is done. `as_view` borrows the text as a
-   `StringView`, which is valid until the string grows, clears or is destroyed.
+   owns no memory. The memory is the C heap's: the string gives it back when it is dropped. `as_view` borrows the text as a
+   `StringView`, which is valid until the string grows, clears or is dropped.
 */
 pub class String {
-    data: *u8;
+    data: *char8;
     length: usize;
     capacity: usize;
 
-    pub static fn create() -> String;
-    pub static fn from_view(view: StringView) -> String;
+    pub ctor create(this &out self);
+    pub ctor from_view(this &out self, view: StringView);
     pub fn len(this &const self) -> usize;
     pub fn is_empty(this &const self) -> bool;
     pub fn reserve(this &self, capacity: usize);
-    pub fn push(this &self, byte: u8) -> &String;
+    pub fn push(this &self, unit: char8) -> &String;
     pub fn append(this &self, view: StringView) -> &String;
     pub fn as_view(this &const self) -> StringView;
-    pub fn as_c_str(this &self) -> *const u8;
+    pub fn as_c_str(this &self) -> *const char8;
     pub fn append_u64(this &self, value: u64) -> &String;
     pub fn append_i64(this &self, value: i64) -> &String;
     pub fn equals(this &const self, other: StringView) -> bool;
     pub fn clear(this &self);
-    pub fn destroy(this &self);
+    dtor(this &self);
 
     /* Operators: `text << "a" << "b"` appends both (it returns the string), `text += "a"` appends one, `text[i]` is a byte
        (checked, and a place), `text == other` and `text != other` compare the bytes with a view. Numbers and single bytes are
@@ -32,7 +32,7 @@ pub class String {
        `text.append("n = ").append_i64(5).append("\n")` or `(text << "n = ").append_i64(5)`. */
     pub fn operator<<(this &self, text: StringView) -> &String;
     pub fn operator+=(this &self, text: StringView);
-    pub fn operator[](this &auto self, index: usize) -> &auto u8;
+    pub fn operator[](this &auto self, index: usize) -> &auto char8;
     pub fn operator==(this &const self, other: StringView) -> bool;
     pub fn operator!=(this &const self, other: StringView) -> bool;
 }

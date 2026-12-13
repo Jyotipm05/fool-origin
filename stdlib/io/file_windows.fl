@@ -16,7 +16,6 @@ impl File {
         }
         var native: String = String::from_view(path);
         var h = win32_ffi::CreateFileA(native.as_c_str(), access, 0, 0 as *void, creation, 128, 0 as*void);
-        native.destroy();
         return File { handle: h as i64, opened: (h as i64 != -1) };
     }
 
@@ -46,7 +45,6 @@ impl File {
     fn remove(path: StringView) -> bool {
         var native: String = String::from_view(path);
         var ok = win32_ffi::DeleteFileA(native.as_c_str());
-        native.destroy();
         return ok != 0;
     }
 }

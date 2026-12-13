@@ -663,6 +663,89 @@ FunctionDeclNode* Parser::parse_function(bool is_async) {
     return fn;
 }
 
+/// `ctor name(this &out self, params);` / `dtor(this &self);` in a class, `ctor name(params) { body }` / `dtor() { body }` in an `impl`.
+/// A constructor is a static function whose result is the owner (`Owner<T>`); its body builds `self` field by field and the checker
+/// proves that every field is set before `self` is used. A destructor is a method that the compiler calls when a value goes away.
+FunctionDeclNode* Parser::parse_ctor_or_dtor(SymbolID owner, const std::vector<GenericArg>& owner_args, bool in_impl) {
+    const Token keyword = advance();
+    const bool is_ctor = keyword.m_kind == TokenKind::KwCtor;
+    auto* fn = m_arena.create<FunctionDeclNode>();
+    fn->m_module = m_current_section;
+    fn->m_is_ctor = is_ctor;
+    fn->m_is_dtor = !is_ctor;
+    if (is_ctor) {
+        fn->m_name = parse_function_name_token();
+        if (fn->m_name == INVALID_SYMBOL_ID) {
+            synchronize_declaration();
+            return nullptr;
+        }
+    } else {
+        fn->m_name = StringInterner::get().intern("dtor");
+        if (check(TokenKind::Identifier)) {
+            error_here("a type has one destructor, so it has no name: write 'dtor(this &self)'");
+            advance();
+        }
+    }
+
+    consume(TokenKind::OpenParen, "Expected '(' to start parameter list");
+    if (is_ctor && in_impl) {
+        fn->m_ctor_self = StringInterner::get().intern("self");   // the receiver is the declaration's, as for every method of an 'impl'
+        if (check(TokenKind::KwThis)) {
+            error_here("inside an 'impl' a constructor writes no receiver: 'this &out self' is in its declaration");
+            advance();   // read the receiver anyway: `this &out self`
+            (void)match(TokenKind::Ampersand);
+            if (current().m_kind == TokenKind::Identifier && current().m_symbol_id == StringInterner::get().intern("out") && peek().m_kind == TokenKind::Identifier) advance();
+            (void)match(TokenKind::Identifier);
+            (void)match(TokenKind::Comma);
+        }
+    } else if (is_ctor) {
+        if (match(TokenKind::KwThis)) {
+            if (match(TokenKind::Ampersand) && current().m_kind == TokenKind::Identifier &&
+                current().m_symbol_id == StringInterner::get().intern("out") && peek().m_kind == TokenKind::Identifier) {
+                advance();
+            } else {
+                error_here("the receiver of a constructor is 'this &out self': the object it builds, which starts uninitialized");
+            }
+            fn->m_ctor_self = consume(TokenKind::Identifier, "Expected the name of the object under construction").m_symbol_id;
+            if (!match(TokenKind::Comma) && !check(TokenKind::CloseParen)) error_here("Expected ',' or ')' after 'this &out self'");
+        } else {
+            error_here("a constructor builds an object: write 'ctor " + std::string(StringInterner::get().resolve(fn->m_name)) + "(this &out self, ...)'");
+            fn->m_ctor_self = StringInterner::get().intern("self");
+        }
+    }
+    parse_parameters(fn);
+    consume(TokenKind::CloseParen, "Expected ')' after parameter list");
+
+    if (!is_ctor) {
+        if (!fn->m_params.empty()) error(fn->m_params.front().m_span, "a destructor takes no parameters besides its receiver");
+        if (in_impl && fn->m_receiver.m_kind != ReceiverKind::None) {
+            error_here("inside an 'impl' a destructor writes no receiver: 'this &self' is in its declaration");
+        } else if (!in_impl && (fn->m_receiver.m_kind != ReceiverKind::ByMutRef)) {
+            error_here("a destructor is written 'dtor(this &self)'");
+        }
+    }
+    if (match(TokenKind::Arrow)) {
+        error_here(is_ctor ? "a constructor has no result type: its result is the type itself" : "a destructor has no result");
+        (void)parse_type();
+    }
+    if (is_ctor) {   // the result is `Owner<T>`
+        auto* result = m_arena.create<TypeNode>(TypeNodeKind::Path);
+        result->m_path = {owner};
+        result->m_generic_args = owner_args;
+        result->m_span = keyword.m_span;
+        fn->m_return_type = result;
+    }
+
+    if (check(TokenKind::OpenBrace)) {
+        fn->m_has_body = true;
+        if (BlockStmt* body = parse_block()) fn->m_body = std::move(body->m_statements);
+    } else {
+        consume(TokenKind::Semicolon, "Expected ';' after the declaration or a '{' body");
+    }
+    fn->m_span = span_from(keyword.m_span.m_start);
+    return fn;
+}
+
 /// `impl Owner<T> { fn name(params) -> R { body } ... }`: the definitions of methods that the class `Owner` declares, each exactly
 /// like `fn Owner<T>::name(this ...) -> R { body }`. A method that writes no receiver takes the one of its declaration (which the
 /// symbol table fills in), so `this &self` is written once, in the class. The functions join the module as ordinary definitions.
@@ -700,8 +783,23 @@ void Parser::parse_impl(ModuleAST* module_ast) {
                 fn->m_span.m_start = fn_start;
                 module_ast->m_declarations.push_back(fn);
             }
+        } else if (check(TokenKind::KwCtor) || check(TokenKind::KwDtor)) {
+            const SourceLocation member_start = current().m_span.m_start;
+            m_in_impl = true;
+            FunctionDeclNode* parsed = parse_ctor_or_dtor(owner.m_symbol_id, args, true);
+            m_in_impl = false;
+            if (FunctionDeclNode* fn = parsed) {
+                if (!fn->m_has_body) error(fn->m_span, "a constructor or destructor of an 'impl' has a body; its declaration is in the class");
+                fn->m_owner = owner.m_symbol_id;
+                fn->m_owner_args = args;
+                if (fn->m_receiver.m_kind == ReceiverKind::None && fn->m_is_dtor) fn->m_receiver.m_kind = ReceiverKind::Inherited;
+                fn->m_attributes = std::move(attrs);
+                fn->m_namespace = m_current_namespace;
+                fn->m_span.m_start = member_start;
+                module_ast->m_declarations.push_back(fn);
+            }
         } else {
-            error_here("Expected 'fn' inside 'impl', found '" + describe(current()) + "'");
+            error_here("Expected 'fn', 'ctor' or 'dtor' inside 'impl', found '" + describe(current()) + "'");
             synchronize_statement();
         }
         if (m_cursor == before) advance();
@@ -758,6 +856,19 @@ ClassDeclNode* Parser::parse_class(bool is_struct) {
                 var->m_namespace = StringInterner::get().intern(outer + std::string(StringInterner::get().resolve(cls->m_name)));
                 if (!cls->m_type_params.empty()) error(var->m_span, "a static variable of a generic type is not supported (it would need one per instantiation)");
                 cls->m_statics.push_back(var);
+            }
+        } else if (check(TokenKind::KwCtor) || check(TokenKind::KwDtor)) {
+            if (is_static) error_here("a constructor is not 'static': it already belongs to the type");
+            std::vector<GenericArg> self_args;
+            for (const GenericParam& param : cls->m_type_params) {
+                auto* arg_type = m_arena.create<TypeNode>(TypeNodeKind::Path);
+                arg_type->m_path = {param.m_name};
+                self_args.push_back(GenericArg{INVALID_SYMBOL_ID, arg_type, nullptr});
+            }
+            if (FunctionDeclNode* fn = parse_ctor_or_dtor(cls->m_name, self_args, false)) {
+                fn->m_attributes = std::move(attrs);
+                fn->m_is_pub = is_pub;
+                cls->m_methods.push_back(fn);
             }
         } else if (match(TokenKind::KwFn)) {
             if (FunctionDeclNode* fn = parse_function(is_async)) {

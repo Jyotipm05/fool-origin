@@ -1,0 +1,31 @@
+/*
+   The shape of constructors and destructors.
+*/
+
+module tests:negative:constructor_syntax_errors;
+
+class Shape {
+    sides: i32;
+
+    pub ctor plain(this &self);                             // expect-error: the receiver of a constructor is 'this &out self'
+    pub ctor bare();                                        // expect-error: a constructor builds an object: write 'ctor bare(this &out self, ...)'
+    pub ctor typed(this &out self) -> Shape;                // expect-error: a constructor has no result type: its result is the type itself
+    pub static ctor fixed(this &out self);                  // expect-error: a constructor is not 'static': it already belongs to the type
+    dtor(this &const self);                                 // expect-error: a destructor is written 'dtor(this &self)'
+    dtor(this &self, extra: i32);                           // expect-error: a destructor takes no parameters besides its receiver
+    dtor named(this &self);                                 // expect-error: a type has one destructor, so it has no name
+}
+
+impl Shape {
+    ctor again(this &out self) {                            // expect-error: inside an 'impl' a constructor writes no receiver
+        self.sides = 1;
+    }
+    dtor(this &self) {                                      // expect-error: inside an 'impl' a destructor writes no receiver
+    }
+}
+
+fn main() -> i32 {
+    var shape: Shape = Shape::plain();
+    shape.dtor();                                           // expect-error: a destructor is not called: the value is dropped when it goes out of scope
+    return 0;
+}

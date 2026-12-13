@@ -6,7 +6,7 @@ pub fn sys_socket(domain: i32, type_: i32, proto: i32) -> i32;
 
 @target(os = "windows")
 @extern("C", link_name = "connect")
-pub fn sys_connect(fd: i32, addr: *const u8, port: u16) -> i32;
+pub fn sys_connect(fd: i32, addr: *const char8, port: u16) -> i32;
 
 @target(os = "windows")
 @extern("C", link_name = "send")

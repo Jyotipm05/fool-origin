@@ -1,17 +1,15 @@
 module std:core;
 
-#import @std:core:sys:sys_heap;
-
 impl String {
-    fn create() -> String {
-        /* A pointer to nothing: never read or freed while capacity is 0. */
-        return String { data: @reinterpret_cast<*u8>(1), length: 0, capacity: 0 };
+    ctor create() {
+        self.data = Heap<char8>::dangling();   /* owns no memory while the capacity is 0 */
+        self.length = 0;
+        self.capacity = 0;
     }
 
-    fn from_view(view: StringView) -> String {
-        var text: String = String::create();
-        text.append(view);
-        return text;
+    ctor from_view(view: StringView) {
+        self = String::create();
+        self.append(view);
     }
 
     fn len() -> usize {
@@ -26,11 +24,11 @@ impl String {
         if (capacity <= self.capacity) {
             return;
         }
-        var block: *u8 = @reinterpret_cast<*u8>(0);
+        var block: *char8 = Heap<char8>::dangling();
         if (self.capacity == 0) {
-            block = sys_heap::heap_alloc(capacity);
+            block = Heap<char8>::allocate(capacity);
         } else {
-            block = sys_heap::heap_resize(self.data, capacity);
+            block = Heap<char8>::reallocate(self.data, capacity);
         }
         if (@reinterpret_cast<usize>(block) == 0) {
             Panic::abort("String::reserve: out of memory");
@@ -39,7 +37,7 @@ impl String {
         self.capacity = capacity;
     }
 
-    fn push(byte: u8) -> &String {
+    fn push(unit: char8) -> &String {
         if (self.length == self.capacity) {
             var grown: usize = self.capacity * 2;   /* read before `self` is borrowed for the call */
             if (grown < self.capacity) {
@@ -48,7 +46,7 @@ impl String {
             if (grown < 16) { grown = 16; }
             self.reserve(grown);
         }
-        self.data[self.length] = byte;
+        self.data[self.length] = unit;
         self.length = self.length + 1;
         return self;
     }
@@ -67,23 +65,23 @@ impl String {
             if (grown < 16) { grown = 16; }
             self.reserve(grown);
         }
-        RawMemory::copy(@reinterpret_cast<*u8>(@reinterpret_cast<usize>(self.data) + self.length), view.bytes, view.length);
+        RawMemory::copy(@reinterpret_cast<*u8>(@reinterpret_cast<usize>(self.data) + self.length), @reinterpret_cast<*const u8>(view.bytes), view.length);
         self.length = needed;
         return self;
     }
 
     fn as_view() -> StringView {
-        return StringView::from_raw(@reinterpret_cast<*const u8>(self.data), self.length);
+        return StringView::from_raw(self.data, self.length);
     }
 
-    fn as_c_str() -> *const u8 {
+    fn as_c_str() -> *const char8 {
         /* One byte past the text holds the terminating zero that C functions expect; the length does not count it. */
         var needed: usize = self.length + 1;
         if (needed > self.capacity) {
             self.reserve(needed);
         }
-        self.data[self.length] = 0;
-        return @reinterpret_cast<*const u8>(self.data);
+        self.data[self.length] = 0 as char8;
+        return self.data;
     }
 
     fn append_u64(value: u64) -> &String {
@@ -96,14 +94,14 @@ impl String {
         var start: usize = self.length;
         var placed: usize = 0;
         while (placed < count) {
-            self.push(48);
+            self.push('0');
             placed = placed + 1;
         }
         var current: u64 = value;
         var position: usize = start + count;
         while (position > start) {
             position = position - 1;
-            self.data[position] = (48 + current % 10) as u8;
+            self.data[position] = (48 + current % 10) as char8;
             current = current / 10;
         }
         return self;
@@ -111,7 +109,7 @@ impl String {
 
     fn append_i64(value: i64) -> &String {
         if (value < 0) {
-            self.push(45);
+            self.push('-');
             /* Two's complement negation in unsigned arithmetic: right for the most negative value too. */
             var magnitude: u64 = (!(value as u64)) + 1;
             self.append_u64(magnitude);
@@ -130,13 +128,10 @@ impl String {
         self.length = 0;
     }
 
-    fn destroy() {
+    dtor() {
         if (self.capacity != 0) {
-            sys_heap::heap_free(self.data);
+            Heap<char8>::release(self.data);
         }
-        self.data = @reinterpret_cast<*u8>(1);
-        self.length = 0;
-        self.capacity = 0;
     }
 
     fn operator<<(text: StringView) -> &String {
@@ -147,7 +142,7 @@ impl String {
         self.append(text);
     }
 
-    fn operator[](index: usize) -> &auto u8 {
+    fn operator[](index: usize) -> &auto char8 {
         if (index >= self.length) {
             Panic::abort("String: index out of bounds");
         }

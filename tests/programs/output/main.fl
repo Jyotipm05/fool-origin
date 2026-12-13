@@ -42,7 +42,6 @@ fn main() -> i32 {
     var content: String = String::create();
     if (!File::read_to_string(path, &content)) { failures = failures + 1; }
     IO::print(content.as_view());
-    content.destroy();
     File::remove(path);
 
     var missing: Output = Output::to_file("no/such/dir/file");

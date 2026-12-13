@@ -67,7 +67,8 @@ src/
 ├── HIR/
 │   ├── HIR.ixx               module fool.hir: Type/TypeTable, Expr, Stmt, Function, Module, lower_module, dump
 │   ├── HIR.cpp               TypeTable, Module helpers, the `--dump-hir` printer
-│   └── Lower.cpp             the Lowerer: typing, conversions, calls, generics instantiation, statements
+│   ├── Lower.cpp             the Lowerer: typing, conversions, calls, generics instantiation, statements
+│   └── Drops.cpp             the drop pass: move checking (use after move) and the destructor calls at scope ends, `return`, `break`, assignment
 ├── MIR/
 │   ├── MIR.ixx               module fool.mir: Place, Operand, Rvalue, Statement, Terminator, Block, Function, Module
 │   ├── MIR.cpp               the `--dump-mir` printer, the verifier, `--mir-selftest`
@@ -216,7 +217,7 @@ A change that adds or alters syntax touches the same places in the same order:
 5. **Pass 0** if the feature affects pruning or constants; **Pass 2** for the checks (scopes, types, narrowing). Every
    walker that switches over statement or expression kinds needs the new case: the type checker, `kill_assigned_in`
    in `TypeCheckerOptional.cpp`, the borrow checker.
-6. **HIR** (`HIR.ixx`, `Lower.cpp`, `HIR.cpp` printer): lower it, or make the function "not lowerable yet" with a reason.
+6. **HIR** (`HIR.ixx`, `Lower.cpp`, `Drops.cpp`, `HIR.cpp` printer): lower it, or make the function "not lowerable yet" with a reason.
    A new HIR expression or statement kind also needs a case in the MIR builder (`MIR/Build.cpp`), and a new MIR
    construct a case in the printer and the verifier (`MIR/MIR.cpp`).
 7. **Tests** (below) and the **README / `docs/`**. Editor grammars live in `editors/`.

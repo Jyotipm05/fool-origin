@@ -25,14 +25,12 @@ fn main() -> i32 {
     if (!input.read_line(&line) || !Utf8String::from_bytes(line.as_view(), &good)) { failures = failures + 1; }
     if (good != u8"héllo wörld" || good.char_count() != 11) { failures = failures + 1; }
     if (!input.read_line(&line) || !Utf8String::from_bytes(line.as_view(), &good) || good != u8"bad") { failures = failures + 1; }
-    line.push(255);                                     /* a byte that no UTF-8 text holds: refused, `good` unchanged */
+    line.push(255 as char8);                                  /* a byte that no UTF-8 text holds: refused, `good` unchanged */
     if (Utf8String::from_bytes(line.as_view(), &good) || good != u8"bad") { failures = failures + 1; }
     good.clear();
     good << u8"héllo wörld";
     IO::print("words: 2, characters: ");
     IO::println_u64(good.char_count() as u64);
     input.close();
-    line.destroy();
-    good.destroy();
     return failures;
 }

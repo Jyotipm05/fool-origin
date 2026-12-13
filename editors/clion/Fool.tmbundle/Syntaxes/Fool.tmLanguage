@@ -226,7 +226,7 @@
 				</dict>
 				<dict>
 					<key>match</key>
-					<string>\b(fn|async|await|pub|static)\b</string>
+					<string>\b(fn|async|await|pub|static|ctor|dtor)\b</string>
 					<key>name</key>
 					<string>keyword.declaration.function.fool</string>
 				</dict>
@@ -405,7 +405,7 @@
 			<array>
 				<dict>
 					<key>match</key>
-					<string>\b(i8|i16|i32|i64|isize|u8|u16|u32|u64|usize|f32|f64)\b</string>
+					<string>\b(i8|i16|i32|i64|isize|u8|u16|u32|u64|usize|char8|char|f32|f64)\b</string>
 					<key>name</key>
 					<string>entity.name.type.numeric.fool</string>
 				</dict>

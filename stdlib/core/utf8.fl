@@ -3,7 +3,7 @@ module std:core;
 impl Utf8 {
     fn is_valid(bytes: StringView) -> bool {
         var offset: usize = 0;
-        var rune: u32 = 0;
+        var rune: char = 0 as char;
         while (offset < bytes.length) {
             var taken: usize = Utf8::decode(bytes, offset, &rune);
             if taken == 0 {
@@ -14,47 +14,50 @@ impl Utf8 {
         return true;
     }
 
-    fn is_scalar(rune: u32) -> bool {
-        return rune <= 1114111 && (rune < 55296 || rune > 57343);
+    fn is_scalar(rune: char) -> bool {
+        var value: u32 = rune as u32;
+        return value <= 1114111 && (value < 55296 || value > 57343);
     }
 
     /* How many bytes `rune` takes, or 0 when it is not a scalar value. */
-    fn encoded_len(rune: u32) -> usize {
+    fn encoded_len(rune: char) -> usize {
         if !Utf8::is_scalar(rune) {
             return 0;
         }
-        if rune < 128 {
+        var value: u32 = rune as u32;
+        if value < 128 {
             return 1;
         }
-        if rune < 2048 {
+        if value < 2048 {
             return 2;
         }
-        if rune < 65536 {
+        if value < 65536 {
             return 3;
         }
         return 4;
     }
 
     /* Appends the bytes of `rune` to `out`; false (and nothing appended) when it is not a scalar value. */
-    fn encode(rune: u32, out: &String) -> bool {
+    fn encode(rune: char, out: &String) -> bool {
         var count: usize = Utf8::encoded_len(rune);
         if count == 0 {
             return false;
         }
+        var value: u32 = rune as u32;
         if count == 1 {
-            out.push(rune as u8);
+            out.push(value as char8);
         } else if count == 2 {
-            out.push(((rune >> 6) | 192) as u8);
-            out.push(((rune & 63) | 128) as u8);
+            out.push(((value >> 6) | 192) as char8);
+            out.push(((value & 63) | 128) as char8);
         } else if count == 3 {
-            out.push(((rune >> 12) | 224) as u8);
-            out.push((((rune >> 6) & 63) | 128) as u8);
-            out.push(((rune & 63) | 128) as u8);
+            out.push(((value >> 12) | 224) as char8);
+            out.push((((value >> 6) & 63) | 128) as char8);
+            out.push(((value & 63) | 128) as char8);
         } else {
-            out.push(((rune >> 18) | 240) as u8);
-            out.push((((rune >> 12) & 63) | 128) as u8);
-            out.push((((rune >> 6) & 63) | 128) as u8);
-            out.push(((rune & 63) | 128) as u8);
+            out.push(((value >> 18) | 240) as char8);
+            out.push((((value >> 12) & 63) | 128) as char8);
+            out.push((((value >> 6) & 63) | 128) as char8);
+            out.push(((value & 63) | 128) as char8);
         }
         return true;
     }
@@ -62,13 +65,13 @@ impl Utf8 {
     /* The character that starts at `offset`: its length in bytes, with its value in `rune`; 0 (and `rune` untouched) when
        `offset` is at the end or what is there is not a well-formed character (a continuation byte, a cut or overlong sequence,
        a surrogate, a value above 0x10FFFF). */
-    fn decode(bytes: StringView, offset: usize, rune: &u32) -> usize {
+    fn decode(bytes: StringView, offset: usize, rune: &char) -> usize {
         if offset >= bytes.length {
             return 0;
         }
         var lead: u32 = bytes.bytes[offset] as u32;
         if lead < 128 {
-            *rune = lead;
+            *rune = lead as char;
             return 1;
         }
         var length: usize = 0;
@@ -109,7 +112,7 @@ impl Utf8 {
             value = (value << 6) | (next & 63);
             index = index + 1;
         }
-        *rune = value;
+        *rune = value as char;
         return length;
     }
 }
@@ -144,7 +147,7 @@ impl Utf8View {
         var count: usize = 0;
         var index: usize = 0;
         while (index < self.length) {
-            if (self.bytes[index] & 192) != 128 {
+            if ((self.bytes[index] as u32) & 192) != 128 {
                 count = count + 1;
             }
             index = index + 1;
@@ -159,10 +162,10 @@ impl Utf8View {
         if offset > self.length {
             return false;
         }
-        return (self.bytes[offset] & 192) != 128;
+        return ((self.bytes[offset] as u32) & 192) != 128;
     }
 
-    fn next_char(offset: usize, rune: &u32) -> usize {
+    fn next_char(offset: usize, rune: &char) -> usize {
         return Utf8::decode(self.as_bytes(), offset, rune);
     }
 
@@ -170,7 +173,7 @@ impl Utf8View {
         if start > end || end > self.length || !self.is_boundary(start) || !self.is_boundary(end) {
             return false;
         }
-        var first: *const u8 = @reinterpret_cast<*const u8>(@reinterpret_cast<usize>(self.bytes) + start);
+        var first: *const char8 = @reinterpret_cast<*const char8>(@reinterpret_cast<usize>(self.bytes) + start);
         *out = Utf8View { bytes: first, length: end - start };
         return true;
     }
@@ -193,12 +196,12 @@ impl Utf8View {
 }
 
 impl Utf8String {
-    fn create() -> Utf8String {
-        return Utf8String { text: String::create() };
+    ctor create() {
+        self.text = String::create();
     }
 
-    fn from_view(view: Utf8View) -> Utf8String {
-        return Utf8String { text: String::from_view(view.as_bytes()) };
+    ctor from_view(view: Utf8View) {
+        self.text = String::from_view(view.as_bytes());
     }
 
     /* Replaces the content of `out` with `bytes` when they are well-formed UTF-8; false (and `out` unchanged) otherwise. */
@@ -237,14 +240,14 @@ impl Utf8String {
         return self;
     }
 
-    fn push_char(rune: u32) -> &Utf8String {
+    fn push_char(rune: char) -> &Utf8String {
         if !self.try_push_char(rune) {
             Panic::abort("Utf8String::push_char: not a Unicode scalar value");
         }
         return self;
     }
 
-    fn try_push_char(rune: u32) -> bool {
+    fn try_push_char(rune: char) -> bool {
         return Utf8::encode(rune, &self.text);
     }
 
@@ -254,10 +257,6 @@ impl Utf8String {
 
     fn clear() {
         self.text.clear();
-    }
-
-    fn destroy() {
-        self.text.destroy();
     }
 
     fn operator<<(view: Utf8View) -> &Utf8String {

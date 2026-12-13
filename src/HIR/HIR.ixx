@@ -254,10 +254,17 @@ struct Function {
     std::vector<Local> m_locals;                 ///< parameters first (receiver, then parameters), then every `let`
     size_t m_param_count{0};
     TypeId m_return{NO_TYPE};
+    LocalId m_ctor_self{NO_LOCAL};               ///< a constructor: the object it builds (never dropped by the function itself; it is what the function returns)
     std::vector<Stmt> m_body;
     bool m_lowered{false};
     std::string m_reason;                        ///< why it is not lowered (when !m_lowered)
     SourceSpan m_reason_span;
+};
+
+/// An error found while lowering that is the program's fault (not a construct HIR cannot express yet): a use of a moved value, a move out of a field, ...
+struct Diagnostic {
+    SourceSpan m_span;
+    std::string m_message;
 };
 
 struct Module {
@@ -268,6 +275,7 @@ struct Module {
     std::vector<EnumInfo> m_enums;             ///< the enums that the lowered code mentions, in order of first use
     std::vector<ClassInfo> m_classes;          ///< the classes and structs that the lowered code mentions, a class after the classes its fields hold
     std::vector<GlobalInfo> m_globals;         ///< the module-level variables that the lowered code mentions, in order of first use
+    std::vector<Diagnostic> m_errors;          ///< errors of the program found by the drop pass (use after move, move out of a field, ...)
 
     // 2. Member functions
     [[nodiscard]] size_t lowered_count() const;
@@ -276,6 +284,47 @@ struct Module {
     [[nodiscard]] const EnumInfo* find_enum(SymbolID name) const;
     [[nodiscard]] const ClassInfo* find_class(SymbolID name) const;
     [[nodiscard]] const GlobalInfo* find_global(SymbolID name) const;
+};
+
+/// What the drop pass needs from the lowering, which owns the class declarations, the type context and the queue of instantiations.
+class DropHost {
+public:
+    virtual ~DropHost() = default;
+
+    /// The class (or instance of a generic class) a value type is, with its fields resolved; null for every other type.
+    [[nodiscard]] virtual const ClassInfo* class_of(TypeId type) = 0;
+
+    /// A call of the destructor of `class_type` on `address` (a `&class_type`); queues the instance of the destructor of a generic class.
+    [[nodiscard]] virtual std::unique_ptr<Expr> destructor_call(TypeId class_type, std::unique_ptr<Expr> address, SourceSpan span) = 0;
+};
+
+/// Whether values of a type run code when they are dropped.
+enum class DropKind : uint8_t {
+    None,         ///< plain data: copying and forgetting it are the same
+    Needs,        ///< a destructor of its own, or a field that needs one: the value has one owner and is dropped when that owner goes
+    Unsupported   ///< holds such a value in a place the drop pass cannot handle yet (an optional, an enum payload)
+};
+
+/// Inserts the destructor calls of a function: at the end of every scope, before `return` / `break` / `continue`, and before a
+/// droppable place is overwritten. Values of a type that needs dropping are moved, not copied: reading the whole variable
+/// (passing it, returning it, binding it to another variable) moves it, and a later use of the old variable is an error.
+class DropPass {
+public:
+    // 1. Constructors
+    DropPass(Module& module, DropHost& host);
+    ~DropPass();
+    DropPass(const DropPass&) = delete;
+    DropPass& operator=(const DropPass&) = delete;
+
+    // 2. Member functions
+    [[nodiscard]] DropKind kind_of(TypeId type);
+    /// Rewrites the body of a lowered function; errors of the program go to Module::m_errors.
+    void run(Function& fn);
+
+    struct Impl;   ///< defined with the pass (Drops.cpp)
+
+private:
+    std::unique_ptr<Impl> m_impl;
 };
 
 /// A module that was checked before the one being lowered: its generic functions and classes are instantiated from its

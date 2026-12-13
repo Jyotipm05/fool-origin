@@ -37,6 +37,7 @@ struct Primitive {
     StaticType::Kind m_kind{StaticType::Kind::Unknown};
     unsigned m_bits{0};
     bool m_signed{false};
+    bool m_char{false};
 };
 
 Primitive primitive_named(std::string_view name, unsigned pointer_width) {
@@ -51,6 +52,8 @@ Primitive primitive_named(std::string_view name, unsigned pointer_width) {
     if (name == "u32") return {Kind::Int, 32, false};
     if (name == "u64") return {Kind::Int, 64, false};
     if (name == "usize") return {Kind::Int, pointer_width, false};
+    if (name == "char8") return {Kind::Int, 8, false, true};    // a UTF-8 code unit
+    if (name == "char") return {Kind::Int, 32, false, true};    // a Unicode scalar value
     if (name == "f32") return {Kind::Float, 32, true};
     if (name == "f64") return {Kind::Float, 64, true};
     if (name == "bool") return {Kind::Bool, 8, false};
@@ -71,6 +74,7 @@ bool same_type(const StaticType& a, const StaticType& b) {
     switch (a.m_kind) {
         case StaticType::Kind::Int:
         case StaticType::Kind::Float:
+            if (a.m_kind == StaticType::Kind::Int && a.m_char != b.m_char) return false;   // a character is not an integer
             if (a.m_literal || b.m_literal) return true; // an untyped literal adapts to the other side
             return a.m_bits == b.m_bits && a.m_signed == b.m_signed;
         case StaticType::Kind::Named: return a.m_name == b.m_name;
@@ -131,6 +135,7 @@ StaticType TypeCheckerPass2::static_type_of(const TypeNode* node) const {
             type.m_name = name;
             type.m_bits = primitive.m_bits;
             type.m_signed = primitive.m_signed;
+            type.m_char = primitive.m_char;
             return type;
         }
         if (is_generic_parameter(name)) return {}; // resolved only after instantiation
@@ -160,10 +165,11 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
     using Kind = StaticType::Kind;
     if (expr == nullptr) return {};
 
-    if (dynamic_cast<const IntegerLiteralExpr*>(expr) != nullptr) {
+    if (const auto* integer = dynamic_cast<const IntegerLiteralExpr*>(expr)) {
         StaticType type;
         type.m_kind = Kind::Int;
         type.m_literal = true;
+        type.m_char = integer->m_is_char;   // `'x'` is a `char` (or a `char8` where it fits), never an integer
         return type;
     }
     if (dynamic_cast<const FloatLiteralExpr*>(expr) != nullptr) {
@@ -378,7 +384,9 @@ std::optional<uint64_t> TypeCheckerPass2::type_size(const StaticType& type, unsi
 
 std::string TypeCheckerPass2::describe(const StaticType& type) const {
     switch (type.m_kind) {
-        case StaticType::Kind::Int: return type.m_literal ? "integer literal" : std::string(text_of(type.m_name));
+        case StaticType::Kind::Int:
+            if (type.m_literal) return type.m_char ? "char literal" : "integer literal";
+            return std::string(text_of(type.m_name));
         case StaticType::Kind::Float: return type.m_literal ? "floating-point literal" : std::string(text_of(type.m_name));
         case StaticType::Kind::Bool: return "bool";
         case StaticType::Kind::Void: return "void";
@@ -456,6 +464,14 @@ std::string TypeCheckerPass2::conversion_error(const StaticType& to, const Stati
             return base + (from.is_numeric() ? "; compare explicitly, e.g. 'x != 0'" : "");
         case Kind::Int: {
             if (from.m_kind != Kind::Int) return base + (from.m_kind == Kind::Float || from.m_kind == Kind::Bool ? numeric_hint : "");
+            if (to.m_char || from.m_char) {
+                // A character converts only to the same character type (a character literal adapts to either); numbers need 'as'.
+                if (to.m_char && from.m_char) {
+                    if (from.m_literal || to.m_literal || from.m_bits == to.m_bits) return {};
+                    return base + ": 'char8' (a UTF-8 code unit) and 'char' (a Unicode scalar value) are different types; use 'as'";
+                }
+                return base + ": a character is not an integer; use 'as' (for example 'c as u32', 'n as char')";
+            }
             if (from.m_literal || to.m_literal) return {};
             if (from.m_signed == to.m_signed && from.m_bits <= to.m_bits) return {};
             if (!from.m_signed && to.m_signed && from.m_bits < to.m_bits) return {};
@@ -580,6 +596,13 @@ void TypeCheckerPass2::check_operands(const BinaryExpr* binary) {
         m_diag.error(binary->m_span, "operator '" + symbol + "' cannot be applied to '" + describe(lhs) + "' and '" +
                                      describe(rhs) + "'");
         return;
+    }
+    if ((lhs.m_kind == Kind::Int && lhs.m_char) || (rhs.m_kind == Kind::Int && rhs.m_char)) {
+        if (arithmetic) {
+            m_diag.error(binary->m_span, "operator '" + symbol + "' cannot be applied to '" + describe(lhs) + "' and '" + describe(rhs) +
+                                         "': arithmetic is not defined on characters; cast to an integer first (for example 'c as u32')");
+            return;
+        }
     }
     // Both numeric: one side must convert to the other without loss (literals adapt).
     if (!conversion_error(lhs, rhs).empty() && !conversion_error(rhs, lhs).empty()) {

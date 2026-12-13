@@ -2,7 +2,7 @@ module std:io:posix_ffi;
 
 @target(os = "posix")
 @extern("C", link_name = "open")
-pub fn c_open(path: *const u8, flags: i32, mode: i32) -> i32;
+pub fn c_open(path: *const char8, flags: i32, mode: i32) -> i32;
 
 @target(os = "posix")
 @extern("C", link_name = "read")
@@ -18,4 +18,4 @@ pub fn c_close(fd: i32) -> i32;
 
 @target(os = "posix")
 @extern("C", link_name = "unlink")
-pub fn c_unlink(path: *const u8) -> i32;
+pub fn c_unlink(path: *const char8) -> i32;

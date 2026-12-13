@@ -1,0 +1,27 @@
+/*
+   `char8` and `char` are not integers: they never convert to or from an integer, or to each other, without `as`, and they have no
+   arithmetic. A literal that cannot be one code unit, or one scalar value, is an error where the type is written.
+*/
+
+module tests:negative:char_errors;
+
+fn takes_char(c: char) -> i32 { return 0; }
+fn takes_unit(c: char8) -> i32 { return 0; }
+
+fn main() -> i32 {
+    var a: u32 = 'a';                           // expect-error: a character is not an integer
+    var b: char = 97;                           // expect-error: a character is not an integer
+    var c: char8 = 65;                          // expect-error: a character is not an integer
+    var d: u8 = 'z';                            // expect-error: a character is not an integer
+    var unit: char8 = 'u';
+    var scalar: char = 'u';
+    var e: char = unit;                         // expect-error: are different types; use 'as'
+    var f: char8 = scalar;                      // expect-error: are different types; use 'as'
+    var g = unit + 1;                           // expect-error: arithmetic is not defined on characters
+    var h = scalar - 'a';                       // expect-error: arithmetic is not defined on characters
+    var i: char8 = 'é';                         // expect-error: is not one UTF-8 code unit
+    var j: char = 0xD800;                       // expect-error: is not a Unicode scalar value
+    var k = takes_char(unit);                   // expect-error: are different types; use 'as'
+    var l = takes_unit(5);                      // expect-error: a character is not an integer
+    return 0;
+}

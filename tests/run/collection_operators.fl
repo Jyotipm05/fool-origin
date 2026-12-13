@@ -30,10 +30,10 @@ fn main() -> i32 {
     text << "one" << ", " << "two";
     text += "!";
     if (text != "one, two!" || !(text == "one, two!")) { failures = failures + 1; }
-    text.append("\n").append_i64(-42).append(" ").append_u64(7).push(46);
+    text.append("\n").append_i64(-42).append(" ").append_u64(7).push('.');
     if (text != "one, two!\n-42 7.") { failures = failures + 1; }
-    text[0] = 79;                                       /* 'O' */
-    if (text[0] != 79 || text.len() != 16) { failures = failures + 1; }
+    text[0] = 'O';
+    if (text[0] != 'O' || text.len() != 16) { failures = failures + 1; }
 
     /* the receiver can be a field */
     var scanner: Scanner = Scanner { tokens: Vec<i32>::create(), text: String::create() };
@@ -42,9 +42,5 @@ fn main() -> i32 {
     scanner.tokens[1] += 5;
     if (scanner.tokens[1] != 25 || scanner.text != "abcd" || scanner.text.len() != 4) { failures = failures + 1; }
 
-    numbers.destroy();
-    text.destroy();
-    scanner.tokens.destroy();
-    scanner.text.destroy();
     return failures;
 }

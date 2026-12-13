@@ -258,6 +258,23 @@ void TypeCheckerPass2::check_struct_literal(const StructLiteralExpr* lit) {
     const ClassDeclNode* cls = type_name != INVALID_SYMBOL_ID ? m_pass0.find_class(type_name) : nullptr;
     if (cls == nullptr) return;
 
+    // Braces only ever say "these named fields": they never call a constructor. A type with constructors or a destructor keeps its
+    // invariants by being built through them, so only its own code (its methods and constructors) may write a literal of it.
+    const bool own_code = m_current_fn != nullptr && (m_current_fn->m_owner == cls->m_name || m_current_owner == cls);
+    if (!own_code) {
+        std::string constructors;
+        bool has_dtor = false;
+        for (const FunctionDeclNode* method : cls->m_methods) {
+            if (method->m_is_ctor) constructors += (constructors.empty() ? "" : ", ") + name_of(method->m_name);
+            has_dtor = has_dtor || method->m_is_dtor;
+        }
+        if (!constructors.empty()) {
+            m_diag.error(lit->m_span, "'" + name_of(cls->m_name) + "' is built by its constructors (" + constructors + "), not by a '{ ... }' literal");
+        } else if (has_dtor) {
+            m_diag.error(lit->m_span, "'" + name_of(cls->m_name) + "' has a destructor, so it can only be built by its own code: a '{ ... }' literal is not allowed here");
+        }
+    }
+
     std::set<SymbolID> provided;
     for (const FieldInit& init : lit->m_fields) {
         bool exists = false;
@@ -617,6 +634,7 @@ void TypeCheckerPass2::check_call(const CallExpr* call) {
         for (SymbolID segment : path->m_segments) display += (display.empty() ? "" : "::") + name_of(segment);
         const FunctionDeclNode* method = path->m_segments.size() == 2 ? m_pass0.find_method(path->m_segments[0], path->m_segments[1]) : nullptr;
         if (method != nullptr) {
+            if (method->m_is_dtor) m_diag.error(call->m_callee->m_span, "a destructor is not called: '" + name_of(path->m_segments[0]) + "' values are dropped when they go out of scope");
             if (method->m_receiver.m_kind == ReceiverKind::None) target = method;
             check_method_access(method, path->m_segments[0], call->m_callee->m_span);
         } else if (const FunctionDeclNode* fn = m_pass0.find_namespace_function(path_segments(path), m_namespace)) {
@@ -649,7 +667,11 @@ void TypeCheckerPass2::check_call(const CallExpr* call) {
                 display = name_of(cls->m_name) + "::" + display;
                 std::string binding_name = name_of(binding->m_name);
                 ReceiverKind kind = method->m_receiver.m_kind;
-                if (kind == ReceiverKind::None) {
+                if (method->m_is_dtor) {
+                    m_diag.error(member->m_span, "a destructor is not called: '" + binding_name + "' is dropped when it goes out of scope");
+                } else if (method->m_is_ctor) {
+                    m_diag.error(member->m_span, "'" + display + "' is a constructor: write '" + name_of(cls->m_name) + "::" + name_of(member->m_member) + "(...)' to build a new object");
+                } else if (kind == ReceiverKind::None) {
                     m_diag.error(member->m_span, "'" + display + "' has no 'this' receiver and cannot be called on an instance");
                 } else if (kind == ReceiverKind::ByMutRef) {
                     if (binding->m_is_view ? binding->m_is_const_view : binding->m_binding_kind != BindingKind::Mutable) {
@@ -676,6 +698,7 @@ void TypeCheckerPass2::check_call(const CallExpr* call) {
                 check_method_access(method, object_class->m_name, member->m_span);
                 receiver_object = member->m_object;
                 display = name_of(object_class->m_name) + "::" + display;
+                if (method->m_is_dtor) m_diag.error(member->m_span, "a destructor is not called: the value is dropped when it goes out of scope");
                 if (method->m_receiver.m_kind == ReceiverKind::ByMutRef) check_mutable_receiver_chain(member, display);
             }
         }

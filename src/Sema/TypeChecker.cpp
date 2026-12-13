@@ -35,8 +35,8 @@ namespace fool {
 
         /// The built-in scalar type names (`void` included).
         bool is_primitive_type_name(const std::string_view name) {
-            constexpr std::array<std::string_view, 14> names{"bool", "void", "i8", "i16", "i32", "i64", "isize",
-                                                            "u8", "u16", "u32", "u64", "usize", "f32", "f64"};
+            constexpr std::array<std::string_view, 16> names{"bool", "void", "i8", "i16", "i32", "i64", "isize",
+                                                            "u8", "u16", "u32", "u64", "usize", "f32", "f64", "char8", "char"};
             return std::ranges::find(names, name) != names.end();
         }
 
@@ -346,6 +346,8 @@ namespace fool {
         else if (name == "u32") bits = 32;
         else if (name == "u64") bits = 64;
         else if (name == "usize") bits = m_pass0.target().m_pointer_width;
+        else if (name == "char8") bits = 8;
+        else if (name == "char") bits = 32;
 
         const std::string subject = std::string(what) + " of type '" + std::string(name) + "'";
         if (bits != 0) {
@@ -361,7 +363,13 @@ namespace fool {
                 } else {
                     fits = v >= 0 && (bits >= 63 || v <= (int64_t{1} << bits) - 1);
                 }
-                if (!fits) m_diag.error(span, "value " + value.to_string() + " does not fit in " + subject);
+                if (name == "char8" && fits && v > 0x7F) {
+                    m_diag.error(span, "value " + value.to_string() + " is not one UTF-8 code unit (a 'char8' holds 0..0x7F alone; a longer character is several code units: write it in a string)");
+                } else if (name == "char" && fits && (v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF))) {
+                    m_diag.error(span, "value " + value.to_string() + " is not a Unicode scalar value (a surrogate or above U+10FFFF)");
+                } else if (!fits) {
+                    m_diag.error(span, "value " + value.to_string() + " does not fit in " + subject);
+                }
             }
         } else if (name == "f32" || name == "f64") {
             if (value.m_kind == ConstValue::Kind::Bool) {
@@ -627,6 +635,19 @@ namespace fool {
             declare(self);
         }
 
+        if (fn->m_is_ctor && fn->m_ctor_self != INVALID_SYMBOL_ID) {
+            // `this &out self`: the object under construction, a value of the owner that CtorChecker.cpp proves is built field by field
+            SymbolBinding self;
+            self.m_name = fn->m_ctor_self;
+            self.m_span = fn->m_span;
+            self.m_type_name = fn->m_owner != INVALID_SYMBOL_ID ? fn->m_owner : (owner != nullptr ? owner->m_name : INVALID_SYMBOL_ID);
+            if (self.m_type_name != INVALID_SYMBOL_ID) {
+                self.m_static_type.m_kind = StaticType::Kind::Named;
+                self.m_static_type.m_name = self.m_type_name;
+            }
+            declare(self);
+        }
+
         for (const ParameterDecl &param: fn->m_params) {
             if (lookup_in_current_scope(param.m_name) != nullptr) {
                 m_diag.error(param.m_span, "duplicate parameter name '" + name_of(param.m_name) + "'");
@@ -642,8 +663,9 @@ namespace fool {
         }
 
         check_statements(fn->m_body);
+        if (fn->m_is_ctor && fn->m_has_body) check_constructor_init(fn, owner);
 
-        if (const bool returns_value = fn->m_return_type != nullptr && fn->m_return_type->m_kind != TypeNodeKind::Never;
+        if (const bool returns_value = !fn->m_is_ctor && fn->m_return_type != nullptr && fn->m_return_type->m_kind != TypeNodeKind::Never;
             fn->m_has_body && returns_value && !always_returns(fn->m_body)) {
             m_diag.error(fn->m_span, "function '" + qualified_name(fn) + "' does not return a value on all paths");
         }
@@ -699,6 +721,10 @@ namespace fool {
             if (ret->m_value != nullptr) check_expression(ret->m_value);
             if (m_current_fn == nullptr) return;
             const TypeNode *rt = m_current_fn->m_return_type;
+            if (m_current_fn->m_is_ctor) {   // `return;` ends the constructor (CtorChecker.cpp proves the object is complete)
+                if (ret->m_value != nullptr) m_diag.error(ret->m_span, "a constructor builds its object field by field and returns nothing: remove the value");
+                return;
+            }
             const bool is_void = rt == nullptr;
             const bool is_never = rt != nullptr && rt->m_kind == TypeNodeKind::Never;
             if (ret->m_value != nullptr && is_void) {
@@ -812,7 +838,9 @@ namespace fool {
                 }
             }
         } else if (var->m_type != nullptr && var->m_initializer != nullptr) {
-            if (const auto value = evaluator.evaluate(var->m_initializer, /*report=*/false)) {
+            // `55296 as char` is the programmer's own explicit choice; only a literal is checked against the character range.
+            const bool explicit_cast = dynamic_cast<const CastExpr *>(var->m_initializer) != nullptr;
+            if (const auto value = evaluator.evaluate(var->m_initializer, /*report=*/false); value && !explicit_cast) {
                 check_const_fits_type(var->m_type, *value, var->m_span, "variable");
             }
         }
@@ -838,6 +866,12 @@ namespace fool {
                 binding.m_is_const_view = cast->m_target != nullptr && cast->m_target->is_const_view();
                 binding.m_is_pointer = cast->m_target != nullptr && cast->m_target->m_kind == TypeNodeKind::Pointer;
                 binding.m_is_view = cast->m_target != nullptr && cast->m_target->is_view();
+            } else if (const auto *call = dynamic_cast<const CallExpr *>(var->m_initializer)) {
+                // `var buffer = Buffer::with_capacity(8);`: a call of a named function that returns a class builds a value of that class
+                if (const FunctionDeclNode *callee = resolve_callee(call); callee != nullptr && callee->m_return_type != nullptr &&
+                                                                         callee->m_return_type->m_kind == TypeNodeKind::Path) {
+                    if (const SymbolID returned = nominal_name(callee->m_return_type); m_pass0.find_class(returned) != nullptr) binding.m_type_name = returned;
+                }
             }
         }
         binding.m_constant = constant;

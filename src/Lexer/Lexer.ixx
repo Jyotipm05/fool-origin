@@ -124,6 +124,9 @@ enum class TokenKind : uint16_t {
     CharLiteral,     ///< 'x' one Unicode scalar value, written as a character or an escape
 
     KwStatic,        ///< 'static' a member of a type that belongs to the type, not to an object
+
+    KwCtor,          ///< 'ctor' a constructor: builds an object field by field
+    KwDtor,          ///< 'dtor' the destructor: runs when the object goes out of scope
 };
 
 /// Appends the UTF-8 bytes of a Unicode scalar value (0..0x10FFFF, not a surrogate; the caller checked).

@@ -12,7 +12,6 @@ impl File {
         /* The system wants a path that ends in a zero; a view of a longer text does not. */
         var native: String = String::from_view(path);
         var fd = posix_ffi::c_open(native.as_c_str(), flags, 438 /* 0666 */);
-        native.destroy();
         return File { handle: fd as i64, opened: (fd >= 0) };
     }
 
@@ -36,7 +35,6 @@ impl File {
     fn remove(path: StringView) -> bool {
         var native: String = String::from_view(path);
         var status: i32 = posix_ffi::c_unlink(native.as_c_str());
-        native.destroy();
         return status == 0;
     }
 }

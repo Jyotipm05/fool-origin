@@ -1,0 +1,153 @@
+/*
+   Run test: values with a destructor are dropped. A `Token` counts how many are alive and records the order in which they are
+   dropped. The destructor runs at the end of the scope (the last declared first), when a variable is assigned over, when a droppable
+   result is discarded, before `return`, `break` and `continue` leave a scope, and for the elements of a `Vec`. A value that is passed on
+   (an argument, `return`, a field of a literal, `push`) moves: its new owner drops it, the old variable no longer does.
+*/
+// expect-exit: 0
+
+module tests:run:drops;
+
+#import @std:core;
+
+var live: i32 = 0;
+var order: i32 = 0;
+
+class Token {
+    id: i32;
+
+    pub ctor make(this &out self, id: i32);
+    pub fn value(this &const self) -> i32;
+    dtor(this &self);
+}
+
+impl Token {
+    ctor make(id: i32) {
+        self.id = id;
+        live = live + 1;
+    }
+
+    fn value() -> i32 {
+        return self.id;
+    }
+
+    dtor() {
+        live = live - 1;
+        order = order * 10 + self.id;
+    }
+}
+
+struct Pair {
+    first: Token;
+    second: Token;
+}
+
+fn eat(token: Token) {
+}
+
+fn pass(token: Token) -> Token {
+    return token;
+}
+
+fn two() -> Pair {
+    return Pair { first: Token::make(1), second: Token::make(2) };
+}
+
+fn early(flag: bool) -> i32 {
+    var first = Token::make(7);
+    if (flag) {
+        return 1;
+    }
+    var second = Token::make(8);
+    return 2;
+}
+
+fn maybe(flag: bool) {
+    var token = Token::make(5);
+    if (flag) {
+        eat(token);          /* moved on this path only: the end of the function drops it on the other */
+    }
+}
+
+fn main() -> i32 {
+    /* the end of a scope: the last declared goes first */
+    order = 0;
+    {
+        var a = Token::make(1);
+        var b = Token::make(2);
+    }
+    if (live != 0 || order != 21) { return 1; }
+
+    /* a moved value is dropped by its new owner, once */
+    order = 0;
+    var c = Token::make(3);
+    eat(c);
+    if (live != 0 || order != 3) { return 2; }
+    order = 0;
+    var d = pass(Token::make(4));
+    if (live != 1 || order != 0) { return 3; }
+
+    /* assignment drops the old value after the new one is made */
+    d = Token::make(6);
+    if (live != 1 || order != 4) { return 4; }
+
+    /* a discarded result is dropped at once */
+    order = 0;
+    Token::make(9);
+    if (live != 1 || order != 9) { return 5; }
+
+    /* a field of a struct is dropped with it, in the order of the fields */
+    order = 0;
+    {
+        var pair = two();
+        if (live != 3) { return 6; }
+    }
+    if (live != 1 || order != 12) { return 7; }
+
+    /* return, break and continue drop what they leave */
+    order = 0;
+    if (early(true) != 1 || live != 1 || order != 7) { return 8; }
+    order = 0;
+    if (early(false) != 2 || live != 1 || order != 87) { return 9; }
+    order = 0;
+    var i = 0;
+    while (i < 3) {
+        var step = Token::make(i + 1);
+        i = i + 1;
+        if (i == 1) { continue; }
+        if (i == 2) { break; }
+    }
+    if (live != 1 || order != 12) { return 10; }
+
+    /* moved on one path only: the drop is decided when the function ends */
+    order = 0;
+    maybe(true);
+    maybe(false);
+    if (live != 1 || order != 55) { return 11; }
+
+    /* a Vec owns its elements: pop moves one out, set and clear drop */
+    var v = Vec<Token>::create();
+    v.push(Token::make(1));
+    v.push(Token::make(2));
+    v.push(Token::make(3));
+    if (live != 4) { return 12; }
+    var last: Token = v.pop();
+    if (live != 4 || last.value() != 3) { return 13; }
+    v.set(0, Token::make(9));
+    if (live != 4) { return 14; }
+    v.clear();
+    if (live != 2) { return 15; }
+
+    /* text and nested vectors */
+    var names = Vec<String>::create();
+    names.push(String::from_view("hello"));
+    names.push(String::from_view("world"));
+    var second: &String = &names[1];
+    if (second.len() != 5) { return 16; }
+    var nested = Vec<Vec<Token>>::create();
+    var inner = Vec<Token>::create();
+    inner.push(Token::make(4));
+    nested.push(inner);
+    if (live != 3) { return 17; }
+    return 0;
+}

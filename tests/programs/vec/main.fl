@@ -30,21 +30,18 @@ fn main() -> i32 {
     if (numbers.pop() != 198 || numbers.len() != 99) { failures = failures + 1; }
     numbers.clear();
     if (!numbers.is_empty()) { failures = failures + 1; }
-    numbers.destroy();
 
     var wide: Vec<i64> = Vec<i64>::with_capacity(2);
     wide.push(5000000000);
     wide.push(1);
     wide.push(2);
     if (wide.get(0) != 5000000000 || wide.get(2) != 2 || wide.len() != 3) { failures = failures + 1; }
-    wide.destroy();
 
     var pairs: Vec<Pair> = Vec<Pair>::create();
     pairs.push(Pair { left: 1, right: 2 });
     pairs.push(Pair { left: 3, right: 4 });
     var second: Pair = pairs.get(1);
     if (second.left != 3 || second.right != 4) { failures = failures + 1; }
-    pairs.destroy();
 
     return failures;
 }
