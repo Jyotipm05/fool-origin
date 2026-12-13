@@ -417,7 +417,7 @@ Dependent modules cleanly supply configuration values down to dependencies witho
 Three documents in [`docs/`](docs/) go deeper than this README:
 
 - [`docs/language.md`](docs/language.md): the Fool language itself, from lexical rules to modules, types, statements and directives.
-- [`docs/macros.md`](docs/macros.md): the design of declarative and procedural macros (proposal): what C++, Rust and Jai teach, the `$` syntax, hygiene, expansion pipeline and the debugging tools.
+- [`docs/macros.md`](docs/macros.md): declarative macros (implemented: `macro name(...) -> stmts { ... }`, `$name(...)`, `foolc --expand`) and the design of procedural macros: what C++, Rust and Jai teach, the `$` syntax, hygiene, expansion pipeline and the debugging tools.
 - [`docs/source-structure.md`](docs/source-structure.md): how the `foolc` source tree is organised, which module does what, and how a file travels through the passes.
 
 ---

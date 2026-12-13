@@ -1,0 +1,41 @@
+/*
+   The macros of this module: `pub` ones are seen by the modules that import it (all of them, or the ones a selective import names);
+   `private_double` is private to this file, and `use_helper` calls a macro of this file that its caller never imported.
+*/
+
+module tests:programs:macros:lib;
+
+pub macro square(x: expr) -> expr {
+    $x * $x
+}
+
+pub macro cube(x: expr) -> expr {
+    $x * $square($x)
+}
+
+pub macro each_to(limit: expr, body: block) -> stmts {
+    var index = 0;
+    while (index < $limit) {
+        $body
+        index = index + 1;
+    }
+}
+
+macro private_double(x: expr) -> expr {
+    $x + $x
+}
+
+pub macro double_square(x: expr) -> expr {
+    $private_double($square($x))
+}
+
+/* a macro that writes a function: the function belongs to the module that calls the macro */
+pub macro constant_fn(name: ident, value: literal) -> items {
+    fn $name() -> i32 {
+        return $value;
+    }
+}
+
+pub fn lib_value() -> i32 {
+    return $cube(2) + $private_double(1);   /* 8 + 2 */
+}

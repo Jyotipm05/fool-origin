@@ -28,6 +28,7 @@ module;
 module fool.sema;
 
 import fool.lexer;
+import fool.macros;
 import fool.manifest;
 import fool.parser;
 
@@ -124,7 +125,26 @@ void ModuleGraphPass1::add_source_file(const std::filesystem::path& path) {
 
     m_diag.set_current_file(path.string());
     ModuleAST* ast = nullptr;
-    if (m_cache != nullptr) {
+    std::vector<Token> macro_tokens;
+    bool has_macros = false;
+    if (mentions_macros(source)) {
+        // The first parse skips the macro calls and records the definitions: it is only there to read the imports.
+        Lexer lexer(source, path.string(), m_diag);
+        macro_tokens = lexer.tokenize_all();
+        for (Token& token : macro_tokens) {
+            auto& interner = StringInterner::get();
+            token.m_raw_lexeme = interner.resolve(interner.intern(token.m_raw_lexeme));   // the source text goes away, the lexemes stay
+        }
+        DiagnosticEngine scratch;
+        scratch.set_echo(false);
+        Parser first(macro_tokens, m_arena, scratch);
+        ast = first.parse_module();
+        has_macros = !ast->m_macros.empty() || !ast->m_macro_calls.empty();
+        if (!has_macros) {
+            Parser plain(macro_tokens, m_arena, m_diag);
+            ast = plain.parse_module();
+        }
+    } else if (m_cache != nullptr) {
         ast = m_cache->parse_cached(source, path, m_target.to_string(), m_arena, m_diag);
     } else {
         Lexer lexer(source, path.string(), m_diag);
@@ -134,6 +154,10 @@ void ModuleGraphPass1::add_source_file(const std::filesystem::path& path) {
     ++m_indexed_files;
     assign_source_file(ast, path.string());
     m_files.push_back(ModuleFile{path, role, ast});
+    if (has_macros) {
+        for (MacroDef& def : ast->m_macros) def.m_file = path.string();
+        m_pending_macros.push_back(PendingMacroFile{m_files.size() - 1, std::move(macro_tokens), ast, {}});
+    }
 
     if (ast->m_module_sections.empty()) {
         m_diag.error(SourceSpan{}, "file does not declare a module (expected 'module name;')");
@@ -456,6 +480,97 @@ bool ModuleGraphPass1::resolve_imports() {
         }
     }
     return m_diag.error_count() == errors_before;
+}
+
+bool ModuleGraphPass1::expand_macros() {
+    if (m_pending_macros.empty()) return true;
+    const size_t errors_before = m_diag.error_count();
+
+    // What each file can call: its own macros, the `pub` ones of the other files of its modules, and the `pub` ones of what it imports.
+    for (const PendingMacroFile& pending : m_pending_macros) {
+        const ModuleFile& file = m_files[pending.m_file];
+        MacroScope scope;
+        auto add = [&](const ModuleAST* ast, bool only_pub, const std::set<SymbolID>* names) {
+            for (const MacroDef& def : ast->m_macros) {
+                if (only_pub && !def.m_is_pub) continue;
+                if (names != nullptr && !names->contains(def.m_name)) continue;
+                scope.emplace(def.m_name, &def);
+            }
+        };
+        add(pending.m_first, false, nullptr);
+        for (SymbolID section : pending.m_first->m_module_sections) {
+            const auto module = m_modules.find(std::string(text_of(section)));
+            if (module == m_modules.end()) continue;
+            for (const ModuleFile& other : module->second.m_files) {
+                if (other.m_ast != pending.m_first) add(other.m_ast, true, nullptr);
+            }
+        }
+        std::vector<ImportDeclNode*> imports;
+        collect_imports(pending.m_first->m_declarations, imports);
+        for (const ImportDeclNode* imp : imports) {
+            const ResolvedImport* resolved = resolved_import(imp);
+            if (resolved == nullptr) continue;
+            std::set<SymbolID> only(imp->m_names.begin(), imp->m_names.end());
+            for (const ResolvedImportTarget& target : resolved->m_targets) {
+                const auto module = m_modules.find(std::string(text_of(target.m_module)));
+                if (module == m_modules.end()) continue;
+                for (const ModuleFile& other : module->second.m_files) {
+                    if (target.m_units.contains(unit_key(other.m_path.string()))) add(other.m_ast, true, imp->m_selective ? &only : nullptr);
+                }
+            }
+        }
+        m_macro_scopes[file.m_path.string()] = std::move(scope);
+    }
+
+    MacroExpander expander(m_arena, m_diag, [this](const std::string& path) -> const MacroScope* {
+        const auto found = m_macro_scopes.find(path);
+        return found == m_macro_scopes.end() ? nullptr : &found->second;
+    });
+    for (PendingMacroFile& pending : m_pending_macros) {
+        ModuleFile& file = m_files[pending.m_file];
+        m_diag.set_current_file(file.m_path.string());
+        const std::vector<Token> expanded = expander.expand_file(*pending.m_first, pending.m_tokens, m_macro_scopes[file.m_path.string()]);
+        pending.m_expanded = render_tokens(expanded);
+
+        // A call that failed is reported once, at the call: the code left around it is not parsed for more errors.
+        DiagnosticEngine silent;
+        silent.set_echo(false);
+        Parser parser(expanded, m_arena, m_diag.error_count() != errors_before ? silent : m_diag);
+        ModuleAST* final_ast = parser.parse_module();
+        final_ast->m_macros = pending.m_first->m_macros;
+        assign_source_file(final_ast, file.m_path.string());
+
+        // The imports of the new tree are the same, in the same order: they keep what `resolve_imports` found.
+        std::vector<ImportDeclNode*> before;
+        std::vector<ImportDeclNode*> after;
+        collect_imports(pending.m_first->m_declarations, before);
+        collect_imports(final_ast->m_declarations, after);
+        if (before.size() == after.size()) {
+            for (size_t i = 0; i < before.size(); ++i) {
+                const auto resolved = m_resolved.find(before[i]);
+                if (resolved == m_resolved.end()) continue;
+                m_resolved[after[i]] = std::move(resolved->second);
+                m_resolved.erase(before[i]);
+            }
+        }
+
+        for (auto& [name, node] : m_modules) {
+            for (ModuleFile& other : node.m_files) {
+                if (other.m_ast == pending.m_first) other.m_ast = final_ast;
+            }
+        }
+        file.m_ast = final_ast;
+        pending.m_first = final_ast;
+    }
+    return m_diag.error_count() == errors_before;
+}
+
+std::string ModuleGraphPass1::expanded_sources() const {
+    std::string out;
+    for (const PendingMacroFile& pending : m_pending_macros) {
+        out += "/* ---- " + m_files[pending.m_file].m_path.generic_string() + " (macros expanded) ---- */\n" + pending.m_expanded + "\n";
+    }
+    return out;
 }
 
 bool ModuleGraphPass1::sort_topological() {

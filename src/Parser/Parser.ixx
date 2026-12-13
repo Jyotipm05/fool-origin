@@ -56,6 +56,10 @@ public:
     // 3. Member functions LAST at the bottom
     ModuleAST* parse_module();
 
+    /// Whether `tokens` are exactly one fragment of `kind` (a macro argument): `expr` parses as one expression, `type` as one
+    /// type, and so on. `problem` says what is wrong when it is not.
+    static bool fits_fragment(std::vector<Token> tokens, MacroKind kind, Arena& arena, std::string& problem);
+
 private:
     // --- token cursor (Parser.cpp)
     [[nodiscard]] const Token& current() const;
@@ -98,6 +102,12 @@ private:
     std::vector<GenericArg> parse_generic_args();
     std::vector<GenericParam> parse_generic_params();
     ExprNode* parse_angle_expression();
+
+    // --- macros (ParserDecl.cpp): a definition is recorded in the module, a call is skipped (the expansion replaces its tokens later)
+    [[nodiscard]] bool at_macro_call() const;                          ///< `$name` that is not the `$serialize` directive
+    void skip_macro_call(MacroPosition position);                      ///< `$name(...)`: balanced tokens, recorded in the module
+    [[nodiscard]] bool at_macro_definition() const;                    ///< `macro name(`
+    void parse_macro_definition(bool is_pub, size_t begin);
 
     // --- declarations (ParserDecl.cpp)
     DeclNode* parse_declaration();

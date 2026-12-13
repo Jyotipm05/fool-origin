@@ -790,6 +790,49 @@ struct ModuleParam {
         : m_name(name), m_default_value(def_val) {}
 };
 
+/// What a macro parameter accepts (section 3.1 of docs/macros.md); the parser of the call site checks it.
+enum class MacroKind : uint8_t { Expr, Stmt, Block, Type, Ident, Path, Literal, Item, Tokens };
+
+/// How many arguments a macro parameter takes.
+enum class MacroArity : uint8_t { One, Many /* `kind...` */, Optional /* `kind?` */ };
+
+/// What a macro produces, and so where its call may stand.
+enum class MacroResult : uint8_t { Expr, Stmts, Items, Members, Type };
+
+/// Where a call `$name(...)` was read (the parser knows; the expansion checks it against the macro's result).
+enum class MacroPosition : uint8_t { Expr, Stmt, Item, Member, Type };
+
+struct MacroParam {
+    SymbolID m_name{INVALID_SYMBOL_ID};
+    MacroKind m_kind{MacroKind::Expr};
+    MacroArity m_arity{MacroArity::One};
+    bool m_has_default{false};
+    std::vector<Token> m_default;                ///< the tokens of `= value`
+    SourceSpan m_span;
+};
+
+/// `[pub] macro name(params) -> result { template }`: the template stays tokens until a call fills its holes.
+struct MacroDef {
+    SymbolID m_name{INVALID_SYMBOL_ID};
+    bool m_is_pub{false};
+    std::vector<MacroParam> m_params;
+    MacroResult m_result{MacroResult::Stmts};
+    std::vector<Token> m_template;               ///< between the braces, braces excluded
+    size_t m_begin{0};                           ///< index of the first token of the definition in its file (the `pub` or `macro`)
+    size_t m_end{0};                             ///< index after the closing brace
+    SourceSpan m_span;
+    std::string m_file;                          ///< the file that defines it (set by the module graph)
+};
+
+/// A call `$name(args)` as the parser met it: its tokens are [m_begin, m_end) of the file.
+struct MacroCallSite {
+    SymbolID m_name{INVALID_SYMBOL_ID};
+    size_t m_begin{0};
+    size_t m_end{0};
+    MacroPosition m_position{MacroPosition::Expr};
+    SourceSpan m_span;
+};
+
 class ModuleAST : public ASTNode {
 public:
     // 1. Member variables
@@ -797,6 +840,8 @@ public:
     std::vector<ModuleParam> m_parameters;
     std::vector<SymbolID> m_module_sections;     ///< Every module named in the file, in order
     std::vector<DeclNode*> m_declarations;
+    std::vector<MacroDef> m_macros;              ///< the `macro` items of the file (they are not declarations: expansion removes them)
+    std::vector<MacroCallSite> m_macro_calls;    ///< the calls the parser skipped; present only before the expansion
 
     // 2. Constructors
     ModuleAST() = default;

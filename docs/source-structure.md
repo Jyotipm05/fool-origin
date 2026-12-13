@@ -19,7 +19,7 @@ builds a control-flow graph (MIR) from that. A first backend turns the MIR into 
  .fo / .fl / .fex
         │  Lexer ──► Parser ──► AST (arena)          [or: .flbmi cache hit skips these two]
         ▼
- ModuleGraphPass1   index files by module, resolve #import, topological order
+ ModuleGraphPass1   index files by module, resolve #import, expand macros (files that use them are parsed again), topological order
         ▼
  SymbolTablePass0   per module group: target pruning, @if, constx values, declarations, imports
         ▼
@@ -51,6 +51,7 @@ src/
 │   ├── Parser.ixx            module fool.parser: the Parser class
 │   ├── Parser.cpp            token helpers, error recovery, expressions (Pratt loop)
 │   └── ParserDecl.cpp        declarations, directives, statements (if/while/for/...)
+├── Macro/                    module fool.macros: declarative macros, expanded on tokens before the file is parsed for good
 ├── Sema/                     module fool.sema (+ fool.borrow)
 │   ├── SymbolTable.ixx       TargetConfig, ConstEvaluator, SymbolTablePass0, ModuleGraphPass1,
 │   │                         TypeCheckerPass2 and the structures they share (SymbolBinding, ResolvedCall, ...)
@@ -169,6 +170,7 @@ projections. Blocks that nothing reaches (the code after a `return`) are removed
 | `fool.lexer` | `Lexer/` | `TokenKind`, `Token`, `Lexer` |
 | `fool.ast` | `AST/AST.ixx` | the node classes (`ExprNode`, `StmtNode`, `DeclNode`, `TypeNode` hierarchies) |
 | `fool.parser` | `Parser/` | `Parser` |
+| `fool.macros` | `Macro/` | `MacroExpander`, `parse_with_local_macros`, `render_tokens` |
 | `fool.sema` | `Sema/SymbolTable.ixx` + the `.cpp` files | `SymbolTablePass0`, `ModuleGraphPass1`, `TypeCheckerPass2`, `ConstEvaluator`, `TargetConfig` |
 | `fool.borrow` | `Sema/BorrowChecker.ixx` | `BorrowCheckerPass` |
 | `fool.hir` | `HIR/` | `Type`, `TypeTable`, `Expr`, `Stmt`, `Function`, `Module`, `lower_module`, `dump` |

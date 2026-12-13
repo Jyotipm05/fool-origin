@@ -26,6 +26,7 @@ add_executable(foolc
         src/Lexer/Lexer.cpp
         src/Parser/Parser.cpp
         src/Parser/ParserDecl.cpp
+        src/Macro/Macro.cpp
         src/Sema/ConstEval.cpp
         src/Sema/SymbolTable.cpp
         src/Sema/ModuleGraph.cpp
@@ -64,6 +65,7 @@ target_sources(foolc
         src/Lexer/Lexer.ixx
         src/AST/AST.ixx
         src/Parser/Parser.ixx
+        src/Macro/Macro.ixx
         src/Sema/SymbolTable.ixx
         src/Sema/BorrowChecker.ixx
         src/HIR/HIR.ixx

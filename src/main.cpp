@@ -37,6 +37,7 @@ import fool.diagnostics;
 import fool.lexer;
 import fool.ast;
 import fool.parser;
+import fool.macros;
 import fool.sema;
 import fool.borrow;
 import fool.hir;
@@ -63,6 +64,7 @@ struct Options {
     fs::path m_std_root{"stdlib"};
     bool m_project{false};
     bool m_graph{false};
+    bool m_expand{false};                  ///< `--expand`: print the source of every file that uses macros after expansion
     bool m_show_packages{false};
     bool m_quiet{false};
     bool m_check_borrow{false};
@@ -345,6 +347,7 @@ void print_usage() {
         "  -I <dir>               add a module search root (project mode)\n"
         "  --std-root <dir>       where '@std:' imports look (default: stdlib)\n"
         "  --graph                print the module compilation order (project mode)\n"
+        "  --expand               print the source of each file that uses macros, with every call replaced by its expansion\n"
         "  --show-packages        print each project's fool.toml settings and where its packages resolve (project mode)\n"
         "  --check-borrow         also run the opt-in borrow checker (aliasing XOR mutability)\n"
         "  --warn-shadow          warn when a declaration shadows one from an enclosing scope or a global\n"
@@ -429,7 +432,10 @@ void check_single_file(const fs::path& path, const std::string& source, const fo
                        fool::DiagnosticEngine& diag, const Options& options) {
     diag.set_current_file(path.string());
     fool::Arena arena;
-    fool::ModuleAST* module = options.m_cache->parse_cached(source, path, target.to_string(), arena, diag);
+    std::string expanded;
+    fool::ModuleAST* module = fool::parse_with_local_macros(source, path.string(), arena, diag, &expanded);   // null: the file has no macros
+    if (module != nullptr && options.m_expand) std::cout << "/* ---- " << path.generic_string() << " (macros expanded) ---- */\n" << expanded << "\n";
+    if (module == nullptr) module = options.m_cache->parse_cached(source, path, target.to_string(), arena, diag);
     fool::assign_source_file(module, path.string());
     if (diag.has_errors()) return; // do not run semantic checks on a broken tree
 
@@ -656,6 +662,8 @@ int run_project_mode(const Options& options) {
     if (options.m_show_packages) std::cout << graph.describe_projects();
     bool graph_ok = !diag.has_errors();
     graph_ok = graph.resolve_imports() && graph_ok;
+    graph_ok = graph.expand_macros() && graph_ok;
+    if (options.m_expand) std::cout << graph.expanded_sources();
     graph_ok = graph.sort_topological() && graph_ok;
     if (!graph_ok) {
         std::cerr << "foolc: module graph has errors; skipping semantic checks\n";
@@ -771,6 +779,8 @@ int run_build_mode(Options& options) {
     graph.add_source_file(entry);
     bool graph_ok = !diag.has_errors();
     graph_ok = graph.resolve_imports() && graph_ok;
+    graph_ok = graph.expand_macros() && graph_ok;
+    if (options.m_expand) std::cout << graph.expanded_sources();
     graph_ok = graph.sort_topological() && graph_ok;
     if (!graph_ok) {
         std::cerr << "foolc: module graph has errors; skipping semantic checks\n";
@@ -863,6 +873,8 @@ int main(const int argc, char** argv) {
         } else if (arg == "--graph") {
             options.m_graph = true;
             options.m_project = true;
+        } else if (arg == "--expand") {
+            options.m_expand = true;
         } else if (arg == "--warn-shadow") {
             options.m_warn_shadow = true;
         } else if (arg == "-Werror") {

@@ -1,0 +1,73 @@
+/*
+   Macro errors are reported at the call, with the signature of the macro, before anything is checked: an unknown macro, a missing or
+   extra argument, an argument that is not the kind its parameter asks for, a result that does not fit where the call stands, and
+   what the template itself reports with `$error`.
+*/
+
+module tests:negative:macro_errors;
+
+macro twice(x: expr) -> expr {
+    $x * 2
+}
+
+macro pair(a: expr, b: expr) -> expr {
+    $a + $b
+}
+
+macro named(name: ident) -> items {
+    fn $name() -> i32 { return 1; }
+}
+
+macro lit(value: literal) -> expr {
+    $value
+}
+
+macro swap(a: expr, b: expr) -> stmts {
+    var tmp = $a;
+    $a = $b;
+    $b = tmp;
+}
+
+macro all(items: expr...) -> expr {
+    $items
+}
+
+macro maybe(x: expr?) -> expr {
+    $x
+}
+
+macro refuse(x: expr) -> stmts {
+    $error("refused: ", x);
+}
+
+macro stray(x: expr) -> expr {
+    $y
+}
+
+macro forever(x: expr) -> expr {
+    $forever($x)
+}
+
+macro compute(x: expr) -> expr {
+    $(x + 1)
+}
+
+$named(7)                                        // expect-error: the argument 'name' of '$named' is not a single name
+
+fn main() -> i32 {
+    var a: i32 = $nothing(1);                    // expect-error: unknown macro '$nothing'
+    var b: i32 = $twice();                       // expect-error: '$twice' needs the argument 'x'
+    var c: i32 = $pair(1);                       // expect-error: '$pair' needs the argument 'b'
+    var d: i32 = $pair(1, 2, 3);                 // expect-error: too many arguments for '$pair'
+    var e: i32 = $twice(1 +);                    // expect-error: the argument 'x' of '$twice' is not an expression
+    var f: i32 = $lit(1 + 2);                    // expect-error: the argument 'value' of '$lit' is not a literal
+    var g: i32 = $swap(a, b);                    // expect-error: produces statements, but it is called where an expression is expected
+    var h: i32 = $all(1, 2);                     // expect-error: 'items' is a list: use it in a '$for'
+    var i: i32 = $maybe();                       // expect-error: the argument 'x' was not given
+    $refuse(a + 1);                              // expect-error: refused: a + 1
+    var j: i32 = $stray(1);                      // expect-error: '$y' is not a parameter of the macro
+    var k: i32 = $forever(1);                    // expect-error: macro expansion is nested 64 deep
+    var l: i32 = $compute(1);                    // expect-error: needs compile-time evaluation
+    var m: i32 = $twice(1, 2);                   // expect-error: too many arguments for '$twice'
+    return 0;
+}

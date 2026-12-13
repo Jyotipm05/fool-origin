@@ -10,6 +10,7 @@
 module;
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -272,6 +273,212 @@ ImportDeclNode* Parser::parse_import() {
     return import_decl;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Macros: definitions are recorded, calls are skipped (the expansion in the module graph replaces their tokens)
+// ---------------------------------------------------------------------------------------------
+
+bool Parser::at_macro_call() const {
+    if (!check(TokenKind::Dollar) || peek().m_kind != TokenKind::Identifier || peek(2).m_kind != TokenKind::OpenParen) return false;
+    return StringInterner::get().resolve(peek().m_symbol_id) != "serialize";
+}
+
+bool Parser::at_macro_definition() const {
+    return check_identifier("macro") && peek().m_kind == TokenKind::Identifier && peek(2).m_kind == TokenKind::OpenParen;
+}
+
+void Parser::skip_macro_call(MacroPosition position) {
+    const size_t begin = m_cursor;
+    const SourceLocation start = current().m_span.m_start;
+    advance(); // '$'
+    const Token name = advance();
+    if (!check(TokenKind::OpenParen)) {
+        error_here("a macro call is written '$" + std::string(StringInterner::get().resolve(name.m_symbol_id)) + "(arguments)'");
+        return;
+    }
+    int depth = 0;
+    while (!is_at_end()) {
+        const TokenKind kind = current().m_kind;
+        if (kind == TokenKind::OpenParen || kind == TokenKind::OpenBracket || kind == TokenKind::OpenBrace) ++depth;
+        if (kind == TokenKind::CloseParen || kind == TokenKind::CloseBracket || kind == TokenKind::CloseBrace) --depth;
+        advance();
+        if (depth == 0) break;
+    }
+    if (depth != 0) {
+        error(SourceSpan{start, previous_end()}, "unclosed macro call '$" + std::string(StringInterner::get().resolve(name.m_symbol_id)) + "(': it needs a matching ')'");
+        return;
+    }
+    if (m_current_module != nullptr) {
+        m_current_module->m_macro_calls.push_back(MacroCallSite{name.m_symbol_id, begin, m_cursor, position, SourceSpan{start, previous_end()}});
+    }
+}
+
+void Parser::parse_macro_definition(bool is_pub, size_t begin) {
+    const SourceLocation start = m_tokens[begin].m_span.m_start;
+    advance(); // 'macro'
+    MacroDef def;
+    def.m_is_pub = is_pub;
+    def.m_begin = begin;
+    def.m_name = advance().m_symbol_id;
+    advance(); // '('
+
+    auto kind_named = [](std::string_view text) -> std::optional<MacroKind> {
+        if (text == "expr") return MacroKind::Expr;
+        if (text == "stmt") return MacroKind::Stmt;
+        if (text == "block") return MacroKind::Block;
+        if (text == "type") return MacroKind::Type;
+        if (text == "ident") return MacroKind::Ident;
+        if (text == "path") return MacroKind::Path;
+        if (text == "literal") return MacroKind::Literal;
+        if (text == "item") return MacroKind::Item;
+        if (text == "tokens") return MacroKind::Tokens;
+        return std::nullopt;
+    };
+
+    bool broken = false;
+    while (!check(TokenKind::CloseParen) && !is_at_end()) {
+        MacroParam param;
+        const Token name = consume(TokenKind::Identifier, "Expected a macro parameter name");
+        if (name.m_kind == TokenKind::Invalid) { broken = true; break; }
+        param.m_name = name.m_symbol_id;
+        param.m_span = name.m_span;
+        if (consume(TokenKind::Colon, "Expected ':' and the kind of the argument after a macro parameter name").m_kind == TokenKind::Invalid) { broken = true; break; }
+        const Token kind = consume(TokenKind::Identifier, "Expected the kind of the argument (expr, stmt, block, type, ident, path, literal, item or tokens)");
+        if (kind.m_kind == TokenKind::Invalid) { broken = true; break; }
+        if (const auto known = kind_named(StringInterner::get().resolve(kind.m_symbol_id))) {
+            param.m_kind = *known;
+        } else {
+            error(kind.m_span, "unknown macro argument kind '" + std::string(StringInterner::get().resolve(kind.m_symbol_id)) +
+                               "' (expr, stmt, block, type, ident, path, literal, item or tokens)");
+        }
+        if (check(TokenKind::DotDot) && peek().m_kind == TokenKind::Dot) {
+            advance();
+            advance();
+            param.m_arity = MacroArity::Many;
+        } else if (match(TokenKind::Question)) {
+            param.m_arity = MacroArity::Optional;
+        }
+        if (match(TokenKind::Equal)) {
+            param.m_has_default = true;
+            int depth = 0;
+            while (!is_at_end()) {
+                const TokenKind k = current().m_kind;
+                if (depth == 0 && (k == TokenKind::Comma || k == TokenKind::CloseParen)) break;
+                if (k == TokenKind::OpenParen || k == TokenKind::OpenBracket || k == TokenKind::OpenBrace) ++depth;
+                if (k == TokenKind::CloseParen || k == TokenKind::CloseBracket || k == TokenKind::CloseBrace) --depth;
+                param.m_default.push_back(advance());
+            }
+            if (param.m_default.empty()) error(param.m_span, "Expected a default value after '='");
+        }
+        if (!def.m_params.empty() && def.m_params.back().m_arity == MacroArity::Many) {
+            error(param.m_span, "a list parameter ('" + std::string(StringInterner::get().resolve(def.m_params.back().m_name)) +
+                                "...') must be the last parameter");
+        }
+        for (const MacroParam& other : def.m_params) {
+            if (other.m_name == param.m_name) error(param.m_span, "macro parameter '" + std::string(StringInterner::get().resolve(param.m_name)) + "' is declared twice");
+        }
+        def.m_params.push_back(std::move(param));
+        if (!match(TokenKind::Comma)) break;
+    }
+    if (broken || consume(TokenKind::CloseParen, "Expected ')' after the macro parameters").m_kind == TokenKind::Invalid) {
+        synchronize_declaration();
+        return;
+    }
+
+    if (consume(TokenKind::Arrow, "Expected '->' and the result kind (expr, stmts, items, members or type) of the macro").m_kind == TokenKind::Invalid) {
+        synchronize_declaration();
+        return;
+    }
+    const Token result = consume(TokenKind::Identifier, "Expected the result kind of the macro (expr, stmts, items, members or type)");
+    if (result.m_kind == TokenKind::Invalid) {
+        synchronize_declaration();
+        return;
+    }
+    const std::string_view result_text = StringInterner::get().resolve(result.m_symbol_id);
+    if (result_text == "expr") def.m_result = MacroResult::Expr;
+    else if (result_text == "stmts") def.m_result = MacroResult::Stmts;
+    else if (result_text == "items") def.m_result = MacroResult::Items;
+    else if (result_text == "members") def.m_result = MacroResult::Members;
+    else if (result_text == "type") def.m_result = MacroResult::Type;
+    else error(result.m_span, "unknown macro result kind '" + std::string(result_text) + "' (expr, stmts, items, members or type)");
+
+    if (!check(TokenKind::OpenBrace)) {
+        error_here("Expected '{' to start the template of the macro");
+        synchronize_declaration();
+        return;
+    }
+    advance(); // '{'
+    int depth = 1;
+    while (!is_at_end()) {
+        const TokenKind k = current().m_kind;
+        if (k == TokenKind::OpenBrace) ++depth;
+        if (k == TokenKind::CloseBrace && --depth == 0) break;
+        def.m_template.push_back(advance());
+    }
+    if (depth != 0) {
+        error(SourceSpan{start, previous_end()}, "the template of macro '" + std::string(StringInterner::get().resolve(def.m_name)) + "' is not closed: it needs a matching '}'");
+        return;
+    }
+    advance(); // '}'
+    def.m_end = m_cursor;
+    def.m_span = SourceSpan{start, previous_end()};
+    if (m_current_module != nullptr) m_current_module->m_macros.push_back(std::move(def));
+}
+
+bool Parser::fits_fragment(std::vector<Token> tokens, MacroKind kind, Arena& arena, std::string& problem) {
+    const SourceLocation end = tokens.empty() ? SourceLocation{} : tokens.back().m_span.m_end;
+    tokens.push_back(Token{TokenKind::Eof, INVALID_SYMBOL_ID, "", SourceSpan{end, end}});
+    const size_t count = tokens.size() - 1;
+    auto is_name = [](const Token& t) { return t.m_kind == TokenKind::Identifier; };
+    switch (kind) {
+        case MacroKind::Tokens: return true;
+        case MacroKind::Ident:
+            if (count == 1 && is_name(tokens[0])) return true;
+            problem = "is not a single name";
+            return false;
+        case MacroKind::Literal: {
+            size_t at = 0;
+            if (count == 2 && tokens[0].m_kind == TokenKind::Minus) at = 1;
+            const TokenKind k = tokens[at].m_kind;
+            const bool literal = k == TokenKind::IntegerLiteral || k == TokenKind::FloatLiteral || k == TokenKind::StringLiteral ||
+                                 k == TokenKind::CharLiteral || k == TokenKind::KwTrue || k == TokenKind::KwFalse;
+            if (literal && count == at + 1 && (at == 0 || k == TokenKind::IntegerLiteral || k == TokenKind::FloatLiteral)) return true;
+            problem = "is not a literal (a number, string, character, true or false)";
+            return false;
+        }
+        case MacroKind::Path: {
+            size_t i = 0;
+            bool ok = count > 0 && is_name(tokens[0]);
+            while (ok && i + 1 < count) {
+                const TokenKind sep = tokens[i + 1].m_kind;
+                ok = (sep == TokenKind::Colon || sep == TokenKind::DoubleColon) && i + 2 < count && is_name(tokens[i + 2]);
+                i += 2;
+            }
+            if (ok && i + 1 == count) return true;
+            problem = "is not a path (names joined by ':' or '::')";
+            return false;
+        }
+        default: break;
+    }
+
+    DiagnosticEngine scratch;
+    scratch.set_echo(false);
+    Parser parser(std::move(tokens), arena, scratch);
+    parser.m_current_module = arena.create<ModuleAST>();
+    bool parsed = false;
+    switch (kind) {
+        case MacroKind::Expr: parsed = parser.parse_expression() != nullptr; problem = "is not an expression"; break;
+        case MacroKind::Type: parsed = parser.parse_type() != nullptr; problem = "is not a type"; break;
+        case MacroKind::Block:
+            parsed = parser.check(TokenKind::OpenBrace) && parser.parse_block() != nullptr;
+            problem = "is not a block ('{ ... }')";
+            break;
+        case MacroKind::Stmt: parsed = parser.parse_statement() != nullptr; problem = "is not a statement (one statement, with its ';')"; break;
+        case MacroKind::Item: parsed = parser.parse_declaration() != nullptr; problem = "is not a declaration"; break;
+        default: break;
+    }
+    return parsed && !scratch.has_errors() && parser.is_at_end();
+}
+
 AttributeNode Parser::parse_attribute() {
     SourceLocation start = current().m_span.m_start;
     const bool dollar = check(TokenKind::Dollar);
@@ -328,6 +535,11 @@ DeclNode* Parser::parse_declaration() {
     std::vector<AttributeNode> attrs;
 
     while (check(TokenKind::At) || check(TokenKind::Dollar)) {
+        if (at_macro_call()) {
+            skip_macro_call(MacroPosition::Item);
+            match(TokenKind::Semicolon);
+            return nullptr;
+        }
         const Token& next = peek();
         if (next.m_kind == TokenKind::KwIf) {
             return parse_conditional_decl(std::move(attrs));
@@ -342,10 +554,17 @@ DeclNode* Parser::parse_declaration() {
     }
 
     bool is_pub = false;
+    const size_t declaration_begin = m_cursor;
     if (check(TokenKind::KwPub)) {
         is_pub = true;
         advance();
         if (check(TokenKind::KwModule)) error_here("'pub' cannot be applied to 'module'");
+    }
+
+    if (at_macro_definition()) {
+        if (!attrs.empty()) error_here("a macro takes no attributes");
+        parse_macro_definition(is_pub, declaration_begin);
+        return nullptr;
     }
 
     DeclNode* decl = nullptr;
@@ -758,6 +977,11 @@ void Parser::parse_impl(ModuleAST* module_ast) {
     while (!check(TokenKind::CloseBrace) && !is_at_end()) {
         size_t before = m_cursor;
         std::vector<AttributeNode> attrs;
+        if (at_macro_call()) {
+            skip_macro_call(MacroPosition::Member);
+            match(TokenKind::Semicolon);
+            continue;
+        }
         while (check(TokenKind::At) || check(TokenKind::Dollar)) attrs.push_back(parse_attribute());
         if (check(TokenKind::KwPub)) {
             error_here("visibility is declared in the class: remove 'pub' from a method of an 'impl'");
@@ -840,6 +1064,11 @@ ClassDeclNode* Parser::parse_class(bool is_struct) {
     while (!check(TokenKind::CloseBrace) && !is_at_end()) {
         size_t before = m_cursor;
         std::vector<AttributeNode> attrs;
+        if (at_macro_call()) {
+            skip_macro_call(MacroPosition::Member);
+            match(TokenKind::Semicolon);
+            continue;
+        }
         while (check(TokenKind::At) || check(TokenKind::Dollar)) attrs.push_back(parse_attribute());
 
         const SourceLocation member_start = current().m_span.m_start;
@@ -1372,6 +1601,13 @@ StmtNode* Parser::parse_statement() {
         }
         case TokenKind::OpenBrace:
             return parse_block();
+        case TokenKind::Dollar:
+            if (at_macro_call()) {
+                skip_macro_call(MacroPosition::Stmt);
+                match(TokenKind::Semicolon);
+                return m_arena.create<BlockStmt>();   // a placeholder: the expansion replaces the tokens and the file is parsed again
+            }
+            break;
         case TokenKind::At: {
             const Token& next = peek();
             if (next.m_kind == TokenKind::KwIf) return parse_conditional_stmt();

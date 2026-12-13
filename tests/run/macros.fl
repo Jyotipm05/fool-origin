@@ -1,0 +1,152 @@
+/*
+   Run test: declarative macros. `macro name(params) -> result { template }` defines one, `$name(args)` calls it. A call is replaced by
+   the template with the arguments in its holes before the file is read as code, so the compiler after that sees ordinary code. Covered:
+   statements, expressions (an argument keeps its meaning: `$twice(a + 1)` is `(a + 1) * 2`), hygiene (the macro's own `tmp` never meets
+   the caller's), lists with `$for`, optional arguments with `$if`, defaults and named arguments, `$ident` and `$str`, macros that
+   write declarations, and macros that call macros.
+*/
+// expect-exit: 0
+
+module tests:run:macros;
+
+#import @std:core;
+
+macro swap(a: expr, b: expr) -> stmts {
+    var tmp = $a;
+    $a = $b;
+    $b = tmp;
+}
+
+macro twice(x: expr) -> expr {
+    $x * 2
+}
+
+macro greater(a: expr, b: expr) -> expr {
+    $a > $b
+}
+
+macro sum_all(first: expr, rest: expr...) -> expr {
+    $first $for item in rest { + $item }
+}
+
+macro check(cond: expr, code: literal = 1) -> stmts {
+    if (!($cond)) {
+        failures = failures + $code;
+    }
+}
+
+macro bump(counter: expr, by: expr?) -> stmts {
+    $if by {
+        $counter = $counter + $by;
+    } $else {
+        $counter = $counter + 1;
+    }
+}
+
+macro getter(name: ident, field: ident, kind: type) -> items {
+    fn $ident("get_", name)(holder: &const Box) -> $kind {
+        return holder.$field;
+    }
+}
+
+macro text_of(code: expr) -> expr {
+    $str(code)
+}
+
+macro twice_then_one_more(x: expr) -> expr {
+    $twice($x) + 1
+}
+
+macro repeat(times: expr, body: block) -> stmts {
+    var count = 0;
+    while (count < $times) {
+        $body
+        count = count + 1;
+    }
+}
+
+macro axis_pair(prefix: ident) -> members {
+    $ident(prefix, "_x"): i32;
+    $ident(prefix, "_y"): i32;
+}
+
+macro small() -> type {
+    i16
+}
+
+macro describe(n: expr, flag: expr?, extra: expr...) -> expr {
+    $if flag {
+        $n + $flag $for e in extra { + $e }
+    } $else $if extra {
+        $n $for e in extra { + $e }
+    } $else {
+        $n
+    }
+}
+
+macro fill(target: expr, values: expr...) -> stmts {
+    $for value in values {
+        $target = $target * 10 + $value;
+    }
+}
+
+struct Box {
+    width: i32;
+    height: i32;
+}
+
+struct Spot {
+    $axis_pair(pos)
+    $axis_pair(vel)
+}
+
+$getter(width, width, i32)
+$getter(height, height, i32)
+
+var failures: i32 = 0;
+
+fn main() -> i32 {
+    var a: i32 = 1;
+    var b: i32 = 2;
+    var tmp: i32 = 99;
+    $swap(a, b);
+    $check(a == 2 && b == 1);
+    $swap(a, tmp);                                    /* the macro's own tmp is a different variable */
+    $check(a == 99 && tmp == 2);
+
+    $check($twice(a - 90) == 18, 2);                  /* the argument keeps its meaning: (a - 90) * 2 */
+    $check(!$greater(3, 7));
+    $check($greater(b + 10, b));
+    $check($sum_all(1) == 1);
+    $check($sum_all(1, 2, 3, 4) == 10);
+    $check($twice_then_one_more(5) == 11);
+
+    var n: i32 = 0;
+    $bump(n);
+    $bump(n, 10);
+    $bump(by = 5, counter = n);
+    $check(n == 16);
+
+    var box: Box = Box { width: 3, height: 4 };
+    $check(get_width(&box) == 3 && get_height(&box) == 4);
+
+    var label: StringView = $text_of(box.width + 1);   /* the source text of the argument */
+    $check(label.len() == 13 && label.bytes[0] == 'b' && label.bytes[12] == '1');
+
+    var spot: Spot = Spot { pos_x: 1, pos_y: 2, vel_x: 3, vel_y: 4 };
+    $check(spot.pos_x + spot.pos_y * 10 + spot.vel_x * 100 + spot.vel_y * 1000 == 4321);
+    var narrow: $small() = 7;
+    $check(narrow == 7 && @size_of<$small()>() == 2);
+
+    $check($describe(5) == 5);
+    $check($describe(5, 1) == 6);
+    $check($describe(5, 1, 2, 3) == 11);
+    var digits: i32 = 0;
+    $fill(digits, 4, 2, 1);
+    $check(digits == 421);
+
+    var total: i32 = 0;
+    $repeat(4, { total = total + 3; });
+    $check(total == 12);
+    return failures;
+}

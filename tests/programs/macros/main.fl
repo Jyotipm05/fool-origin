@@ -1,0 +1,29 @@
+/*
+   Program test: macros are shared across modules. `#import lib;` brings the `pub` macros of the module next to its functions; a
+   macro's template is written in the module that defines it, so it can use that module's own macros (`$private_double` inside
+   `$double_square`) even though the caller cannot name them.
+*/
+// expect-exit: 0
+
+module tests:programs:macros:main;
+
+#import lib;
+
+$constant_fn(forty_two, 42)
+
+fn main() -> i32 {
+    var failures: i32 = 0;
+    if ($square(3) != 9) { failures = failures + 1; }
+    if ($cube(2 + 1) != 27) { failures = failures + 1; }
+    if ($double_square(3) != 18) { failures = failures + 1; }
+    if (lib_value() != 10) { failures = failures + 1; }
+    if (forty_two() != 42) { failures = failures + 1; }
+    var total: i32 = 0;
+    $each_to(5, { total = total + index_free(1); });
+    if (total != 5) { failures = failures + 1; }
+    return failures;
+}
+
+fn index_free(step: i32) -> i32 {
+    return step;
+}

@@ -1,11 +1,45 @@
 # Macros in Fool: design
 
-*Status: proposal. Nothing here is implemented yet. It records what C++, Rust and Jai teach us, the syntax Fool would use, how
-the compiler would expand it, and the order in which it can be built. Open questions are collected at the end; the syntax
-is meant to be argued with before any of it is written.*
+*Status: **step B (declarative macros) is implemented**; procedural macros (steps C to F) are still a proposal. The section "What step B
+does today" below says exactly what runs and where it differs from the proposal. The rest records what C++, Rust and Jai teach us,
+the syntax Fool uses, how the compiler expands it, and the order in which it is built. Open questions are collected at the end.*
 
 Fool has no debugger yet, so the first design constraint is that **a macro must never be a black box**: every expansion can be
 printed, every token of the output knows where it came from, and every error names the macro call that caused it.
+
+---
+
+## What step B does today
+
+Declarative macros work on **tokens, before the file is parsed for good**. Nothing after the parser knows that macros exist.
+
+1. A file that mentions `macro` or a `$name(` call is lexed once and parsed a first time with the calls skipped (they are balanced
+   token groups: `$name(...)`) and the definitions recorded. That parse exists to read the file's `#import`s; its errors are not shown.
+2. After `resolve_imports`, each such file gets its scope: its own macros, the `pub` macros of the other files of its modules, and the
+   `pub` macros of the modules it imports (a selective import `#import {swap} from lib;` names macros like anything else).
+3. `MacroExpander` (`src/Macro/`) walks the tokens. For each call it expands the calls in the arguments, splits and binds the
+   arguments (`name = value`, defaults, lists), checks each fragment against its kind with the real parser (`Parser::fits_fragment`),
+   fills the template (`$name`, `$for`, `$if`/`$else`, `$ident`, `$str`, `$error`, `$note`; names the template declares get a fresh
+   suffix), and expands the result again in the scope of the file that wrote the template.
+4. The new token stream (definitions removed, calls replaced) is parsed for real, and the file's AST is replaced. Syntax errors in the
+   code a macro wrote are reported at the call; if a call itself failed only that error is shown.
+
+Differences from the proposal below:
+
+| Proposal | Step B |
+| :--- | :--- |
+| `$(expr)` macro-level code | not yet: it needs the interpreter of step C; use parameters. `$(name)` is an error with that explanation |
+| attribute macros before a declaration | a call before a declaration expands to declarations placed beside it; the receiving form is step D/E |
+| free names in a template resolve where the macro is written | only the locals a template declares are renamed; other names resolve where the macro is called, so a `pub` macro should name its helpers through `$`-macros or qualified paths |
+| origin tracking of every token | tokens that came from a template carry the span of the call; tokens of an argument keep their own |
+| `--expand-at`, `--emit-expanded`, `--list-macros`, `// expect-expansion:` | not yet; `foolc --expand file.fl` prints each file that uses macros after expansion (project and build mode print every such file) |
+| expansion cache | files that use macros are parsed again on each run and do not use the `.flbmi` cache |
+| macros in namespaces, classes or functions | macros are module-level items |
+| angle brackets in arguments | `type` and `path` arguments count `<` and `>` when they split on commas; an `expr` does not (parenthesize `f<A, B>(x)`) |
+
+Tests: `tests/run/macros.fl` (statements, expressions, hygiene, lists, optionals, defaults, named arguments, `$ident`, `$str`,
+generated items, nested calls), `tests/programs/macros` (macros across modules, private macros used by a `pub` one) and
+`tests/negative/macro_errors.fl` (every error).
 
 ---
 
@@ -321,7 +355,7 @@ Each step is useful alone and can be tested alone.
 | Step | Work | Needs |
 | :--- | :--- | :--- |
 | A | constructors and destructors with the drop and move rules (`dtor` runs; moves are checked) | the current work |
-| B | **declarative macros**: `$name` token, `macro` item, fragment parsing, template directives, hygiene, expansion loop, `--expand`, origin tracking, `tests/macros` | no compile-time execution |
+| B | **declarative macros (done)**: `$name` token, `macro` item, fragment parsing, template directives, hygiene, expansion loop, `--expand`, origin tracking, `tests/macros` | no compile-time execution |
 | C | a MIR interpreter with simulated memory and limits; `constx fn` | steps A and B are independent of it |
 | D | **procedural macros**: `macro fn`, the `@std:macro` API, `$code`, the sandbox, caching | C |
 | E | derives: `$derive(Eq, Debug, ...)`; `$serialize` rewritten as a Fool macro (one more piece of the compiler that no longer needs C++, towards self-hosting) | D |

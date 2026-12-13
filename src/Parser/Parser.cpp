@@ -613,6 +613,12 @@ ExprNode* Parser::parse_path_expression() {
 
 ExprNode* Parser::parse_primary() {
     SourceLocation start = current().m_span.m_start;
+    if (at_macro_call()) {
+        skip_macro_call(MacroPosition::Expr);
+        auto* placeholder = m_arena.create<IntegerLiteralExpr>(int64_t{0});   // the expansion replaces the tokens and the file is parsed again
+        placeholder->m_span = span_from(start);
+        return placeholder;
+    }
     switch (current().m_kind) {
         case TokenKind::IntegerLiteral:
         case TokenKind::FloatLiteral:
@@ -697,6 +703,13 @@ TypeNode* Parser::parse_type(bool allow_generic_args) {
 
 TypeNode* Parser::parse_type_without_optional(bool allow_generic_args) {
     SourceLocation start = current().m_span.m_start;
+
+    if (at_macro_call()) {
+        skip_macro_call(MacroPosition::Type);
+        auto* placeholder = m_arena.create<TypeNode>(TypeNodeKind::Never);   // replaced by the expansion
+        placeholder->m_span = span_from(start);
+        return placeholder;
+    }
 
     if (match(TokenKind::Bang)) {
         auto* never = m_arena.create<TypeNode>(TypeNodeKind::Never);

@@ -946,6 +946,52 @@ for instance directly in an `if` / `while` condition.
 `StringView`; reflection is `&field_count(T)`, `&type_name(x)` and `&is_serializable(T)`.
 `foolc --dump-reflection` prints what the checker derived.
 
+### Macros
+
+A declarative macro writes code from code. It is declared with `macro` and called with `$name(arguments)`; before the file is read as
+code, each call is replaced by the macro's template with the arguments in its holes, so everything after that (the checker, the borrow
+and drop rules, the code generator) only ever sees ordinary code. `foolc --expand file.fl` prints the file after this replacement.
+
+```
+macro swap(a: expr, b: expr) -> stmts {      /* [pub] macro name(parameters) -> what it produces { template } */
+    var tmp = $a;                            /* $a is the hole of the parameter a */
+    $a = $b;
+    $b = tmp;
+}
+
+fn main() -> i32 {
+    var x: i32 = 1;
+    var y: i32 = 2;
+    $swap(x, y);                             /* a statement: the call stands where the statements go */
+    return x * 10 + y;                       /* 21 */
+}
+```
+
+| Piece | Meaning |
+| :--- | :--- |
+| `name: kind` | a parameter. Kinds: `expr`, `stmt`, `block` (`{ ... }`), `type`, `ident` (one name), `path` (`a:b` or `a::b`), `literal`, `item` (one declaration), `tokens` (anything). The parser of the call checks that the argument is exactly one fragment of its kind |
+| `name: kind...` / `kind?` / `kind = value` | any number of arguments (a list, only as the last parameter) / an optional one / a default |
+| `-> expr`, `stmts`, `items`, `members`, `type` | what the macro produces, and so where its call may stand: in an expression, in a function body, at the top level of a module, in a class body, in a type |
+| `$name` | the argument. An `expr` of more than one token is parenthesized, so `$twice(a + 1)` with the template `$x * 2` is `(a + 1) * 2` |
+| `$for item in list { ... }` | the body once for each argument of a list parameter (`$item` is the argument) |
+| `$if name { ... } $else { ... }`, `$if !name { ... }` | the first body when the parameter was given (a list: is not empty), else the second; chains with `$else $if` |
+| `$ident("get_", name)` | one name made of string literals and arguments (a name, a number, a string) |
+| `$str(x)` | the source text of the argument, as a string literal |
+| `$error("text", x)`, `$note("text")` | report an error / a note at the call; the arguments are string literals and parameters |
+| `name = value` in a call | an argument by the parameter's name |
+
+A macro that declares locals is hygienic: the `var tmp` of `swap` is renamed in each expansion (`tmp$1`), so it never meets a `tmp` in
+the arguments, and a `$for` body gets a fresh name per iteration. Macros are items like functions: private to their file unless
+`pub`, shared by the module's files when `pub`, and imported with `#import lib;` (all the `pub` ones) or `#import {swap} from lib;`.
+A template can call other macros, including its own (recursion ends with a `$if`; the depth limit is 64), and it calls them in the
+scope of the file that wrote the template, so a `pub` macro can use the private macros of its own module.
+
+Every error names the call: an unknown macro, a missing, extra or ill-formed argument (with the macro's signature), a macro called
+where its result does not fit (`produces statements, but it is called where an expression is expected`), and anything the template
+reports. What is not there yet: `$( ... )` (macro-level computation needs the compile-time interpreter), procedural macros,
+attribute-style macros before a declaration (a call before a declaration expands to declarations beside it), and names written in a
+template that are not locals resolve where the macro is called, not where it is written. See [macros.md](macros.md).
+
 ---
 
 ## 9. Implicit conversions

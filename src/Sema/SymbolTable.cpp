@@ -265,6 +265,7 @@ bool SymbolTablePass0::select_branch_conditions(const std::vector<ExprNode*>& co
 }
 
 void SymbolTablePass0::collect_declarations(const ModuleAST* module, SymbolID section) {
+    for (const MacroDef& macro : module->m_macros) m_macros[macro.m_name].push_back(&macro);
     for (DeclNode* decl : module->m_declarations) {
         collect_one(decl, section);
     }
@@ -460,6 +461,7 @@ void SymbolTablePass0::check_selective_imports() const {
             bool exists = false;
             bool usable = false;
             const DeclNode* private_hit = nullptr;
+            std::string private_macro_file;
             for (const ImportedModule* view : views) {
                 if (view->m_table == nullptr) { exists = usable = true; break; }   // unresolved: reported elsewhere
                 if (!view->admits_name(name)) continue;
@@ -483,7 +485,20 @@ void SymbolTablePass0::check_selective_imports() const {
                     hit_decl = other;
                 }
                 if (!hit_exists && table.m_namespaces.contains(name)) hit_exists = true;
-                if (!hit_exists) continue;
+                if (!hit_exists) {
+                    // A macro is imported by name too: `#import {square} from lib;` brings `$square`.
+                    const auto macros = table.m_macros.find(name);
+                    if (macros != table.m_macros.end()) {
+                        for (const MacroDef* macro : macros->second) {
+                            if (!view->admits_file(macro->m_file)) continue;
+                            exists = true;
+                            if (macro->m_is_pub) usable = true;
+                            else private_macro_file = macro->m_file;
+                        }
+                    }
+                    if (usable) break;
+                    continue;
+                }
                 exists = true;
                 if (hit_decl == nullptr || table.is_accessible(hit_decl, decl->m_file)) { usable = true; break; }
                 private_hit = hit_decl;
@@ -491,6 +506,9 @@ void SymbolTablePass0::check_selective_imports() const {
             const std::string spelled(text_of(name));
             if (!exists) {
                 m_diag.error(decl->m_span, "'" + spelled + "' is not declared in '" + std::string(text_of(decl->m_module_path)) + "'");
+            } else if (!usable && !private_macro_file.empty()) {
+                m_diag.error(decl->m_span, "the macro '" + spelled + "' is private to '" + std::filesystem::path(private_macro_file).filename().string() +
+                                           "'; declare it `pub macro` to import it");
             } else if (!usable && private_hit != nullptr) {
                 m_diag.error(decl->m_span, "'" + spelled + "' is private to '" + std::filesystem::path(std::string(private_hit->m_file)).filename().string() +
                                            "'; declare it `pub` to import it");

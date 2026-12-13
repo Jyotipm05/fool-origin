@@ -1,0 +1,80 @@
+//
+// Declarative macros (step B of docs/macros.md).
+//
+
+/**
+ * @file Macro.ixx
+ * @brief Expansion of declarative macros: `macro name(params) -> result { template }` and the calls `$name(args)`.
+ * @details Macros work on tokens, before the file is parsed for good. The parser only records the definitions and skips the calls;
+ *          this module binds each call's arguments to the parameters (checking their kinds with the parser), fills the holes of the
+ *          template, and returns the token stream of the file with every call replaced. The file is then parsed again, so
+ *          that everything after the parser (symbol table, checker, lowering) sees ordinary code and never a macro.
+ */
+
+module;
+
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+export module fool.macros;
+
+import fool.common;
+import fool.diagnostics;
+import fool.lexer;
+import fool.ast;
+import fool.parser;
+
+export namespace fool {
+
+/// The macros a file can call, by name: its own, and the `pub` ones of its module and of the modules it imports.
+using MacroScope = std::map<SymbolID, const MacroDef*>;
+
+/// The tokens written as source text: single spaces, brackets and commas tightened, a new line after `;`, `{` and `}`.
+[[nodiscard]] std::string render_tokens(const std::vector<Token>& tokens);
+
+/// The source text of a macro fragment (`$str(x)`): the tokens with single spaces, brackets and commas tightened.
+[[nodiscard]] std::string spell_tokens(const std::vector<Token>& tokens);
+
+/// Whether a source text may define or call a macro: the word `macro`, or a `$name` that is not the `$serialize` directive.
+/// (A false alarm only costs a second parse.)
+[[nodiscard]] bool mentions_macros(std::string_view source);
+
+/// Parses one file on its own (the single-file check): its own macros are expanded, imports are not followed. Returns null when
+/// the file has no macros, so that the caller parses it the usual way. `expanded` receives the source after expansion.
+[[nodiscard]] ModuleAST* parse_with_local_macros(std::string_view source, const std::string& path, Arena& arena, DiagnosticEngine& diag,
+                                                 std::string* expanded = nullptr);
+
+class MacroExpander {
+    // 1. Member variables FIRST on top with 'm_' prefix
+    Arena& m_arena;
+    DiagnosticEngine& m_diag;
+    std::function<const MacroScope*(const std::string&)> m_scope_of;   ///< the scope of the file that defines a macro
+    uint32_t m_expansions{0};                                          ///< fresh-name counter
+    std::set<std::pair<uint32_t, uint32_t>> m_reported;                ///< unknown-macro errors already given (by position)
+    size_t m_budget{0};                                                ///< tokens that may still be produced for the current file
+
+public:
+    // 2. Constructors and Destructors in the MIDDLE
+    MacroExpander(Arena& arena, DiagnosticEngine& diag, std::function<const MacroScope*(const std::string&)> scope_of);
+
+    // 3. Member functions LAST at the bottom
+    /// The tokens of the file `first` was parsed from, with its macro definitions removed and its calls replaced by their expansions.
+    [[nodiscard]] std::vector<Token> expand_file(const ModuleAST& first, const std::vector<Token>& tokens, const MacroScope& scope);
+
+    /// Expands the calls in `tokens[begin, end)` (`positions`: where the parser read the calls of the file itself, by token index).
+    void expand_range(const std::vector<Token>& tokens, size_t begin, size_t end, const MacroScope& scope, int depth,
+                      const std::map<size_t, const MacroCallSite*>* sites, const std::map<size_t, size_t>* removed, std::vector<Token>& out);
+
+private:
+    /// Replaces one call: `tokens[begin]` is its `$`, `tokens[close]` its `)`. Returns the index after what it consumed.
+    size_t expand_call(const std::vector<Token>& tokens, size_t begin, size_t close, const MacroScope& scope, int depth,
+                       const MacroCallSite* site, std::vector<Token>& out);
+};
+
+} // namespace fool

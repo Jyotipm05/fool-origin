@@ -35,6 +35,7 @@ import fool.diagnostics;
 import fool.lexer;
 import fool.ast;
 import fool.bmi;
+import fool.macros;
 import fool.manifest;
 
 export namespace fool {
@@ -240,6 +241,7 @@ class SymbolTablePass0 {
     std::unordered_map<SymbolID, BlueprintDeclNode*> m_blueprints;
     std::unordered_map<SymbolID, EnumDeclNode*> m_enums;
     std::unordered_map<SymbolID, VarDeclNode*> m_globals;
+    std::map<SymbolID, std::vector<const MacroDef*>> m_macros; ///< the macros of the module's files (already expanded: kept to check selective imports)
     std::set<SymbolID> m_namespaces;                           ///< qualified names (`a`, `a::b`) of the namespaces of this module
     std::set<std::pair<SymbolID, SymbolID>> m_pub_functions;   ///< (owner, qualified name) of every function some declaration marks `pub`
     std::set<SymbolID> m_pub_globals;                          ///< qualified names of the globals some declaration marks `pub`
@@ -392,6 +394,16 @@ class ModuleGraphPass1 {
     size_t m_indexed_files{0};
     BMICacheManager* m_cache{nullptr};   ///< optional `.flbmi` cache used instead of re-parsing unchanged files
 
+    /// A file that defines or calls macros: parsed once without them (to read its imports), and again once they are expanded.
+    struct PendingMacroFile {
+        size_t m_file{0};                ///< index in `m_files`
+        std::vector<Token> m_tokens;     ///< the whole file; lexemes are interned, so they outlive the source text
+        ModuleAST* m_first{nullptr};
+        std::string m_expanded;          ///< the source text after expansion (`--expand`)
+    };
+    std::vector<PendingMacroFile> m_pending_macros;
+    std::map<std::string, MacroScope> m_macro_scopes;   ///< by file path: the macros each pending file can call
+
 public:
     /// The folder of the nearest `fool.toml` at or above `dir` (empty when there is none): the project a file belongs to.
     [[nodiscard]] std::filesystem::path project_dir_of(const std::filesystem::path& dir) const { return find_manifest_dir(dir); }
@@ -412,6 +424,11 @@ public:
     /// Resolves imports (loading the files they name that were not indexed yet), validates template arguments and
     /// records instantiations.
     bool resolve_imports();
+    /// Expands the macro calls of the files that have any (after `resolve_imports`, which tells which macros each file can see)
+    /// and parses those files again. Everything after this sees ordinary code.
+    bool expand_macros();
+    /// The expanded source of every file that uses macros, for `foolc --expand`.
+    [[nodiscard]] std::string expanded_sources() const;
     /// The modules and files an import resolved to (null before `resolve_imports`, or when it did not resolve).
     [[nodiscard]] const ResolvedImport* resolved_import(const ImportDeclNode* decl) const;
     /// A report of the projects behind the search paths: their manifests, folders, collections and where each dependency resolves.
