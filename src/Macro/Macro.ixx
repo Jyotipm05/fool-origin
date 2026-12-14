@@ -72,9 +72,15 @@ public:
                       const std::map<size_t, const MacroCallSite*>* sites, const std::map<size_t, size_t>* removed, std::vector<Token>& out);
 
 private:
-    /// Replaces one call: `tokens[begin]` is its `$`, `tokens[close]` its `)`. Returns the index after what it consumed.
-    size_t expand_call(const std::vector<Token>& tokens, size_t begin, size_t close, const MacroScope& scope, int depth,
-                       const MacroCallSite* site, std::vector<Token>& out);
+    /// Replaces one call: `tokens[name_at]` is the macro's name, its arguments are `tokens[args_begin, args_end)`, `next` is the index after the
+    /// call. `target` is the declaration an attribute `$[name(args)]` is attached to (it becomes the first argument). Returns the index after
+    /// what was consumed.
+    size_t expand_call(const std::vector<Token>& tokens, size_t name_at, size_t args_begin, size_t args_end, size_t next, const SourceSpan& call_span,
+                       const MacroScope& scope, int depth, const MacroCallSite* site, const std::vector<Token>* target, std::vector<Token>& out);
+
+    /// Replaces `$[name(args)]` and the declaration after it: the declaration stays, what the macro adds follows it.
+    size_t expand_attribute(const std::vector<Token>& tokens, size_t begin, size_t end, const MacroScope& scope, int depth,
+                            const std::map<size_t, const MacroCallSite*>* sites, const std::map<size_t, size_t>* removed, std::vector<Token>& out);
 };
 
 } // namespace fool

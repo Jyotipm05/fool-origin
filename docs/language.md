@@ -60,6 +60,7 @@ module net:http<TLS = 0, PORT = 80>;      // optional template parameters with d
 #import @src:net:http<TLS = 1>;            // override compile-time parameters at the import site
 #import {Counter, make} from store;        // only these names, from the file `store` next to this one
 pub #import @lib:shared:clock;             // import and re-export: importers of this file see it too
+#import {Counter, make} as {Tally, build} from store;   // aliases: `Tally` is `Counter`, `build` is `make`
 ```
 
 An import names **files by path**. Segments are separated by single colons (`a:b:c` is the file `a/b/c`); `::` is for
@@ -84,6 +85,11 @@ The project root is the nearest folder above the file that holds a `fool.toml`, 
   "private" error when used). Names are used unqualified, or with the last path segment in front (`store::make()`).
 - **`{a, b} from path`** brings in only those names. Each must exist in the named files and be usable from here
   (`'x' is not declared in 'path'`, `'x' is private to 'file'`). A namespace can be selected by its name.
+- **`{a, b, c} as {x, y} from path`** gives names of the first list new names, in order. If the second list is shorter, the remaining
+  names are not aliased (`c` stays `c`); more aliases than names, the same alias twice, or `as { }` are errors. An alias is one more
+  name for the same thing (a function, global, struct, enum or macro): the original name keeps working. For types the compiler still
+  identifies a type by the name it was declared with, so two different types that share a name cannot yet live in one program even if
+  one is aliased; aliases of namespaces and methods are not supported.
 - **`pub #import`** re-exports: whoever imports this file also gets what it imported, narrowed by `{...}` if given.
 - **Modules.** `module a:b;` still names the module a file belongs to and owns its template parameters; a path can reach files
   of several modules. Template arguments (`<A = 1>`) need a path that names exactly one module.
@@ -979,6 +985,9 @@ fn main() -> i32 {
 | `$str(x)` | the source text of the argument, as a string literal |
 | `$error("text", x)`, `$note("text")` | report an error / a note at the call; the arguments are string literals and parameters |
 | `name = value` in a call | an argument by the parameter's name |
+| `$list...` | the elements of a list parameter separated by commas, to pass the list on: `$total($rest...)` |
+| `$len(list)` | the number of elements of a list, as an integer literal |
+| `$name_of(target)` | the name a declaration introduces (for an attribute macro, see below); also usable inside `$ident(...)` |
 
 A macro that declares locals is hygienic: the `var tmp` of `swap` is renamed in each expansion (`tmp$1`), so it never meets a `tmp` in
 the arguments, and a `$for` body gets a fresh name per iteration. Macros are items like functions: private to their file unless
@@ -986,10 +995,32 @@ the arguments, and a `$for` body gets a fresh name per iteration. Macros are ite
 A template can call other macros, including its own (recursion ends with a `$if`; the depth limit is 64), and it calls them in the
 scope of the file that wrote the template, so a `pub` macro can use the private macros of its own module.
 
+A macro recurses over a list the way a function does, with the first element and the rest:
+
+```
+macro total(first: expr, rest: expr...) -> expr {
+    $if rest { $first + $total($rest...) } $else { $first }      /* $total(1, 2, 3) is 1 + (2 + 3) */
+}
+```
+
+**Attribute macros** are written `$[name(arguments)]` before a declaration (a function, type, `var`, or a member of a class). The macro's
+first parameter is `target: item` and receives the declaration; the other parameters come from the arguments in the brackets. The
+declaration stays as written and what the macro produces (`items` at module level, `members` in a class body) is added after it. Several
+attributes in a row each see the declaration itself.
+
+```
+macro twin(target: item) -> items {
+    fn $ident($name_of(target), "_twin")() -> i32 { return $name_of(target)() * 2; }
+}
+
+$[twin]
+fn five() -> i32 { return 5; }       /* also declares five_twin() */
+```
+
 Every error names the call: an unknown macro, a missing, extra or ill-formed argument (with the macro's signature), a macro called
 where its result does not fit (`produces statements, but it is called where an expression is expected`), and anything the template
 reports. What is not there yet: `$( ... )` (macro-level computation needs the compile-time interpreter), procedural macros,
-attribute-style macros before a declaration (a call before a declaration expands to declarations beside it), and names written in a
+macros that rewrite the declaration an attribute is attached to (attribute macros only add), and names written in a
 template that are not locals resolve where the macro is called, not where it is written. See [macros.md](macros.md).
 
 ---

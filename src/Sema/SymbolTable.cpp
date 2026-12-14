@@ -414,6 +414,7 @@ ImportedModule compose(const ImportedModule& outer, const ImportedModule& inner)
     view.m_units = inner.m_units;
     view.m_is_pub = outer.m_is_pub;
     view.m_direct = false;
+    view.m_aliases = outer.m_aliases;
     if (outer.m_selective && inner.m_selective) {
         view.m_selective = true;
         for (const std::string& name : outer.m_only) {
@@ -437,7 +438,10 @@ void SymbolTablePass0::add_import(const ImportDeclNode* decl, SymbolID module, c
     imp.m_alias = decl->m_segments.empty() ? INVALID_SYMBOL_ID : decl->m_segments.back();
     imp.m_units = std::move(units);
     imp.m_selective = decl->m_selective;
-    for (SymbolID name : decl->m_names) imp.m_only.emplace(text_of(name));
+    for (size_t i = 0; i < decl->m_names.size(); ++i) {
+        imp.m_only.emplace(text_of(decl->m_names[i]));
+        if (i < decl->m_aliases.size() && decl->m_aliases[i] != INVALID_SYMBOL_ID) imp.m_aliases[decl->m_aliases[i]] = decl->m_names[i];
+    }
     imp.m_is_pub = decl->m_is_pub;
     m_imports.push_back(imp);
     m_views.push_back(imp);
@@ -538,10 +542,11 @@ FunctionDeclNode* SymbolTablePass0::find_function(SymbolID name) const {
     if (it != m_functions.end() && !it->second.empty()) return it->second.front();
     for (const ImportedModule& imp : m_views) {
         if (imp.m_table == nullptr) continue;
-        auto imp_it = imp.m_table->m_functions.find(name);
+        const SymbolID original = imp.original_of(name);   // `#import {print} as {lib_print}`: `lib_print` is `print` there
+        auto imp_it = imp.m_table->m_functions.find(original);
         if (imp_it == imp.m_table->m_functions.end()) continue;
         for (FunctionDeclNode* fn : imp_it->second) {
-            if (imp.admits(name, fn)) return fn;
+            if (imp.admits(original, fn)) return fn;
         }
     }
     return nullptr;
@@ -598,7 +603,12 @@ RulesetDeclNode* SymbolTablePass0::find_ruleset(SymbolID name) const {
 VarDeclNode* SymbolTablePass0::find_global(SymbolID name) const {
     auto it = m_globals.find(name);
     if (it != m_globals.end()) return it->second;
-    FOOL_FIND_IN_VIEWS(m_globals, name)
+    for (const ImportedModule& imp : m_views) {
+        if (imp.m_table == nullptr) continue;
+        const SymbolID original = imp.original_of(name);
+        auto imp_it = imp.m_table->m_globals.find(original);
+        if (imp_it != imp.m_table->m_globals.end() && imp.admits(original, imp_it->second)) return imp_it->second;
+    }
     return nullptr;
 }
 
@@ -619,14 +629,15 @@ EnumDeclNode* SymbolTablePass0::find_enum(SymbolID name) const {
 #undef FOOL_FIND_IN_VIEWS
 
 bool SymbolTablePass0::is_known_global(SymbolID name) const {
-    auto known_locally = [&](const SymbolTablePass0& t) {
-        return t.m_functions.contains(name) || t.m_classes.contains(name) || t.m_rulesets.contains(name) ||
-               t.m_blueprints.contains(name) || t.m_enums.contains(name) || t.m_globals.contains(name) ||
-               t.m_definitions.contains(name);
+    auto known_locally = [](const SymbolTablePass0& t, SymbolID key) {
+        return t.m_functions.contains(key) || t.m_classes.contains(key) || t.m_rulesets.contains(key) ||
+               t.m_blueprints.contains(key) || t.m_enums.contains(key) || t.m_globals.contains(key) ||
+               t.m_definitions.contains(key);
     };
-    if (known_locally(*this)) return true;
+    if (known_locally(*this, name)) return true;
     for (const ImportedModule& imp : m_views) {
-        if (imp.m_table != nullptr && imp.admits_name(name) && known_locally(*imp.m_table)) return true;
+        const SymbolID original = imp.original_of(name);
+        if (imp.m_table != nullptr && imp.admits_name(original) && known_locally(*imp.m_table, original)) return true;
     }
     return false;
 }

@@ -203,6 +203,7 @@ struct ImportedModule {
     std::set<std::string> m_units;                       ///< privacy units (files) the path named; empty means every file
     bool m_selective{false};                             ///< `{a, b} from`: only `m_only` is visible
     std::set<std::string, std::less<>> m_only;
+    std::map<SymbolID, SymbolID> m_aliases;              ///< `#import {a} as {x}`: `x` -> `a` (functions and variables are found under the new name)
     bool m_is_pub{false};                                ///< `pub #import`: importers of this module see it too
     bool m_direct{true};
     mutable std::unordered_map<std::string_view, bool> m_file_cache;
@@ -210,6 +211,11 @@ struct ImportedModule {
     // 2. Member functions
     /// The first segment of `key` (`math` for `math::sqrt`) is one of the selected names, or nothing was selected.
     [[nodiscard]] bool admits_name(SymbolID key) const;
+    /// What `name` is called in the imported module: the original of an alias, else `name`.
+    [[nodiscard]] SymbolID original_of(SymbolID name) const {
+        const auto found = m_aliases.find(name);
+        return found == m_aliases.end() ? name : found->second;
+    }
     /// `file` belongs to one of the named files.
     [[nodiscard]] bool admits_file(std::string_view file) const;
     [[nodiscard]] bool admits(SymbolID key, const DeclNode* decl) const {

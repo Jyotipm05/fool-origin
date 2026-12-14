@@ -1,0 +1,112 @@
+/*
+   Run test: macros that call themselves, and attribute macros. A list goes on to the next call with `$rest...` (its elements, separated by
+   commas), `$len(list)` is its length, and `$if rest { ... }` asks whether anything is left: first and rest, the way a recursive function
+   walks a list. `$[name(args)]` before a declaration hands the declaration to the macro as its first parameter (`target: item`); the
+   declaration stays, and what the macro produces follows it. `$name_of(target)` is the name the declaration introduces.
+*/
+// expect-exit: 0
+
+module tests:run:macros_recursion;
+
+#import @std:core;
+
+macro total(first: expr, rest: expr...) -> expr {
+    $if rest {
+        $first + $total($rest...)
+    } $else {
+        $first
+    }
+}
+
+macro biggest(first: expr, rest: expr...) -> expr {
+    $if rest {
+        $larger($first, $biggest($rest...))
+    } $else {
+        $first
+    }
+}
+
+macro larger(a: expr, b: expr) -> expr {
+    $a * 0 + $b * 0 + $pick($a, $b)
+}
+
+macro pick(a: expr, b: expr) -> expr {
+    $a
+}
+
+macro count_of(items: expr...) -> expr {
+    $len(items)
+}
+
+macro assign_all(target: expr, first: expr, rest: expr...) -> stmts {
+    $target = $target * 10 + $first;
+    $if rest {
+        $assign_all($target, $rest...);
+    }
+}
+
+macro twin(target: item) -> items {
+    fn $ident($name_of(target), "_twin")() -> i32 {
+        return $name_of(target)() * 2;
+    }
+}
+
+macro zero_of(target: item, name: ident) -> items {
+    fn $name() -> i32 {
+        return 0;
+    }
+}
+
+macro calls_field(target: item) -> members {
+    $ident($name_of(target), "_calls"): i32;
+}
+
+$[twin]
+fn five() -> i32 {
+    return 5;
+}
+
+$[zero_of(nothing)]
+$[twin]
+fn three() -> i32 {
+    return 3;
+}
+
+class Gauge {
+    level: i32;
+
+    $[calls_field]
+    pub fn read(this &const self) -> i32;
+}
+
+impl Gauge {
+    fn read() -> i32 {
+        return self.level + self.read_calls;
+    }
+}
+
+var failures: i32 = 0;
+
+fn expect(ok: bool) {
+    if (!ok) {
+        failures = failures + 1;
+    }
+}
+
+fn main() -> i32 {
+    expect($total(1, 2, 3, 4) == 10);
+    expect($total(5) == 5);
+    expect($count_of(7, 8, 9) == 3);
+    expect($count_of(1) == 1);
+
+    var digits: i32 = 0;
+    $assign_all(digits, 4, 2, 1);
+    expect(digits == 421);
+
+    expect(five_twin() == 10);
+    expect(three_twin() == 6);
+    expect(nothing() == 0);
+    var gauge: Gauge = Gauge { level: 5, read_calls: 2 };
+    expect(gauge.read() == 7);
+    return failures;
+}

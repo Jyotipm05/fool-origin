@@ -11,6 +11,7 @@ module;
 
 #include <cstddef>
 #include <string_view>
+#include <map>
 #include <vector>
 #include <string>
 
@@ -41,6 +42,7 @@ class Parser {
     bool m_namespace_pub{false};                   ///< Some enclosing `namespace` is `pub`: its members are public
     int m_speculation_depth{0};                    ///< >0: errors are swallowed and flagged instead
     bool m_speculation_failed{false};
+    std::map<SymbolID, SymbolID> m_import_aliases;  ///< `#import {a} as {x} from ...`: `x` -> `a` for the names of types and paths of this file
     bool m_no_struct_literal{false};               ///< Inside if/while/for headers: '{' opens the body
     bool m_in_angle_list{false};                   ///< Inside '<...>': '>' closes the list, not an operator
     bool m_in_impl{false};                         ///< Parsing a method of an `impl` block (its receiver is the declaration's)
@@ -103,8 +105,13 @@ private:
     std::vector<GenericParam> parse_generic_params();
     ExprNode* parse_angle_expression();
 
+    void collect_import_aliases();                                    ///< reads every `#import {..} as {..}` of the file before it is parsed
+    [[nodiscard]] SymbolID unaliased(SymbolID name) const;            ///< the imported name an alias stands for (or `name` itself)
+
     // --- macros (ParserDecl.cpp): a definition is recorded in the module, a call is skipped (the expansion replaces its tokens later)
     [[nodiscard]] bool at_macro_call() const;                          ///< `$name` that is not the `$serialize` directive
+    [[nodiscard]] bool at_macro_attribute() const;                    ///< `$[name(args)]` before a declaration
+    void skip_macro_attribute(MacroPosition position);                 ///< `$[ ... ]`: balanced, recorded in the module
     void skip_macro_call(MacroPosition position);                      ///< `$name(...)`: balanced tokens, recorded in the module
     [[nodiscard]] bool at_macro_definition() const;                    ///< `macro name(`
     void parse_macro_definition(bool is_pub, size_t begin);

@@ -105,6 +105,7 @@ ModuleAST* Parser::parse_module() {
     auto* module_ast = m_arena.create<ModuleAST>();
     m_current_module = module_ast;
     module_ast->m_span.m_start = current().m_span.m_start;
+    collect_import_aliases();
 
     while (!is_at_end()) {
         size_t before = m_cursor;
@@ -224,6 +225,33 @@ std::string Parser::parse_import_path(ImportDeclNode& imp) {
     return spelling;
 }
 
+void Parser::collect_import_aliases() {
+    // Types and `::` paths are written with the alias in this file, and every other part of the compiler knows them by the name
+    // they were declared with: rename them here, where the syntax says that a name is a type or a path.
+    for (size_t i = 0; i + 1 < m_tokens.size(); ++i) {
+        if (m_tokens[i].m_kind != TokenKind::HashImport || m_tokens[i + 1].m_kind != TokenKind::OpenBrace) continue;
+        std::vector<SymbolID> names;
+        size_t at = i + 2;
+        for (; at < m_tokens.size() && m_tokens[at].m_kind != TokenKind::CloseBrace; ++at) {
+            if (m_tokens[at].m_kind == TokenKind::Comma) continue;
+            names.push_back(StringInterner::get().intern(std::string(m_tokens[at].m_raw_lexeme)));
+        }
+        if (at + 2 >= m_tokens.size() || m_tokens[at + 1].m_kind != TokenKind::KwAs || m_tokens[at + 2].m_kind != TokenKind::OpenBrace) continue;
+        size_t index = 0;
+        for (at += 3; at < m_tokens.size() && m_tokens[at].m_kind != TokenKind::CloseBrace; ++at) {
+            if (m_tokens[at].m_kind == TokenKind::Comma) continue;
+            if (index < names.size()) m_import_aliases[StringInterner::get().intern(std::string(m_tokens[at].m_raw_lexeme))] = names[index];
+            ++index;
+        }
+    }
+}
+
+SymbolID Parser::unaliased(SymbolID name) const {
+    if (m_import_aliases.empty()) return name;
+    const auto found = m_import_aliases.find(name);
+    return found == m_import_aliases.end() ? name : found->second;
+}
+
 ImportDeclNode* Parser::parse_import() {
     advance(); // '#import'
     auto* import_decl = m_arena.create<ImportDeclNode>();
@@ -240,6 +268,34 @@ ImportDeclNode* Parser::parse_import() {
         }
         consume(TokenKind::CloseBrace, "Expected '}' after the imported names");
         if (import_decl->m_names.empty()) error_here("'#import { }' names nothing to import");
+        import_decl->m_aliases.assign(import_decl->m_names.size(), INVALID_SYMBOL_ID);
+        if (match(TokenKind::KwAs)) {
+            // `as {x, y}`: the first aliases rename the first names; names without an alias keep theirs
+            if (consume(TokenKind::OpenBrace, "Expected '{' and the new names after 'as'").m_kind != TokenKind::Invalid) {
+                size_t index = 0;
+                while (!check(TokenKind::CloseBrace) && !is_at_end()) {
+                    if (!is_name_token(current())) {
+                        error_here("Expected a new name for an imported name, found '" + describe(current()) + "'");
+                        break;
+                    }
+                    const Token alias = advance();
+                    if (index >= import_decl->m_names.size()) {
+                        error(alias.m_span, "'as {...}' has more names than '{...}' has imported names");
+                    } else {
+                        const SymbolID alias_id = StringInterner::get().intern(std::string(alias.m_raw_lexeme));
+                        for (size_t other = 0; other < import_decl->m_names.size(); ++other) {
+                            const SymbolID taken = import_decl->m_aliases[other] != INVALID_SYMBOL_ID ? import_decl->m_aliases[other] : import_decl->m_names[other];
+                            if (other != index && taken == alias_id) error(alias.m_span, "'" + std::string(alias.m_raw_lexeme) + "' names two of the imports");
+                        }
+                        import_decl->m_aliases[index] = alias_id;
+                    }
+                    ++index;
+                    if (!match(TokenKind::Comma)) break;
+                }
+                consume(TokenKind::CloseBrace, "Expected '}' after the new names");
+                if (index == 0) error_here("'as { }' names nothing");
+            }
+        }
         if (check(TokenKind::Identifier) && current().m_raw_lexeme == "from") {
             advance();
         } else {
@@ -280,6 +336,33 @@ ImportDeclNode* Parser::parse_import() {
 bool Parser::at_macro_call() const {
     if (!check(TokenKind::Dollar) || peek().m_kind != TokenKind::Identifier || peek(2).m_kind != TokenKind::OpenParen) return false;
     return StringInterner::get().resolve(peek().m_symbol_id) != "serialize";
+}
+
+bool Parser::at_macro_attribute() const {
+    if (!check(TokenKind::Dollar) || peek().m_kind != TokenKind::OpenBracket || peek(2).m_kind != TokenKind::Identifier) return false;
+    return StringInterner::get().resolve(peek(2).m_symbol_id) != "serialize";
+}
+
+void Parser::skip_macro_attribute(MacroPosition position) {
+    const size_t begin = m_cursor;
+    const SourceLocation start = current().m_span.m_start;
+    advance(); // '$'
+    const SymbolID name = peek().m_symbol_id;
+    int depth = 0;
+    while (!is_at_end()) {
+        const TokenKind kind = current().m_kind;
+        if (kind == TokenKind::OpenParen || kind == TokenKind::OpenBracket || kind == TokenKind::OpenBrace) ++depth;
+        if (kind == TokenKind::CloseParen || kind == TokenKind::CloseBracket || kind == TokenKind::CloseBrace) --depth;
+        advance();
+        if (depth == 0) break;
+    }
+    if (depth != 0) {
+        error(SourceSpan{start, previous_end()}, "unclosed '$[': it needs a matching ']'");
+        return;
+    }
+    if (m_current_module != nullptr) {
+        m_current_module->m_macro_calls.push_back(MacroCallSite{name, begin, m_cursor, position, SourceSpan{start, previous_end()}});
+    }
 }
 
 bool Parser::at_macro_definition() const {
@@ -483,13 +566,14 @@ AttributeNode Parser::parse_attribute() {
     SourceLocation start = current().m_span.m_start;
     const bool dollar = check(TokenKind::Dollar);
     advance(); // '@' or '$'
+    const bool bracketed = dollar && match(TokenKind::OpenBracket);   // `$[serialize(...)]`
     AttributeNode attr;
     Token name = consume(TokenKind::Identifier, dollar ? "Expected directive name after '$'" : "Expected attribute name after '@'");
     attr.m_name = name.m_symbol_id;
     if (name.m_kind != TokenKind::Invalid) {
         const std::string_view text = StringInterner::get().resolve(name.m_symbol_id);
         if (dollar && text != "serialize") {
-            error(name.m_span, "unknown directive '$" + std::string(text) + "' (the only '$' directive is $serialize)");
+            error(name.m_span, "unknown directive '$" + std::string(text) + "' (the directive is $serialize; macros are called $name(...) and attached $[name(...)])");
         } else if (!dollar && text == "serialize") {
             error(name.m_span, "serialization is written '$serialize', not '@serialize'");
         }
@@ -521,6 +605,7 @@ AttributeNode Parser::parse_attribute() {
         }
         consume(TokenKind::CloseParen, "Expected ')' after attribute arguments");
     }
+    if (bracketed) consume(TokenKind::CloseBracket, "Expected ']' after the directive");
     attr.m_span = span_from(start);
     return attr;
 }
@@ -535,6 +620,10 @@ DeclNode* Parser::parse_declaration() {
     std::vector<AttributeNode> attrs;
 
     while (check(TokenKind::At) || check(TokenKind::Dollar)) {
+        if (at_macro_attribute()) {
+            skip_macro_attribute(MacroPosition::Item);   // the declaration after it is parsed as usual; the expansion adds code beside it
+            continue;
+        }
         if (at_macro_call()) {
             skip_macro_call(MacroPosition::Item);
             match(TokenKind::Semicolon);
@@ -982,7 +1071,10 @@ void Parser::parse_impl(ModuleAST* module_ast) {
             match(TokenKind::Semicolon);
             continue;
         }
-        while (check(TokenKind::At) || check(TokenKind::Dollar)) attrs.push_back(parse_attribute());
+        while (check(TokenKind::At) || check(TokenKind::Dollar)) {
+            if (at_macro_attribute()) skip_macro_attribute(MacroPosition::Member);
+            else attrs.push_back(parse_attribute());
+        }
         if (check(TokenKind::KwPub)) {
             error_here("visibility is declared in the class: remove 'pub' from a method of an 'impl'");
             advance();
@@ -1069,7 +1161,10 @@ ClassDeclNode* Parser::parse_class(bool is_struct) {
             match(TokenKind::Semicolon);
             continue;
         }
-        while (check(TokenKind::At) || check(TokenKind::Dollar)) attrs.push_back(parse_attribute());
+        while (check(TokenKind::At) || check(TokenKind::Dollar)) {
+            if (at_macro_attribute()) skip_macro_attribute(MacroPosition::Member);
+            else attrs.push_back(parse_attribute());
+        }
 
         const SourceLocation member_start = current().m_span.m_start;
         const bool is_pub = match(TokenKind::KwPub);   // members are private to the file unit unless written `pub`
@@ -1338,7 +1433,7 @@ bool Parser::parse_match_pattern(MatchArm& arm) {
     while (true) {
         Token segment = consume(TokenKind::Identifier, "Expected a variant like 'Shape::Circle' or '_' as a match pattern");
         if (segment.m_kind != TokenKind::Identifier) return false;
-        arm.m_path.push_back(segment.symbol_id());
+        arm.m_path.push_back(arm.m_path.empty() ? unaliased(segment.symbol_id()) : segment.symbol_id());
         if (!match(TokenKind::DoubleColon)) break;
     }
     if (arm.m_path.size() != 2) {

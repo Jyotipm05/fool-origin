@@ -1,0 +1,41 @@
+/*
+   Attribute macros `$[name(args)]` are checked at the attribute: the macro must take the declaration as its first parameter
+   (`target: item`) and must produce `items` or `members`; the attribute needs a declaration after it; the position is checked.
+*/
+
+module tests:negative:macro_attribute_errors;
+
+macro plain(x: expr) -> items {
+    fn made() -> i32 { return $x; }
+}
+
+macro extra(target: item) -> items {
+    fn extra_one() -> i32 { return 1; }
+}
+
+macro as_value(target: item) -> expr {
+    1
+}
+
+macro in_class(target: item) -> members {
+    count: i32;
+}
+
+$[missing]                                      // expect-error: unknown macro '$[missing]'
+fn a() -> i32 { return 1; }
+
+$[plain(1)]                                     // expect-error: the first parameter of the macro is that declaration
+fn b() -> i32 { return 1; }
+
+$[as_value]                                     // expect-error: must produce 'items' or 'members'
+fn c() -> i32 { return 1; }
+
+$[in_class]                                     // expect-error: produces members of a type, but it is called where a declaration is expected
+fn d() -> i32 { return 1; }
+
+$[extra(1)]                                     // expect-error: too many arguments for '$[extra]'
+fn e() -> i32 { return 1; }
+
+fn main() -> i32 {
+    return 0;
+}

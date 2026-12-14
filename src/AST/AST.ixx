@@ -605,6 +605,7 @@ public:
     std::vector<SymbolID> m_segments;            ///< the folders and file after the root
     bool m_selective{false};                     ///< `{a, b} from path`
     std::vector<SymbolID> m_names;               ///< the names in braces
+    std::vector<SymbolID> m_aliases;             ///< `as {x, y}`: the name the file uses for m_names[i]; INVALID where there is none (m_aliases[i] is always present)
     std::vector<ImportArg> m_template_args;
 
     // 2. Constructors

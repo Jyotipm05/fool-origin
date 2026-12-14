@@ -1,0 +1,31 @@
+/* The module whose names the program imports under other names. */
+
+module tests:programs:aliases:lib;
+
+pub var limit: i32 = 7;
+
+pub struct Point {
+    pub x: i32;
+    pub y: i32;
+}
+
+pub enum Color {
+    Red,
+    Green,
+}
+
+pub fn value() -> i32 {
+    return 1;
+}
+
+pub fn untouched() -> i32 {
+    return 5;
+}
+
+pub fn origin() -> Point {
+    return Point { x: 0, y: 0 };
+}
+
+pub macro square(x: expr) -> expr {
+    $x * $x
+}

@@ -1,0 +1,36 @@
+/*
+   Program test: `#import {a, b, c} as {x, y} from path;` imports a, b and c, and the file calls the first two x and y: the second list
+   may be shorter, then the remaining names (`untouched`, ...) keep theirs. An alias is how a file can use an imported function next to
+   its own function of the same name: here `value` is the file's own, and the one of `lib` is `lib_value`.
+*/
+// expect-exit: 0
+
+module tests:programs:aliases:main;
+
+#import {value, limit, Point, square, Color, untouched, origin} as {lib_value, lib_limit, Pt, sq, Colour} from lib;
+
+fn value() -> i32 {
+    return 100;
+}
+
+fn describe(c: Colour) -> i32 {
+    return match (c) {
+        Colour::Red => 10,
+        Colour::Green => 20,
+    };
+}
+
+fn main() -> i32 {
+    var failures: i32 = 0;
+    if (value() != 100 || lib_value() != 1) { failures = failures + 1; }   /* the file's own, and lib's under its new name */
+    if (lib_limit != 7) { failures = failures + 1; }
+    lib_limit = lib_limit + 1;
+    if (lib_limit != 8) { failures = failures + 1; }
+    var p: Pt = Pt { x: 3, y: 4 };
+    if (p.x + p.y != 7) { failures = failures + 1; }
+    var o: Pt = origin();                                                  /* `origin` is not renamed, its result type is */
+    if (o.x != 0 || untouched() != 5) { failures = failures + 1; }
+    if ($sq(3) != 9) { failures = failures + 1; }                          /* macros too */
+    if (describe(Colour::Green) != 20 || describe(Colour::Red) != 10) { failures = failures + 1; }
+    return failures;
+}

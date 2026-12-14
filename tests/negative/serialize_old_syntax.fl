@@ -7,7 +7,7 @@ struct A {
     id: i32;
 }
 
-$derive // expect-error: unknown directive '$derive' (the only '$' directive is $serialize)
+$derive // expect-error: unknown directive '$derive' (the directive is $serialize; macros
 struct B {
     id: i32;
 }

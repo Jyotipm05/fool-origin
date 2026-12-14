@@ -1,0 +1,14 @@
+/*
+   `#import {a, b} as {x, y} from path;`: the second list may be shorter than the first, never longer, and no two imports in it can
+   end up with the same name.
+*/
+
+module tests:negative:import_alias_errors;
+
+#import {value} as {one, two} from lib;                    // expect-error: 'as {...}' has more names than '{...}' has imported names
+#import {value, limit} as {same, same} from lib;           // expect-error: 'same' names two of the imports
+#import {value} as { } from lib;                           // expect-error: 'as { }' names nothing
+
+fn main() -> i32 {
+    return 0;
+}

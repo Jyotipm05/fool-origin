@@ -490,11 +490,16 @@ bool ModuleGraphPass1::expand_macros() {
     for (const PendingMacroFile& pending : m_pending_macros) {
         const ModuleFile& file = m_files[pending.m_file];
         MacroScope scope;
-        auto add = [&](const ModuleAST* ast, bool only_pub, const std::set<SymbolID>* names) {
+        auto add = [&](const ModuleAST* ast, bool only_pub, const std::set<SymbolID>* names, const std::map<SymbolID, SymbolID>* aliases = nullptr) {
             for (const MacroDef& def : ast->m_macros) {
                 if (only_pub && !def.m_is_pub) continue;
                 if (names != nullptr && !names->contains(def.m_name)) continue;
                 scope.emplace(def.m_name, &def);
+                if (aliases != nullptr) {
+                    for (const auto& [alias, original] : *aliases) {
+                        if (original == def.m_name) scope.emplace(alias, &def);   // `#import {swap} as {exchange} from ...`
+                    }
+                }
             }
         };
         add(pending.m_first, false, nullptr);
@@ -511,11 +516,15 @@ bool ModuleGraphPass1::expand_macros() {
             const ResolvedImport* resolved = resolved_import(imp);
             if (resolved == nullptr) continue;
             std::set<SymbolID> only(imp->m_names.begin(), imp->m_names.end());
+            std::map<SymbolID, SymbolID> aliases;
+            for (size_t i = 0; i < imp->m_aliases.size() && i < imp->m_names.size(); ++i) {
+                if (imp->m_aliases[i] != INVALID_SYMBOL_ID) aliases[imp->m_aliases[i]] = imp->m_names[i];
+            }
             for (const ResolvedImportTarget& target : resolved->m_targets) {
                 const auto module = m_modules.find(std::string(text_of(target.m_module)));
                 if (module == m_modules.end()) continue;
                 for (const ModuleFile& other : module->second.m_files) {
-                    if (target.m_units.contains(unit_key(other.m_path.string()))) add(other.m_ast, true, imp->m_selective ? &only : nullptr);
+                    if (target.m_units.contains(unit_key(other.m_path.string()))) add(other.m_ast, true, imp->m_selective ? &only : nullptr, &aliases);
                 }
             }
         }

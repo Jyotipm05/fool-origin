@@ -29,7 +29,7 @@ Differences from the proposal below:
 | Proposal | Step B |
 | :--- | :--- |
 | `$(expr)` macro-level code | not yet: it needs the interpreter of step C; use parameters. `$(name)` is an error with that explanation |
-| attribute macros before a declaration | a call before a declaration expands to declarations placed beside it; the receiving form is step D/E |
+| attribute macros before a declaration | **done, spelled `$[name(args)]`**: the declaration is the macro's first parameter (`target: item`); the macro only adds items or members beside it. `$serialize` stays a built-in directive (`$[serialize(...)]` is accepted too) |
 | free names in a template resolve where the macro is written | only the locals a template declares are renamed; other names resolve where the macro is called, so a `pub` macro should name its helpers through `$`-macros or qualified paths |
 | origin tracking of every token | tokens that came from a template carry the span of the call; tokens of an argument keep their own |
 | `--expand-at`, `--emit-expanded`, `--list-macros`, `// expect-expansion:` | not yet; `foolc --expand file.fl` prints each file that uses macros after expansion (project and build mode print every such file) |
@@ -37,7 +37,19 @@ Differences from the proposal below:
 | macros in namespaces, classes or functions | macros are module-level items |
 | angle brackets in arguments | `type` and `path` arguments count `<` and `>` when they split on commas; an `expr` does not (parenthesize `f<A, B>(x)`) |
 
-Tests: `tests/run/macros.fl` (statements, expressions, hygiene, lists, optionals, defaults, named arguments, `$ident`, `$str`,
+Added with attribute macros and recursion:
+
+- `$[name(args)]` or `$[name]` before a declaration (a function, class, struct, enum, `var`, ... or a member of a class). Several in a row
+  each receive the declaration itself; the declaration comes first in the output, then what each macro adds, in order. The macro's first
+  parameter must be `target: item` and its result `items` (at module level) or `members` (in a class or struct body).
+- `$name_of(target)` is the name the declaration introduces (`fn read` gives `read`); it can also be an argument of `$ident(...)`.
+- `$len(list)` is the length of a list parameter, as an integer literal.
+- `$list...` writes the elements of a list separated by commas, to pass the list on to a call: `$total($rest...)`. A macro that calls itself
+  with `$rest...` walks a list first-and-rest, ending with `$if rest { ... } $else { ... }`. Calls in a template that produce statements
+  or items take their `;` like a call in a function body.
+
+Tests: `tests/run/macros_recursion.fl` (recursion over lists, `$len`, `$name_of`, attributes at module level, stacked, and on a class
+member), `tests/negative/macro_attribute_errors.fl`, `tests/run/macros.fl` (statements, expressions, hygiene, lists, optionals, defaults, named arguments, `$ident`, `$str`,
 generated items, nested calls), `tests/programs/macros` (macros across modules, private macros used by a `pub` one) and
 `tests/negative/macro_errors.fl` (every error).
 
@@ -129,7 +141,7 @@ pub macro fn derive_eq(item: Class) -> Expansion {
     return out;
 }
 
-$derive_eq               /* an attribute use: the macro receives the class and adds code beside it */
+$[derive_eq]             /* an attribute use: the macro receives the class and adds code beside it */
 class Point { x: i32; y: i32; }
 ```
 
@@ -139,10 +151,10 @@ The same sigil does three jobs, told apart by position and never by a name looku
 | :--- | :--- | :--- |
 | in a macro **template** | `$name`, `$(expr)`, `$for`, `$if`, `$ident(...)` | a hole, filled when the macro expands |
 | in expression, statement or item position | `$name(args)` ... then `;` or an expression context | **call**: replaced by the macro's output |
-| before a declaration (`class`, `struct`, `fn`, `enum`, `pub`, ...) | `$name` or `$name(args)` with no `;` | **attribute**: the macro receives the declaration and *adds* code (this is what `$serialize` already is) |
+| before a declaration (`class`, `struct`, `fn`, `enum`, `pub`, ...) | `$[name(args)]` or `$[name]` | **attribute**: the macro receives the declaration and *adds* code beside it |
 
-The call/attribute rule is one sentence: *`$name(...)` followed by a declaration decorates it; followed by `;` or used inside an
-expression it is replaced.*
+The call/attribute rule is one glance: *a call is `$name(...)` and is replaced; an attribute is `$[name(...)]` and decorates the
+declaration after it.* (`$serialize` is the one built-in directive that is written without brackets; `$[serialize(...)]` also works.)
 
 ---
 
@@ -365,8 +377,7 @@ Each step is useful alone and can be tested alone.
 
 ## 9. Open questions
 
-1. **Call versus attribute** is decided by what follows (`;`/expression versus a declaration). Alternative: always write attributes
-   `$[name(args)]`. The proposal is lighter; the alternative is more explicit.
+1. ~~**Call versus attribute**~~ decided: attributes are written `$[name(args)]`, calls `$name(args)`.
 2. **`macro` and `macro fn`.** One keyword plus `fn` for the procedural kind, or a separate `macro`/`proc` pair?
 3. **Result kinds** (`expr`, `stmts`, `items`, `members`, `type`) must be written; could default to `stmts`.
 4. **Append only.** Attribute macros add code beside the declaration. Should a `rewrite` form ever be allowed (it makes a

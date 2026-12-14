@@ -147,7 +147,7 @@ struct Bound {
 using Env = std::map<SymbolID, Bound>;
 
 /// The text an argument contributes to `$ident`, `$str`, `$error` and `$note`.
-bool is_directive(std::string_view name) { return name == "ident" || name == "str" || name == "error" || name == "note"; }
+bool is_directive(std::string_view name) { return name == "ident" || name == "str" || name == "error" || name == "note" || name == "name_of" || name == "len"; }
 
 /// Fills the holes of one macro's template for one call.
 class Substituter {
@@ -234,6 +234,26 @@ private:
         if (wrap) push(make_synthetic(TokenKind::CloseParen, ")", m_call));
     }
 
+    /// The name a declaration introduces: the first name after its keyword (`fn name`, `class Name`, `var name`, ...).
+    std::optional<Token> declared_name(const Bound& bound) {
+        if (bound.m_values.size() != 1 || bound.m_kind != MacroKind::Item) {
+            error("'name_of' reads the name of a declaration: its parameter must be an 'item'");
+            return std::nullopt;
+        }
+        const std::vector<Token>& item = bound.m_values.front();
+        for (size_t k = 0; k + 1 < item.size(); ++k) {
+            switch (item[k].m_kind) {
+                case TokenKind::KwFn: case TokenKind::KwClass: case TokenKind::KwStruct: case TokenKind::KwEnum: case TokenKind::KwRuleset:
+                case TokenKind::KwBlueprint: case TokenKind::KwVar: case TokenKind::KwConst: case TokenKind::KwConstx: case TokenKind::KwNamespace:
+                    if (item[k + 1].m_kind == TokenKind::Identifier) return item[k + 1];
+                    break;
+                default: break;
+            }
+        }
+        error("'name_of' found no declared name in the declaration");
+        return std::nullopt;
+    }
+
     /// The text of the arguments of `$ident(...)`, `$str(...)`, `$error(...)`: string literals as they are, names as their fragment.
     std::optional<std::string> directive_text(const std::vector<Token>& t, size_t open, size_t close, bool names_only) {
         std::string text;
@@ -278,8 +298,14 @@ private:
                         text += spell_tokens(value);
                     }
                 }
+            } else if (end == i + 5 && head.m_kind == TokenKind::Dollar && t[i + 1].m_kind == TokenKind::Identifier &&
+                       text_of_symbol(t[i + 1].m_symbol_id) == "name_of" && t[i + 2].m_kind == TokenKind::OpenParen &&
+                       t[i + 3].m_kind == TokenKind::Identifier && m_env.contains(t[i + 3].m_symbol_id) && t[i + 4].m_kind == TokenKind::CloseParen) {
+                const auto named = declared_name(m_env.at(t[i + 3].m_symbol_id));
+                if (!named) return std::nullopt;
+                text += std::string(named->m_raw_lexeme);
             } else {
-                error("an argument here is a string literal or the name of a parameter");
+                error("an argument here is a string literal, the name of a parameter or $name_of(parameter)");
                 return std::nullopt;
             }
             i = end + 1;
@@ -295,6 +321,23 @@ private:
         if (close >= end) {
             error("'$" + name + "(' is not closed");
             return end;
+        }
+        if (name == "len" || name == "name_of") {
+            if (close != open + 2 || t[open + 1].m_kind != TokenKind::Identifier || !m_env.contains(t[open + 1].m_symbol_id)) {
+                error("'$" + name + "' takes the name of one parameter: '$" + name + "(" + (name == "len" ? "list" : "target") + ")'");
+                return close + 1;
+            }
+            const Bound& bound = m_env.at(t[open + 1].m_symbol_id);
+            if (name == "len") {
+                push(make_synthetic(TokenKind::IntegerLiteral, std::to_string(bound.m_values.size()), m_call));
+                return close + 1;
+            }
+            if (const auto named = declared_name(bound)) {
+                Token copy = *named;
+                copy.m_span = m_call;
+                push(std::move(copy));
+            }
+            return close + 1;
         }
         if (name == "ident") {
             const auto text = directive_text(t, open, close, true);
@@ -455,8 +498,22 @@ private:
                 const std::string_view name = text_of_symbol(next.m_symbol_id);
                 const bool call = i + 2 < end && t[i + 2].m_kind == TokenKind::OpenParen;
                 const auto bound = m_env.find(next.m_symbol_id);
+                const bool splat = bound != m_env.end() && bound->second.m_arity == MacroArity::Many && i + 3 < end && t[i + 2].m_kind == TokenKind::DotDot &&
+                                   t[i + 3].m_kind == TokenKind::Dot;
                 if (call && is_directive(name)) {
                     i = directive(t, i, end);
+                } else if (splat) {
+                    // `$rest...`: the elements of a list, separated by commas (to pass the list on to another macro, which is how a macro recurses)
+                    bool again = false;
+                    for (const std::vector<Token>& value : bound->second.m_values) {
+                        if (again) push(make_synthetic(TokenKind::Comma, ",", m_call));
+                        again = true;
+                        const bool wrap = bound->second.m_kind == MacroKind::Expr && value.size() > 1;
+                        if (wrap) push(make_synthetic(TokenKind::OpenParen, "(", m_call));
+                        for (const Token& token : value) push(token);
+                        if (wrap) push(make_synthetic(TokenKind::CloseParen, ")", m_call));
+                    }
+                    i += 4;
                 } else if (bound != m_env.end()) {
                     splice(next.m_symbol_id, bound->second);
                     i += 2;
@@ -626,6 +683,11 @@ void MacroExpander::expand_range(const std::vector<Token>& tokens, size_t begin,
             }
         }
         const Token& token = tokens[i];
+        if (token.m_kind == TokenKind::Dollar && i + 2 < end && tokens[i + 1].m_kind == TokenKind::OpenBracket &&
+            tokens[i + 2].m_kind == TokenKind::Identifier && text_of_symbol(tokens[i + 2].m_symbol_id) != "serialize") {
+            i = expand_attribute(tokens, i, end, scope, depth, sites, removed, out);
+            continue;
+        }
         const bool call = token.m_kind == TokenKind::Dollar && i + 2 < end && tokens[i + 1].m_kind == TokenKind::Identifier &&
                           tokens[i + 2].m_kind == TokenKind::OpenParen && text_of_symbol(tokens[i + 1].m_symbol_id) != "serialize";
         if (!call) {
@@ -644,48 +706,141 @@ void MacroExpander::expand_range(const std::vector<Token>& tokens, size_t begin,
             const auto found = sites->find(i);
             if (found != sites->end()) site = found->second;
         }
-        i = expand_call(tokens, i, close, scope, depth, site, out);
+        i = expand_call(tokens, i + 1, i + 3, close, close + 1, SourceSpan{token.m_span.m_start, tokens[close].m_span.m_end}, scope, depth, site, nullptr, out);
     }
 }
 
-size_t MacroExpander::expand_call(const std::vector<Token>& tokens, size_t begin, size_t close, const MacroScope& scope, int depth,
-                                  const MacroCallSite* site, std::vector<Token>& out) {
-    const Token& name_token = tokens[begin + 1];
-    const SourceSpan call_span{tokens[begin].m_span.m_start, tokens[close].m_span.m_end};
+/// Where the declaration that starts at `from` ends: after its `;`, or after its body's `}` (a `var` has no body: its `{` is a literal).
+static size_t declaration_end(const std::vector<Token>& t, size_t from, size_t end) {
+    size_t i = from;
+    while (i + 1 < end && t[i].m_kind == TokenKind::Dollar && t[i + 1].m_kind == TokenKind::OpenBracket) i = std::min(matching(t, i + 1, end) + 1, end);
+    bool value_decl = false;
+    for (size_t k = i; k < end; ++k) {
+        if (t[k].m_kind == TokenKind::KwPub || t[k].m_kind == TokenKind::KwStatic) continue;
+        value_decl = t[k].m_kind == TokenKind::KwVar || t[k].m_kind == TokenKind::KwConst || t[k].m_kind == TokenKind::KwConstx;
+        break;
+    }
+    int depth = 0;
+    for (; i < end; ++i) {
+        const TokenKind k = t[i].m_kind;
+        if (opens(k)) ++depth;
+        if (closes(k)) --depth;
+        if (depth < 0) return i;
+        if (depth == 0 && k == TokenKind::Semicolon) return i + 1;
+        if (depth == 0 && k == TokenKind::CloseBrace && !value_decl) return i + 1;
+    }
+    return end;
+}
+
+size_t MacroExpander::expand_attribute(const std::vector<Token>& tokens, size_t begin, size_t end, const MacroScope& scope, int depth,
+                                       const std::map<size_t, const MacroCallSite*>* sites, const std::map<size_t, size_t>* removed,
+                                       std::vector<Token>& out) {
+    // Attributes `$[name(args)]` or `$[name]` (one or several in a row), then the declaration they are attached to.
+    struct Attribute {
+        size_t m_begin;
+        size_t m_name;
+        size_t m_args_begin;
+        size_t m_args_end;
+        SourceSpan m_span;
+    };
+    std::vector<Attribute> attributes;
+    size_t at = begin;
+    while (at + 2 < end && tokens[at].m_kind == TokenKind::Dollar && tokens[at + 1].m_kind == TokenKind::OpenBracket &&
+           tokens[at + 2].m_kind == TokenKind::Identifier && text_of_symbol(tokens[at + 2].m_symbol_id) != "serialize") {
+        const size_t bracket = matching(tokens, at + 1, end);
+        if (bracket >= end) {
+            m_diag.error(SourceSpan{tokens[at].m_span.m_start, tokens[end - 1].m_span.m_end}, "unclosed '$[': it needs a matching ']'");
+            return end;
+        }
+        const SourceSpan span{tokens[at].m_span.m_start, tokens[bracket].m_span.m_end};
+        Attribute attribute{at, at + 2, bracket, bracket, span};
+        if (at + 3 < bracket && tokens[at + 3].m_kind == TokenKind::OpenParen && matching(tokens, at + 3, bracket + 1) + 1 == bracket) {
+            attribute.m_args_begin = at + 4;
+            attribute.m_args_end = bracket - 1;
+        } else if (at + 3 != bracket) {
+            m_diag.error(span, "an attribute is written '$[name(arguments)]' or '$[name]'");
+            return declaration_end(tokens, bracket + 1, end);
+        }
+        attributes.push_back(attribute);
+        at = bracket + 1;
+    }
+    const size_t target_end = declaration_end(tokens, at, end);
+    if (at >= target_end) {
+        m_diag.error(attributes.back().m_span, "'$[" + std::string(text_of_symbol(tokens[attributes.back().m_name].m_symbol_id)) +
+                                               "]' must be followed by the declaration it is attached to");
+        return target_end;
+    }
+
+    // The declaration comes first, with its own macros expanded; every attribute gets that declaration (not the others' additions).
+    std::vector<Token> target;
+    expand_range(tokens, at, target_end, scope, depth + 1, sites, removed, target);
+    out.insert(out.end(), target.begin(), target.end());
+    for (const Attribute& attribute : attributes) {
+        const MacroCallSite* site = nullptr;
+        if (sites != nullptr) {
+            const auto found = sites->find(attribute.m_begin);
+            if (found != sites->end()) site = found->second;
+        }
+        expand_call(tokens, attribute.m_name, attribute.m_args_begin, attribute.m_args_end, target_end, attribute.m_span, scope, depth, site, &target, out);
+    }
+    return target_end;
+}
+
+size_t MacroExpander::expand_call(const std::vector<Token>& tokens, size_t name_at, size_t args_begin, size_t args_end, size_t next, const SourceSpan& call_span,
+                                  const MacroScope& scope, int depth, const MacroCallSite* site, const std::vector<Token>* target, std::vector<Token>& out) {
+    const Token& name_token = tokens[name_at];
     const std::string name(text_of_symbol(name_token.m_symbol_id));
-    size_t next = close + 1;
+    const std::string spelled = (target != nullptr ? "$[" : "$") + name + (target != nullptr ? "]" : "");
+    auto keep_target = [] {};   // (an attribute's declaration is already in `out`: a failed attribute leaves it alone)
 
     const auto found = scope.find(name_token.m_symbol_id);
     if (found == scope.end()) {
         if (m_reported.insert({call_span.m_start.m_line, call_span.m_start.m_column}).second) {
-            m_diag.error(call_span, "unknown macro '$" + name + "' (it is declared with 'macro " + name +
+            m_diag.error(call_span, "unknown macro '" + spelled + "' (it is declared with 'macro " + name +
                                     "(...) -> ...' in this module, or `pub` in a module that this file imports)");
         }
-        out.insert(out.end(), tokens.begin() + static_cast<std::ptrdiff_t>(begin), tokens.begin() + static_cast<std::ptrdiff_t>(next));
+        if (target == nullptr) out.insert(out.end(), tokens.begin() + static_cast<std::ptrdiff_t>(name_at - 1), tokens.begin() + static_cast<std::ptrdiff_t>(next));
         return next;
     }
     const MacroDef& def = *found->second;
 
     if (depth >= MAX_DEPTH) {
-        m_diag.error(call_span, "macro expansion is nested " + std::to_string(MAX_DEPTH) + " deep: '$" + name + "' keeps calling itself or a macro that calls it");
+        m_diag.error(call_span, "macro expansion is nested " + std::to_string(MAX_DEPTH) + " deep: '" + spelled + "' keeps calling itself or a macro that calls it");
+        keep_target();
         return next;
     }
+    if (target != nullptr) {
+        if (def.m_params.empty() || def.m_params.front().m_kind != MacroKind::Item || def.m_params.front().m_arity != MacroArity::One) {
+            m_diag.error(call_span, "'$[" + name + "]' is attached to a declaration, so the first parameter of the macro is that declaration: '" + name +
+                                    "(target: item, ...)'; the macro is " + signature(def));
+            keep_target();
+            return next;
+        }
+        if (def.m_result != MacroResult::Items && def.m_result != MacroResult::Members) {
+            m_diag.error(call_span, "an attribute adds declarations beside the one it is attached to: '" + name + "' must produce 'items' or 'members', not " +
+                                    result_description(def.m_result));
+            keep_target();
+            return next;
+        }
+    }
     if (site != nullptr && !result_fits(def.m_result, site->m_position)) {
-        m_diag.error(call_span, "the macro '$" + name + "' produces " + result_description(def.m_result) + ", but it is called where " +
+        m_diag.error(call_span, "the macro '" + spelled + "' produces " + result_description(def.m_result) + ", but it is called where " +
                                 position_description(site->m_position) + " is expected");
+        keep_target();
         return next;
     }
 
     // Calls inside the arguments are the caller's: expand them first, in the caller's scope.
     std::vector<Token> args;
-    expand_range(tokens, begin + 3, close, scope, depth + 1, nullptr, nullptr, args);
+    expand_range(tokens, args_begin, args_end, scope, depth + 1, nullptr, nullptr, args);
+    const size_t first_param = target != nullptr ? 1 : 0;
 
     // Split the arguments (`name = value` names a parameter).
     const size_t errors_before = m_diag.error_count();
     std::vector<Argument> given;
     {
         size_t pos = 0;
-        size_t positional = 0;
+        size_t positional = first_param;
         while (pos < args.size()) {
             Argument arg;
             size_t start = pos;
@@ -720,7 +875,7 @@ size_t MacroExpander::expand_call(const std::vector<Token>& tokens, size_t begin
             arg.m_tokens.assign(args.begin() + static_cast<std::ptrdiff_t>(start), args.begin() + static_cast<std::ptrdiff_t>(stop));
             arg.m_span = call_span;
             if (arg.m_tokens.empty()) {
-                m_diag.error(call_span, "an argument of '$" + name + "' is empty; the macro is " + signature(def));
+                m_diag.error(call_span, "an argument of '" + spelled + "' is empty; the macro is " + signature(def));
                 return next;
             }
             given.push_back(std::move(arg));
@@ -731,8 +886,16 @@ size_t MacroExpander::expand_call(const std::vector<Token>& tokens, size_t begin
     // Bind the arguments to the parameters.
     Env env;
     std::set<SymbolID> filled;
-    size_t positional = 0;
+    size_t positional = first_param;
     bool bad = false;
+    if (target != nullptr) {
+        Bound& bound = env[def.m_params.front().m_name];
+        bound.m_kind = MacroKind::Item;
+        bound.m_arity = MacroArity::One;
+        bound.m_present = true;
+        bound.m_values.push_back(*target);
+        filled.insert(def.m_params.front().m_name);
+    }
     for (Argument& arg : given) {
         const MacroParam* param = nullptr;
         if (arg.m_name) {
@@ -740,12 +903,12 @@ size_t MacroExpander::expand_call(const std::vector<Token>& tokens, size_t begin
                 if (p.m_name == *arg.m_name) param = &p;
             }
             if (param->m_arity == MacroArity::Many) {
-                m_diag.error(call_span, "the list '" + std::string(text_of_symbol(param->m_name)) + "' of '$" + name + "' takes positional arguments");
+                m_diag.error(call_span, "the list '" + std::string(text_of_symbol(param->m_name)) + "' of '" + spelled + "' takes positional arguments");
                 bad = true;
                 continue;
             }
             if (filled.contains(param->m_name)) {
-                m_diag.error(call_span, "'" + std::string(text_of_symbol(param->m_name)) + "' is given twice in the call of '$" + name + "'");
+                m_diag.error(call_span, "'" + std::string(text_of_symbol(param->m_name)) + "' is given twice in the call of '" + spelled + "'");
                 bad = true;
                 continue;
             }
@@ -753,7 +916,7 @@ size_t MacroExpander::expand_call(const std::vector<Token>& tokens, size_t begin
             while (positional < def.m_params.size() && def.m_params[positional].m_arity != MacroArity::Many && filled.contains(def.m_params[positional].m_name)) ++positional;
             if (positional >= def.m_params.size()) {
                 if (def.m_params.empty() || def.m_params.back().m_arity != MacroArity::Many) {
-                    m_diag.error(call_span, "too many arguments for '$" + name + "'; the macro is " + signature(def));
+                    m_diag.error(call_span, "too many arguments for '" + spelled + "'; the macro is " + signature(def));
                     bad = true;
                     break;
                 }
@@ -779,7 +942,7 @@ size_t MacroExpander::expand_call(const std::vector<Token>& tokens, size_t begin
             bound.m_present = true;
             bound.m_values.push_back(param.m_default);
         } else if (param.m_arity == MacroArity::One) {
-            if (!bad) m_diag.error(call_span, "'$" + name + "' needs the argument '" + std::string(text_of_symbol(param.m_name)) + "'; the macro is " + signature(def));
+            if (!bad) m_diag.error(call_span, "'" + spelled + "' needs the argument '" + std::string(text_of_symbol(param.m_name)) + "'; the macro is " + signature(def));
             bad = true;
         }
     }
@@ -792,7 +955,7 @@ size_t MacroExpander::expand_call(const std::vector<Token>& tokens, size_t begin
             std::string problem;
             if (!Parser::fits_fragment(value, param.m_kind, m_arena, problem)) {
                 m_diag.error(value.empty() ? call_span : SourceSpan{value.front().m_span.m_start, value.back().m_span.m_end},
-                             "the argument '" + std::string(text_of_symbol(param.m_name)) + "' of '$" + name + "' " + problem + " (" + signature(def) + ")");
+                             "the argument '" + std::string(text_of_symbol(param.m_name)) + "' of '" + spelled + "' " + problem + " (" + signature(def) + ")");
                 bad = true;
             }
         }
@@ -818,7 +981,7 @@ size_t MacroExpander::expand_call(const std::vector<Token>& tokens, size_t begin
 
     // `$swap(a, b);` as a statement: the `;` belongs to the call, which already produced whole statements.
     if (def.m_result != MacroResult::Expr && def.m_result != MacroResult::Type && next < tokens.size() && tokens[next].m_kind == TokenKind::Semicolon &&
-        site != nullptr && site->m_position != MacroPosition::Expr && site->m_position != MacroPosition::Type) {
+        target == nullptr && (site == nullptr || (site->m_position != MacroPosition::Expr && site->m_position != MacroPosition::Type))) {
         ++next;
     }
     return next;
