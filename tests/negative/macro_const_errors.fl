@@ -1,0 +1,53 @@
+/*
+   `$( ... )` is checked where it is evaluated: it must be an expression, constant, free of non-constx calls, and a `$if $( ... )`
+   must give a bool.
+*/
+
+module tests:negative:macro_const_errors;
+
+fn runtime(x: i32) -> i32 {
+    return x + 1;
+}
+
+constx fn compile_time(x: i32) -> i32 {
+    return x + 1;
+}
+
+var counter: i32 = 0;
+
+macro uses_runtime(n: literal) -> expr {
+    $(runtime($n))
+}
+
+macro uses_variable(n: literal) -> expr {
+    $(counter + $n)
+}
+
+macro not_an_expression(n: literal) -> expr {
+    $($n +)
+}
+
+macro text_condition(n: literal) -> expr {
+    $if $($n + 1) {
+        1
+    } $else {
+        0
+    }
+}
+
+macro divides(n: literal) -> expr {
+    $(10 / $n)
+}
+
+macro too_deep(n: literal) -> expr {
+    $(compile_time(compile_time($n)) + compile_time(100000))
+}
+
+fn main() -> i32 {
+    var a: i32 = $uses_runtime(1);          // expect-error: 'runtime' is not a constx function
+    var b: i32 = $uses_variable(1);         // expect-error: 'counter' is not a known compile-time constant
+    var c: i32 = $not_an_expression(1);     // expect-error: is not an expression
+    var d: i32 = $text_condition(1);        // expect-error: must be a bool
+    var e: i32 = $divides(0);               // expect-error: division by zero
+    return 0;
+}

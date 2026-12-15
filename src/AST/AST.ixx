@@ -667,6 +667,7 @@ public:
     std::vector<GenericArg> m_owner_args;       ///< `fn Owner<T>::name` / `fn Owner<SIMD = true>::name`
     std::vector<GenericParam> m_type_params;    ///< `fn name<T>(...)`
     bool m_is_async{false};                     ///< Lowers to a poll-based state machine
+    bool m_is_constx{false};                    ///< `constx fn`: an ordinary function that may also run inside the compiler (constant expressions, macros)
     bool m_has_body{false};                     ///< false for interface declarations ending in ';'
     bool m_is_ctor{false};                      ///< `ctor name(this &out self, ...)`: builds a value of the owner, the result type is the owner
     bool m_is_dtor{false};                      ///< `dtor(this &self)`: runs when a value of the owner is dropped

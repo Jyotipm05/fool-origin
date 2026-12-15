@@ -83,6 +83,17 @@ else()
     target_compile_options(foolc PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
+# The checker is recursive (parser, constant evaluation of `constx fn` up to ConstRun::MAX_DEPTH calls, ...). Windows gives the
+# main thread 1 MiB of stack, which an unoptimised build exhausts long before those limits; use 8 MiB, as Linux and macOS do.
+# ConstRun::MAX_STACK_BYTES in src/Sema/ConstEval.cpp is a budget inside this.
+if (WIN32)
+    if (MSVC OR CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
+        target_link_options(foolc PRIVATE "LINKER:/STACK:8388608")
+    elseif (MINGW)
+        target_link_options(foolc PRIVATE "LINKER:--stack,8388608")
+    endif()
+endif()
+
 # .flbmi cache entries are keyed on a fingerprint of everything that decides what the parser produces
 # (lexer, parser, AST, arena, codec), so a compiler built from different frontend sources never reuses
 # an entry written by another one. Editing one of these files re-runs CMake and refreshes the hash.

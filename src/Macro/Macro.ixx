@@ -16,6 +16,7 @@ module;
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -48,23 +49,37 @@ using MacroScope = std::map<SymbolID, const MacroDef*>;
 /// Whether the tokens hold a `var name: Type = { ... }` declaration (its braces are written by a macro declared `for Type`).
 [[nodiscard]] bool uses_brace_init(const std::vector<Token>& tokens);
 
+/// The value of a `$( ... )`: what a constant evaluation gives back to a macro.
+struct MacroValue {
+    enum class Kind : uint8_t { Int, Float, Bool };
+    Kind m_kind{Kind::Int};
+    int64_t m_int{0};
+    double m_float{0.0};
+    bool m_bool{false};
+};
+
+/// Runs a `$( ... )` expression of a macro defined in `file` (its `constx fn` and constants are what the expression may use). On failure the
+/// result is empty and `problem` says why.
+using MacroEvaluator = std::function<std::optional<MacroValue>(const std::string& file, const ExprNode* expression, std::string& problem)>;
+
 /// Parses one file on its own (the single-file check): its own macros are expanded, imports are not followed. Returns null when
 /// the file has no macros, so that the caller parses it the usual way. `expanded` receives the source after expansion.
 [[nodiscard]] ModuleAST* parse_with_local_macros(std::string_view source, const std::string& path, Arena& arena, DiagnosticEngine& diag,
-                                                 std::string* expanded = nullptr);
+                                                 std::string* expanded = nullptr, const std::function<MacroEvaluator(const ModuleAST&)>& evaluator_for = {});
 
 class MacroExpander {
     // 1. Member variables FIRST on top with 'm_' prefix
     Arena& m_arena;
     DiagnosticEngine& m_diag;
     std::function<const MacroScope*(const std::string&)> m_scope_of;   ///< the scope of the file that defines a macro
+    MacroEvaluator m_evaluator;                                        ///< runs `$( ... )`; empty: not available
     uint32_t m_expansions{0};                                          ///< fresh-name counter
     std::set<std::pair<uint32_t, uint32_t>> m_reported;                ///< unknown-macro errors already given (by position)
     size_t m_budget{0};                                                ///< tokens that may still be produced for the current file
 
 public:
     // 2. Constructors and Destructors in the MIDDLE
-    MacroExpander(Arena& arena, DiagnosticEngine& diag, std::function<const MacroScope*(const std::string&)> scope_of);
+    MacroExpander(Arena& arena, DiagnosticEngine& diag, std::function<const MacroScope*(const std::string&)> scope_of, MacroEvaluator evaluator = {});
 
     // 3. Member functions LAST at the bottom
     /// The tokens of the file `first` was parsed from, with its macro definitions removed and its calls replaced by their expansions.

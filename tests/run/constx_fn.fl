@@ -1,0 +1,141 @@
+/*
+   Run test: `constx fn`. An ordinary function that the compiler can also run: constants are computed from it at compile time, with
+   loops, locals, `if`, recursion and calls of other constx functions. The same functions are called at run time like any other.
+*/
+// expect-exit: 0
+
+module tests:run:constx_fn;
+
+#import @std:core;
+
+constx fn square(x: i32) -> i32 {
+    return x * x;
+}
+
+constx fn factorial(n: i64) -> i64 {
+    if (n <= 1) {
+        return 1;
+    }
+    return n * factorial(n - 1);
+}
+
+/* Recursion close to the evaluator's limit of 200 nested calls: sum_to(190) is 191 calls deep, and must be accepted by every build
+   of the compiler (Debug included), whatever its native stack use. */
+constx fn sum_to(n: i32) -> i32 {
+    if (n == 0) {
+        return 0;
+    }
+    return n + sum_to(n - 1);
+}
+
+constx fn fibonacci(n: u32) -> u64 {
+    var a: u64 = 0;
+    var b: u64 = 1;
+    for (var i: u32 = 0; i < n; i = i + 1) {
+        const next: u64 = a + b;
+        a = b;
+        b = next;
+    }
+    return a;
+}
+
+constx fn gcd(a: i32, b: i32) -> i32 {
+    var x: i32 = a;
+    var y: i32 = b;
+    while (y != 0) {
+        const t: i32 = x % y;
+        x = y;
+        y = t;
+    }
+    return x;
+}
+
+constx fn is_prime(n: i32) -> bool {
+    if (n < 2) {
+        return false;
+    }
+    var d: i32 = 2;
+    while (d * d <= n) {
+        if (n % d == 0) {
+            return false;
+        }
+        d += 1;
+    }
+    return true;
+}
+
+constx fn primes_below(limit: i32) -> i32 {
+    var count: i32 = 0;
+    for (var n: i32 = 0; n < limit; n += 1) {
+        if (is_prime(n)) {
+            count += 1;
+        }
+    }
+    return count;
+}
+
+constx fn next_power_of_two(n: u32) -> u32 {
+    var p: u32 = 1;
+    while (p < n) {
+        p = p << 1;
+    }
+    return p;
+}
+
+constx fn scale(value: f64, factor: f64 = 2.5) -> f64 {
+    return value * factor;
+}
+
+constx fn clamp_to_byte(v: i32) -> u8 {
+    if (v < 0) {
+        return 0;
+    }
+    if (v > 255) {
+        return 255;
+    }
+    return v as u8;
+}
+
+constx SQUARE_OF_7: i32 = square(7);
+constx FACT_10: i64 = factorial(10);
+constx FIB_50: u64 = fibonacci(50);
+constx SUM_190: i32 = sum_to(190);
+constx GCD: i32 = gcd(84, 36);
+constx PRIMES: i32 = primes_below(100);
+constx BUFFER: u32 = next_power_of_two(1000);
+constx SCALED: f64 = scale(4.0);
+constx CLAMPED: u8 = clamp_to_byte(300);
+constx NESTED: i32 = square(square(3)) + gcd(SQUARE_OF_7, 21);
+constx LABELLED: f64 = scale(factor = 0.5, value = 8.0);
+
+var failures: i32 = 0;
+
+fn expect(ok: bool) {
+    if (!ok) {
+        failures = failures + 1;
+    }
+}
+
+fn main() -> i32 {
+    expect(SQUARE_OF_7 == 49);
+    expect(FACT_10 == 3628800);
+    expect(FIB_50 == 12586269025);
+    expect(SUM_190 == 18145);
+    expect(GCD == 12);
+    expect(PRIMES == 25);
+    expect(BUFFER == 1024);
+    expect(SCALED == 10.0);
+    expect(CLAMPED == 255);
+    expect(NESTED == 81 + 7);
+    expect(LABELLED == 4.0);
+
+    constx LOCAL: i32 = square(12) - 1;          /* a local constx may call them too */
+    expect(LOCAL == 143);
+
+    /* the same functions are ordinary functions at run time */
+    var n: i32 = 9;
+    expect(square(n) == 81);
+    expect(factorial(5) == 120);
+    expect(is_prime(97));
+    return failures;
+}

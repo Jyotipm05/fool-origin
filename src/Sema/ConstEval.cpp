@@ -15,11 +15,78 @@ module;
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
 module fool.sema;
 
 namespace fool {
+
+/// The scalar types a constant evaluation knows: what a declared type of a `constx fn` says about the values it holds.
+struct ScalarType {
+    enum class Kind { None, Int, Float, Bool } m_kind{Kind::None};
+    unsigned m_bits{0};
+    bool m_signed{false};
+};
+
+/// One local of a running `constx fn`.
+struct ConstSlot {
+    ConstValue m_value;
+    ScalarType m_type;        ///< Kind::None: no type written, the value is kept as it is
+    bool m_const{false};
+};
+
+struct ConstFrame {
+    const FunctionDeclNode* m_function{nullptr};
+    std::vector<std::unordered_map<SymbolID, ConstSlot>> m_scopes;
+
+    ConstSlot* find(SymbolID name) {
+        for (auto scope = m_scopes.rbegin(); scope != m_scopes.rend(); ++scope) {
+            if (const auto found = scope->find(name); found != scope->end()) return &found->second;
+        }
+        return nullptr;
+    }
+};
+
+struct ConstRun {
+    static constexpr size_t MAX_STEPS = 2'000'000;
+    static constexpr size_t MAX_DEPTH = 200;
+    /// How much native stack the interpreter may use: a backstop against crashing, not the language's limit. MAX_DEPTH is the limit a program
+    /// sees; an interpreted call takes about 8 KiB of native stack in a Debug build, so MAX_DEPTH calls fit in this budget with room to spare,
+    /// and the budget fits in the 8 MiB stack foolc is linked with (CMakeLists.txt). Running out is reported with its own message.
+    static constexpr size_t MAX_STACK_BYTES = 4 * 1024 * 1024;
+    size_t m_steps{0};
+    uintptr_t m_stack_base{0};                          ///< address of a local in the frame that started the evaluation
+    size_t m_depth{0};
+    SourceSpan m_site;                                  ///< the call in the program that started this evaluation: errors are reported there
+    std::vector<const FunctionDeclNode*> m_chain;       ///< the `constx fn` being run, outermost first
+
+    /// Bytes of native stack in use since the evaluation started (the stack grows down on every supported target, but the distance works either way).
+    size_t stack_used() const {
+        volatile char here = 0;
+        const auto now = reinterpret_cast<uintptr_t>(&here);
+        return now > m_stack_base ? now - m_stack_base : m_stack_base - now;
+    }
+    bool stack_exhausted() const { return m_stack_base != 0 && stack_used() >= MAX_STACK_BYTES; }
+
+    /// "a -> b -> c"; a long chain keeps its first and last calls so a runaway recursion does not bury the message.
+    std::string chain_text() const {
+        constexpr size_t KEEP = 4;
+        std::string out;
+        const auto add = [&](const FunctionDeclNode* fn) { out += (out.empty() ? "" : " -> ") + std::string(StringInterner::get().resolve(fn->m_name)); };
+        for (size_t k = 0; k < m_chain.size(); ++k) {
+            if (m_chain.size() > 2 * KEEP && k == KEEP) {
+                out += " -> ... (" + std::to_string(m_chain.size() - 2 * KEEP) + " more)";
+                k = m_chain.size() - KEEP - 1;
+                continue;
+            }
+            add(m_chain[k]);
+        }
+        return out;
+    }
+};
+
 
 std::string ConstValue::to_string() const {
     switch (m_kind) {
@@ -31,7 +98,14 @@ std::string ConstValue::to_string() const {
 }
 
 std::optional<ConstValue> ConstEvaluator::fail(const ExprNode* expr, bool report, std::string message) const {
-    if (report && expr != nullptr) m_diag.error(expr->m_span, std::move(message));
+    if (!report || expr == nullptr) return std::nullopt;
+    if (m_run != nullptr && !m_run->m_chain.empty()) {
+        // Inside a `constx fn`: report at the call in the program, and say where in the function and through which calls it went wrong.
+        const std::string chain = m_run->chain_text();
+        m_diag.error(m_run->m_site, std::move(message) + " (constant evaluation: " + chain + ", line " + std::to_string(expr->m_span.m_start.m_line) + ")");
+    } else {
+        m_diag.error(expr->m_span, std::move(message));
+    }
     return std::nullopt;
 }
 
@@ -50,6 +124,9 @@ std::optional<ConstValue> ConstEvaluator::evaluate(const ExprNode* expr, bool re
         return fail(expr, report, "'" + joined + "' is not a known compile-time constant");
     }
     if (const auto* id = dynamic_cast<const IdentifierExpr*>(expr)) {
+        if (m_frame != nullptr) {
+            if (const ConstSlot* slot = m_frame->find(id->m_identifier)) return slot->m_value;
+        }
         // Inside a namespace a bare name may be a sibling constant: innermost namespace first.
         for (SymbolID ns = m_namespace; ns != INVALID_SYMBOL_ID;) {
             std::string_view ns_text = StringInterner::get().resolve(ns);
@@ -78,17 +155,12 @@ std::optional<ConstValue> ConstEvaluator::evaluate(const ExprNode* expr, bool re
             if (name == nullptr) return fail(expr, report, "def(...) expects an identifier");
             return ConstValue::from_bool(m_table.contains(name->m_identifier));
         }
+        return eval_call(call, report);
     }
     return fail(expr, report, "expression is not a compile-time constant");
 }
 
 namespace {
-
-struct ScalarType {
-    enum class Kind { None, Int, Float, Bool } m_kind{Kind::None};
-    unsigned m_bits{0};
-    bool m_signed{false};
-};
 
 ScalarType scalar_type_of(const TypeNode* type, unsigned pointer_width) {
     using Kind = ScalarType::Kind;
@@ -307,6 +379,435 @@ std::optional<ConstValue> ConstEvaluator::eval_binary(const BinaryExpr* expr, bo
         default:
             return fail(expr, report, "operator is not allowed in a compile-time constant");
     }
+}
+
+/// Runs the body of a `constx fn`: integers, floats, bools and chars in locals, assignment, `if`, `while`, `for`, `return` and calls of other
+/// `constx fn` (recursion included), within a step limit and a depth limit. Expressions go through ConstEvaluator, which sees the locals.
+class ConstInterpreter {
+    enum class Flow { Next, Break, Continue, Return, Fail };
+
+    const ConstEvaluator& m_base;
+    ConstRun& m_run;
+    bool m_report;
+
+public:
+    ConstInterpreter(const ConstEvaluator& base, ConstRun& run, bool report) : m_base(base), m_run(run), m_report(report) {}
+
+    /// `fn(args)`; `want_value` false allows a function that returns nothing (a call used as a statement).
+    std::optional<ConstValue> call(const FunctionDeclNode* fn, const CallExpr* site, const std::vector<ConstValue>& values, bool want_value) {
+        const std::string name(StringInterner::get().resolve(fn->m_name));
+        const auto refuse = [&](std::string message) -> std::optional<ConstValue> {
+            error(site, std::move(message));
+            return std::nullopt;
+        };
+        if (!fn->m_is_constx) {
+            return refuse("'" + name + "' is not a constx function: declare it 'constx fn " + name + "(...)' to call it in a constant expression");
+        }
+        if (!fn->m_has_body || !fn->m_type_params.empty() || fn->m_is_async || fn->m_is_ctor || fn->m_is_dtor || fn->m_receiver.m_kind != ReceiverKind::None) {
+            return refuse("'" + name + "' cannot run in a constant expression: only plain functions with a body and no type parameters can");
+        }
+        if (m_run.m_depth >= ConstRun::MAX_DEPTH) {
+            return refuse("constant evaluation is " + std::to_string(ConstRun::MAX_DEPTH) + " calls deep: does '" + name + "' call itself without a base case?");
+        }
+        if (m_run.stack_exhausted()) {
+            return refuse("constant evaluation used more than " + std::to_string(ConstRun::MAX_STACK_BYTES / 1024) + " KiB of the compiler's stack after " +
+                          std::to_string(m_run.m_depth) + " calls: '" + name + "' cannot be called deeper at compile time");
+        }
+        ConstFrame frame;
+        frame.m_function = fn;
+        frame.m_scopes.emplace_back();
+        for (size_t k = 0; k < fn->m_params.size(); ++k) {
+            const ParameterDecl& param = fn->m_params[k];
+            ConstSlot slot;
+            slot.m_type = scalar_type_of(param.m_type, m_base.m_pointer_width);
+            if (slot.m_type.m_kind == ScalarType::Kind::None) {
+                return refuse("parameter '" + std::string(StringInterner::get().resolve(param.m_name)) + "' of '" + name + "' has type '" + type_to_string(param.m_type) +
+                              "', which a constant expression cannot hold (integers, floats, bools and chars only)");
+            }
+            slot.m_const = true;
+            if (!store(slot, values[k], site, std::string(StringInterner::get().resolve(param.m_name)))) return std::nullopt;
+            frame.m_scopes.back()[param.m_name] = slot;
+        }
+        ++m_run.m_depth;
+        m_run.m_chain.push_back(fn);
+        ConstEvaluator eval(m_base.m_table, m_base.m_diag, m_base.m_pointer_width, fn->m_namespace, m_base.m_functions);
+        eval.m_frame = &frame;
+        eval.m_run = &m_run;
+        std::optional<ConstValue> result;
+        Flow flow = Flow::Next;
+        for (const StmtNode* stmt : fn->m_body) {
+            flow = exec(stmt, frame, eval, result);
+            if (flow != Flow::Next) break;
+        }
+        m_run.m_chain.pop_back();
+        --m_run.m_depth;
+        if (flow == Flow::Fail) return std::nullopt;
+        if (fn->m_return_type == nullptr) {
+            if (want_value) return refuse("'" + name + "' returns nothing, so its call has no value");
+            return ConstValue::from_int(0);
+        }
+        if (flow != Flow::Return || !result) return refuse("'" + name + "' reaches its end without returning a value");
+        ConstSlot out;
+        out.m_type = scalar_type_of(fn->m_return_type, m_base.m_pointer_width);
+        if (out.m_type.m_kind == ScalarType::Kind::None) {
+            return refuse("'" + name + "' returns '" + type_to_string(fn->m_return_type) + "', which a constant expression cannot hold (integers, floats, bools and chars only)");
+        }
+        if (!store(out, *result, site, "the result of '" + name + "'")) return std::nullopt;
+        return out.m_value;
+    }
+
+private:
+    void error(const ASTNode* node, std::string message) const {
+        if (!m_report) return;
+        const std::string chain = m_run.chain_text();
+        if (!chain.empty()) message += " (constant evaluation: " + chain + (node != nullptr ? ", line " + std::to_string(node->m_span.m_start.m_line) : std::string()) + ")";
+        m_base.m_diag.error(chain.empty() && node != nullptr ? node->m_span : m_run.m_site, std::move(message));
+    }
+
+    /// Stores a value in a slot after the slot's type has had its say: integers must fit, bools stay bools, floats take integers.
+    bool store(ConstSlot& slot, ConstValue value, const ASTNode* at, const std::string& what) const {
+        switch (slot.m_type.m_kind) {
+            case ScalarType::Kind::None:
+                slot.m_value = value;
+                return true;
+            case ScalarType::Kind::Bool:
+                if (value.m_kind != ConstValue::Kind::Bool) {
+                    error(at, what + " is a bool: found " + (value.m_kind == ConstValue::Kind::Float ? "a float" : "an integer"));
+                    return false;
+                }
+                break;
+            case ScalarType::Kind::Int:
+                if (value.m_kind != ConstValue::Kind::Int) {
+                    error(at, what + " is an integer: found " + (value.m_kind == ConstValue::Kind::Float ? "a float (use 'as' to convert it)" : "a bool"));
+                    return false;
+                }
+                if (!fits(value.m_int, slot.m_type)) {
+                    error(at, "the value " + std::to_string(value.m_int) + " of " + what + " does not fit its type");
+                    return false;
+                }
+                break;
+            case ScalarType::Kind::Float:
+                if (value.m_kind == ConstValue::Kind::Bool) {
+                    error(at, what + " is a float: found a bool");
+                    return false;
+                }
+                value = ConstValue::from_float(slot.m_type.m_bits == 32 ? static_cast<double>(static_cast<float>(value.as_double())) : value.as_double());
+                break;
+        }
+        slot.m_value = value;
+        return true;
+    }
+
+    bool tick(const ASTNode* at) {
+        if (++m_run.m_steps > ConstRun::MAX_STEPS) {
+            error(at, "constant evaluation ran more than " + std::to_string(ConstRun::MAX_STEPS) + " steps: is there a loop that does not end?");
+            return false;
+        }
+        return true;
+    }
+
+    Flow exec_block(const std::vector<StmtNode*>& body, ConstFrame& frame, ConstEvaluator& eval, std::optional<ConstValue>& result) {
+        frame.m_scopes.emplace_back();
+        Flow flow = Flow::Next;
+        for (const StmtNode* stmt : body) {
+            flow = exec(stmt, frame, eval, result);
+            if (flow != Flow::Next) break;
+        }
+        frame.m_scopes.pop_back();
+        return flow;
+    }
+
+    /// `x = v` and `x += v` and friends, as a statement.
+    bool assign(const BinaryExpr* bin, ConstFrame& frame, ConstEvaluator& eval) {
+        const auto* target = dynamic_cast<const IdentifierExpr*>(bin->m_lhs);
+        ConstSlot* slot = target != nullptr ? frame.find(target->m_identifier) : nullptr;
+        if (slot == nullptr) {
+            error(bin, "a constant evaluation can only assign to its own local variables");
+            return false;
+        }
+        const std::string name(StringInterner::get().resolve(target->m_identifier));
+        if (slot->m_const) {
+            error(bin, "'" + name + "' is a constant (or a parameter) and cannot be assigned");
+            return false;
+        }
+        std::optional<ConstValue> value;
+        if (bin->m_op == TokenKind::Equal) {
+            value = eval.evaluate(bin->m_rhs, m_report);
+        } else {
+            TokenKind op = TokenKind::Invalid;
+            switch (bin->m_op) {
+                case TokenKind::PlusEqual: op = TokenKind::Plus; break;
+                case TokenKind::MinusEqual: op = TokenKind::Minus; break;
+                case TokenKind::StarEqual: op = TokenKind::Star; break;
+                case TokenKind::SlashEqual: op = TokenKind::Slash; break;
+                case TokenKind::PercentEqual: op = TokenKind::Percent; break;
+                case TokenKind::AmpEqual: op = TokenKind::Ampersand; break;
+                case TokenKind::PipeEqual: op = TokenKind::Pipe; break;
+                case TokenKind::CaretEqual: op = TokenKind::Caret; break;
+                case TokenKind::LessLessEqual: op = TokenKind::LessLess; break;
+                case TokenKind::GreaterGreaterEqual: op = TokenKind::GreaterGreater; break;
+                default: break;
+            }
+            BinaryExpr combined(op, bin->m_lhs, bin->m_rhs);
+            combined.m_span = bin->m_span;
+            value = eval.evaluate(&combined, m_report);
+        }
+        return value && store(*slot, *value, bin, "'" + name + "'");
+    }
+
+    Flow exec(const StmtNode* stmt, ConstFrame& frame, ConstEvaluator& eval, std::optional<ConstValue>& result) {
+        if (!tick(stmt)) return Flow::Fail;
+        if (const auto* block = dynamic_cast<const BlockStmt*>(stmt)) return exec_block(block->m_statements, frame, eval, result);
+        if (const auto* ret = dynamic_cast<const ReturnStmt*>(stmt)) {
+            if (ret->m_value == nullptr) return Flow::Return;
+            result = eval.evaluate(ret->m_value, m_report);
+            return result ? Flow::Return : Flow::Fail;
+        }
+        if (const auto* declaration = dynamic_cast<const DeclStmt*>(stmt)) {
+            const auto* var = dynamic_cast<const VarDeclNode*>(declaration->m_decl);
+            if (var == nullptr) {
+                error(stmt, "only variables can be declared in a constant evaluation");
+                return Flow::Fail;
+            }
+            ConstSlot slot;
+            slot.m_const = var->m_kind != BindingKind::Mutable;
+            slot.m_type = scalar_type_of(var->m_type, m_base.m_pointer_width);
+            if (var->m_type != nullptr && slot.m_type.m_kind == ScalarType::Kind::None) {
+                error(stmt, "'" + std::string(StringInterner::get().resolve(var->m_name)) + "' has type '" + type_to_string(var->m_type) +
+                            "', which a constant expression cannot hold (integers, floats, bools and chars only)");
+                return Flow::Fail;
+            }
+            if (var->m_initializer == nullptr) {
+                error(stmt, "'" + std::string(StringInterner::get().resolve(var->m_name)) + "' needs an initial value in a constant evaluation");
+                return Flow::Fail;
+            }
+            const auto value = eval.evaluate(var->m_initializer, m_report);
+            if (!value || !store(slot, *value, stmt, "'" + std::string(StringInterner::get().resolve(var->m_name)) + "'")) return Flow::Fail;
+            frame.m_scopes.back()[var->m_name] = slot;
+            return Flow::Next;
+        }
+        if (const auto* expression = dynamic_cast<const ExprStmt*>(stmt)) {
+            if (const auto* bin = dynamic_cast<const BinaryExpr*>(expression->m_expr);
+                bin != nullptr && (bin->m_op == TokenKind::Equal || bin->m_op == TokenKind::PlusEqual || bin->m_op == TokenKind::MinusEqual ||
+                                   bin->m_op == TokenKind::StarEqual || bin->m_op == TokenKind::SlashEqual || bin->m_op == TokenKind::PercentEqual ||
+                                   bin->m_op == TokenKind::AmpEqual || bin->m_op == TokenKind::PipeEqual || bin->m_op == TokenKind::CaretEqual ||
+                                   bin->m_op == TokenKind::LessLessEqual || bin->m_op == TokenKind::GreaterGreaterEqual)) {
+                return assign(bin, frame, eval) ? Flow::Next : Flow::Fail;
+            }
+            if (const auto* call = dynamic_cast<const CallExpr*>(expression->m_expr)) {
+                return eval_call_statement(call, eval) ? Flow::Next : Flow::Fail;
+            }
+            error(stmt, "this statement does nothing in a constant evaluation: assignments and calls are what it can run");
+            return Flow::Fail;
+        }
+        if (const auto* branch = dynamic_cast<const IfStmt*>(stmt)) {
+            const auto condition = eval.evaluate(branch->m_condition, m_report);
+            if (!condition) return Flow::Fail;
+            if (condition->m_kind != ConstValue::Kind::Bool) {
+                error(branch, "the condition of 'if' must be a bool");
+                return Flow::Fail;
+            }
+            if (condition->m_bool) return exec_block(branch->m_then->m_statements, frame, eval, result);
+            if (branch->m_else != nullptr) return exec(branch->m_else, frame, eval, result);
+            return Flow::Next;
+        }
+        if (const auto* loop = dynamic_cast<const WhileStmt*>(stmt)) {
+            for (;;) {
+                if (!tick(loop)) return Flow::Fail;
+                const auto condition = eval.evaluate(loop->m_condition, m_report);
+                if (!condition) return Flow::Fail;
+                if (condition->m_kind != ConstValue::Kind::Bool) {
+                    error(loop, "the condition of 'while' must be a bool");
+                    return Flow::Fail;
+                }
+                if (!condition->m_bool) return Flow::Next;
+                const Flow flow = exec_block(loop->m_body->m_statements, frame, eval, result);
+                if (flow == Flow::Break) return Flow::Next;
+                if (flow == Flow::Return || flow == Flow::Fail) return flow;
+            }
+        }
+        if (const auto* loop = dynamic_cast<const ForStmt*>(stmt)) {
+            frame.m_scopes.emplace_back();
+            Flow outcome = Flow::Next;
+            if (loop->m_init != nullptr) outcome = exec(loop->m_init, frame, eval, result);
+            while (outcome == Flow::Next) {
+                if (!tick(loop)) { outcome = Flow::Fail; break; }
+                if (loop->m_condition != nullptr) {
+                    const auto condition = eval.evaluate(loop->m_condition, m_report);
+                    if (!condition) { outcome = Flow::Fail; break; }
+                    if (condition->m_kind != ConstValue::Kind::Bool) {
+                        error(loop, "the condition of 'for' must be a bool");
+                        outcome = Flow::Fail;
+                        break;
+                    }
+                    if (!condition->m_bool) break;
+                }
+                const Flow flow = exec_block(loop->m_body->m_statements, frame, eval, result);
+                if (flow == Flow::Break) break;
+                if (flow == Flow::Return || flow == Flow::Fail) { outcome = flow; break; }
+                if (loop->m_step != nullptr) {
+                    const auto* bin = dynamic_cast<const BinaryExpr*>(loop->m_step);
+                    if (bin != nullptr ? !assign(bin, frame, eval) : !eval.evaluate(loop->m_step, m_report)) { outcome = Flow::Fail; break; }
+                }
+            }
+            frame.m_scopes.pop_back();
+            return outcome;
+        }
+        if (dynamic_cast<const BreakStmt*>(stmt) != nullptr) return Flow::Break;
+        if (dynamic_cast<const ContinueStmt*>(stmt) != nullptr) return Flow::Continue;
+        error(stmt, "this statement is not allowed in a constant evaluation (it can declare variables, assign, use if, while and for, return, break, continue and call constx functions)");
+        return Flow::Fail;
+    }
+
+    bool eval_call_statement(const CallExpr* call, ConstEvaluator& eval) {
+        // a call used as a statement may return nothing
+        const FunctionDeclNode* fn = nullptr;
+        std::vector<ConstValue> values;
+        if (!resolve_call(call, eval, fn, values)) return false;
+        return call_resolved(fn, call, values, false);
+    }
+
+public:
+    /// Finds the function a call names and evaluates its arguments (positional, or labeled with the parameter's name; defaults fill the rest).
+    bool resolve_call(const CallExpr* call, const ConstEvaluator& eval, const FunctionDeclNode*& fn, std::vector<ConstValue>& values) {
+        fn = nullptr;
+        if (eval.m_functions == nullptr) {
+            error(call, "a call is not a constant expression here");
+            return false;
+        }
+        std::vector<SymbolID> candidates;   // the names to try, innermost namespace first
+        if (const auto* id = dynamic_cast<const IdentifierExpr*>(call->m_callee)) {
+            for (SymbolID ns = eval.m_namespace; ns != INVALID_SYMBOL_ID;) {
+                const std::string_view ns_text = StringInterner::get().resolve(ns);
+                candidates.push_back(StringInterner::get().intern(std::string(ns_text) + "::" + std::string(StringInterner::get().resolve(id->m_identifier))));
+                const size_t cut = ns_text.rfind("::");
+                ns = cut == std::string_view::npos ? INVALID_SYMBOL_ID : StringInterner::get().intern(std::string(ns_text.substr(0, cut)));
+            }
+            candidates.push_back(id->m_identifier);
+        } else if (const auto* path = dynamic_cast<const PathExpr*>(call->m_callee)) {
+            const std::string joined = join(path->m_segments, "::", [](SymbolID segment) { return std::string(StringInterner::get().resolve(segment)); });
+            candidates.push_back(StringInterner::get().intern(joined));
+        } else {
+            error(call, "only a named constx function can be called in a constant expression");
+            return false;
+        }
+        for (const SymbolID candidate : candidates) {
+            if (const auto found = eval.m_functions->find(candidate); found != eval.m_functions->end()) {
+                fn = found->second;
+                break;
+            }
+        }
+        if (fn == nullptr) {
+            const std::string shown = candidates.empty() ? "?" : std::string(StringInterner::get().resolve(candidates.back()));
+            error(call, "'" + shown + "' is not a constx function declared above this point: write 'constx fn " + shown + "(...)' before the constant that calls it");
+            return false;
+        }
+        std::vector<std::optional<ConstValue>> bound(fn->m_params.size());
+        size_t positional = 0;
+        for (const CallArg& arg : call->m_args) {
+            size_t index = positional;
+            if (arg.m_label != INVALID_SYMBOL_ID) {
+                index = fn->m_params.size();
+                for (size_t k = 0; k < fn->m_params.size(); ++k) {
+                    if (fn->m_params[k].m_name == arg.m_label) index = k;
+                }
+                if (index == fn->m_params.size()) {
+                    error(call, "'" + std::string(StringInterner::get().resolve(fn->m_name)) + "' has no parameter '" + std::string(StringInterner::get().resolve(arg.m_label)) + "'");
+                    return false;
+                }
+            } else {
+                ++positional;
+            }
+            if (index >= fn->m_params.size() || bound[index]) {
+                error(call, "too many arguments for '" + std::string(StringInterner::get().resolve(fn->m_name)) + "'");
+                return false;
+            }
+            const auto value = eval.evaluate(arg.m_expr, m_report);
+            if (!value) return false;
+            bound[index] = value;
+        }
+        for (size_t k = 0; k < fn->m_params.size(); ++k) {
+            if (!bound[k] && fn->m_params[k].m_default_value != nullptr) bound[k] = eval.evaluate(fn->m_params[k].m_default_value, m_report);
+            if (!bound[k]) {
+                error(call, "'" + std::string(StringInterner::get().resolve(fn->m_name)) + "' needs the argument '" + std::string(StringInterner::get().resolve(fn->m_params[k].m_name)) + "'");
+                return false;
+            }
+            values.push_back(*bound[k]);
+        }
+        return true;
+    }
+
+    bool call_resolved(const FunctionDeclNode* fn, const CallExpr* site, const std::vector<ConstValue>& values, bool want_value, ConstValue* out = nullptr) {
+        const auto result = call(fn, site, values, want_value);
+        if (result && out != nullptr) *out = *result;
+        return result.has_value();
+    }
+};
+
+std::optional<ConstValue> ConstEvaluator::eval_call(const CallExpr* call, bool report) const {
+    // The outermost call of an evaluation owns the run; the calls inside the functions share it.
+    ConstRun own;
+    ConstRun* run = m_run;
+    if (run == nullptr) {
+        run = &own;
+        own.m_site = call->m_span;
+        volatile char base = 0;
+        own.m_stack_base = reinterpret_cast<uintptr_t>(&base);
+    }
+    ConstEvaluator here(*this);
+    here.m_run = run;
+    ConstInterpreter interpreter(here, *run, report);
+    const FunctionDeclNode* fn = nullptr;
+    std::vector<ConstValue> values;
+    if (!interpreter.resolve_call(call, here, fn, values)) return std::nullopt;
+    ConstValue out;
+    if (!interpreter.call_resolved(fn, call, values, true, &out)) return std::nullopt;
+    return out;
+}
+
+namespace {
+
+void gather_constants(const std::vector<DeclNode*>& declarations, ConstTable& table, ConstFunctions& functions, unsigned pointer_width,
+                      bool evaluate_variables) {
+    for (const DeclNode* decl : declarations) {
+        const auto qualified = [&](SymbolID name) {
+            return decl->m_namespace == INVALID_SYMBOL_ID
+                       ? name
+                       : StringInterner::get().intern(std::string(StringInterner::get().resolve(decl->m_namespace)) + "::" + std::string(StringInterner::get().resolve(name)));
+        };
+        if (const auto* fn = dynamic_cast<const FunctionDeclNode*>(decl)) {
+            if (fn->m_is_constx && fn->m_owner == INVALID_SYMBOL_ID) functions.emplace(qualified(fn->m_name), fn);
+        } else if (const auto* var = dynamic_cast<const VarDeclNode*>(decl)) {
+            if (evaluate_variables && var->m_kind == BindingKind::Constx && var->m_initializer != nullptr) {
+                DiagnosticEngine scratch;
+                scratch.set_echo(false);
+                const ConstEvaluator evaluator(table, scratch, pointer_width, var->m_namespace, &functions);
+                if (const auto value = evaluator.evaluate(var->m_initializer, /*report=*/false)) table[qualified(var->m_name)] = *value;
+            }
+        } else if (const auto* ns = dynamic_cast<const NamespaceDeclNode*>(decl)) {
+            gather_constants(ns->m_declarations, table, functions, pointer_width, evaluate_variables);
+        }
+    }
+}
+
+} // namespace
+
+ConstEnvironment::ConstEnvironment(const std::vector<const ModuleAST*>& modules, unsigned pointer_width) : m_pointer_width(pointer_width) {
+    for (const ModuleAST* module : modules) gather_constants(module->m_declarations, m_table, m_functions, pointer_width, false);   // functions first
+    for (int pass = 0; pass < 2; ++pass) {   // a constant may use one declared in a later file: the second pass finds it
+        for (const ModuleAST* module : modules) gather_constants(module->m_declarations, m_table, m_functions, pointer_width, true);
+    }
+}
+
+std::optional<ConstValue> ConstEnvironment::evaluate(const ExprNode* expression, std::string& problem) const {
+    DiagnosticEngine scratch;
+    scratch.set_echo(false);
+    const ConstEvaluator evaluator(m_table, scratch, m_pointer_width, INVALID_SYMBOL_ID, &m_functions);
+    auto value = evaluator.evaluate(expression, /*report=*/true);
+    if (!value) {
+        problem = scratch.diagnostics().empty() ? "is not a constant expression" : scratch.diagnostics().front().m_message;
+    }
+    return value;
 }
 
 EnumValues evaluate_enum_values(const EnumDeclNode& en, const ConstTable& constants, unsigned pointer_width, DiagnosticEngine& diag,

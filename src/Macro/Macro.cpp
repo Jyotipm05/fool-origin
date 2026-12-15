@@ -6,6 +6,8 @@ module;
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <cstdio>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -236,14 +238,17 @@ class Substituter {
     std::set<SymbolID> m_locals; ///< names the template declares (`var tmp`): hygienic
     std::vector<Token>& m_out;
     size_t& m_budget;
+    Arena& m_arena;
+    const MacroEvaluator& m_evaluator;
     int m_errors{0};
     int m_iteration{0};
 
 public:
     // 2. Constructors
     Substituter(const MacroDef& def, const MacroScope& scope, DiagnosticEngine& diag, const SourceSpan& call, Env& env, uint32_t id,
-                std::vector<Token>& out, size_t& budget)
-        : m_def(def), m_scope(scope), m_diag(diag), m_call(call), m_env(env), m_suffix(std::to_string(id)), m_out(out), m_budget(budget) {
+                std::vector<Token>& out, size_t& budget, Arena& arena, const MacroEvaluator& evaluator)
+        : m_def(def), m_scope(scope), m_diag(diag), m_call(call), m_env(env), m_suffix(std::to_string(id)), m_out(out), m_budget(budget),
+          m_arena(arena), m_evaluator(evaluator) {
         find_locals();
     }
 
@@ -379,8 +384,22 @@ private:
                 const auto named = declared_name(m_env.at(t[i + 3].m_symbol_id));
                 if (!named) return std::nullopt;
                 text += std::string(named->m_raw_lexeme);
+            } else if (end > i + 3 && head.m_kind == TokenKind::Dollar && t[i + 1].m_kind == TokenKind::OpenParen && matching(t, i + 1, end) + 1 == end) {
+                // `$( constant expression )`: its value, as text (`$ident("slot_", $($n + 1))`)
+                const auto value = evaluate_hole(t, i + 2, end - 1);
+                if (!value) return std::nullopt;
+                switch (value->m_kind) {
+                    case MacroValue::Kind::Int: text += std::to_string(value->m_int); break;
+                    case MacroValue::Kind::Bool: text += value->m_bool ? "true" : "false"; break;
+                    case MacroValue::Kind::Float: {
+                        char buffer[64];
+                        std::snprintf(buffer, sizeof buffer, "%.17g", value->m_float);
+                        text += buffer;
+                        break;
+                    }
+                }
             } else {
-                error("an argument here is a string literal, the name of a parameter or $name_of(parameter)");
+                error("an argument here is a string literal, the name of a parameter, $name_of(parameter) or $( constant expression )");
                 return std::nullopt;
             }
             i = end + 1;
@@ -563,6 +582,27 @@ private:
     }
 
     /// `$if [!]name { ... } [$else { ... } | $else $if ...]`
+    /// The value of `$( tokens[begin, close) )`: the holes in it are filled first, then it is read as an expression and run by the evaluator.
+    std::optional<MacroValue> evaluate_hole(const std::vector<Token>& t, size_t begin, size_t close) {
+        if (!m_evaluator) {
+            error("'$( ... )' is not available here (it runs constant expressions, and no evaluator is connected)");
+            return std::nullopt;
+        }
+        std::vector<Token> inner;
+        inner.swap(m_out);
+        emit(t, begin, close);
+        inner.swap(m_out);   // `inner` now holds what the holes produced, `m_out` is what it was
+        std::string problem;
+        const ExprNode* expression = Parser::parse_expression_fragment(std::move(inner), m_arena, problem);
+        if (expression == nullptr) {
+            error("the text inside '$( ... )' " + problem);
+            return std::nullopt;
+        }
+        std::optional<MacroValue> value = m_evaluator(m_def.m_file, expression, problem);
+        if (!value) error("'$( ... )' could not be evaluated: " + problem);
+        return value;
+    }
+
     size_t if_chain(const std::vector<Token>& t, size_t i, size_t end) {
         for (;;) {
             size_t open = i + 2;
@@ -573,6 +613,45 @@ private:
             }
             bool negate = false;
             size_t at = i + 2;
+            if (at + 1 < open && t[at].m_kind == TokenKind::Dollar && t[at + 1].m_kind == TokenKind::OpenParen && matching(t, at + 1, end) + 1 == open) {
+                // `$if $( condition ) { ... }`: a constant expression that gives a bool
+                const auto value = evaluate_hole(t, at + 2, open - 1);
+                const size_t close_of_body = matching(t, open, end);
+                if (close_of_body >= end) {
+                    error("the body of '$if' is not closed");
+                    return end;
+                }
+                bool condition = false;
+                if (value) {
+                    if (value->m_kind != MacroValue::Kind::Bool) {
+                        error("the condition of '$if $( ... )' must be a bool");
+                    } else {
+                        condition = value->m_bool;
+                    }
+                }
+                const size_t after_body = close_of_body + 1;
+                const bool else_follows = after_body + 1 < end && t[after_body].m_kind == TokenKind::Dollar && t[after_body + 1].m_kind == TokenKind::KwElse;
+                if (condition) {
+                    emit(t, open + 1, close_of_body);
+                    return else_follows ? skip_else(t, after_body, end) : after_body;
+                }
+                if (!else_follows) return after_body;
+                if (after_body + 2 < end && t[after_body + 2].m_kind == TokenKind::OpenBrace) {
+                    const size_t else_close = matching(t, after_body + 2, end);
+                    if (else_close >= end) {
+                        error("the body of '$else' is not closed");
+                        return end;
+                    }
+                    emit(t, after_body + 3, else_close);
+                    return else_close + 1;
+                }
+                if (after_body + 3 < end && t[after_body + 2].m_kind == TokenKind::Dollar && t[after_body + 3].m_kind == TokenKind::KwIf) {
+                    i = after_body + 2;
+                    continue;
+                }
+                error("'$else' is followed by '{ ... }' or '$if'");
+                return after_body + 2;
+            }
             if (at < open && t[at].m_kind == TokenKind::Bang) { negate = true; ++at; }
             if (open - at != 1 || t[at].m_kind != TokenKind::Identifier) {
                 error("a '$if' tests one parameter: '$if name { ... }' or '$if !name { ... }'");
@@ -651,9 +730,38 @@ private:
                 error("'$else' without a '$if'");
                 i += 2;
             } else if (next.m_kind == TokenKind::OpenParen) {
-                error("'$( ... )' needs compile-time evaluation, which arrives with the macro interpreter (step C of docs/macros.md): pass the value as a parameter");
                 const size_t close = matching(t, i + 1, end);
-                i = close >= end ? end : close + 1;
+                if (close >= end) {
+                    error("'$(' is not closed");
+                    i = end;
+                    continue;
+                }
+                if (const auto value = evaluate_hole(t, i + 2, close)) {
+                    const bool wrap = (value->m_kind == MacroValue::Kind::Int && value->m_int < 0) || (value->m_kind == MacroValue::Kind::Float && value->m_float < 0);
+                    if (wrap) push(make_synthetic(TokenKind::OpenParen, "(", m_call));
+                    switch (value->m_kind) {
+                        case MacroValue::Kind::Int: {
+                            if (value->m_int < 0) push(make_synthetic(TokenKind::Minus, "-", m_call));
+                            // the magnitude of INT64_MIN does not fit a signed integer: unsigned negation
+                            push(make_synthetic(TokenKind::IntegerLiteral, std::to_string(value->m_int < 0 ? 0 - static_cast<uint64_t>(value->m_int) : static_cast<uint64_t>(value->m_int)), m_call));
+                            break;
+                        }
+                        case MacroValue::Kind::Float: {
+                            char buffer[64];
+                            std::snprintf(buffer, sizeof buffer, "%.17g", std::fabs(value->m_float));
+                            std::string text = buffer;
+                            if (text.find_first_of(".eEni") == std::string::npos) text += ".0";   // keep it a float literal
+                            if (value->m_float < 0) push(make_synthetic(TokenKind::Minus, "-", m_call));
+                            push(make_synthetic(TokenKind::FloatLiteral, text, m_call));
+                            break;
+                        }
+                        case MacroValue::Kind::Bool:
+                            push(make_synthetic(value->m_bool ? TokenKind::KwTrue : TokenKind::KwFalse, value->m_bool ? "true" : "false", m_call));
+                            break;
+                    }
+                    if (wrap) push(make_synthetic(TokenKind::CloseParen, ")", m_call));
+                }
+                i = close + 1;
             } else if (next.m_kind == TokenKind::Identifier) {
                 const std::string_view name = text_of_symbol(next.m_symbol_id);
                 const bool call = i + 2 < end && t[i + 2].m_kind == TokenKind::OpenParen;
@@ -810,7 +918,8 @@ bool mentions_macros(std::string_view source) {
     return false;
 }
 
-ModuleAST* parse_with_local_macros(std::string_view source, const std::string& path, Arena& arena, DiagnosticEngine& diag, std::string* expanded) {
+ModuleAST* parse_with_local_macros(std::string_view source, const std::string& path, Arena& arena, DiagnosticEngine& diag, std::string* expanded,
+                                   const std::function<MacroEvaluator(const ModuleAST&)>& evaluator_for) {
     if (!mentions_macros(source)) return nullptr;
     Lexer lexer(source, path, diag);
     std::vector<Token> tokens = lexer.tokenize_all();
@@ -829,7 +938,7 @@ ModuleAST* parse_with_local_macros(std::string_view source, const std::string& p
     for (MacroDef& def : ast->m_macros) def.m_file = path;
     MacroScope scope;
     for (const MacroDef& def : ast->m_macros) scope.emplace(def.m_name, &def);
-    MacroExpander expander(arena, diag, [&](const std::string&) { return &scope; });
+    MacroExpander expander(arena, diag, [&](const std::string&) { return &scope; }, evaluator_for ? evaluator_for(*ast) : MacroEvaluator{});
     const size_t errors_before = diag.error_count();
     const std::vector<Token> result = expander.expand_file(*ast, tokens, scope);
     if (expanded != nullptr) *expanded = render_tokens(result);
@@ -845,8 +954,8 @@ ModuleAST* parse_with_local_macros(std::string_view source, const std::string& p
 // Expansion
 // ---------------------------------------------------------------------------------------------
 
-MacroExpander::MacroExpander(Arena& arena, DiagnosticEngine& diag, std::function<const MacroScope*(const std::string&)> scope_of)
-    : m_arena(arena), m_diag(diag), m_scope_of(std::move(scope_of)) {}
+MacroExpander::MacroExpander(Arena& arena, DiagnosticEngine& diag, std::function<const MacroScope*(const std::string&)> scope_of, MacroEvaluator evaluator)
+    : m_arena(arena), m_diag(diag), m_scope_of(std::move(scope_of)), m_evaluator(std::move(evaluator)) {}
 
 std::vector<Token> MacroExpander::expand_file(const ModuleAST& first, const std::vector<Token>& tokens, const MacroScope& scope) {
     std::map<size_t, const MacroCallSite*> sites;
@@ -1199,7 +1308,7 @@ size_t MacroExpander::expand_call(const std::vector<Token>& tokens, size_t name_
     const MacroScope* definer = m_scope_of(def.m_file);
     const MacroScope& inner_scope = definer != nullptr ? *definer : scope;
     std::vector<Token> produced;
-    Substituter substituter(def, inner_scope, m_diag, call_span, env, ++m_expansions, produced, m_budget);
+    Substituter substituter(def, inner_scope, m_diag, call_span, env, ++m_expansions, produced, m_budget, m_arena, m_evaluator);
     substituter.run();
     if (substituter.errors() != 0) return next;
 

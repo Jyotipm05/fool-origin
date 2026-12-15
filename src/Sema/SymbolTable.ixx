@@ -113,9 +113,16 @@ struct ConstValue {
 
 using ConstTable = std::unordered_map<SymbolID, ConstValue>;
 
+/// The `constx fn` functions a constant expression may call, by qualified name (`ns::name`), as declared so far.
+using ConstFunctions = std::unordered_map<SymbolID, const FunctionDeclNode*>;
+
+struct ConstFrame;        ///< the locals of one running `constx fn`
+struct ConstRun;          ///< what one constant evaluation shares: its step count, call depth and call chain
+class ConstInterpreter;   ///< runs the body of a `constx fn` (ConstEval.cpp)
+
 /**
  * @class ConstEvaluator
- * @brief Evaluates constant expressions: literals, named constants, `def(NAME)`, unary and binary operators.
+ * @brief Evaluates constant expressions: literals, named constants, `def(NAME)`, unary and binary operators, and calls of `constx fn`.
  * @details Replaces the former string-based @if evaluator. Works on the parsed expression tree so
  *          `&&`, `||`, `!`, parentheses and comparisons compose correctly.
  */
@@ -125,15 +132,20 @@ class ConstEvaluator {
     DiagnosticEngine& m_diag;
     unsigned m_pointer_width{64}; ///< Width of usize/isize on the target, for constant casts
     SymbolID m_namespace{INVALID_SYMBOL_ID}; ///< Qualified namespace the expression sits in: bare names try its constants first
+    const ConstFunctions* m_functions{nullptr}; ///< The `constx fn` that calls may reach; nullptr: calls are not constant expressions
+    ConstFrame* m_frame{nullptr};            ///< Inside a `constx fn`: its locals, which names find before the constants
+    ConstRun* m_run{nullptr};                ///< Inside a call: the limits and the call chain it shares with the calls around it
+
+    friend class ConstInterpreter;
 
 public:
     // 2. Constructors and Destructors in the MIDDLE
     ConstEvaluator(const ConstTable& table, DiagnosticEngine& diag, unsigned pointer_width = 64,
-                   SymbolID qualified_namespace = INVALID_SYMBOL_ID)
-        : m_table(table), m_diag(diag), m_pointer_width(pointer_width), m_namespace(qualified_namespace) {}
+                   SymbolID qualified_namespace = INVALID_SYMBOL_ID, const ConstFunctions* functions = nullptr)
+        : m_table(table), m_diag(diag), m_pointer_width(pointer_width), m_namespace(qualified_namespace), m_functions(functions) {}
     /// The evaluator only keeps a reference; binding it to a temporary would leave it dangling.
     ConstEvaluator(const ConstTable&& table, DiagnosticEngine& diag, unsigned pointer_width = 64,
-                   SymbolID qualified_namespace = INVALID_SYMBOL_ID) = delete;
+                   SymbolID qualified_namespace = INVALID_SYMBOL_ID, const ConstFunctions* functions = nullptr) = delete;
 
     // 3. Member functions LAST at the bottom
     /// Returns nullopt (after reporting, unless `report` is false) if `expr` is not a constant expression.
@@ -143,7 +155,25 @@ private:
     [[nodiscard]] std::optional<ConstValue> eval_unary(const UnaryExpr* expr, bool report) const;
     [[nodiscard]] std::optional<ConstValue> eval_binary(const BinaryExpr* expr, bool report) const;
     [[nodiscard]] std::optional<ConstValue> eval_cast(const CastExpr* expr, bool report) const;
+    [[nodiscard]] std::optional<ConstValue> eval_call(const CallExpr* expr, bool report) const;
     [[nodiscard]] std::optional<ConstValue> fail(const ExprNode* expr, bool report, std::string message) const;
+};
+
+/**
+ * @class ConstEnvironment
+ * @brief The constants and `constx fn` of some modules, for an evaluation that happens before symbol tables exist (a macro's `$( ... )`).
+ * @details Every top-level (and namespace) `constx` of the given modules is evaluated in order, every `constx fn` is available to calls.
+ */
+class ConstEnvironment {
+    ConstTable m_table;
+    ConstFunctions m_functions;
+    unsigned m_pointer_width{64};
+
+public:
+    ConstEnvironment(const std::vector<const ModuleAST*>& modules, unsigned pointer_width);
+
+    /// Nullopt, with the reason in `problem`, when `expression` is not a constant expression (or its evaluation fails).
+    [[nodiscard]] std::optional<ConstValue> evaluate(const ExprNode* expression, std::string& problem) const;
 };
 
 /// One problem found in the values of an enum, with where to report it.
@@ -235,6 +265,7 @@ class SymbolTablePass0 {
     TargetConfig m_target;
     DiagnosticEngine& m_diag;
     ConstTable m_definitions;                  ///< Module parameters and top-level `constx` values
+    ConstFunctions m_const_functions;          ///< `constx fn` declared so far, for the constant expressions that follow them
     std::vector<DeclNode*> m_active_decls;     ///< Flattened, pruned declarations in source order
     std::vector<ImportDeclNode*> m_import_decls;
     std::vector<ImportedModule> m_imports;     ///< one per resolved `#import` target
@@ -310,6 +341,7 @@ public:
     [[nodiscard]] const std::unordered_map<SymbolID, std::vector<FunctionDeclNode*>>& functions() const { return m_functions; }
     [[nodiscard]] const std::unordered_map<SymbolID, std::vector<FunctionDeclNode*>>& methods() const { return m_methods; }
     [[nodiscard]] const ConstTable& definitions() const { return m_definitions; }
+    [[nodiscard]] const ConstFunctions& const_functions() const { return m_const_functions; }
     [[nodiscard]] const TargetConfig& target() const { return m_target; }
     [[nodiscard]] size_t pruned_count() const { return m_pruned_count; }
     [[nodiscard]] DiagnosticEngine& diagnostics() const { return m_diag; }

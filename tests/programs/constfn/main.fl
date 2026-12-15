@@ -1,0 +1,18 @@
+/*
+   Program test: macros of another module compute with that module's `constx fn` and constants while they expand.
+*/
+// expect-exit: 0
+
+module tests:programs:constfn:main;
+
+#import @std:core;
+#import lib;
+
+fn main() -> i32 {
+    var bad: i32 = 0;
+    if ($bits_needed(1000) != 10) { bad = bad + 1; }
+    if ($capacity_for(1000) != 1024) { bad = bad + 1; }
+    if (!$within_limit(500000)) { bad = bad + 1; }
+    if ($within_limit(2000000)) { bad = bad + 1; }
+    return bad;
+}

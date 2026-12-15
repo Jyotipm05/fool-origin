@@ -360,7 +360,7 @@ private:
         case DeclFunction: {
             const auto* n = static_cast<const FunctionDeclNode*>(d);
             sym(n->m_name); sym(n->m_owner); generic_args(n->m_owner_args); generic_params(n->m_type_params);
-            boolean(n->m_is_async); boolean(n->m_has_body);
+            boolean(n->m_is_async); boolean(n->m_has_body); boolean(n->m_is_constx);
             boolean(n->m_is_ctor); boolean(n->m_is_dtor); sym(n->m_ctor_self);
             u8(static_cast<uint8_t>(n->m_receiver.m_kind)); sym(n->m_receiver.m_self_name);
             parameters(n->m_params);
@@ -966,6 +966,7 @@ private:
             n->m_type_params = generic_params();
             n->m_is_async = boolean();
             n->m_has_body = boolean();
+            n->m_is_constx = boolean();
             n->m_is_ctor = boolean();
             n->m_is_dtor = boolean();
             n->m_ctor_self = sym();

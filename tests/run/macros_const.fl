@@ -1,0 +1,102 @@
+/*
+   Run test: `$( ... )` in a macro template runs a constant expression while the macro expands. The holes inside it are filled first
+   (`$($n - 1)`), then it is evaluated like any constx initializer: literals, operators, the constx constants and constx functions of the
+   macro's own files. Its value is written into the expansion as a literal. `$if $( ... ) { }` chooses by a bool, so a macro can
+   count down with itself, and `$ident("name_", $( ... ))` builds a name from a computed number.
+*/
+// expect-exit: 0
+
+module tests:run:macros_const;
+
+#import @std:core;
+
+constx WIDTH: i32 = 8;
+
+constx fn fibonacci(n: i32) -> i32 {
+    var a: i32 = 0;
+    var b: i32 = 1;
+    for (var i: i32 = 0; i < n; i += 1) {
+        const next: i32 = a + b;
+        a = b;
+        b = next;
+    }
+    return a;
+}
+
+constx fn cube(x: i32) -> i32 {
+    return x * x * x;
+}
+
+/* arithmetic on literal arguments */
+macro doubled(n: literal) -> expr {
+    $($n * 2 + 1)
+}
+
+/* a constx function and a constx constant */
+macro fib_of(n: literal) -> expr {
+    $(fibonacci($n))
+}
+
+macro padded(n: literal) -> expr {
+    $(WIDTH * $n - cube(2))
+}
+
+/* recursion that ends by a constant condition: 1 + 1 + ... (n times) */
+macro ones(n: literal) -> expr {
+    $if $($n > 0) {
+        1 + $ones($($n - 1))
+    } $else {
+        0
+    }
+}
+
+/* a computed name: slot_3 is declared by slot_after(2) */
+macro slot_after(n: literal) -> items {
+    fn $ident("slot_", $($n + 1))() -> i32 {
+        return $($n + 1);
+    }
+}
+
+macro halves(n: literal) -> expr {
+    $($n / 4.0)
+}
+
+macro negative(n: literal) -> expr {
+    $(0 - $n)
+}
+
+macro both(n: literal) -> expr {
+    $if $($n >= 10 && $n < 20) {
+        100
+    } $else $if $($n >= 20) {
+        200
+    } $else {
+        0
+    }
+}
+
+$slot_after(2)
+$slot_after(9)
+
+var failures: i32 = 0;
+
+fn expect(ok: bool) {
+    if (!ok) {
+        failures = failures + 1;
+    }
+}
+
+fn main() -> i32 {
+    expect($doubled(20) == 41);
+    expect($fib_of(10) == 55);
+    expect($padded(3) == 16);
+    expect($ones(6) == 6);
+    expect($ones(0) == 0);
+    expect(slot_3() == 3);
+    expect(slot_10() == 10);
+    expect($halves(10) == 2.5);
+    expect($negative(7) == -7);
+    expect($negative(7) + 10 == 3);
+    expect($both(5) == 0 && $both(12) == 100 && $both(30) == 200);
+    return failures;
+}

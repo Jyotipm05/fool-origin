@@ -661,6 +661,25 @@ bool Parser::fits_fragment(std::vector<Token> tokens, MacroKind kind, Arena& are
     return parsed && !scratch.has_errors() && parser.is_at_end();
 }
 
+ExprNode* Parser::parse_expression_fragment(std::vector<Token> tokens, Arena& arena, std::string& problem) {
+    if (tokens.empty()) {
+        problem = "is empty";
+        return nullptr;
+    }
+    const SourceLocation end = tokens.back().m_span.m_end;
+    tokens.push_back(Token{TokenKind::Eof, INVALID_SYMBOL_ID, "", SourceSpan{end, end}});
+    DiagnosticEngine scratch;
+    scratch.set_echo(false);
+    Parser parser(std::move(tokens), arena, scratch);
+    parser.m_current_module = arena.create<ModuleAST>();
+    ExprNode* expression = parser.parse_expression();
+    if (expression == nullptr || scratch.has_errors() || !parser.is_at_end()) {
+        problem = "is not an expression";
+        return nullptr;
+    }
+    return expression;
+}
+
 AttributeNode Parser::parse_attribute() {
     SourceLocation start = current().m_span.m_start;
     const bool dollar = check(TokenKind::Dollar);
@@ -797,9 +816,18 @@ DeclNode* Parser::parse_declaration() {
             advance();
             decl = parse_enum();
             break;
+        case TokenKind::KwConstx:
+            if (peek().m_kind == TokenKind::KwFn) {
+                advance();
+                advance();
+                decl = parse_function(false);
+                if (auto* fn = dynamic_cast<FunctionDeclNode*>(decl)) fn->m_is_constx = true;
+                break;
+            }
+            decl = parse_var_decl();
+            break;
         case TokenKind::KwVar:
         case TokenKind::KwConst:
-        case TokenKind::KwConstx:
             decl = parse_var_decl();
             break;
         case TokenKind::KwModule:

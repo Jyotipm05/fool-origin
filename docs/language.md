@@ -476,6 +476,10 @@ var counter: i32 = 0;                     // mutable global
 
 `constx` initializers are folded at compile time, with range and overflow checks (`constx SMALL: u8 = 300;` is an
 error); arithmetic, comparisons, casts between scalars and other `constx` names are allowed.
+A `constx fn` is a function the compiler can run: `constx fn square(x: i32) -> i32 { return x * x; }` is called at run time like any function,
+and `constx SQUARE: i32 = square(7);` runs it while the module is read (see "Step C" in `docs/macros.md` for what it may contain: integer, float,
+bool and char locals, `if`, `while`, `for`, recursion and calls of other `constx fn`, within step and depth limits). A constant evaluation may call the
+`constx fn` declared above it in the module. Inside a macro template, `$( expression )` runs a constant expression while the macro expands.
 A `const` / `constx` binding must have an initializer. A variable needs a type or an initializer.
 
 ### Order of declarations
@@ -988,6 +992,8 @@ fn main() -> i32 {
 | `$list...` | the elements of a list parameter separated by commas, to pass the list on: `$total($rest...)` |
 | `$len(list)` | the number of elements of a list, as an integer literal |
 | `$depth(x)`, `$dims(x)`, `$count(x)`, `$flat(x)` | for a `nested` parameter: the number of levels, the size of each level, the number of values, the values row by row (the last two also with `$for`) |
+| `$( expr )` | a constant expression, evaluated while the macro expands (`constx` constants and `constx fn` of the macro's files; holes are filled first); its value is written as a literal |
+| `$if $( cond ) { }` | chooses by a constant bool |
 | `$name_of(target)` | the name a declaration introduces (for an attribute macro, see below); also usable inside `$ident(...)` |
 
 A macro that declares locals is hygienic: the `var tmp` of `swap` is renamed in each expansion (`tmp$1`), so it never meets a `tmp` in

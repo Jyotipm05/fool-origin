@@ -62,6 +62,9 @@ public:
     /// type, and so on. `problem` says what is wrong when it is not.
     static bool fits_fragment(std::vector<Token> tokens, MacroKind kind, Arena& arena, std::string& problem);
 
+    /// The expression that `tokens` are, or nullptr (and the reason in `problem`): for `$( ... )`, which a macro evaluates while it expands.
+    [[nodiscard]] static ExprNode* parse_expression_fragment(std::vector<Token> tokens, Arena& arena, std::string& problem);
+
 private:
     // --- token cursor (Parser.cpp)
     [[nodiscard]] const Token& current() const;

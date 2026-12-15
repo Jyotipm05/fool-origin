@@ -344,6 +344,7 @@ void SymbolTablePass0::register_declaration(DeclNode* decl) {
         if (fn->m_is_pub) m_pub_functions.emplace(fn->m_owner, key);
         if (fn->m_owner != INVALID_SYMBOL_ID) m_methods[fn->m_owner].push_back(fn);
         else m_functions[key].push_back(fn);
+        if (fn->m_is_constx && fn->m_owner == INVALID_SYMBOL_ID) m_const_functions.emplace(key, fn);   // calls in the constant expressions that follow may run it
     } else if (auto* cls = dynamic_cast<ClassDeclNode*>(decl)) {
         if (!m_classes.emplace(cls->m_name, cls).second) redefinition(cls->m_is_struct ? "struct" : "class", cls->m_name);
         for (VarDeclNode* member : cls->m_statics) register_declaration(member);   // `Class::name`, like a variable of a namespace `Class`
@@ -380,7 +381,7 @@ void SymbolTablePass0::register_declaration(DeclNode* decl) {
         }
         m_globals.emplace(key, var);
         if (var->m_kind == BindingKind::Constx && var->m_initializer != nullptr) {
-            ConstEvaluator evaluator(m_definitions, m_diag, m_target.m_pointer_width, var->m_namespace);
+            ConstEvaluator evaluator(m_definitions, m_diag, m_target.m_pointer_width, var->m_namespace, &m_const_functions);
             if (auto value = evaluator.evaluate(var->m_initializer)) m_definitions[key] = *value;
         }
     }

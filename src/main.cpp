@@ -433,7 +433,23 @@ void check_single_file(const fs::path& path, const std::string& source, const fo
     diag.set_current_file(path.string());
     fool::Arena arena;
     std::string expanded;
-    fool::ModuleAST* module = fool::parse_with_local_macros(source, path.string(), arena, diag, &expanded);   // null: the file has no macros
+    // `$( ... )` of the file's own macros runs the file's own `constx fn` and constants
+    std::unique_ptr<fool::ConstEnvironment> environment;
+    const auto evaluator_for = [&](const fool::ModuleAST& ast) -> fool::MacroEvaluator {
+        environment = std::make_unique<fool::ConstEnvironment>(std::vector<const fool::ModuleAST*>{&ast}, target.m_pointer_width);
+        return [&environment](const std::string&, const fool::ExprNode* expression, std::string& problem) -> std::optional<fool::MacroValue> {
+            const auto value = environment->evaluate(expression, problem);
+            if (!value) return std::nullopt;
+            fool::MacroValue out;
+            switch (value->m_kind) {
+                case fool::ConstValue::Kind::Int: out.m_kind = fool::MacroValue::Kind::Int; out.m_int = value->m_int; break;
+                case fool::ConstValue::Kind::Float: out.m_kind = fool::MacroValue::Kind::Float; out.m_float = value->m_float; break;
+                case fool::ConstValue::Kind::Bool: out.m_kind = fool::MacroValue::Kind::Bool; out.m_bool = value->m_bool; break;
+            }
+            return out;
+        };
+    };
+    fool::ModuleAST* module = fool::parse_with_local_macros(source, path.string(), arena, diag, &expanded, evaluator_for);   // null: the file has no macros
     if (module != nullptr && options.m_expand) std::cout << "/* ---- " << path.generic_string() << " (macros expanded) ---- */\n" << expanded << "\n";
     if (module == nullptr) module = options.m_cache->parse_cached(source, path, target.to_string(), arena, diag);
     fool::assign_source_file(module, path.string());

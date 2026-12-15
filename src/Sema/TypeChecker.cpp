@@ -576,7 +576,7 @@ namespace fool {
                 var->m_type, it->second, var->m_span, "constant");
             return;
         }
-        const ConstEvaluator evaluator(m_pass0.definitions(), m_diag, m_pass0.target().m_pointer_width, m_namespace);
+        const ConstEvaluator evaluator(m_pass0.definitions(), m_diag, m_pass0.target().m_pointer_width, m_namespace, &m_pass0.const_functions());
         if (const auto value = evaluator.evaluate(var->m_initializer, /*report=*/false)) {
             check_const_fits_type(var->m_type, *value, var->m_span, "variable");
         }
@@ -655,7 +655,7 @@ namespace fool {
             }
             declare(make_binding(param.m_name, param.m_type, param.m_is_const ? BindingKind::Immutable : BindingKind::Mutable, param.m_span));
             if (param.m_default_value != nullptr) {
-                ConstEvaluator evaluator(m_pass0.definitions(), m_diag, m_pass0.target().m_pointer_width, m_namespace);
+                ConstEvaluator evaluator(m_pass0.definitions(), m_diag, m_pass0.target().m_pointer_width, m_namespace, &m_pass0.const_functions());
                 if (auto value = evaluator.evaluate(param.m_default_value, /*report=*/false)) {
                     check_const_fits_type(param.m_type, *value, param.m_span, "parameter default");
                 }
@@ -682,7 +682,7 @@ namespace fool {
     // ---------------------------------------------------------------------------------------------
 
     const ConditionalBranch *TypeCheckerPass2::select_branch(const ConditionalStmt *stmt, const bool report) const {
-        const ConstEvaluator evaluator(m_pass0.definitions(), m_diag, m_pass0.target().m_pointer_width, m_namespace);
+        const ConstEvaluator evaluator(m_pass0.definitions(), m_diag, m_pass0.target().m_pointer_width, m_namespace, &m_pass0.const_functions());
         for (const ConditionalBranch &branch: stmt->m_branches) {
             if (branch.m_condition == nullptr) return &branch; // @else
             const auto value = evaluator.evaluate(branch.m_condition, report);
@@ -738,7 +738,7 @@ namespace fool {
             } else if (ret->m_value != nullptr) {
                 const size_t errors_before_const_checks = m_diag.error_count();
                 const ConstTable constants = visible_constants(); // must outlive the evaluator, which keeps a reference
-                const ConstEvaluator evaluator(constants, m_diag, m_pass0.target().m_pointer_width, m_namespace);
+                const ConstEvaluator evaluator(constants, m_diag, m_pass0.target().m_pointer_width, m_namespace, &m_pass0.const_functions());
                 if (const auto value = evaluator.evaluate(ret->m_value, /*report=*/false)) {
                     check_const_fits_type(rt, *value, ret->m_span, "return value");
                 }
@@ -828,7 +828,7 @@ namespace fool {
 
         const size_t errors_before_const_checks = m_diag.error_count();
         const ConstTable constants = visible_constants(); // must outlive the evaluator, which keeps a reference
-        const ConstEvaluator evaluator(constants, m_diag, m_pass0.target().m_pointer_width, m_namespace);
+        const ConstEvaluator evaluator(constants, m_diag, m_pass0.target().m_pointer_width, m_namespace, &m_pass0.const_functions());
         std::optional<ConstValue> constant;
         if (var->m_kind == BindingKind::Constx) {
             if (var->m_initializer != nullptr) {

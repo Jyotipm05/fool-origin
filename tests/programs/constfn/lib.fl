@@ -1,0 +1,33 @@
+/*
+   A `pub` macro whose `$( ... )` runs a `constx fn` of the file that defines the macro: the importer does not need to see the function.
+*/
+
+module tests:programs:constfn:lib;
+
+constx LIMIT: u32 = 1 << 20;
+
+constx fn bits_for(n: u32) -> u32 {
+    var bits: u32 = 0;
+    var capacity: u32 = 1;
+    while (capacity < n) {
+        capacity = capacity << 1;
+        bits += 1;
+    }
+    return bits;
+}
+
+pub macro bits_needed(n: literal) -> expr {
+    $(bits_for($n))
+}
+
+pub macro capacity_for(n: literal) -> expr {
+    $(1 << bits_for($n))
+}
+
+pub macro within_limit(n: literal) -> expr {
+    $if $($n <= LIMIT) {
+        true
+    } $else {
+        false
+    }
+}

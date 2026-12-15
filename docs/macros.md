@@ -28,7 +28,7 @@ Differences from the proposal below:
 
 | Proposal | Step B |
 | :--- | :--- |
-| `$(expr)` macro-level code | not yet: it needs the interpreter of step C; use parameters. `$(name)` is an error with that explanation |
+| `$(expr)` macro-level code | **done (step C)**: a constant expression run while the macro expands; its value is written into the expansion as a literal. See "Step C" below |
 | attribute macros before a declaration | **done, spelled `$[name(args)]`**: the declaration is the macro's first parameter (`target: item`); the macro only adds items or members beside it. `$serialize` stays a built-in directive (`$[serialize(...)]` is accepted too) |
 | free names in a template resolve where the macro is written | only the locals a template declares are renamed; other names resolve where the macro is called, so a `pub` macro should name its helpers through `$`-macros or qualified paths |
 | origin tracking of every token | tokens that came from a template carry the span of the call; tokens of an argument keep their own |
@@ -47,6 +47,30 @@ Added with attribute macros and recursion:
 - `$list...` writes the elements of a list separated by commas, to pass the list on to a call: `$total($rest...)`. A macro that calls itself
   with `$rest...` walks a list first-and-rest, ending with `$if rest { ... } $else { ... }`. Calls in a template that produce statements
   or items take their `;` like a call in a function body.
+
+**Step C: constant evaluation.**
+
+- `constx fn name(params) -> T { ... }` is an ordinary function that the compiler can also run. It is called at run time like any other
+  function; in a constant expression (`constx X: u64 = fibonacci(50);`, a local `constx`, a macro's `$( ... )`) the compiler runs it.
+  A `constx` initializer may call the `constx fn` declared *above* it in the module (`constx` keeps its declare-before-use rule).
+- What a constant evaluation can run: parameters (also labelled and default ones), local `var`/`const` of integer, float, bool and char
+  types, assignment and compound assignment, `if`/`else`, `while`, `for`, `break`, `continue`, `return`, every operator and cast the
+  constant folder already knows, and calls of other `constx fn` (recursion included). Every store is checked against the declared type
+  (`the value 300 of 'x' does not fit its type`), integer overflow and division by zero are errors.
+- Limits: 2,000,000 steps, 200 nested calls and 384 KiB of the compiler's own stack per evaluation (whichever is hit first; the stack budget
+  keeps a runaway recursion from crashing the compiler on platforms with a small main-thread stack, so the errors after it in the file are
+  still reported). An error is reported at the call in the program and names the
+  functions it went through and the line: `... (constant evaluation: down -> down, line 52)`.
+- Not yet: strings, arrays, `Vec`, pointers, structs, methods and generic functions in a constant evaluation. These need the simulated
+  memory of step D. Calling a function that is not `constx` is an error that says so.
+- `$( expression )` inside a macro template: the holes in it are filled first (`$($n - 1)`), then it is evaluated and the value written
+  as a literal (an integer, a float or `true`/`false`). It may use literals, operators, the `constx` constants and the `constx fn` of
+  the files that define the macro and of the modules that file imports, so a `pub` macro can compute with its own helpers while its
+  importer never sees them. `$if $( condition ) { ... } $else { ... }` chooses by a bool and ends a recursion by a count
+  (`$if $($n > 0) { 1 + $ones($($n - 1)) } $else { 0 }`), and `$ident("slot_", $($n + 1))` builds a name from a computed number.
+- Design note: the interpreter works on the syntax tree (the scalar subset above), not on MIR. The tree is what exists when constants and
+  macros are expanded, before names and types are resolved, so it runs without the rest of the pipeline. The MIR interpreter with simulated
+  memory stays the plan for step D, where a macro is a whole function that builds code with `Vec` and `String`.
 
 Nested brace initializers (a matrix or a tensor of any rank in one flat buffer):
 
@@ -67,7 +91,8 @@ Nested brace initializers (a matrix or a tensor of any rank in one flat buffer):
 - Errors inside a macro *definition* (a wrong kind, a bad `for` clause, a parameter declared twice) used to disappear with the silent
   first parse; they are now reported when the file is expanded.
 
-Tests: `tests/run/macros_nested.fl`, `tests/programs/tensors` (the type and its braces from another module),
+Tests: `tests/run/constx_fn.fl`, `tests/negative/constx_fn_errors.fl`, `tests/run/macros_const.fl`, `tests/programs/constfn` (a `pub`
+macro that runs its module's `constx fn`), `tests/negative/macro_const_errors.fl`, `tests/run/macros_nested.fl`, `tests/programs/tensors` (the type and its braces from another module),
 `tests/negative/macro_nested_errors.fl`, `tests/run/macros_recursion.fl` (recursion over lists, `$len`, `$name_of`, attributes at module level, stacked, and on a class
 member), `tests/negative/macro_attribute_errors.fl`, `tests/run/macros.fl` (statements, expressions, hygiene, lists, optionals, defaults, named arguments, `$ident`, `$str`,
 generated items, nested calls), `tests/programs/macros` (macros across modules, private macros used by a `pub` one) and
@@ -388,7 +413,7 @@ Each step is useful alone and can be tested alone.
 | :--- | :--- | :--- |
 | A | constructors and destructors with the drop and move rules (`dtor` runs; moves are checked) | the current work |
 | B | **declarative macros (done)**: `$name` token, `macro` item, fragment parsing, template directives, hygiene, expansion loop, `--expand`, origin tracking, `tests/macros` | no compile-time execution |
-| C | a MIR interpreter with simulated memory and limits; `constx fn` | steps A and B are independent of it |
+| C | **constant evaluation (done, first half)**: `constx fn` run by an interpreter with limits, `$( ... )` in templates. The simulated memory (`Vec`, `String`, pointers) that procedural macros need comes with step D | steps A and B are independent of it |
 | D | **procedural macros**: `macro fn`, the `@std:macro` API, `$code`, the sandbox, caching | C |
 | E | derives: `$derive(Eq, Debug, ...)`; `$serialize` rewritten as a Fool macro (one more piece of the compiler that no longer needs C++, towards self-hosting) | D |
 | F | semantic macros (after symbol resolution), if a real case needs them | E |

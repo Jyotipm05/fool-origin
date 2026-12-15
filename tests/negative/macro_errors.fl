@@ -49,7 +49,7 @@ macro forever(x: expr) -> expr {
 }
 
 macro compute(x: expr) -> expr {
-    $(x + 1)
+    $(x + 1)                                      /* a parameter is written $x inside $( ): a bare name is a constant */
 }
 
 $named(7)                                        // expect-error: the argument 'name' of '$named' is not a single name
@@ -67,7 +67,7 @@ fn main() -> i32 {
     $refuse(a + 1);                              // expect-error: refused: a + 1
     var j: i32 = $stray(1);                      // expect-error: '$y' is not a parameter of the macro
     var k: i32 = $forever(1);                    // expect-error: macro expansion is nested 64 deep
-    var l: i32 = $compute(1);                    // expect-error: needs compile-time evaluation
+    var l: i32 = $compute(1);                    // expect-error: 'x' is not a known compile-time constant
     var m: i32 = $twice(1, 2);                   // expect-error: too many arguments for '$twice'
     return 0;
 }

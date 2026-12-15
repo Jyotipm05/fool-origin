@@ -1,0 +1,76 @@
+/*
+   A constant expression runs `constx fn` only, with integers, floats, bools and chars, inside limits; every failure is reported at the
+   call that was being evaluated and names the functions it went through.
+*/
+
+module tests:negative:constx_fn_errors;
+
+fn plain(x: i32) -> i32 {
+    return x + 1;
+}
+
+constx fn small(x: i32) -> u8 {
+    return x as u8;
+}
+
+constx fn too_big(x: i32) -> i32 {
+    var out: i32 = x;
+    for (var i: i32 = 0; i < 40; i += 1) {
+        out = out * 3;
+    }
+    return out;
+}
+
+constx fn forever() -> i32 {
+    var n: i32 = 0;
+    while (true) {
+        n = n + 1;
+        if (n < 0) {
+            return n;
+        }
+    }
+    return 0;
+}
+
+constx fn down(n: i32) -> i32 {
+    return down(n + 1);
+}
+
+constx fn nothing() {
+}
+
+constx fn assign_param(x: i32) -> i32 {
+    x = 3;
+    return x;
+}
+
+constx fn with_text(s: String) -> i32 {
+    return 1;
+}
+
+constx fn divide(a: i32, b: i32) -> i32 {
+    return a / b;
+}
+
+constx A: i32 = plain(1);                       // expect-error: 'plain' is not a constx function
+constx B: i32 = later(1);                       // expect-error: is not a constx function declared above this point
+constx C: i32 = too_big(2);                     // expect-error: the value
+constx D: i32 = forever();                      // expect-error: ran more than
+constx E: i32 = down(0);                        // expect-error: calls deep
+constx F: i32 = nothing();                      // expect-error: returns nothing
+constx G: i32 = assign_param(1);                // expect-error: is a constant (or a parameter) and cannot be assigned
+constx H: i32 = divide(1, 0);                   // expect-error: division by zero
+constx J: i32 = square_missing_args();          // expect-error: is not a constx function declared above this point
+constx K: i32 = divide(1);                      // expect-error: needs the argument 'b'
+constx L: i32 = divide(1, 2, 3);                // expect-error: too many arguments
+constx M: i32 = divide(1, b = 2, a = 3);        // expect-error: too many arguments
+constx N: i32 = divide(1, c = 2);               // expect-error: has no parameter 'c'
+constx O: i32 = with_text(1);                   // expect-error: a constant expression cannot hold
+
+constx fn later(x: i32) -> i32 {
+    return x;
+}
+
+fn main() -> i32 {
+    return 0;
+}

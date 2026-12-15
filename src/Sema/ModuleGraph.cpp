@@ -487,6 +487,8 @@ bool ModuleGraphPass1::expand_macros() {
     const size_t errors_before = m_diag.error_count();
 
     // What each file can call: its own macros, the `pub` ones of the other files of its modules, and the `pub` ones of what it imports.
+    // A `$( ... )` of a macro may also run the `constx fn` and use the constants of the same files.
+    std::map<std::string, std::vector<const ModuleAST*>> const_sources;
     for (const PendingMacroFile& pending : m_pending_macros) {
         const ModuleFile& file = m_files[pending.m_file];
         MacroScope scope;
@@ -503,11 +505,15 @@ bool ModuleGraphPass1::expand_macros() {
             }
         };
         add(pending.m_first, false, nullptr);
+        std::vector<const ModuleAST*> sources{pending.m_first};
         for (SymbolID section : pending.m_first->m_module_sections) {
             const auto module = m_modules.find(std::string(text_of(section)));
             if (module == m_modules.end()) continue;
             for (const ModuleFile& other : module->second.m_files) {
-                if (other.m_ast != pending.m_first) add(other.m_ast, true, nullptr);
+                if (other.m_ast != pending.m_first) {
+                    add(other.m_ast, true, nullptr);
+                    sources.push_back(other.m_ast);
+                }
             }
         }
         std::vector<ImportDeclNode*> imports;
@@ -524,17 +530,40 @@ bool ModuleGraphPass1::expand_macros() {
                 const auto module = m_modules.find(std::string(text_of(target.m_module)));
                 if (module == m_modules.end()) continue;
                 for (const ModuleFile& other : module->second.m_files) {
-                    if (target.m_units.contains(unit_key(other.m_path.string()))) add(other.m_ast, true, imp->m_selective ? &only : nullptr, &aliases);
+                    if (target.m_units.contains(unit_key(other.m_path.string()))) {
+                        add(other.m_ast, true, imp->m_selective ? &only : nullptr, &aliases);
+                        sources.push_back(other.m_ast);
+                    }
                 }
             }
         }
         m_macro_scopes[file.m_path.string()] = std::move(scope);
+        const_sources[file.m_path.string()] = std::move(sources);
     }
 
+    std::map<std::string, std::unique_ptr<ConstEnvironment>> environments;
+    const MacroEvaluator evaluate = [&](const std::string& path, const ExprNode* expression, std::string& problem) -> std::optional<MacroValue> {
+        const auto sources = const_sources.find(path);
+        if (sources == const_sources.end()) {
+            problem = "the file of the macro is not known";
+            return std::nullopt;
+        }
+        auto& environment = environments[path];
+        if (!environment) environment = std::make_unique<ConstEnvironment>(sources->second, m_target.m_pointer_width);
+        const auto value = environment->evaluate(expression, problem);
+        if (!value) return std::nullopt;
+        MacroValue out;
+        switch (value->m_kind) {
+            case ConstValue::Kind::Int: out.m_kind = MacroValue::Kind::Int; out.m_int = value->m_int; break;
+            case ConstValue::Kind::Float: out.m_kind = MacroValue::Kind::Float; out.m_float = value->m_float; break;
+            case ConstValue::Kind::Bool: out.m_kind = MacroValue::Kind::Bool; out.m_bool = value->m_bool; break;
+        }
+        return out;
+    };
     MacroExpander expander(m_arena, m_diag, [this](const std::string& path) -> const MacroScope* {
         const auto found = m_macro_scopes.find(path);
         return found == m_macro_scopes.end() ? nullptr : &found->second;
-    });
+    }, evaluate);
     for (PendingMacroFile& pending : m_pending_macros) {
         ModuleFile& file = m_files[pending.m_file];
         m_diag.set_current_file(file.m_path.string());
