@@ -1,0 +1,41 @@
+/*
+   Nested brace initializers are checked where they are written: the braces must be well formed, every row the same shape, a type
+   needs a macro declared `for` it, and a `for` macro must take the braces.
+*/
+
+module tests:negative:macro_nested_errors;
+
+class Grid {
+    cells: i32;
+}
+
+class Plain {
+    cells: i32;
+}
+
+macro grid_literal(init: nested) -> expr for Grid {
+    $count(init)
+}
+
+macro shape(init: nested) -> expr {
+    $depth(init) + $dims(init)
+}
+
+macro wrong_for(x: expr) -> expr for Grid {      // expect-error: a macro 'for Grid' produces 'expr' and takes the braces as its last parameter
+    $x
+}
+
+macro flat_list(init: nested) -> expr {
+    $count(init)
+}
+
+fn main() -> i32 {
+    var ragged: Grid = {{1, 2}, {3}};                       // expect-error: the rows are not the same shape: element 1 is 2 but element 2 is 1
+    var mixed: Grid = {1, {2, 3}};                          // expect-error: the braces mix values and nested '{ }' at the same level
+    var empty: Grid = {{1}, {}};                            // expect-error: has an empty '{ }'
+    var plain: Plain = {1, 2};                              // expect-error: no macro turns braces into a 'Plain'
+    var a: i32 = $flat_list(1 + 2);                         // expect-error: is not a '{ ... }'
+    var b: i32 = $flat_list({1, 2, {3}, });                 // expect-error: the braces mix values and nested '{ }' at the same level
+    var c: i32 = $flat_list({1 +, 2});                      // expect-error: has a value that is not an expression
+    return 0;
+}

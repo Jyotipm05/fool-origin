@@ -975,7 +975,7 @@ fn main() -> i32 {
 
 | Piece | Meaning |
 | :--- | :--- |
-| `name: kind` | a parameter. Kinds: `expr`, `stmt`, `block` (`{ ... }`), `type`, `ident` (one name), `path` (`a:b` or `a::b`), `literal`, `item` (one declaration), `tokens` (anything). The parser of the call checks that the argument is exactly one fragment of its kind |
+| `name: kind` | a parameter. Kinds: `expr`, `stmt`, `block` (`{ ... }`), `type`, `ident` (one name), `path` (`a:b` or `a::b`), `literal`, `item` (one declaration), `nested` (braces nested to any depth), `tokens` (anything). The parser of the call checks that the argument is exactly one fragment of its kind |
 | `name: kind...` / `kind?` / `kind = value` | any number of arguments (a list, only as the last parameter) / an optional one / a default |
 | `-> expr`, `stmts`, `items`, `members`, `type` | what the macro produces, and so where its call may stand: in an expression, in a function body, at the top level of a module, in a class body, in a type |
 | `$name` | the argument. An `expr` of more than one token is parenthesized, so `$twice(a + 1)` with the template `$x * 2` is `(a + 1) * 2` |
@@ -987,6 +987,7 @@ fn main() -> i32 {
 | `name = value` in a call | an argument by the parameter's name |
 | `$list...` | the elements of a list parameter separated by commas, to pass the list on: `$total($rest...)` |
 | `$len(list)` | the number of elements of a list, as an integer literal |
+| `$depth(x)`, `$dims(x)`, `$count(x)`, `$flat(x)` | for a `nested` parameter: the number of levels, the size of each level, the number of values, the values row by row (the last two also with `$for`) |
 | `$name_of(target)` | the name a declaration introduces (for an attribute macro, see below); also usable inside `$ident(...)` |
 
 A macro that declares locals is hygienic: the `var tmp` of `swap` is renamed in each expansion (`tmp$1`), so it never meets a `tmp` in
@@ -1016,6 +1017,21 @@ macro twin(target: item) -> items {
 $[twin]
 fn five() -> i32 { return 5; }       /* also declares five_twin() */
 ```
+
+**Nested brace initializers.** A parameter of kind `nested` takes braces nested to any depth, so a matrix or a tensor (stored in one flat
+buffer) can be written as it looks, and the macro reads the shape from the nesting. A macro declared `for Type` writes the initializer of
+that type, so no call is written:
+
+```
+macro tensor_literal(init: nested) -> expr for Tensor {
+    $put_values($put_dims(Tensor::create(), $dims(init)), $flat(init))     /* $dims({{1, 2, 3}, {4, 5, 6}}) is 2, 3 */
+}
+
+var m: Tensor = {{1, 2, 3}, {4, 5, 6}};      /* rank 2, 2 by 3; with {{{...}}} the rank is 3, and so on */
+```
+
+The rows must have the same shape (`the rows are not the same shape: element 1 is 2 but element 2 is 1`). Today the braces are read in
+`var`, `const` and `constx` declarations that write the type; elsewhere write `$tensor_literal({ ... })`.
 
 Every error names the call: an unknown macro, a missing, extra or ill-formed argument (with the macro's signature), a macro called
 where its result does not fit (`produces statements, but it is called where an expression is expected`), and anything the template

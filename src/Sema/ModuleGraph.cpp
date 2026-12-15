@@ -139,7 +139,7 @@ void ModuleGraphPass1::add_source_file(const std::filesystem::path& path) {
         scratch.set_echo(false);
         Parser first(macro_tokens, m_arena, scratch);
         ast = first.parse_module();
-        has_macros = !ast->m_macros.empty() || !ast->m_macro_calls.empty();
+        has_macros = !ast->m_macros.empty() || !ast->m_macro_calls.empty() || uses_brace_init(macro_tokens);
         if (!has_macros) {
             Parser plain(macro_tokens, m_arena, m_diag);
             ast = plain.parse_module();

@@ -1,0 +1,22 @@
+/*
+   Program test: a type's brace initializer comes from the module that declares the type. This file has no macro of its own; it
+   imports `Tensor` and writes `var t: Tensor = {{...}};`, and the `pub` macro of `lib` declared `for Tensor` turns the braces into
+   code. The rows may be any depth, so the number of dimensions is read from the nesting.
+*/
+// expect-exit: 0
+
+module tests:programs:tensors:main;
+
+#import @std:core;
+#import lib;
+
+fn main() -> i32 {
+    var bad: i32 = 0;
+    var row: Tensor = {1, 2, 3, 4};
+    var grid: Tensor = {{1, 2}, {3, 4}, {5, 6}};
+    var block: Tensor = {{{1}, {2}}, {{3}, {4}}, {{5}, {6}}, {{7}, {8}}};
+    if (row.dims.len() != 1 || row.data.len() != 4) { bad = bad + 1; }
+    if (grid.dims.len() != 2 || grid.dims.get(0) != 3 || grid.dims.get(1) != 2 || grid.data.get(5) != 6) { bad = bad + 1; }
+    if (block.dims.len() != 3 || block.dims.get(0) != 4 || block.dims.get(2) != 1 || block.data.len() != 8) { bad = bad + 1; }
+    return bad;
+}

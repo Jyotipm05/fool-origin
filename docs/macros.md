@@ -48,7 +48,27 @@ Added with attribute macros and recursion:
   with `$rest...` walks a list first-and-rest, ending with `$if rest { ... } $else { ... }`. Calls in a template that produce statements
   or items take their `;` like a call in a function body.
 
-Tests: `tests/run/macros_recursion.fl` (recursion over lists, `$len`, `$name_of`, attributes at module level, stacked, and on a class
+Nested brace initializers (a matrix or a tensor of any rank in one flat buffer):
+
+- The argument kind `nested` is braces to any depth, `{ {1, 2}, {3, 4} }`, with an expression at each innermost place (trailing commas are
+  fine; `{ }` is not). The parser of the call checks the nesting recursively, so a stray `,` or a value that is not an expression is
+  reported at the call.
+- `$depth(x)` is the number of levels, `$dims(x)` the size of each level (`2, 3, 2`), `$count(x)` the number of values, `$flat(x)` the values
+  row by row; the last two lists can be walked with `$for v in $flat(x) { ... }` and `$for n in $dims(x) { ... }`. `$for row in x { ... }`
+  walks the elements of the outer braces (a nested element is itself a `nested` argument, so a macro can recurse into it). The rows must be
+  the same shape: `the rows are not the same shape: element 1 is 2 but element 2 is 1`, and values may not share a level with `{ }`.
+- `macro name(init: nested) -> expr for Tensor { ... }` (or `(ty: type, init: nested)`) is the initializer of the type `Tensor`:
+  `var t: Tensor = { ... };` (also `const` and `constx`, with the type written) is replaced by the macro's expression with the braces as
+  `init`. The macro is found like any macro (this module, or a `pub` one of a module that is imported), so the type's module ships its
+  braces with it. A type with no such macro reports `no macro turns braces into a 'T'`. Braces elsewhere (assignments, arguments,
+  `return`) are not read yet; write `$name({ ... })`, which any `nested` macro accepts.
+- Templates cannot emit an unbalanced bracket (`$for ... { f( }`): the body of a `$for` is found by matching brackets. Build nested calls
+  with a macro that calls itself (`$put(f($acc, $first), $rest...)`) as in `tests/run/macros_nested.fl`.
+- Errors inside a macro *definition* (a wrong kind, a bad `for` clause, a parameter declared twice) used to disappear with the silent
+  first parse; they are now reported when the file is expanded.
+
+Tests: `tests/run/macros_nested.fl`, `tests/programs/tensors` (the type and its braces from another module),
+`tests/negative/macro_nested_errors.fl`, `tests/run/macros_recursion.fl` (recursion over lists, `$len`, `$name_of`, attributes at module level, stacked, and on a class
 member), `tests/negative/macro_attribute_errors.fl`, `tests/run/macros.fl` (statements, expressions, hygiene, lists, optionals, defaults, named arguments, `$ident`, `$str`,
 generated items, nested calls), `tests/programs/macros` (macros across modules, private macros used by a `pub` one) and
 `tests/negative/macro_errors.fl` (every error).

@@ -86,6 +86,7 @@ const char* kind_description(MacroKind kind) {
         case MacroKind::Literal: return "literal";
         case MacroKind::Item: return "item";
         case MacroKind::Tokens: return "tokens";
+        case MacroKind::Nested: return "nested";
     }
     return "tokens";
 }
@@ -136,6 +137,80 @@ std::string signature(const MacroDef& def) {
     return out + ")";
 }
 
+/// A `nested` argument read as a tree: a row of rows (`{ {1, 2}, {3, 4} }`) or of values (`{1, 2}`).
+struct NestedNode {
+    bool m_group{false};
+    size_t m_open{0};                    ///< a row: the index of its `{` and `}` in the argument's tokens
+    size_t m_close{0};
+    std::vector<Token> m_leaf;           ///< a value (when !m_group)
+    std::vector<NestedNode> m_children;  ///< the elements of a row (when m_group)
+};
+
+/// Reads tokens[open .. matching close] (already checked by `Parser::fits_fragment`).
+NestedNode read_nested(const std::vector<Token>& t, size_t open, size_t close) {
+    NestedNode node;
+    node.m_group = true;
+    node.m_open = open;
+    node.m_close = close;
+    size_t start = open + 1;
+    int depth = 0;
+    for (size_t i = open + 1; i <= close; ++i) {
+        const TokenKind k = t[i].m_kind;
+        if (i != close) {
+            if (opens(k)) ++depth;
+            if (closes(k)) --depth;
+        }
+        if (i != close && !(depth == 0 && k == TokenKind::Comma)) continue;
+        if (start < i) {
+            if (t[start].m_kind == TokenKind::OpenBrace) {
+                node.m_children.push_back(read_nested(t, start, matching(t, start, i)));
+            } else {
+                NestedNode leaf;
+                leaf.m_leaf.assign(t.begin() + static_cast<std::ptrdiff_t>(start), t.begin() + static_cast<std::ptrdiff_t>(i));
+                node.m_children.push_back(std::move(leaf));
+            }
+        }
+        start = i + 1;
+    }
+    return node;
+}
+
+/// The size of each level of a regular nesting, outermost first, or the reason it is not regular.
+std::optional<std::string> nested_shape(const NestedNode& node, std::vector<size_t>& dims) {
+    dims.clear();
+    if (!node.m_group) return std::nullopt;
+    dims.push_back(node.m_children.size());
+    const bool rows = node.m_children.front().m_group;
+    std::vector<size_t> first;
+    for (size_t k = 0; k < node.m_children.size(); ++k) {
+        const NestedNode& child = node.m_children[k];
+        if (child.m_group != rows) return "the braces mix values and nested '{ }' at the same level (element " + std::to_string(k + 1) + ")";
+        if (!rows) continue;
+        std::vector<size_t> shape;
+        if (auto problem = nested_shape(child, shape)) return problem;
+        if (k == 0) {
+            first = shape;
+        } else if (shape != first) {
+            auto spell = [](const std::vector<size_t>& s) {
+                std::string text;
+                for (size_t n : s) text += (text.empty() ? "" : "x") + std::to_string(n);
+                return text;
+            };
+            return "the rows are not the same shape: element 1 is " + spell(first) + " but element " + std::to_string(k + 1) + " is " + spell(shape);
+        }
+    }
+    if (rows) dims.insert(dims.end(), first.begin(), first.end());
+    return std::nullopt;
+}
+
+void flatten_nested(const NestedNode& node, std::vector<const NestedNode*>& out) {
+    if (!node.m_group) {
+        out.push_back(&node);
+        return;
+    }
+    for (const NestedNode& child : node.m_children) flatten_nested(child, out);
+}
+
 /// What a parameter (or a `$for` variable) stands for while a template is filled.
 struct Bound {
     MacroKind m_kind{MacroKind::Tokens};
@@ -147,7 +222,7 @@ struct Bound {
 using Env = std::map<SymbolID, Bound>;
 
 /// The text an argument contributes to `$ident`, `$str`, `$error` and `$note`.
-bool is_directive(std::string_view name) { return name == "ident" || name == "str" || name == "error" || name == "note" || name == "name_of" || name == "len"; }
+bool is_directive(std::string_view name) { return name == "ident" || name == "str" || name == "error" || name == "note" || name == "name_of" || name == "len" || name == "dims" || name == "depth" || name == "flat" || name == "count"; }
 
 /// Fills the holes of one macro's template for one call.
 class Substituter {
@@ -322,6 +397,44 @@ private:
             error("'$" + name + "(' is not closed");
             return end;
         }
+        if (name == "dims" || name == "depth" || name == "flat" || name == "count") {
+            if (close != open + 2 || t[open + 1].m_kind != TokenKind::Identifier || !m_env.contains(t[open + 1].m_symbol_id) ||
+                m_env.at(t[open + 1].m_symbol_id).m_kind != MacroKind::Nested || m_env.at(t[open + 1].m_symbol_id).m_values.size() != 1) {
+                error("'$" + name + "' takes one parameter of kind 'nested': '$" + name + "(init)'");
+                return close + 1;
+            }
+            const std::vector<Token>& braces = m_env.at(t[open + 1].m_symbol_id).m_values.front();
+            const NestedNode tree = read_nested(braces, 0, braces.size() - 1);
+            std::vector<size_t> dims;
+            if (const auto problem = nested_shape(tree, dims)) {
+                error(*problem);
+                return close + 1;
+            }
+            auto push_number = [&](size_t n) { push(make_synthetic(TokenKind::IntegerLiteral, std::to_string(n), m_call)); };
+            if (name == "depth") {
+                push_number(dims.size());
+            } else if (name == "dims") {
+                for (size_t k = 0; k < dims.size(); ++k) {
+                    if (k != 0) push(make_synthetic(TokenKind::Comma, ",", m_call));
+                    push_number(dims[k]);
+                }
+            } else {
+                std::vector<const NestedNode*> leaves;
+                flatten_nested(tree, leaves);
+                if (name == "count") {
+                    push_number(leaves.size());
+                } else {
+                    for (size_t k = 0; k < leaves.size(); ++k) {
+                        if (k != 0) push(make_synthetic(TokenKind::Comma, ",", m_call));
+                        const bool wrap = leaves[k]->m_leaf.size() > 1;
+                        if (wrap) push(make_synthetic(TokenKind::OpenParen, "(", m_call));
+                        for (const Token& token : leaves[k]->m_leaf) push(token);
+                        if (wrap) push(make_synthetic(TokenKind::CloseParen, ")", m_call));
+                    }
+                }
+            }
+            return close + 1;
+        }
         if (name == "len" || name == "name_of") {
             if (close != open + 2 || t[open + 1].m_kind != TokenKind::Identifier || !m_env.contains(t[open + 1].m_symbol_id)) {
                 error("'$" + name + "' takes the name of one parameter: '$" + name + "(" + (name == "len" ? "list" : "target") + ")'");
@@ -367,34 +480,81 @@ private:
 
     /// `$for item in list { body }`
     size_t for_loop(const std::vector<Token>& t, size_t i, size_t end) {
+        // `$for item in list { ... }`, `$for item in nested_param { ... }` (its rows or values), `$for x in $flat(nested_param) { ... }`
+        // and `$for n in $dims(nested_param) { ... }`
+        const bool directive_source = i + 9 < end && t[i + 4].m_kind == TokenKind::Dollar && t[i + 5].m_kind == TokenKind::Identifier &&
+                                      t[i + 6].m_kind == TokenKind::OpenParen && t[i + 7].m_kind == TokenKind::Identifier &&
+                                      t[i + 8].m_kind == TokenKind::CloseParen;
+        const size_t body = directive_source ? i + 9 : i + 5;
         if (i + 5 >= end || t[i + 2].m_kind != TokenKind::Identifier || t[i + 3].m_kind != TokenKind::KwIn ||
-            t[i + 4].m_kind != TokenKind::Identifier || t[i + 5].m_kind != TokenKind::OpenBrace) {
+            !(directive_source || t[i + 4].m_kind == TokenKind::Identifier) || body >= end || t[body].m_kind != TokenKind::OpenBrace) {
             error("a loop is written '$for item in list { ... }'");
             return end;
         }
-        const size_t close = matching(t, i + 5, end);
+        const size_t close = matching(t, body, end);
         if (close >= end) {
             error("the body of '$for' is not closed");
             return end;
         }
         const SymbolID variable = t[i + 2].m_symbol_id;
-        const SymbolID list = t[i + 4].m_symbol_id;
+        const SymbolID list = directive_source ? t[i + 7].m_symbol_id : t[i + 4].m_symbol_id;
         const auto found = m_env.find(list);
-        if (found == m_env.end() || found->second.m_arity != MacroArity::Many) {
-            error("'" + std::string(text_of_symbol(list)) + "' is not a list parameter (declare it as 'name: kind...')");
+        const std::string source_name = directive_source ? std::string(text_of_symbol(t[i + 5].m_symbol_id)) : std::string();
+
+        struct Element {
+            MacroKind m_kind;
+            std::vector<Token> m_tokens;
+        };
+        std::vector<Element> elements;
+        const bool nested = found != m_env.end() && found->second.m_kind == MacroKind::Nested && found->second.m_values.size() == 1 &&
+                            found->second.m_arity != MacroArity::Many;
+        if (directive_source) {
+            const std::string word = source_name;
+            if (!nested || (word != "flat" && word != "dims")) {
+                error("'$for ... in $" + word + "(x)' needs '$flat' or '$dims' of a parameter of kind 'nested'");
+                return close + 1;
+            }
+            const std::vector<Token>& braces = found->second.m_values.front();
+            const NestedNode tree = read_nested(braces, 0, braces.size() - 1);
+            std::vector<size_t> dims;
+            if (const auto problem = nested_shape(tree, dims)) {
+                error(*problem);
+                return close + 1;
+            }
+            if (word == "dims") {
+                for (size_t n : dims) elements.push_back({MacroKind::Literal, {make_synthetic(TokenKind::IntegerLiteral, std::to_string(n), m_call)}});
+            } else {
+                std::vector<const NestedNode*> leaves;
+                flatten_nested(tree, leaves);
+                for (const NestedNode* leaf : leaves) elements.push_back({MacroKind::Expr, leaf->m_leaf});
+            }
+        } else if (nested) {
+            const std::vector<Token>& braces = found->second.m_values.front();
+            const NestedNode tree = read_nested(braces, 0, braces.size() - 1);
+            for (const NestedNode& child : tree.m_children) {
+                if (child.m_group) {
+                    elements.push_back({MacroKind::Nested, std::vector<Token>(braces.begin() + static_cast<std::ptrdiff_t>(child.m_open),
+                                                                              braces.begin() + static_cast<std::ptrdiff_t>(child.m_close) + 1)});
+                } else {
+                    elements.push_back({MacroKind::Expr, child.m_leaf});
+                }
+            }
+        } else if (found != m_env.end() && found->second.m_arity == MacroArity::Many) {
+            for (const std::vector<Token>& value : found->second.m_values) elements.push_back({found->second.m_kind, value});
+        } else {
+            error("'" + std::string(text_of_symbol(list)) + "' is not a list parameter (declare it as 'name: kind...' or 'name: nested')");
             return close + 1;
         }
-        const Bound source = found->second;   // the body may rebind names; iterate over a copy
         const std::optional<Bound> shadowed = m_env.contains(variable) ? std::optional<Bound>(m_env.at(variable)) : std::nullopt;
         const std::string outer_suffix = m_suffix;
-        for (const std::vector<Token>& value : source.m_values) {
-            Bound element;
-            element.m_kind = source.m_kind;
-            element.m_present = true;
-            element.m_values = {value};
-            m_env[variable] = std::move(element);
+        for (Element& element : elements) {
+            Bound bound;
+            bound.m_kind = element.m_kind;
+            bound.m_present = true;
+            bound.m_values = {std::move(element.m_tokens)};
+            m_env[variable] = std::move(bound);
             m_suffix = outer_suffix + "_" + std::to_string(++m_iteration);
-            emit(t, i + 6, close);
+            emit(t, body + 1, close);
         }
         m_suffix = outer_suffix;
         if (shadowed) m_env[variable] = *shadowed;
@@ -611,8 +771,37 @@ std::string render_tokens(const std::vector<Token>& tokens) {
     return out;
 }
 
+/// `var name: Type = {` ... : the index of the `=`, when `tokens[at]` starts such a declaration (var, const or constx).
+static std::optional<size_t> brace_init_at(const std::vector<Token>& t, size_t at, size_t end) {
+    if (at + 3 >= end || (t[at].m_kind != TokenKind::KwVar && t[at].m_kind != TokenKind::KwConst && t[at].m_kind != TokenKind::KwConstx) ||
+        t[at + 1].m_kind != TokenKind::Identifier || t[at + 2].m_kind != TokenKind::Colon) {
+        return std::nullopt;
+    }
+    int angle = 0;
+    for (size_t j = at + 3; j + 1 < end; ++j) {
+        const TokenKind k = t[j].m_kind;
+        if (k == TokenKind::Less) ++angle;
+        else if (k == TokenKind::Greater) --angle;
+        else if (k == TokenKind::Semicolon || k == TokenKind::OpenBrace) return std::nullopt;
+        else if (k == TokenKind::Equal && angle <= 0) return t[j + 1].m_kind == TokenKind::OpenBrace ? std::optional<size_t>{j} : std::nullopt;
+    }
+    return std::nullopt;
+}
+
+bool uses_brace_init(const std::vector<Token>& tokens) {
+    for (size_t i = 0; i < tokens.size(); ++i) {
+        if (brace_init_at(tokens, i, tokens.size())) return true;
+    }
+    return false;
+}
+
 bool mentions_macros(std::string_view source) {
     if (source.find("macro") != std::string_view::npos) return true;
+    for (size_t at = source.find('='); at != std::string_view::npos; at = source.find('=', at + 1)) {
+        size_t next = at + 1;
+        while (next < source.size() && std::isspace(static_cast<unsigned char>(source[next]))) ++next;
+        if (next < source.size() && source[next] == '{') return true;   // maybe `var x: Type = { ... };` (a false alarm costs a second parse)
+    }
     for (size_t at = source.find('$'); at != std::string_view::npos; at = source.find('$', at + 1)) {
         size_t end = at + 1;
         while (end < source.size() && (std::isalnum(static_cast<unsigned char>(source[end])) || source[end] == '_')) ++end;
@@ -633,7 +822,7 @@ ModuleAST* parse_with_local_macros(std::string_view source, const std::string& p
     scratch.set_echo(false);
     Parser first(tokens, arena, scratch);
     ModuleAST* ast = first.parse_module();
-    if (ast->m_macros.empty() && ast->m_macro_calls.empty()) {
+    if (ast->m_macros.empty() && ast->m_macro_calls.empty() && !uses_brace_init(tokens)) {
         Parser plain(tokens, arena, diag);
         return plain.parse_module();
     }
@@ -664,6 +853,7 @@ std::vector<Token> MacroExpander::expand_file(const ModuleAST& first, const std:
     for (const MacroCallSite& site : first.m_macro_calls) sites[site.m_begin] = &site;
     std::map<size_t, size_t> removed;
     for (const MacroDef& def : first.m_macros) removed[def.m_begin] = def.m_end;
+    for (const auto& [span, message] : first.m_macro_problems) m_diag.error(span, message);
     std::vector<Token> out;
     m_budget = MAX_TOKENS;
     expand_range(tokens, 0, tokens.size(), scope, 0, &sites, &removed, out);
@@ -688,6 +878,10 @@ void MacroExpander::expand_range(const std::vector<Token>& tokens, size_t begin,
             i = expand_attribute(tokens, i, end, scope, depth, sites, removed, out);
             continue;
         }
+        if (const auto equal = brace_init_at(tokens, i, end)) {
+            i = expand_brace_init(tokens, i, *equal, end, scope, depth, true, out);
+            continue;
+        }
         const bool call = token.m_kind == TokenKind::Dollar && i + 2 < end && tokens[i + 1].m_kind == TokenKind::Identifier &&
                           tokens[i + 2].m_kind == TokenKind::OpenParen && text_of_symbol(tokens[i + 1].m_symbol_id) != "serialize";
         if (!call) {
@@ -708,6 +902,45 @@ void MacroExpander::expand_range(const std::vector<Token>& tokens, size_t begin,
         }
         i = expand_call(tokens, i + 1, i + 3, close, close + 1, SourceSpan{token.m_span.m_start, tokens[close].m_span.m_end}, scope, depth, site, nullptr, out);
     }
+}
+
+size_t MacroExpander::expand_brace_init(const std::vector<Token>& tokens, size_t begin, size_t equal, size_t end, const MacroScope& scope, int depth,
+                                        bool report, std::vector<Token>& out) {
+    // `var name: Type = { ... }`: the macro written `for Type` turns the braces into an expression
+    const size_t open = equal + 1;
+    const size_t close = matching(tokens, open, end);
+    const size_t type_begin = begin + 3;
+    SymbolID head = INVALID_SYMBOL_ID;
+    for (size_t k = type_begin; k < equal && tokens[k].m_kind == TokenKind::Identifier; k += 2) {
+        head = tokens[k].m_symbol_id;
+        if (k + 1 >= equal || tokens[k + 1].m_kind != TokenKind::DoubleColon) break;
+    }
+    const MacroDef* hook = nullptr;
+    for (const auto& [name, def] : scope) {
+        if (head != INVALID_SYMBOL_ID && def->m_brace_for == head) hook = def;
+    }
+    out.insert(out.end(), tokens.begin() + static_cast<std::ptrdiff_t>(begin), tokens.begin() + static_cast<std::ptrdiff_t>(equal) + 1);
+    if (close >= end) return equal + 1;   // not closed: the parser says so
+    const SourceSpan span{tokens[open].m_span.m_start, tokens[close].m_span.m_end};
+    if (hook == nullptr) {
+        if (report && m_reported.insert({span.m_start.m_line, span.m_start.m_column}).second) {
+            m_diag.error(span, "no macro turns braces into " + (head == INVALID_SYMBOL_ID ? std::string("this type") : "a '" + std::string(text_of_symbol(head)) + "'") +
+                               ": declare 'macro name(init: nested) -> expr for " + (head == INVALID_SYMBOL_ID ? std::string("Type") : std::string(text_of_symbol(head))) +
+                               " { ... }' in this module or in a module it imports");
+        }
+        out.insert(out.end(), tokens.begin() + static_cast<std::ptrdiff_t>(open), tokens.begin() + static_cast<std::ptrdiff_t>(close) + 1);
+        return close + 1;
+    }
+    std::vector<Token> call;
+    call.push_back(make_synthetic(TokenKind::Identifier, text_of_symbol(hook->m_name), span));
+    call.back().m_symbol_id = hook->m_name;
+    if (hook->m_params.size() == 2) {
+        call.insert(call.end(), tokens.begin() + static_cast<std::ptrdiff_t>(type_begin), tokens.begin() + static_cast<std::ptrdiff_t>(equal));
+        call.push_back(make_synthetic(TokenKind::Comma, ",", span));
+    }
+    call.insert(call.end(), tokens.begin() + static_cast<std::ptrdiff_t>(open), tokens.begin() + static_cast<std::ptrdiff_t>(close) + 1);
+    expand_call(call, 0, 1, call.size(), call.size(), span, scope, depth, nullptr, nullptr, out);
+    return close + 1;
 }
 
 /// Where the declaration that starts at `from` ends: after its `;`, or after its body's `}` (a `var` has no body: its `{` is a literal).

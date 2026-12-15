@@ -1,0 +1,115 @@
+/*
+   Run test: nested brace initializers. A `nested` argument is braces to any depth, `{ {1, 2}, {3, 4} }`; `$dims(x)`, `$depth(x)`,
+   `$count(x)` and `$flat(x)` read its shape (the rows must all be the same shape), and `$for v in $flat(x)` / `$for n in $dims(x)` walk it.
+   A macro declared `-> expr for Tensor` writes the `var data: Tensor = { ... };` initializers of that type, so a matrix or a tensor of
+   any rank is written as nested braces and stored in one flat buffer.
+*/
+// expect-exit: 0
+
+module tests:run:macros_nested;
+
+#import @std:core;
+
+class Tensor {
+    dims: Vec<i32>;
+    data: Vec<i32>;
+
+    pub static fn create() -> Tensor;
+    pub static fn with_dim(t: Tensor, n: i32) -> Tensor;
+    pub static fn with_value(t: Tensor, v: i32) -> Tensor;
+    pub fn rank(this &const self) -> i32;
+    pub fn size(this &const self) -> i32;
+    pub fn extent(this &const self, axis: i32) -> i32;
+    pub fn flat(this &const self, index: i32) -> i32;
+}
+
+impl Tensor {
+    fn create() -> Tensor {
+        return Tensor { dims: Vec<i32>::create(), data: Vec<i32>::create() };
+    }
+
+    fn with_dim(t: Tensor, n: i32) -> Tensor {
+        var r: Tensor = t;
+        r.dims.push(n);
+        return r;
+    }
+
+    fn with_value(t: Tensor, v: i32) -> Tensor {
+        var r: Tensor = t;
+        r.data.push(v);
+        return r;
+    }
+
+    fn rank() -> i32 {
+        return self.dims.len() as i32;
+    }
+
+    fn size() -> i32 {
+        return self.data.len() as i32;
+    }
+
+    fn extent(axis: i32) -> i32 {
+        return self.dims.get(axis as usize);
+    }
+
+    fn flat(index: i32) -> i32 {
+        return self.data.get(index as usize);
+    }
+}
+
+macro put_dims(acc: expr, n: expr?, rest: expr...) -> expr {
+    $if n { $put_dims(Tensor::with_dim($acc, $n), $rest...) } $else { $acc }
+}
+
+macro put_values(acc: expr, v: expr?, rest: expr...) -> expr {
+    $if v { $put_values(Tensor::with_value($acc, $v), $rest...) } $else { $acc }
+}
+
+macro tensor_literal(init: nested) -> expr for Tensor {
+    $put_values($put_dims(Tensor::create(), $dims(init)), $flat(init))
+}
+
+macro shape_sum(init: nested) -> expr {
+    $depth(init) * 100 + $count(init)
+}
+
+macro rows_of(init: nested) -> expr {
+    0 $for row in init { + 1 }
+}
+
+macro sum_of(init: nested) -> expr {
+    0 $for v in $flat(init) { + $v }
+}
+
+macro cells_of(init: nested) -> expr {
+    1 $for n in $dims(init) { * $n }
+}
+
+var failures: i32 = 0;
+
+fn expect(ok: bool) {
+    if (!ok) {
+        failures = failures + 1;
+    }
+}
+
+fn main() -> i32 {
+    var vector: Tensor = {7, 8, 9};
+    var matrix: Tensor = {{1, 2, 3}, {4, 5, 6}};
+    var cube: Tensor = {{{1, 2}, {3, 4}, {5, 6}}, {{7, 8}, {9, 10}, {11, 12}}};
+    var computed: Tensor = {{1 + 1, 2 * 3}, {10 - 4, 4,},};
+
+    expect(vector.rank() == 1 && vector.extent(0) == 3 && vector.flat(2) == 9);
+    expect(matrix.rank() == 2 && matrix.extent(0) == 2 && matrix.extent(1) == 3 && matrix.size() == 6);
+    expect(matrix.flat(3) == 4 && matrix.flat(5) == 6);
+    expect(cube.rank() == 3 && cube.extent(0) == 2 && cube.extent(1) == 3 && cube.extent(2) == 2 && cube.size() == 12);
+    expect(cube.flat(0) == 1 && cube.flat(11) == 12);
+    expect(computed.rank() == 2 && computed.flat(0) == 2 && computed.flat(1) == 6 && computed.flat(2) == 6 && computed.flat(3) == 4);
+
+    expect($shape_sum({{1, 2}, {3, 4}, {5, 6}}) == 206);
+    expect($shape_sum({1, 2, 3}) == 103);
+    expect($rows_of({{1}, {2}, {3}, {4}}) == 4);
+    expect($sum_of({{1, 2}, {3, 4}}) == 10);
+    expect($cells_of({{{1, 2}, {3, 4}, {5, 6}}, {{7, 8}, {9, 10}, {11, 12}}}) == 12);
+    return failures;
+}

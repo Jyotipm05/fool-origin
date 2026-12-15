@@ -792,7 +792,7 @@ struct ModuleParam {
 };
 
 /// What a macro parameter accepts (section 3.1 of docs/macros.md); the parser of the call site checks it.
-enum class MacroKind : uint8_t { Expr, Stmt, Block, Type, Ident, Path, Literal, Item, Tokens };
+enum class MacroKind : uint8_t { Expr, Stmt, Block, Type, Ident, Path, Literal, Item, Tokens, Nested /* `{ {1, 2}, {3, 4} }`: braces nested to any depth */ };
 
 /// How many arguments a macro parameter takes.
 enum class MacroArity : uint8_t { One, Many /* `kind...` */, Optional /* `kind?` */ };
@@ -818,6 +818,7 @@ struct MacroDef {
     bool m_is_pub{false};
     std::vector<MacroParam> m_params;
     MacroResult m_result{MacroResult::Stmts};
+    SymbolID m_brace_for{INVALID_SYMBOL_ID};     ///< `... -> expr for Type`: this macro writes the `var x: Type = { ... };` initializers of that type
     std::vector<Token> m_template;               ///< between the braces, braces excluded
     size_t m_begin{0};                           ///< index of the first token of the definition in its file (the `pub` or `macro`)
     size_t m_end{0};                             ///< index after the closing brace
@@ -843,6 +844,7 @@ public:
     std::vector<DeclNode*> m_declarations;
     std::vector<MacroDef> m_macros;              ///< the `macro` items of the file (they are not declarations: expansion removes them)
     std::vector<MacroCallSite> m_macro_calls;    ///< the calls the parser skipped; present only before the expansion
+    std::vector<std::pair<SourceSpan, std::string>> m_macro_problems;   ///< errors in the definitions (the first parse is silent: the expansion reports them)
 
     // 2. Constructors
     ModuleAST() = default;

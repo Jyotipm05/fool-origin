@@ -45,6 +45,9 @@ using MacroScope = std::map<SymbolID, const MacroDef*>;
 /// (A false alarm only costs a second parse.)
 [[nodiscard]] bool mentions_macros(std::string_view source);
 
+/// Whether the tokens hold a `var name: Type = { ... }` declaration (its braces are written by a macro declared `for Type`).
+[[nodiscard]] bool uses_brace_init(const std::vector<Token>& tokens);
+
 /// Parses one file on its own (the single-file check): its own macros are expanded, imports are not followed. Returns null when
 /// the file has no macros, so that the caller parses it the usual way. `expanded` receives the source after expansion.
 [[nodiscard]] ModuleAST* parse_with_local_macros(std::string_view source, const std::string& path, Arena& arena, DiagnosticEngine& diag,
@@ -77,6 +80,10 @@ private:
     /// what was consumed.
     size_t expand_call(const std::vector<Token>& tokens, size_t name_at, size_t args_begin, size_t args_end, size_t next, const SourceSpan& call_span,
                        const MacroScope& scope, int depth, const MacroCallSite* site, const std::vector<Token>* target, std::vector<Token>& out);
+
+    /// `var name: Type = { ... }` at `tokens[begin]` (its `=` is `equal`): the macro declared `for Type` writes the initializer. Returns the index after the braces.
+    size_t expand_brace_init(const std::vector<Token>& tokens, size_t begin, size_t equal, size_t end, const MacroScope& scope, int depth, bool report,
+                             std::vector<Token>& out);
 
     /// Replaces `$[name(args)]` and the declaration after it: the declaration stays, what the macro adds follows it.
     size_t expand_attribute(const std::vector<Token>& tokens, size_t begin, size_t end, const MacroScope& scope, int depth,

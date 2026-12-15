@@ -1,0 +1,47 @@
+/*
+   A tensor of any rank in one flat buffer, and the `pub` macro that writes `var t: Tensor = { ... };` for it: importers get the braces
+   together with the type.
+*/
+
+module tests:programs:tensors:lib;
+
+#import @std:core;
+
+pub class Tensor {
+    pub dims: Vec<i32>;
+    pub data: Vec<i32>;
+
+    pub static fn create() -> Tensor;
+    pub static fn with_dim(t: Tensor, n: i32) -> Tensor;
+    pub static fn with_value(t: Tensor, v: i32) -> Tensor;
+}
+
+impl Tensor {
+    fn create() -> Tensor {
+        return Tensor { dims: Vec<i32>::create(), data: Vec<i32>::create() };
+    }
+
+    fn with_dim(t: Tensor, n: i32) -> Tensor {
+        var r: Tensor = t;
+        r.dims.push(n);
+        return r;
+    }
+
+    fn with_value(t: Tensor, v: i32) -> Tensor {
+        var r: Tensor = t;
+        r.data.push(v);
+        return r;
+    }
+}
+
+macro put_dims(acc: expr, n: expr?, rest: expr...) -> expr {
+    $if n { $put_dims(Tensor::with_dim($acc, $n), $rest...) } $else { $acc }
+}
+
+macro put_values(acc: expr, v: expr?, rest: expr...) -> expr {
+    $if v { $put_values(Tensor::with_value($acc, $v), $rest...) } $else { $acc }
+}
+
+pub macro tensor_literal(init: nested) -> expr for Tensor {
+    $put_values($put_dims(Tensor::create(), $dims(init)), $flat(init))
+}
