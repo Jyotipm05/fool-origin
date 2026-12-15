@@ -185,6 +185,7 @@ if (BUILD_TESTING)
     #    @target / @if / platform file selection (wasm/wasi are not listed: the stdlib has no std::io / std::net backend
     #    for them yet), under the borrow checker, with the .flbmi round trip, with every HIR-lowered function built into a
     #    verified MIR graph, and with the bound calls of examples/03_middle_defaults.
+    fool_case(workspace ok "standard library facades" @CMAKE@ -DSTDLIB=@SOURCE@/stdlib -P @SOURCE@/tests/check_std_facades.cmake)
     fool_case(workspace ok "check" @FOOLC@ --project -I stdlib -I examples)
     foreach(TARGET_TRIPLE linux-aarch64 darwin-aarch64 windows-x86_64)
         fool_case(workspace ok "check for ${TARGET_TRIPLE}" @FOOLC@ --project --target ${TARGET_TRIPLE} -I stdlib -I examples)

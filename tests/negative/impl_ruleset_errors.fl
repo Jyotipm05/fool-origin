@@ -1,0 +1,69 @@
+/*
+   Negative test: `impl Ruleset for Type` must keep the whole promise of the ruleset: every function, with its receiver, parameters and result.
+*/
+module tests:negative:impl_ruleset_errors;
+
+ruleset Shape {
+    fn area(this &const self) -> i64;
+    fn grow(this &self, by: i64);
+}
+
+ruleset Convert<T> {
+    fn convert(this &const self) -> T;
+}
+
+class Square {
+    side: i64;
+}
+
+class Circle {
+    radius: i64;
+}
+
+class Dot {
+    at: i64;
+}
+
+class Line {
+    len: i64;
+}
+
+class Ray {
+    len: i64;
+}
+
+class Arc {
+    len: i64;
+}
+
+impl Shape for Square {                       // expect-error: is missing the function 'grow'
+    fn area(this &const self) -> i64 { return self.side * self.side; }
+}
+
+impl Shape for Circle {
+    fn area(this &self) -> i64 { return self.radius; }              // expect-error: has 'this &self', the ruleset declares 'this &const self'
+    fn grow(this &self, by: i64) { self.radius = self.radius + by; }
+}
+
+impl Shape for Dot {
+    fn area(this &const self) -> i32 { return 0; }                  // expect-error: returns 'i32', the ruleset declares 'i64'
+    fn grow(this &self, by: i32) { }                                // expect-error: parameter 'by' is 'i32', the ruleset declares 'i64'
+}
+
+impl Shape for Line {
+    fn area(this &const self) -> i64 { return self.len; }
+    fn grow(this &self, by: i64, extra: i64) { }                    // expect-error: takes 2 parameter(s), the ruleset declares 1
+    fn shrink(this &self) { }                                       // expect-error: ruleset 'Shape' has no function 'shrink'
+}
+
+impl Missing for Ray {                        // expect-error: 'Missing' is not a ruleset
+    fn area(this &const self) -> i64 { return 0; }
+}
+
+impl Convert for Arc {                        // expect-error: takes 1 type argument(s), 'impl' gives 0
+    fn convert(this &const self) -> i64 { return self.len; }
+}
+
+impl Convert<i64> for Square {
+    fn convert(this &const self) -> i32 { return 0; }               // expect-error: returns 'i32', the ruleset declares 'i64'
+}

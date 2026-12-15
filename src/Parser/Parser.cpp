@@ -548,14 +548,14 @@ ExprNode* Parser::parse_path_expression() {
     std::vector<GenericArg> generic_args;
     segments.push_back(advance().m_symbol_id);
 
-    // `Atomic<u32>::new(...)` / `Mutex<T> { ... }`: a '<' only opens generic arguments when the
-    // matching '>' is followed by '::' or a struct body; otherwise it is the less-than operator.
+    // `Atomic<u32>::new(...)` / `Mutex<T> { ... }` / `zero<i32>()`: a '<' only opens generic arguments when the
+    // matching '>' is followed by '::', a struct body or a call's '('; otherwise it is the less-than operator.
     if (check(TokenKind::Less)) {
         size_t save = m_cursor;
         begin_speculation();
         std::vector<GenericArg> args = parse_generic_args();
         bool ok = end_speculation();
-        ok = ok && (check(TokenKind::DoubleColon) ||
+        ok = ok && (check(TokenKind::DoubleColon) || check(TokenKind::OpenParen) ||
                     (!m_no_struct_literal && looks_like_struct_body()));
         if (ok) {
             generic_args = std::move(args);
@@ -835,8 +835,14 @@ std::vector<GenericParam> Parser::parse_generic_params() {
             if (param.m_constraint == nullptr) break;
         }
         if (match(TokenKind::Equal)) {
-            param.m_default = parse_angle_expression();
-            if (param.m_default == nullptr) break;
+            // `A = Global` names a type (the parameter is a type parameter); a literal or an expression is a constant's default
+            if (check(TokenKind::Identifier) || check(TokenKind::Star) || check(TokenKind::Ampersand)) {
+                param.m_default_type = parse_type();
+                if (param.m_default_type == nullptr) break;
+            } else {
+                param.m_default = parse_angle_expression();
+                if (param.m_default == nullptr) break;
+            }
         }
         params.push_back(param);
         if (!match(TokenKind::Comma)) break;

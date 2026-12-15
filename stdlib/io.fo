@@ -1,0 +1,12 @@
+/*
+   `@std:io`: files, input and output.
+   Importing this file brings in everything public in `stdlib/io/` (each unit is listed below and re-exported); a program that
+   needs only some of it can import a single unit, `#import @std:io:file;`, or select names from it.
+   A new unit of the folder is added to this list.
+*/
+module std:all:io;
+
+pub #import io:file;
+pub #import io:input;
+pub #import io:io;
+pub #import io:output;

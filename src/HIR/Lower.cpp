@@ -19,6 +19,8 @@
 module;
 
 #include <cstdint>
+#include <algorithm>
+#include <deque>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -168,6 +170,8 @@ class Lowerer final : public DropHost {
     std::vector<std::unique_ptr<BinaryExpr>> m_compound_nodes;   ///< `a += b` read as `a = a + b`: the `a + b` the lowering builds
     Bindings m_subst;                                ///< type arguments of the function being lowered
     std::vector<Instantiation> m_queue;              ///< instantiations requested so far; lowered after the non-generic functions
+    std::vector<ModuleContext> m_contexts;           ///< this module and the imported ones: where `impl Ruleset for Type` blocks are looked for
+    std::deque<ResolvedCall> m_late_calls;           ///< method calls bound while lowering an instance (their receiver's class was a type parameter)
     std::vector<PendingLambda> m_pending;            ///< lambdas met in the function being lowered; their bodies are lowered when it is done
     size_t m_lambda_count{0};                        ///< lambdas met so far in the function being lowered (they are numbered)
     std::unordered_map<const FunctionDeclNode*, const ClassDeclNode*> m_method_owner;   ///< methods declared inside a class body -> that class
@@ -215,6 +219,8 @@ public:
         // Imported modules first, so that this module's own declarations win if one pointer were ever listed twice.
         for (const ModuleContext& context : imported) index_declarations(context);
         index_declarations(m_own);
+        m_contexts.assign(imported.begin(), imported.end());
+        m_contexts.push_back(m_own);
     }
 
     // 3. Member functions
@@ -432,27 +438,12 @@ private:
                 register_class(cls, last, {});
                 return named(last);
             }
-            if (node->m_generic_args.size() != cls->m_type_params.size()) {
-                fail("generic type '" + text + "' takes " + std::to_string(cls->m_type_params.size()) + " type argument(s)", node->m_span);
-            }
-            std::vector<TypeId> args;
-            for (const GenericArg& arg : node->m_generic_args) {
-                if (arg.m_type == nullptr || arg.m_name != INVALID_SYMBOL_ID) fail("constant generic arguments of '" + text + "' (not lowerable yet)", node->m_span);
-                args.push_back(lower_type(arg.m_type));
-            }
-            return instance_of(cls, args);
+            return instance_of(cls, lower_type_arguments(cls, cls->m_type_params, node->m_generic_args, text, node->m_span));
         }
         if (const EnumDeclNode* en = m_pass0->find_enum(last)) {
             if (en->m_type_params.empty() && !node->m_generic_args.empty()) fail("type '" + text + "' is not generic", node->m_span);
             if (en->m_type_params.empty()) return enum_type(en, node->m_span);
-            if (node->m_generic_args.size() != en->m_type_params.size()) {
-                fail("generic enum '" + text + "' takes " + std::to_string(en->m_type_params.size()) + " type argument(s)", node->m_span);
-            }
-            std::vector<TypeId> args;
-            for (const GenericArg& arg : node->m_generic_args) {
-                if (arg.m_type == nullptr || arg.m_name != INVALID_SYMBOL_ID) fail("constant generic arguments of '" + text + "' (not lowerable yet)", node->m_span);
-                args.push_back(lower_type(arg.m_type));
-            }
+            const std::vector<TypeId> args = lower_type_arguments(en, en->m_type_params, node->m_generic_args, text, node->m_span);
             return enum_type(en, node->m_span, args);
         }
         if (m_pass0->find_ruleset(last) != nullptr) fail("ruleset type '" + text + "' (ruleset views are not lowerable yet)", node->m_span);
@@ -583,8 +574,76 @@ private:
 
     // ---- generics ------------------------------------------------------------------------------
 
+    /// The type arguments of `Name<...>`: the ones written, then the defaults of the parameters left out (`A: Allocator = Global`), which are
+    /// spelled in the declaration's module and may name the parameters before them.
+    [[nodiscard]] std::vector<TypeId> lower_type_arguments(const DeclNode* owner, const std::vector<GenericParam>& params, const std::vector<GenericArg>& written,
+                                                           const std::string& text, SourceSpan span) {
+        const bool defaults_cover = written.size() <= params.size() &&
+                                    std::ranges::all_of(params | std::views::drop(written.size()), [](const GenericParam& p) { return p.m_default_type != nullptr; });
+        if (written.size() > params.size() || !defaults_cover) {
+            const size_t required = static_cast<size_t>(std::ranges::count_if(params, [](const GenericParam& p) { return p.m_default_type == nullptr; }));
+            fail("generic type '" + text + "' takes " + (required == params.size() ? std::to_string(required) : std::to_string(required) + " to " + std::to_string(params.size())) +
+                     " type argument(s)", span);
+        }
+        std::vector<TypeId> args;
+        for (const GenericArg& arg : written) {
+            if (arg.m_type == nullptr || arg.m_name != INVALID_SYMBOL_ID) fail("constant generic arguments of '" + text + "' (not lowerable yet)", span);
+            args.push_back(lower_type(arg.m_type));
+        }
+        for (size_t k = args.size(); k < params.size(); ++k) {
+            const ContextScope context(*this, owner);
+            Bindings earlier;
+            for (size_t j = 0; j < k; ++j) earlier[params[j].m_name] = args[j];
+            const SubstScope scope(*this, std::move(earlier));
+            args.push_back(lower_type(params[k].m_default_type));
+        }
+        return args;
+    }
+
+    /// The name an `impl Ruleset for Name` block uses for a type: the class (not the instance) or the primitive.
+    [[nodiscard]] SymbolID impl_owner_name(TypeId type) const {
+        const Type& shape = ty(type);
+        if (shape.m_kind != TypeKind::Named) return StringInterner::get().intern(m_module.m_types.text(type));
+        if (const ClassInstance* instance = m_module.find_instance(shape.m_name)) return instance->m_decl->m_name;
+        return shape.m_name;
+    }
+
+    /// Whether `type` keeps the promise of `ruleset`: an `impl` block names it, or it is a number and the ruleset is one that numbers satisfy.
+    [[nodiscard]] bool implements(TypeId type, SymbolID ruleset) const {
+        const Type& shape = ty(type);
+        if (shape.m_kind == TypeKind::Reference || shape.m_kind == TypeKind::Pointer) return implements(shape.m_inner, ruleset);
+        const SymbolID owner = impl_owner_name(type);
+        for (const ModuleContext& context : m_contexts) {
+            for (const ImplDeclNode* impl : context.m_pass0->impls()) {
+                if (impl->m_ruleset == ruleset && impl->m_owner == owner) return true;
+            }
+        }
+        if (shape.m_kind == TypeKind::Named) return false;
+        const std::string rule = name_of(ruleset);
+        return rule == "Equatable" || rule == "Comparable" || rule == "Numeric" || rule == "Droppable";   // what the language gives its scalars
+    }
+
+    /// `K: Hashable` asks `args[k]` to implement the ruleset; a bound that names no ruleset (a constant's type) is not this check's.
+    void require_bounds(const std::vector<GenericParam>& params, const std::vector<TypeId>& args, const std::string& what, SourceSpan span) const {
+        for (size_t k = 0; k < params.size() && k < args.size(); ++k) {
+            const TypeNode* bound = params[k].m_constraint;
+            if (bound == nullptr || bound->m_kind != TypeNodeKind::Path || bound->m_path.empty()) continue;
+            const SymbolID ruleset = bound->m_path.back();
+            if (m_pass0->find_ruleset(ruleset) == nullptr) continue;
+            if (!implements(args[k], ruleset)) {
+                fail("type '" + m_module.m_types.text(args[k]) + "' does not implement ruleset '" + name_of(ruleset) + "', which '" + name_of(params[k].m_name) +
+                         "' of " + what + " requires (write 'impl " + name_of(ruleset) + " for " + m_module.m_types.text(args[k]) + " { ... }')",
+                     span);
+            }
+        }
+    }
+
     /// `Box<i32>`: records the instance (once) and returns its type.
     [[nodiscard]] TypeId instance_of(const ClassDeclNode* cls, const std::vector<TypeId>& args) {
+        {
+            const ContextScope context(*this, cls);
+            require_bounds(cls->m_type_params, args, "'" + name_of(cls->m_name) + "'", cls->m_span);
+        }
         const SymbolID name = instance_name(cls->m_name, args);
         if (m_module.find_instance(name) == nullptr) {
             ClassInstance instance;
@@ -1077,7 +1136,8 @@ private:
             TypeId self_type = instantiation != nullptr ? instantiation->m_self : NO_TYPE;
             if (self_type == NO_TYPE) {
                 if (owner_name == INVALID_SYMBOL_ID) fail("method without an owner type", decl->m_span);
-                self_type = named(owner_name);
+                const auto scalar = primitive(name_of(owner_name));   // `impl Hashable for i32`
+                self_type = scalar.has_value() ? *scalar : named(owner_name);
             }
             switch (decl->m_receiver.m_kind) {
                 case ReceiverKind::ByValue: declare(decl->m_receiver.m_self_name, self_type, true, true); break;
@@ -1873,12 +1933,77 @@ private:
         return out;
     }
 
+    /// Binds the arguments of `object.method(...)` where the checker could not: the type of `object` is a type parameter of the generic
+    /// being instantiated, so its class (and with it the method) is only known now. Same rules as the checker's binding of a call.
+    [[nodiscard]] const ResolvedCall* bind_late(const CallExpr* call, const FunctionDeclNode* method, const ExprNode* receiver) {
+        const auto& params = method->m_params;
+        std::vector<size_t> source_of(params.size(), ResolvedArgument::NO_SOURCE);
+        size_t next_positional = 0;
+        const std::string display = name_of(method->m_name);
+        for (size_t k = 0; k < call->m_args.size(); ++k) {
+            const CallArg& arg = call->m_args[k];
+            size_t index = params.size();
+            if (arg.m_label == INVALID_SYMBOL_ID) {
+                if (next_positional < params.size()) index = next_positional++;
+            } else {
+                for (size_t i = 0; i < params.size(); ++i) {
+                    if (params[i].m_name == arg.m_label) index = i;
+                }
+            }
+            if (index == params.size()) fail("call of '" + display + "' has an argument that matches no parameter", arg.m_span);
+            if (source_of[index] != ResolvedArgument::NO_SOURCE) fail("call of '" + display + "' has two values for parameter '" + name_of(params[index].m_name) + "'", arg.m_span);
+            source_of[index] = k;
+        }
+        ResolvedCall& resolved = m_late_calls.emplace_back();
+        resolved.m_call = call;
+        resolved.m_callee = method;
+        resolved.m_display = display;
+        resolved.m_receiver = receiver;
+        for (size_t i = 0; i < params.size(); ++i) {
+            ResolvedArgument slot;
+            if (source_of[i] != ResolvedArgument::NO_SOURCE) {
+                slot.m_source_index = source_of[i];
+                slot.m_value = call->m_args[source_of[i]].m_expr;
+            } else if (params[i].m_default_value != nullptr) {
+                slot.m_is_default = true;
+                slot.m_value = params[i].m_default_value;
+            } else {
+                fail("call of '" + display + "' is missing the argument for parameter '" + name_of(params[i].m_name) + "'", call->m_span);
+            }
+            resolved.m_slots.push_back(slot);
+        }
+        return &resolved;
+    }
+
     [[nodiscard]] ExprPtr lower_call(const CallExpr* call, TypeId expected = NO_TYPE) {
         if (const auto* path = dynamic_cast<const PathExpr*>(call->m_callee)) {
             size_t index = 0;
             if (const EnumDeclNode* en = variant_path(path, index)) return lower_enum_value(en, index, call->m_args, call->m_span, path, expected);
         }
         const ResolvedCall* resolved = m_checker->find_resolved_call(call);
+        ExprPtr early_receiver;
+        if (resolved == nullptr) {
+            // `value.method(...)` on a value whose type is a type parameter here: bound now that the type argument is known.
+            if (const auto* member = dynamic_cast<const MemberExpr*>(call->m_callee); member != nullptr && !m_subst.empty()) {
+                ExprPtr object = lower_expr(member->m_object, NO_TYPE);
+                const std::optional<ClassView> holder = lookup_class(value_type(object->m_type));
+                const FunctionDeclNode* method = nullptr;
+                if (holder.has_value()) {
+                    const ContextScope context(*this, holder->m_decl);
+                    method = m_pass0->find_method(holder->m_decl->m_name, member->m_member);
+                } else if (const TypeKind kind = ty(value_type(object->m_type)).m_kind; kind != TypeKind::Named && kind != TypeKind::Optional) {
+                    // a scalar: its functions are the ones of `impl Ruleset for i32` blocks, in any module the program reaches
+                    const SymbolID scalar = impl_owner_name(value_type(object->m_type));
+                    for (const ModuleContext& context : m_contexts) {
+                        if ((method = context.m_pass0->find_method(scalar, member->m_member)) != nullptr) break;
+                    }
+                }
+                if (method != nullptr && method->m_receiver.m_kind != ReceiverKind::None && !method->m_is_ctor && !method->m_is_dtor) {
+                    resolved = bind_late(call, method, member->m_object);
+                    early_receiver = std::move(object);
+                }
+            }
+        }
         if (resolved == nullptr) return lower_value_call(call, nullptr);
         if (name_of(resolved->m_callee->m_name) == "<lambda>") return lower_value_call(call, resolved);   // a variable that holds a lambda
         const FunctionDeclNode* declaration = resolved->m_callee;
@@ -1888,7 +2013,7 @@ private:
         ExprPtr receiver;
         if (resolved->m_receiver != nullptr) {
             if (kind == ReceiverKind::None) fail("method call of '" + resolved->m_display + "', which has no receiver", call->m_span);
-            receiver = lower_expr(resolved->m_receiver, NO_TYPE);
+            receiver = early_receiver != nullptr ? std::move(early_receiver) : lower_expr(resolved->m_receiver, NO_TYPE);
             if (ty(receiver->m_type).m_kind == TypeKind::Optional) {
                 const TypeId inner = ty(receiver->m_type).m_inner;
                 receiver = wrap_one(ExprKind::Unwrap, inner, std::move(receiver));
@@ -1938,10 +2063,19 @@ private:
             if (receiver_class.has_value() && receiver_class->m_decl == owner && receiver_class->m_args.size() == owner_params.size()) {
                 for (const auto& [name, arg] : std::views::zip(owner_params, receiver_class->m_args)) bindings[name] = arg;
             } else if (path != nullptr && !path->m_generic_args.empty()) {
-                if (path->m_generic_args.size() != owner_params.size()) fail("wrong number of type arguments for '" + name_of(owner->m_name) + "'", call->m_span);
-                for (const auto& [name, arg] : std::views::zip(owner_params, path->m_generic_args)) {
+                const std::vector<TypeId> written = lower_type_arguments(owner, owner->m_type_params, path->m_generic_args, name_of(owner->m_name), call->m_span);
+                for (const auto& [name, arg] : std::views::zip(owner_params, written)) bindings[name] = arg;
+            }
+        } else if (generic_fn) {
+            // `zero<i32>()`: the type arguments of the function itself, written at the call
+            if (const auto* path = dynamic_cast<const PathExpr*>(call->m_callee); path != nullptr && path->m_segments.size() == 1 && !path->m_generic_args.empty()) {
+                if (path->m_generic_args.size() > callee->m_type_params.size()) {
+                    fail("'" + resolved->m_display + "' takes " + std::to_string(callee->m_type_params.size()) + " type argument(s), the call gives " +
+                             std::to_string(path->m_generic_args.size()), call->m_span);
+                }
+                for (const auto& [param, arg] : std::views::zip(callee->m_type_params, path->m_generic_args)) {
                     if (arg.m_type == nullptr || arg.m_name != INVALID_SYMBOL_ID) fail("constant generic arguments (not lowerable yet)", call->m_span);
-                    bindings[name] = lower_type(arg.m_type);
+                    bindings[param.m_name] = lower_type(arg.m_type);
                 }
             }
         }
@@ -1976,6 +2110,12 @@ private:
         }
         for (const SymbolID name : generics) {
             if (!bindings.contains(name)) fail("cannot infer the type argument '" + name_of(name) + "' of '" + resolved->m_display + "'", call->m_span);
+        }
+        if (generic_fn) {
+            std::vector<TypeId> arguments;
+            for (const GenericParam& param : callee->m_type_params) arguments.push_back(bindings.at(param.m_name));
+            const ContextScope context(*this, callee);
+            require_bounds(callee->m_type_params, arguments, "'" + resolved->m_display + "'", call->m_span);
         }
 
         // The signature under the type arguments.

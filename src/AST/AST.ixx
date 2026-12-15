@@ -122,6 +122,7 @@ struct GenericParam {
     SymbolID m_name{INVALID_SYMBOL_ID};
     TypeNode* m_constraint{nullptr};    ///< Ruleset bound or constant type
     ExprNode* m_default{nullptr};
+    TypeNode* m_default_type{nullptr};  ///< `A: Allocator = Global`: the type used when the argument is left out
 };
 
 enum class TypeNodeKind : uint8_t {
@@ -666,6 +667,8 @@ public:
     SymbolID m_owner{INVALID_SYMBOL_ID};        ///< 'Owner' in `fn Owner::name(...)`
     std::vector<GenericArg> m_owner_args;       ///< `fn Owner<T>::name` / `fn Owner<SIMD = true>::name`
     std::vector<GenericParam> m_type_params;    ///< `fn name<T>(...)`
+    SymbolID m_implements{INVALID_SYMBOL_ID};   ///< the ruleset of `impl Ruleset for Owner { fn name(...) }` that this function is a part of
+    std::vector<GenericArg> m_implements_args;  ///< `impl Equatable<Pt> for Pt`: the ruleset's type arguments
     bool m_is_async{false};                     ///< Lowers to a poll-based state machine
     bool m_is_constx{false};                    ///< `constx fn`: an ordinary function that may also run inside the compiler (constant expressions, macros)
     bool m_has_body{false};                     ///< false for interface declarations ending in ';'
@@ -715,6 +718,25 @@ public:
 
     // 2. Constructors
     RulesetDeclNode() = default;
+};
+
+/**
+ * @class ImplDeclNode
+ * @brief The header of `impl Ruleset<Args> for Owner<Args> { fn ... }`: the type `Owner` promises every function of the ruleset.
+ * @details The functions of the block are ordinary definitions of `Owner` (owner set, `m_implements` naming the ruleset); this node
+ *          records that the promise was made, also for a ruleset without functions.
+ */
+class ImplDeclNode : public DeclNode {
+public:
+    // 1. Member variables
+    SymbolID m_ruleset{INVALID_SYMBOL_ID};
+    std::vector<GenericArg> m_ruleset_args;
+    SymbolID m_owner{INVALID_SYMBOL_ID};
+    std::vector<GenericArg> m_owner_args;
+    std::vector<SymbolID> m_functions;   ///< names of the functions the block defines
+
+    // 2. Constructors
+    ImplDeclNode() = default;
 };
 
 class ClassDeclNode : public DeclNode {

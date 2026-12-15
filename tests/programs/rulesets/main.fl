@@ -1,0 +1,33 @@
+/*
+   Program test: a ruleset and its generic users are declared in one module, the types that keep the promise in another (and in the
+   program's own module). The generic code runs the functions of the `impl` blocks of the module that instantiates it.
+*/
+// expect-exit: 0
+
+module tests:programs:rulesets:main;
+
+#import @std:core;
+#import lib;
+
+class Id {
+    value: u64;
+}
+
+impl Hashable for Id {
+    fn hash(this &const self) -> u64 { return self.value * 3; }
+}
+
+impl Hashable for u8 {
+    fn hash(this &const self) -> u64 { return (*self as u64) + 100; }
+}
+
+fn main() -> i32 {
+    var bad: i32 = 0;
+    var id: Id = Id { value: 5 };
+    var byte: u8 = 4;
+    if (hash_of(&id) != 15) { bad = bad + 1; }
+    if (hash_of(&byte) != 104) { bad = bad + 1; }
+    var table: Table<Id> = Table<Id>::make(id);
+    if (table.slot(4) != 3) { bad = bad + 1; }
+    return bad;
+}

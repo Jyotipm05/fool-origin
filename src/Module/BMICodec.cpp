@@ -46,7 +46,7 @@ enum Tag : uint8_t {
     // statements
     StmtReturn = 1, StmtExpr, StmtDecl, StmtBlock, StmtIf, StmtWhile, StmtFor, StmtBreak, StmtContinue, StmtConditional, StmtMatch,
     // declarations
-    DeclCondBlock = 1, DeclImport, DeclVar, DeclFunction, DeclRuleset, DeclClass, DeclBlueprint, DeclEnum, DeclNamespace
+    DeclCondBlock = 1, DeclImport, DeclVar, DeclFunction, DeclRuleset, DeclClass, DeclBlueprint, DeclEnum, DeclNamespace, DeclImpl
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -147,6 +147,7 @@ private:
             sym(p.m_name);
             type(p.m_constraint);
             expr(p.m_default);
+            type(p.m_default_type);
         }
     }
 
@@ -310,6 +311,7 @@ private:
         else if (dynamic_cast<const VarDeclNode*>(d)) tag = DeclVar;
         else if (dynamic_cast<const FunctionDeclNode*>(d)) tag = DeclFunction;
         else if (dynamic_cast<const RulesetDeclNode*>(d)) tag = DeclRuleset;
+        else if (dynamic_cast<const ImplDeclNode*>(d)) tag = DeclImpl;
         else if (dynamic_cast<const ClassDeclNode*>(d)) tag = DeclClass;
         else if (dynamic_cast<const BlueprintDeclNode*>(d)) tag = DeclBlueprint;
         else if (dynamic_cast<const EnumDeclNode*>(d)) tag = DeclEnum;
@@ -360,6 +362,7 @@ private:
         case DeclFunction: {
             const auto* n = static_cast<const FunctionDeclNode*>(d);
             sym(n->m_name); sym(n->m_owner); generic_args(n->m_owner_args); generic_params(n->m_type_params);
+            sym(n->m_implements); generic_args(n->m_implements_args);
             boolean(n->m_is_async); boolean(n->m_has_body); boolean(n->m_is_constx);
             boolean(n->m_is_ctor); boolean(n->m_is_dtor); sym(n->m_ctor_self);
             u8(static_cast<uint8_t>(n->m_receiver.m_kind)); sym(n->m_receiver.m_self_name);
@@ -371,6 +374,13 @@ private:
         case DeclNamespace: {
             const auto* n = static_cast<const NamespaceDeclNode*>(d);
             sym(n->m_name); decls(n->m_declarations);
+            break;
+        }
+        case DeclImpl: {
+            const auto* n = static_cast<const ImplDeclNode*>(d);
+            sym(n->m_ruleset); generic_args(n->m_ruleset_args); sym(n->m_owner); generic_args(n->m_owner_args);
+            count(n->m_functions.size());
+            for (SymbolID s : n->m_functions) sym(s);
             break;
         }
         case DeclRuleset: {
@@ -560,6 +570,7 @@ private:
             p.m_name = sym();
             p.m_constraint = type();
             p.m_default = expr();
+            p.m_default_type = type();
             out.push_back(p);
         }
         return out;
@@ -893,6 +904,7 @@ private:
         case DeclVar: d = m_arena.create<VarDeclNode>(); break;
         case DeclFunction: d = m_arena.create<FunctionDeclNode>(); break;
         case DeclRuleset: d = m_arena.create<RulesetDeclNode>(); break;
+        case DeclImpl: d = m_arena.create<ImplDeclNode>(); break;
         case DeclClass: d = m_arena.create<ClassDeclNode>(); break;
         case DeclBlueprint: d = m_arena.create<BlueprintDeclNode>(); break;
         case DeclEnum: d = m_arena.create<EnumDeclNode>(); break;
@@ -964,6 +976,8 @@ private:
             n->m_owner = sym();
             n->m_owner_args = generic_args();
             n->m_type_params = generic_params();
+            n->m_implements = sym();
+            n->m_implements_args = generic_args();
             n->m_is_async = boolean();
             n->m_has_body = boolean();
             n->m_is_constx = boolean();
@@ -981,6 +995,15 @@ private:
             auto* n = static_cast<NamespaceDeclNode*>(d);
             n->m_name = sym();
             n->m_declarations = decls();
+            break;
+        }
+        case DeclImpl: {
+            auto* n = static_cast<ImplDeclNode*>(d);
+            n->m_ruleset = sym();
+            n->m_ruleset_args = generic_args();
+            n->m_owner = sym();
+            n->m_owner_args = generic_args();
+            for (uint32_t i = 0, names = count(4); i < names && m_ok; ++i) n->m_functions.push_back(sym());
             break;
         }
         case DeclRuleset: {

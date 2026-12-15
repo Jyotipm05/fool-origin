@@ -275,6 +275,7 @@ class SymbolTablePass0 {
     std::unordered_map<SymbolID, std::vector<FunctionDeclNode*>> m_methods;   ///< `Owner::name` and class-body methods, keyed by owner
     std::unordered_map<SymbolID, ClassDeclNode*> m_classes;
     std::unordered_map<SymbolID, RulesetDeclNode*> m_rulesets;
+    std::vector<ImplDeclNode*> m_impls;                      ///< every `impl Ruleset for Type` of this module
     std::unordered_map<SymbolID, BlueprintDeclNode*> m_blueprints;
     std::unordered_map<SymbolID, EnumDeclNode*> m_enums;
     std::unordered_map<SymbolID, VarDeclNode*> m_globals;
@@ -313,6 +314,7 @@ public:
     [[nodiscard]] FunctionDeclNode* find_method(SymbolID owner, SymbolID name) const;
     [[nodiscard]] ClassDeclNode* find_class(SymbolID name) const;
     [[nodiscard]] RulesetDeclNode* find_ruleset(SymbolID name) const;
+    [[nodiscard]] const std::vector<ImplDeclNode*>& impls() const { return m_impls; }
     [[nodiscard]] BlueprintDeclNode* find_blueprint(SymbolID name) const;
     [[nodiscard]] EnumDeclNode* find_enum(SymbolID name) const;
     [[nodiscard]] VarDeclNode* find_global(SymbolID name) const;
@@ -672,6 +674,7 @@ private:
 
     // declarations
     void check_declaration_consistency() const;
+    void check_ruleset_impls() const;
     void check_type_declarations() const;
     void check_global_variable(const VarDeclNode* var);
     void check_extern_rules(const FunctionDeclNode* fn) const;

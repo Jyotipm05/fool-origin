@@ -56,7 +56,7 @@ Statements end with `;`. Blocks are `{ ... }`.
 ```fool
 module net:http<TLS = 0, PORT = 80>;      // optional template parameters with default values
 
-#import @std:core;                         // everything public in the standard library's core folder
+#import @std:core;                         // everything public in the standard library's core folder (the facade `stdlib/core.fo`)
 #import @src:net:http<TLS = 1>;            // override compile-time parameters at the import site
 #import {Counter, make} from store;        // only these names, from the file `store` next to this one
 pub #import @lib:shared:clock;             // import and re-export: importers of this file see it too
@@ -80,7 +80,9 @@ The project root is the nearest folder above the file that holds a `fool.toml`, 
 
 - **What a path names.** A file name stands for the whole *unit*: `store.fo`, `store.fl` and `store_linux.fex` together. If no
   such file exists but a folder does, the import covers every file directly inside that folder (not sub-folders): `@std:core`
-  is all of `stdlib/core/*`. Files named by an import that were not indexed from a search root are loaded from disk.
+  is all of `stdlib/core/*`. The standard library does not rely on that: each of its folders has a facade file beside it
+  (`stdlib/core.fo`, `stdlib/io.fo`, ...) that `pub #import`s the folder's units one by one, so `#import @std:core;` reads that file
+  and a new unit has to be listed there (a test checks the lists). Files named by an import that were not indexed from a search root are loaded from disk.
 - **What it brings in.** The `pub` declarations of exactly those files (plus the private ones, which then fail with a
   "private" error when used). Names are used unqualified, or with the last path segment in front (`store::make()`).
 - **`{a, b} from path`** brings in only those names. Each must exist in the named files and be usable from here
@@ -433,8 +435,17 @@ var b: Box<i64> = Box<i64> { item: 6 };
 ```
 
 Generic functions, classes and their methods are monomorphized: each distinct set of type arguments is compiled
-separately. Type arguments are inferred from call arguments and receivers or written explicitly (`Box<i64>::make(6)`).
-Today the checker treats a generic parameter as an unknown type (never an error) and the instantiation happens in HIR
+separately. Type arguments are inferred from call arguments and receivers or written explicitly (`Box<i64>::make(6)`,
+`zero<i64>()`). A type parameter may have a default type, used when the argument is left out:
+
+```fool
+class Holder<T, A = Plain> { value: T; extra: A; }
+var h: Holder<i32> = Holder<i32> { value: 5, extra: Plain { marker: 9 } };    // Holder<i32, Plain>
+```
+
+A default may name the parameters before it (`B = Vec<A>`) and is spelled in the module that declares the type.
+A method called on a value whose type is a type parameter (`key.hash()` with `K: Hashable`) is bound when the generic is
+instantiated, to the method of the type argument (a class, or a scalar with an `impl`). Today the checker treats a generic parameter as an unknown type (never an error) and the instantiation happens in HIR
 lowering. A generic declared in another module is instantiated by the module that calls it, with the declaring module's
 own names (its private helpers, variables and types stay usable inside the generic's body); every module that needs an
 instance defines its own copy, which the linker merges. Constant generic arguments are not done yet.
@@ -459,8 +470,26 @@ blueprint VectorMath<SIMD: bool = false> {   // a compile-time template of funct
 }
 ```
 
-Rulesets replace inheritance and C++ concepts. Their conformance is parsed and name-checked but not modelled yet
-(a class does not declare which rulesets it satisfies).
+Rulesets replace inheritance and C++ concepts. A type keeps a ruleset's promise in an `impl Ruleset for Type` block, which may
+be written in any module (the ruleset's, the type's, or a third one that sees both) and also for scalars:
+
+```fool
+impl Equatable<Point> for Point {
+    fn equals(this &const self, other: &const Point) -> bool { return self.x == other.x && self.y == other.y; }
+}
+impl Hashable for i32 {
+    fn hash(this &const self) -> u64 { return *self as u64; }
+}
+```
+
+The functions of the block are ordinary public functions of the type (`p.equals(q)`); they write their own receiver. The checker
+requires every function of the ruleset (one with a body is a default and may be left out) with the same receiver, parameters and
+result, the ruleset's type parameters read as the arguments of the `impl`; a function the ruleset does not have belongs in a plain
+`impl Type` block. A bound (`fn f<K: Hashable>`, `class Table<K: Hashable>`) is enforced when the generic is instantiated:
+the type argument must have an `impl` of the ruleset (numbers satisfy `Equatable`, `Comparable` and `Numeric` by themselves). That
+error is reported by `--build` / `--dump-hir` (the stage that instantiates), not by a plain check, because the arguments are
+only known there. A class that is generic over its own `impl` (`impl Hashable for Box<T>`) and default methods of rulesets are not
+done yet.
 
 ---
 
@@ -1086,11 +1115,10 @@ missed error is possible but a wrong one should not be.
   keeping its state). The build steps and `[link]` settings above are the base for it.
 - **More pattern matching.** `match` covers enum variants and their payload (see above). There are no nested patterns,
   no matching on integers or strings, and no guards.
-- **Ruleset conformance** (declaring and checking that a class satisfies a ruleset) and the runtime test behind
-  `@dynamic_cast`.
+- **Ruleset default methods and bounds on `impl Ruleset for Box<T>`**, and the runtime test behind `@dynamic_cast`.
 - **Iteration over collections** and any use of `in`; `++` / `--`. Operators declared by a class cannot be overloaded by argument type, and unary operators (`-x`, `!x`) cannot be declared.
 - **`deserialize`**, compile-time evaluation of reflection, serialization code.
-- **Generics:** constant generic arguments, instantiation across modules, constraints enforced on
-  arguments.
+- **Generics:** constant generic arguments, and checking a generic's body once against its bounds (bodies are checked when
+  instantiated).
 - **HIR for** async functions, reflection intrinsics, and generic functions or methods used as values (those functions are
   reported by `--dump-hir` as "not lowerable yet" with the reason).

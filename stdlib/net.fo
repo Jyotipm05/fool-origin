@@ -1,0 +1,9 @@
+/*
+   `@std:net`: sockets.
+   Importing this file brings in everything public in `stdlib/net/` (each unit is listed below and re-exported); a program that
+   needs only some of it can import a single unit, `#import @std:net:socket;`, or select names from it.
+   A new unit of the folder is added to this list.
+*/
+module std:all:net;
+
+pub #import net:socket;

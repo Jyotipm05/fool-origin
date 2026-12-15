@@ -97,6 +97,43 @@ namespace fool {
         void use_file(DiagnosticEngine &diag, const DeclNode *decl) {
             if (decl != nullptr && !decl->m_file.empty()) diag.set_current_file(std::string(decl->m_file));
         }
+
+        /// A type as written, with the names of `substitution` replaced: how a ruleset's signature reads for one `impl`.
+        std::string render_type(const TypeNode *type, const std::unordered_map<SymbolID, std::string> &substitution) {
+            if (type == nullptr) return "()";
+            std::string out;
+            switch (type->m_kind) {
+                case TypeNodeKind::Path: {
+                    if (type->m_path.size() == 1 && type->m_generic_args.empty()) {
+                        if (const auto found = substitution.find(type->m_path[0]); found != substitution.end()) return found->second;
+                    }
+                    for (const SymbolID segment: type->m_path) out += (out.empty() ? "" : "::") + std::string(StringInterner::get().resolve(segment));
+                    if (!type->m_generic_args.empty()) {
+                        out += "<";
+                        for (size_t k = 0; k < type->m_generic_args.size(); ++k) {
+                            out += (k == 0 ? "" : ", ") + render_type(type->m_generic_args[k].m_type, substitution);
+                        }
+                        out += ">";
+                    }
+                    return out;
+                }
+                case TypeNodeKind::Pointer: return std::string(type->m_is_const ? "*const " : "*") + render_type(type->m_inner, substitution);
+                case TypeNodeKind::Reference: return std::string(type->m_is_const ? "&const " : "&") + render_type(type->m_inner, substitution);
+                case TypeNodeKind::Optional: return render_type(type->m_inner, substitution) + "?";
+                case TypeNodeKind::Never: return "!";
+                case TypeNodeKind::Function: {
+                    out = "fn(";
+                    for (size_t k = 0; k < type->m_param_types.size(); ++k) out += (k == 0 ? "" : ", ") + render_type(type->m_param_types[k], substitution);
+                    return out + ") -> " + render_type(type->m_inner, substitution);
+                }
+            }
+            return out;
+        }
+
+        std::string receiver_words(const ReceiverKind kind) {
+            const std::string text = receiver_text(kind);
+            return text.empty() ? "no receiver" : "'" + text + "'";
+        }
     } // namespace
 
     // ---------------------------------------------------------------------------------------------
@@ -458,8 +495,79 @@ namespace fool {
         }
     }
 
+    /// `impl Ruleset<A> for Type { ... }` keeps the promise: the ruleset exists, and the block defines every function it declares, with the
+    /// receiver, parameters and result the ruleset spells (its type parameters read as the arguments of the `impl`).
+    void TypeCheckerPass2::check_ruleset_impls() const {
+        for (const ImplDeclNode *impl: m_pass0.impls()) {
+            use_file(m_diag, impl);
+            const std::string ruleset_name = name_of(impl->m_ruleset);
+            const std::string owner_name = name_of(impl->m_owner);
+            const RulesetDeclNode *ruleset = m_pass0.find_ruleset(impl->m_ruleset);
+            if (ruleset == nullptr) {
+                m_diag.error(impl->m_span, "'" + ruleset_name + "' is not a ruleset");
+                continue;
+            }
+            if (ruleset->m_type_params.size() != impl->m_ruleset_args.size()) {
+                m_diag.error(impl->m_span, "ruleset '" + ruleset_name + "' takes " + std::to_string(ruleset->m_type_params.size()) + " type argument(s), 'impl' gives " +
+                                           std::to_string(impl->m_ruleset_args.size()));
+                continue;
+            }
+            std::unordered_map<SymbolID, std::string> substitution;
+            for (size_t k = 0; k < ruleset->m_type_params.size(); ++k) {
+                substitution[ruleset->m_type_params[k].m_name] = render_type(impl->m_ruleset_args[k].m_type, {});
+            }
+            // The functions this block defines: the definitions of the owner that name this ruleset.
+            std::unordered_map<SymbolID, const FunctionDeclNode *> defined;
+            if (const auto methods = m_pass0.methods().find(impl->m_owner); methods != m_pass0.methods().end()) {
+                for (const FunctionDeclNode *fn: methods->second) {
+                    if (fn->m_implements != impl->m_ruleset) continue;
+                    if (std::ranges::find(impl->m_functions, fn->m_name) != impl->m_functions.end()) defined.emplace(fn->m_name, fn);
+                }
+            }
+            for (const FunctionDeclNode *required: ruleset->m_methods) {
+                if (required->m_has_body) continue;   // a function with a body is the default of the ruleset
+                const auto found = defined.find(required->m_name);
+                if (found == defined.end()) {
+                    m_diag.error(impl->m_span, "'impl " + ruleset_name + " for " + owner_name + "' is missing the function '" + name_of(required->m_name) + "'");
+                    continue;
+                }
+                const FunctionDeclNode *given = found->second;
+                use_file(m_diag, given);
+                const std::string where = "'" + name_of(required->m_name) + "' of 'impl " + ruleset_name + " for " + owner_name + "'";
+                if (given->m_receiver.m_kind != required->m_receiver.m_kind) {
+                    m_diag.error(given->m_span, where + " has " + receiver_words(given->m_receiver.m_kind) + ", the ruleset declares " + receiver_words(required->m_receiver.m_kind));
+                    continue;
+                }
+                if (given->m_params.size() != required->m_params.size()) {
+                    m_diag.error(given->m_span, where + " takes " + std::to_string(given->m_params.size()) + " parameter(s), the ruleset declares " + std::to_string(required->m_params.size()));
+                    continue;
+                }
+                for (size_t k = 0; k < given->m_params.size(); ++k) {
+                    const std::string want = render_type(required->m_params[k].m_type, substitution);
+                    const std::string have = render_type(given->m_params[k].m_type, {});
+                    if (want != have) {
+                        m_diag.error(given->m_span, where + ": parameter '" + name_of(given->m_params[k].m_name) + "' is '" + have + "', the ruleset declares '" + want + "'");
+                    }
+                }
+                const std::string want_result = render_type(required->m_return_type, substitution);
+                const std::string have_result = render_type(given->m_return_type, {});
+                if (want_result != have_result) {
+                    m_diag.error(given->m_span, where + " returns '" + have_result + "', the ruleset declares '" + want_result + "'");
+                }
+            }
+            for (const auto &[name, fn]: defined) {
+                const bool declared = std::ranges::any_of(ruleset->m_methods, [name](const FunctionDeclNode *m) { return m->m_name == name; });
+                if (!declared) {
+                    use_file(m_diag, fn);
+                    m_diag.error(fn->m_span, "ruleset '" + ruleset_name + "' has no function '" + name_of(name) + "': move it into a plain 'impl " + owner_name + "' block");
+                }
+            }
+        }
+    }
+
     /// Interface (.fo) versus definition (.fl) agreement, redefinitions and owner checks.
     void TypeCheckerPass2::check_declaration_consistency() const {
+        check_ruleset_impls();
         auto check_group = [&](const std::vector<FunctionDeclNode *> &group) {
             std::vector<const FunctionDeclNode *> plain;
             for (const FunctionDeclNode *fn: group) {
@@ -523,7 +631,7 @@ namespace fool {
                                                    name_of(owner) + "::" + name_of(method_name) + "'");
                     }
                     if (cls != nullptr) {
-                        bool declared = false;
+                        bool declared = impl->m_implements != INVALID_SYMBOL_ID;   // declared by its `impl Ruleset for Type` block
                         for (const FunctionDeclNode *method: cls->m_methods)
                             declared = declared || method->m_name == method_name;
                         if (!declared) {

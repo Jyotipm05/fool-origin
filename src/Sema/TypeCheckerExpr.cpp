@@ -49,6 +49,7 @@ const FunctionDeclNode* TypeCheckerPass2::resolve_callee(const CallExpr* call) c
         return m_pass0.find_function_from(m_namespace, id->m_identifier);
     }
     if (const auto* path = dynamic_cast<const PathExpr*>(call->m_callee)) {
+        if (path->m_segments.size() == 1 && !path->m_generic_args.empty()) return m_pass0.find_function_from(m_namespace, path->m_segments[0]);
         if (path->m_segments.size() == 2) {
             if (const FunctionDeclNode* method = m_pass0.find_method(path->m_segments[0], path->m_segments[1])) {
                 return method;
@@ -627,6 +628,22 @@ void TypeCheckerPass2::check_call(const CallExpr* call) {
             // a variable of the enclosing code used as a function without being captured
         } else if (m_strict_names && !is_known_name(id->m_identifier) &&
                    !is_generic_parameter(id->m_identifier)) {
+            m_diag.error(call->m_callee->m_span, "call to undeclared function '" + display + "'");
+        }
+    } else if (const auto* path = dynamic_cast<const PathExpr*>(call->m_callee); path != nullptr && path->m_segments.size() == 1 && !path->m_generic_args.empty()) {
+        // `zero<i32>()`: a function called with its type arguments written out
+        display = name_of(path->m_segments[0]);
+        if (const FunctionDeclNode* fn = m_pass0.find_function_from(m_namespace, path->m_segments[0])) {
+            target = fn;
+            check_access(fn, call->m_callee->m_span, "function", display);
+            if (fn->m_type_params.empty()) m_diag.error(call->m_callee->m_span, "'" + display + "' is not generic: remove the type arguments");
+            else if (path->m_generic_args.size() > fn->m_type_params.size()) {
+                m_diag.error(call->m_callee->m_span, "'" + display + "' takes " + std::to_string(fn->m_type_params.size()) + " type argument(s), the call gives " + std::to_string(path->m_generic_args.size()));
+            }
+            for (const GenericArg& arg : path->m_generic_args) {
+                if (arg.m_type != nullptr) check_type_access(arg.m_type, arg.m_type->m_span);
+            }
+        } else if (m_strict_names) {
             m_diag.error(call->m_callee->m_span, "call to undeclared function '" + display + "'");
         }
     } else if (const auto* path = dynamic_cast<const PathExpr*>(call->m_callee)) {

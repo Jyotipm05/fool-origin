@@ -1,0 +1,24 @@
+module tests:programs:rulesets:lib;
+
+pub ruleset Hashable {
+    fn hash(this &const self) -> u64;
+}
+
+pub fn hash_of<K: Hashable>(key: &const K) -> u64 {
+    return key.hash();
+}
+
+pub class Table<K: Hashable> {
+    pub key: K;
+
+    pub static fn make(key: K) -> Table<K>;
+    pub fn slot(this &const self, buckets: u64) -> u64;
+}
+
+fn Table::make(key: K) -> Table<K> {
+    return Table<K> { key: key };
+}
+
+fn Table::slot(this &const self, buckets: u64) -> u64 {
+    return self.key.hash() % buckets;
+}

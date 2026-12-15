@@ -1185,10 +1185,25 @@ FunctionDeclNode* Parser::parse_ctor_or_dtor(SymbolID owner, const std::vector<G
 /// like `fn Owner<T>::name(this ...) -> R { body }`. A method that writes no receiver takes the one of its declaration (which the
 /// symbol table fills in), so `this &self` is written once, in the class. The functions join the module as ordinary definitions.
 void Parser::parse_impl(ModuleAST* module_ast) {
+    const SourceLocation impl_start = current().m_span.m_start;
     advance();   // 'impl'
     Token owner = consume(TokenKind::Identifier, "Expected the name of a type after 'impl'");
     std::vector<GenericArg> args;
     if (check(TokenKind::Less)) args = parse_generic_args();
+    // `impl Ruleset<A> for Owner<B> { ... }`: what was read so far named the ruleset; the type that keeps the promise follows `for`.
+    ImplDeclNode* promise = nullptr;
+    if (check(TokenKind::KwFor)) {
+        advance();
+        promise = m_arena.create<ImplDeclNode>();
+        promise->m_ruleset = owner.m_symbol_id;
+        promise->m_ruleset_args = std::move(args);
+        owner = consume(TokenKind::Identifier, "Expected the name of a type after 'for'");
+        args = check(TokenKind::Less) ? parse_generic_args() : std::vector<GenericArg>{};
+        promise->m_owner = owner.m_symbol_id;
+        promise->m_owner_args = args;
+        promise->m_namespace = m_current_namespace;
+        promise->m_module = m_current_section;
+    }
     consume(TokenKind::OpenBrace, "Expected '{' after the type of an 'impl'");
     while (!check(TokenKind::CloseBrace) && !is_at_end()) {
         size_t before = m_cursor;
@@ -1203,29 +1218,39 @@ void Parser::parse_impl(ModuleAST* module_ast) {
             else attrs.push_back(parse_attribute());
         }
         if (check(TokenKind::KwPub)) {
-            error_here("visibility is declared in the class: remove 'pub' from a method of an 'impl'");
+            error_here(promise != nullptr ? "the functions of 'impl Ruleset for Type' are public: remove 'pub'" : "visibility is declared in the class: remove 'pub' from a method of an 'impl'");
             advance();
         }
         const bool is_async = match(TokenKind::KwAsync);
         if (match(TokenKind::KwFn)) {
             const SourceLocation fn_start = current().m_span.m_start;
-            m_in_impl = true;
+            m_in_impl = promise == nullptr;   // the functions of `impl Ruleset for T` are declared right there: they write their own receiver
             FunctionDeclNode* parsed = parse_function(is_async);
             m_in_impl = false;
             if (FunctionDeclNode* fn = parsed) {
                 if (fn->m_owner != INVALID_SYMBOL_ID || !fn->m_owner_args.empty()) {
                     error(fn->m_span, "inside an 'impl' a method is written 'fn name(...)', without the type and '::'");
                 } else if (!fn->m_has_body) {
-                    error(fn->m_span, "a method of an 'impl' has a body; its declaration is in the class");
+                    error(fn->m_span, promise != nullptr ? "a function of 'impl Ruleset for Type' has a body" : "a method of an 'impl' has a body; its declaration is in the class");
                 }
                 fn->m_owner = owner.m_symbol_id;
                 fn->m_owner_args = args;
-                if (fn->m_receiver.m_kind == ReceiverKind::None) fn->m_receiver.m_kind = ReceiverKind::Inherited;
+                if (promise != nullptr) {
+                    fn->m_implements = promise->m_ruleset;
+                    fn->m_implements_args = promise->m_ruleset_args;
+                    fn->m_is_pub = true;   // keeping a ruleset's promise is public: the ruleset's users call these
+                    promise->m_functions.push_back(fn->m_name);
+                } else if (fn->m_receiver.m_kind == ReceiverKind::None) {
+                    fn->m_receiver.m_kind = ReceiverKind::Inherited;
+                }
                 fn->m_attributes = std::move(attrs);
                 fn->m_namespace = m_current_namespace;
                 fn->m_span.m_start = fn_start;
                 module_ast->m_declarations.push_back(fn);
             }
+        } else if (promise != nullptr && (check(TokenKind::KwCtor) || check(TokenKind::KwDtor))) {
+            error_here("constructors and destructors belong to the class (or its plain 'impl'), not to 'impl Ruleset for Type'");
+            synchronize_statement();
         } else if (check(TokenKind::KwCtor) || check(TokenKind::KwDtor)) {
             const SourceLocation member_start = current().m_span.m_start;
             m_in_impl = true;
@@ -1248,6 +1273,10 @@ void Parser::parse_impl(ModuleAST* module_ast) {
         if (m_cursor == before) advance();
     }
     consume(TokenKind::CloseBrace, "Expected '}' to close 'impl'");
+    if (promise != nullptr) {
+        promise->m_span = span_from(impl_start);
+        module_ast->m_declarations.push_back(promise);
+    }
 }
 
 RulesetDeclNode* Parser::parse_ruleset() {
