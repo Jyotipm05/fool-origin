@@ -1,13 +1,13 @@
 module std:core;
 
 /// Nominal contract for types supporting equality comparisons
-pub ruleset Equatable<T> {
+pub interface Equatable<T> {
     fn operator==(this &const self, other: &const T) -> bool;
     fn operator!=(this &const self, other: &const T) -> bool;
 }
 
 /// Nominal contract for ordering relations
-pub ruleset Comparable<T: Equatable> {
+pub interface Comparable<T: Equatable> {
     fn operator<(this &const self, other: &const T) -> bool;
     fn operator<=(this &const self, other: &const T) -> bool;
     fn operator>(this &const self, other: &const T) -> bool;
@@ -15,7 +15,7 @@ pub ruleset Comparable<T: Equatable> {
 }
 
 /// Arithmetic capability bounds
-pub ruleset Numeric<T> {
+pub interface Numeric<T> {
     fn operator+(this &const self, other: &const T) -> T;
     fn operator-(this &const self, other: &const T) -> T;
     fn operator*(this &const self, other: &const T) -> T;
@@ -23,12 +23,12 @@ pub ruleset Numeric<T> {
 }
 
 /// Custom cleanup hook for non-trivial types
-pub ruleset Droppable {
+pub interface Droppable {
     fn drop(this &self);
 }
 
 /// A type that can make a value of itself without arguments (`A::default()` in generic code)
-pub ruleset Default {
+pub interface Default {
     static fn default() -> Self;
 }
 
@@ -38,7 +38,7 @@ pub ruleset Default {
    `allocate` returned (the old contents are kept up to the smaller size; the old block is no longer valid when it succeeds, and stays
    valid when it returns null); `deallocate` gives a block back with the size and alignment it was allocated with.
 */
-pub ruleset Allocator {
+pub interface Allocator {
     fn allocate(this &self, bytes: usize, alignment: usize) -> *u8;
     fn reallocate(this &self, block: *u8, old_bytes: usize, bytes: usize, alignment: usize) -> *u8;
     fn deallocate(this &self, block: *u8, bytes: usize, alignment: usize);

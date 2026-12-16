@@ -1,5 +1,5 @@
 /*
-   `@std:core`: the core library: memory, heap, strings, UTF-8, vectors, spans, atomics, panics, parsing and the basic rulesets.
+   `@std:core`: the core library: memory, heap, strings, UTF-8, vectors, spans, atomics, panics, parsing and the basic interfaces.
    Importing this file brings in everything public in `stdlib/core/` (each unit is listed below and re-exported); a program that
    needs only some of it can import a single unit, `#import @std:core:atomic;`, or select names from it.
    A new unit of the folder is added to this list.
@@ -12,7 +12,7 @@ pub #import core:heap;
 pub #import core:memory;
 pub #import core:panic;
 pub #import core:parse;
-pub #import core:rulesets;
+pub #import core:interfaces;
 pub #import core:span;
 pub #import core:string;
 pub #import core:string_view;

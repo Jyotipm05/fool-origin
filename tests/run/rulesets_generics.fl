@@ -1,6 +1,6 @@
 /*
-   Run test: rulesets and generics. `impl Ruleset for Type { ... }` makes a class or a scalar keep a ruleset's promise; a generic
-   function or class with a bound (`K: Hashable`) calls the ruleset's functions on its type arguments; type arguments may be written
+   Run test: interfaces and generics. `impl Interface for Type { ... }` makes a class or a scalar keep an interface's promise; a generic
+   function or class with a bound (`K: Hashable`) calls the interface's functions on its type arguments; type arguments may be written
    at a call (`zero<i64>()`); a type parameter may have a default type (`A = Plain`), used when the argument is left out.
 */
 // expect-exit: 0
@@ -9,11 +9,11 @@ module tests:run:rulesets_generics;
 
 #import @std:core;
 
-ruleset Hashable {
+interface Hashable {
     fn hash(this &const self) -> u64;
 }
 
-ruleset Scaled<T> {
+interface Scaled<T> {
     fn scale(this &const self, by: T) -> T;
 }
 

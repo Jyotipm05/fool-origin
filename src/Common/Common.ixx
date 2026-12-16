@@ -92,7 +92,7 @@ struct SourceSpan {
  * @brief Categorical file role derived from Fool file extension triad (.fo, .fl, .fex).
  */
 enum class FileRole : uint8_t {
-    Interface,       ///< .fo: Interface outline, public classes, rulesets, and signatures
+    Interface,       ///< .fo: Interface outline, public classes, interfaces, and signatures
     Implementation,  ///< .fl: Core algorithmic logic and function bodies
     ExternalOverlay, ///< .fex: Foreign ABI bindings (@extern), kernel syscalls, and patch overlays
     Unknown

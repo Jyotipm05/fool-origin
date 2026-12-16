@@ -41,7 +41,7 @@ class Pair {
     right: u32;
 }
 
-ruleset Shape {
+interface Shape {
     fn area(this &const self) -> i32;
 }
 

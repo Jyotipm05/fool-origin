@@ -131,6 +131,7 @@ private:
     // --- types and generics (Parser.cpp)
     TypeNode* parse_type(bool allow_generic_args = true);
     TypeNode* parse_type_without_optional(bool allow_generic_args);
+    TypeNode* parse_computed_type(bool allow_generic_args);
     std::vector<GenericArg> parse_generic_args();
     std::vector<GenericParam> parse_generic_params();
     ExprNode* parse_angle_expression();
@@ -158,7 +159,12 @@ private:
     FunctionDeclNode* parse_function(bool is_async);
     void parse_parameters(FunctionDeclNode* fn);
     SymbolID parse_function_name_token();
-    RulesetDeclNode* parse_ruleset();
+    InterfaceDeclNode* parse_interface();
+    RulesetDeclNode* parse_ruleset();                                  ///< `ruleset Name<T> { requires ...; }` / `ruleset Name<T> = ...;`
+    [[nodiscard]] bool looks_like_requires_params() const;            ///< `requires (name: T, ...)` rather than `requires (N > 0)`
+    ConstraintNode* parse_constraint();                                ///< `A<T> || B<T>`, `&&`, `!`, `T: Shape`, `(const expr)`
+    ConstraintNode* parse_constraint_and();
+    ConstraintNode* parse_constraint_unary();
     ClassDeclNode* parse_class(bool is_struct);
     void parse_impl(ModuleAST* module_ast);
     FunctionDeclNode* parse_ctor_or_dtor(SymbolID owner, const std::vector<GenericArg>& owner_args, bool in_impl);

@@ -33,7 +33,9 @@ SymbolID nominal_name(const TypeNode* type) {
         case TypeNodeKind::Reference:
         case TypeNodeKind::Optional: return nominal_name(type->m_inner);
         case TypeNodeKind::Never:
-        case TypeNodeKind::Function: return INVALID_SYMBOL_ID;
+        case TypeNodeKind::Function:
+        case TypeNodeKind::TypeOf:
+        case TypeNodeKind::Intrinsic: return INVALID_SYMBOL_ID;
     }
     return INVALID_SYMBOL_ID;
 }
@@ -124,7 +126,7 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
     } else if (const auto* path = dynamic_cast<const PathExpr*>(expr)) {
         SymbolID first = path->m_segments.front();
         bool known_type = m_pass0.find_class(first) != nullptr || m_pass0.find_enum(first) != nullptr ||
-                          m_pass0.find_blueprint(first) != nullptr || m_pass0.find_ruleset(first) != nullptr;
+                          m_pass0.find_blueprint(first) != nullptr || m_pass0.find_interface(first) != nullptr;
         if (!known_type && (m_pass0.is_namespace_from(m_namespace, first) || (path->m_segments.size() >= 2 && m_pass0.is_import_alias(first)))) {
             // `ns::NAME`, `outer::inner::NAME` or `alias::NAME`: a constant or variable of a namespace or an imported module.
             // (A function named this way is checked where it is called.)
@@ -138,7 +140,7 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
         if (known_type) {
             const DeclNode* type_decl = m_pass0.find_class(first);
             if (type_decl == nullptr) type_decl = m_pass0.find_enum(first);
-            if (type_decl == nullptr) type_decl = m_pass0.find_ruleset(first);
+            if (type_decl == nullptr) type_decl = m_pass0.find_interface(first);
             if (type_decl == nullptr) type_decl = m_pass0.find_blueprint(first);
             check_access(type_decl, expr->m_span, "type", name_of(first));
         }
@@ -206,6 +208,7 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
     } else if (const auto* cast = dynamic_cast<const CastExpr*>(expr)) {
         check_expression(cast->m_operand);
         check_type_access(cast->m_target, cast->m_span);
+        check_type_expressions(cast->m_target);
         if (!check_enum_cast(cast) && cast->m_cast_kind != CastKind::Unchecked) check_named_cast(cast);
     } else if (const auto* member = dynamic_cast<const MemberExpr*>(expr)) {
         check_member_access(member);
@@ -223,7 +226,14 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
     } else if (const auto* call = dynamic_cast<const CallExpr*>(expr)) {
         check_call(call);
     } else if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(expr)) {
-        if (intrinsic->m_type != nullptr) check_type_access(intrinsic->m_type, intrinsic->m_span);   // @size_of<T>()
+        if (intrinsic->m_type != nullptr) {   // @size_of<T>(), @declval<T>()
+            check_type_access(intrinsic->m_type, intrinsic->m_span);
+            check_type_expressions(intrinsic->m_type);
+            if (m_unevaluated == 0 && text_of(intrinsic->m_name) == "declval") {
+                m_diag.error(intrinsic->m_span, "'@declval<T>()' only stands for a value inside '@type_of(...)', '@ref_type_of(...)' or a ruleset "
+                                                "requirement, where nothing is evaluated");
+            }
+        }
         for (const ExprNode* arg : intrinsic->m_args) {
             // Reflection such as &field_count(T) takes type names, which are not value expressions.
             if (dynamic_cast<const IdentifierExpr*>(arg) != nullptr || dynamic_cast<const PathExpr*>(arg) != nullptr) continue;
@@ -299,7 +309,8 @@ void TypeCheckerPass2::check_struct_literal(const StructLiteralExpr* lit) {
     for (const ParameterDecl& field : cls->m_fields) {
         // An optional field that is not mentioned starts out as `null`.
         const bool optional_field = field.m_type != nullptr && field.m_type->m_kind == TypeNodeKind::Optional;
-        if (!provided.contains(field.m_name) && !optional_field) {
+        // a field with `where` exists only in some instances: it is left out where the condition fails
+        if (!provided.contains(field.m_name) && !optional_field && field.m_where == nullptr) {
             m_diag.error(lit->m_span, "missing initializer for field '" + name_of(field.m_name) + "' of '" + name_of(cls->m_name) + "'");
         }
     }

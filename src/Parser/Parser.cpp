@@ -500,7 +500,7 @@ ExprNode* Parser::parse_intrinsic_call() {
 
     auto* call = m_arena.create<IntrinsicCallExpr>();
     call->m_name = name.m_symbol_id;
-    if (!reflection && (intrinsic_name == "size_of" || intrinsic_name == "align_of" || intrinsic_name == "needs_drop")) {
+    if (!reflection && (intrinsic_name == "size_of" || intrinsic_name == "align_of" || intrinsic_name == "needs_drop" || intrinsic_name == "declval")) {
         // `@size_of<T>()` and `@align_of<T>()`: the type is written like the target of a cast.
         const std::string spelling = "@" + std::string(intrinsic_name);
         if (!check(TokenKind::Less)) {
@@ -821,6 +821,11 @@ TypeNode* Parser::parse_type_without_optional(bool allow_generic_args) {
         return view->m_inner ? view : nullptr;
     }
 
+    if (check(TokenKind::At) && peek().m_kind == TokenKind::Identifier) {
+        if (TypeNode* computed = parse_computed_type(allow_generic_args)) return computed;
+        return nullptr;
+    }
+
     if (!check(TokenKind::Identifier)) {
         error_here("Expected type, found '" + std::string(current().m_raw_lexeme.empty()
                    ? token_kind_to_str(current().m_kind) : current().m_raw_lexeme) + "'");
@@ -838,6 +843,79 @@ TypeNode* Parser::parse_type_without_optional(bool allow_generic_args) {
     }
     path->m_span = span_from(start);
     return path;
+}
+
+/// A type computed at compile time, after '@': `@type_of(expr)`, `@ref_type_of(expr)`, or a type function such as
+/// `@remove_ref<T>`, `@remove_const<T>`, `@pointee<T>`, `@result_of<F, A, B>` and `@if_type<(cond), A, B>`.
+TypeNode* Parser::parse_computed_type(bool allow_generic_args) {
+    const SourceLocation start = current().m_span.m_start;
+    const std::string name(peek().m_raw_lexeme);
+    const std::string spelling = "@" + name;
+    if (name == "type_of" || name == "ref_type_of") {
+        advance();   // '@'
+        advance();   // the name
+        auto* type = m_arena.create<TypeNode>(TypeNodeKind::TypeOf);
+        type->m_keep_ref = name == "ref_type_of";
+        consume(TokenKind::OpenParen, "Expected '(' and an expression after '" + spelling + "', e.g. " + spelling + "(x)");
+        const bool saved_angle = m_in_angle_list;
+        const bool saved_no_struct = m_no_struct_literal;
+        m_in_angle_list = false;
+        m_no_struct_literal = false;
+        type->m_expr = parse_expression();
+        m_in_angle_list = saved_angle;
+        m_no_struct_literal = saved_no_struct;
+        if (type->m_expr == nullptr) return nullptr;
+        consume(TokenKind::CloseParen, "Expected ')' after the expression of '" + spelling + "'");
+        type->m_span = span_from(start);
+        return type;
+    }
+    static constexpr std::string_view type_functions[] = {"remove_ref", "remove_const", "pointee", "result_of", "if_type"};
+    if (std::ranges::find(type_functions, name) == std::end(type_functions)) {
+        error_here("Expected type, found '" + spelling + "' (types computed with '@' are @type_of, @ref_type_of, @remove_ref, "
+                   "@remove_const, @pointee, @result_of and @if_type)");
+        return nullptr;
+    }
+    advance();   // '@'
+    auto* type = m_arena.create<TypeNode>(TypeNodeKind::Intrinsic);
+    type->m_path.push_back(advance().m_symbol_id);
+    if (!check(TokenKind::Less)) {
+        error_here("Expected '<' after '" + spelling + "', e.g. " + spelling + (name == "if_type" ? "<(cond), A, B>" : name == "result_of" ? "<F, A>" : "<T>"));
+        return nullptr;
+    }
+    if (name == "if_type") {
+        // The condition comes first, in parentheses so that `>` and `,` inside it are read as operators.
+        advance();   // '<'
+        GenericArg condition;
+        if (!check(TokenKind::OpenParen)) {
+            // Reported, then read anyway so that the rest of the declaration parses.
+            error_here("Expected '(' around the condition of '@if_type', e.g. @if_type<(N > 0), A, B>");
+        }
+        condition.m_value = parse_angle_expression();
+        if (condition.m_value == nullptr) return nullptr;
+        type->m_generic_args.push_back(condition);
+        while (match(TokenKind::Comma)) {
+            GenericArg arg;
+            arg.m_type = parse_type();
+            if (arg.m_type == nullptr) return nullptr;
+            type->m_generic_args.push_back(arg);
+        }
+        consume(TokenKind::Greater, "Expected '>' to close '@if_type<...>'");
+    } else {
+        type->m_generic_args = parse_generic_args();
+    }
+    const size_t wanted = name == "if_type" ? 3 : name == "result_of" ? 0 : 1;
+    if (wanted != 0 && type->m_generic_args.size() != wanted) {
+        error(span_from(start), "'" + spelling + "' takes " + std::to_string(wanted) + (wanted == 1 ? " type" : " arguments") + ", not " +
+              std::to_string(type->m_generic_args.size()));
+    } else if (wanted == 0 && type->m_generic_args.empty()) {
+        error(span_from(start), "'@result_of' needs the function type, then the argument types: @result_of<F, A, B>");
+    }
+    for (const GenericArg& arg : type->m_generic_args) {
+        if (arg.m_name != INVALID_SYMBOL_ID) error(span_from(start), "'" + spelling + "' takes types, not named constants");
+    }
+    (void)allow_generic_args;
+    type->m_span = span_from(start);
+    return type;
 }
 
 /// Expression inside '<...>'. A bare '>' terminates it instead of acting as the greater-than operator.
@@ -887,7 +965,7 @@ std::vector<GenericParam> Parser::parse_generic_params() {
         }
         if (match(TokenKind::Equal)) {
             // `A = Global` names a type (the parameter is a type parameter); a literal or an expression is a constant's default
-            if (check(TokenKind::Identifier) || check(TokenKind::Star) || check(TokenKind::Ampersand)) {
+            if (check(TokenKind::Identifier) || check(TokenKind::Star) || check(TokenKind::Ampersand) || check(TokenKind::At)) {
                 param.m_default_type = parse_type();
                 if (param.m_default_type == nullptr) break;
             } else {

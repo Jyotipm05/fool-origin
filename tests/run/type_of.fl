@@ -1,0 +1,103 @@
+/*
+   Run test: computed types. `@type_of(expr)` is the type of an expression that is never evaluated (C++ `decltype`, with the
+   reference removed); `@ref_type_of(expr)` keeps it exact, so a place is a reference. `@declval<T>()` stands for a value of a type
+   inside them. `@remove_ref`, `@remove_const`, `@pointee`, `@result_of` and `@if_type` compute a type from types.
+*/
+// expect-exit: 0
+
+module tests:run:type_of;
+
+#import @std:core;
+
+class Pair {
+    a: i32;
+    b: i64;
+    fn total(this &const self) -> @type_of(self.a + self.b);
+}
+
+fn Pair::total(this &const self) -> @type_of(self.a + self.b) {
+    return (self.a as i64) + self.b;
+}
+
+/* The result type comes from the parameters, which are in scope after the parameter list. */
+fn add<A, B>(x: A, y: B) -> @type_of(x + y) {
+    return x + y;
+}
+
+/* A parameter's type may use the parameters before it. */
+fn twice(x: i64, y: @type_of(x)) -> i64 {
+    return x + y;
+}
+
+var calls: i32 = 0;
+
+fn count_call() -> i32 {
+    calls = calls + 1;
+    return calls;
+}
+
+fn halve(x: f64) -> f64 { return x / 2.0; }
+
+var failures: i32 = 0;
+
+fn expect(ok: bool) {
+    if (!ok) {
+        failures = failures + 1;
+    }
+}
+
+fn main() -> i32 {
+    var small: i32 = 5;
+    var big: @type_of(small) = 7;                       /* i32 */
+    expect(@size_of<@type_of(big)>() == 4);
+
+    var wide: i64 = 3;
+    const sum: @type_of(small + wide) = 9;              /* i32 + i64 is i64 */
+    expect(@size_of<@type_of(sum)>() == 8);
+
+    /* never evaluated: the call does not run */
+    var counted: @type_of(count_call()) = 1;
+    expect(calls == 0);
+    expect(counted == 1);
+
+    /* references: @type_of removes them, @ref_type_of keeps them, and a place is a reference */
+    var r: &i32 = &small;
+    var copy: @type_of(r) = 11;                         /* i32 */
+    expect(copy == 11);
+    var alias: @ref_type_of(small) = &small;            /* &i32 */
+    *alias = 6;
+    expect(small == 6);
+    var view: @ref_type_of(r) = r;                      /* &i32 */
+    expect(*view == 6);
+
+    /* @declval: a value of a type, only for its type */
+    var scaled: @type_of(halve(@declval<f64>())) = 1.5;
+    expect(scaled == 1.5);
+    var pair: Pair = Pair { a: 2, b: 40 };
+    var t: @type_of(@declval<Pair>().total()) = pair.total();
+    expect(t == 42);
+    expect(@size_of<@type_of(t)>() == 8);
+
+    /* type functions */
+    var p: @remove_ref<&i64> = 4;
+    expect(@size_of<@type_of(p)>() == 8);
+    var q: @pointee<*u8> = 200;
+    expect(@size_of<@type_of(q)>() == 1);
+    var m: @remove_const<*const i32> = &small;
+    *m = 12;
+    expect(small == 12);
+    var h: @result_of<fn(f64) -> f64, f64> = halve(3.0);
+    expect(h == 1.5);
+    var chosen: @if_type<(4 > 2), i64, i8> = 300;
+    expect(@size_of<@type_of(chosen)>() == 8);
+    var other: @if_type<(false), i64, i8> = 3;
+    expect(@size_of<@type_of(other)>() == 1);
+
+    /* in signatures */
+    expect(add(2, 3) == 5);
+    var mixed: i64 = 10;
+    expect(@size_of<@type_of(add(small, mixed))>() == 8);
+    expect(twice(20, 1) == 21);
+    expect(pair.total() == 42);
+    return failures;
+}

@@ -79,6 +79,7 @@ bool starts_declaration(TokenKind k) {
         case TokenKind::KwClass:
         case TokenKind::KwImpl:
         case TokenKind::KwStruct:
+        case TokenKind::KwInterface:
         case TokenKind::KwRuleset:
         case TokenKind::KwBlueprint:
         case TokenKind::KwEnum:
@@ -804,6 +805,10 @@ DeclNode* Parser::parse_declaration() {
             advance();
             decl = parse_class(true);
             break;
+        case TokenKind::KwInterface:
+            advance();
+            decl = parse_interface();
+            break;
         case TokenKind::KwRuleset:
             advance();
             decl = parse_ruleset();
@@ -951,7 +956,7 @@ DeclNode* Parser::parse_conditional_decl(std::vector<AttributeNode> attrs) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Functions, classes, rulesets, blueprints, enums, variables
+// Functions, classes, interfaces, blueprints, enums, variables
 // ---------------------------------------------------------------------------------------------
 
 SymbolID Parser::parse_function_name_token() {
@@ -1087,6 +1092,10 @@ FunctionDeclNode* Parser::parse_function(bool is_async) {
         fn->m_return_type = parse_type();
         m_allow_auto = false;
     }
+    if (check_identifier("where")) {
+        advance();
+        fn->m_where = parse_constraint();
+    }
 
     if (check(TokenKind::OpenBrace)) {
         fn->m_has_body = true;
@@ -1190,13 +1199,13 @@ void Parser::parse_impl(ModuleAST* module_ast) {
     Token owner = consume(TokenKind::Identifier, "Expected the name of a type after 'impl'");
     std::vector<GenericArg> args;
     if (check(TokenKind::Less)) args = parse_generic_args();
-    // `impl Ruleset<A> for Owner<B> { ... }`: what was read so far named the ruleset; the type that keeps the promise follows `for`.
+    // `impl Interface<A> for Owner<B> { ... }`: what was read so far named the interface; the type that keeps the promise follows `for`.
     ImplDeclNode* promise = nullptr;
     if (check(TokenKind::KwFor)) {
         advance();
         promise = m_arena.create<ImplDeclNode>();
-        promise->m_ruleset = owner.m_symbol_id;
-        promise->m_ruleset_args = std::move(args);
+        promise->m_interface = owner.m_symbol_id;
+        promise->m_interface_args = std::move(args);
         owner = consume(TokenKind::Identifier, "Expected the name of a type after 'for'");
         args = check(TokenKind::Less) ? parse_generic_args() : std::vector<GenericArg>{};
         promise->m_owner = owner.m_symbol_id;
@@ -1218,29 +1227,29 @@ void Parser::parse_impl(ModuleAST* module_ast) {
             else attrs.push_back(parse_attribute());
         }
         if (check(TokenKind::KwPub)) {
-            error_here(promise != nullptr ? "the functions of 'impl Ruleset for Type' are public: remove 'pub'" : "visibility is declared in the class: remove 'pub' from a method of an 'impl'");
+            error_here(promise != nullptr ? "the functions of 'impl Interface for Type' are public: remove 'pub'" : "visibility is declared in the class: remove 'pub' from a method of an 'impl'");
             advance();
         }
-        const bool is_static_fn = promise != nullptr && match(TokenKind::KwStatic);   // `static fn default() -> Self` of a ruleset
+        const bool is_static_fn = promise != nullptr && match(TokenKind::KwStatic);   // `static fn default() -> Self` of an interface
         const bool is_async = match(TokenKind::KwAsync);
         if (match(TokenKind::KwFn)) {
             const SourceLocation fn_start = current().m_span.m_start;
-            m_in_impl = promise == nullptr;   // the functions of `impl Ruleset for T` are declared right there: they write their own receiver
+            m_in_impl = promise == nullptr;   // the functions of `impl Interface for T` are declared right there: they write their own receiver
             FunctionDeclNode* parsed = parse_function(is_async);
             m_in_impl = false;
             if (FunctionDeclNode* fn = parsed) {
                 if (fn->m_owner != INVALID_SYMBOL_ID || !fn->m_owner_args.empty()) {
                     error(fn->m_span, "inside an 'impl' a method is written 'fn name(...)', without the type and '::'");
                 } else if (!fn->m_has_body) {
-                    error(fn->m_span, promise != nullptr ? "a function of 'impl Ruleset for Type' has a body" : "a method of an 'impl' has a body; its declaration is in the class");
+                    error(fn->m_span, promise != nullptr ? "a function of 'impl Interface for Type' has a body" : "a method of an 'impl' has a body; its declaration is in the class");
                 }
                 fn->m_owner = owner.m_symbol_id;
                 fn->m_owner_args = args;
                 if (is_static_fn && fn->m_receiver.m_kind != ReceiverKind::None) error(fn->m_span, "a 'static' function has no receiver: remove 'static' or the 'this' parameter");
                 if (promise != nullptr) {
-                    fn->m_implements = promise->m_ruleset;
-                    fn->m_implements_args = promise->m_ruleset_args;
-                    fn->m_is_pub = true;   // keeping a ruleset's promise is public: the ruleset's users call these
+                    fn->m_implements = promise->m_interface;
+                    fn->m_implements_args = promise->m_interface_args;
+                    fn->m_is_pub = true;   // keeping an interface's promise is public: the interface's users call these
                     promise->m_functions.push_back(fn->m_name);
                 } else if (fn->m_receiver.m_kind == ReceiverKind::None) {
                     fn->m_receiver.m_kind = ReceiverKind::Inherited;
@@ -1251,7 +1260,7 @@ void Parser::parse_impl(ModuleAST* module_ast) {
                 module_ast->m_declarations.push_back(fn);
             }
         } else if (promise != nullptr && (check(TokenKind::KwCtor) || check(TokenKind::KwDtor))) {
-            error_here("constructors and destructors belong to the class (or its plain 'impl'), not to 'impl Ruleset for Type'");
+            error_here("constructors and destructors belong to the class (or its plain 'impl'), not to 'impl Interface for Type'");
             synchronize_statement();
         } else if (check(TokenKind::KwCtor) || check(TokenKind::KwDtor)) {
             const SourceLocation member_start = current().m_span.m_start;
@@ -1281,13 +1290,13 @@ void Parser::parse_impl(ModuleAST* module_ast) {
     }
 }
 
-RulesetDeclNode* Parser::parse_ruleset() {
-    auto* ruleset = m_arena.create<RulesetDeclNode>();
-    Token name = consume(TokenKind::Identifier, "Expected ruleset name");
-    ruleset->m_name = name.m_symbol_id;
-    if (check(TokenKind::Less)) ruleset->m_type_params = parse_generic_params();
+InterfaceDeclNode* Parser::parse_interface() {
+    auto* interface = m_arena.create<InterfaceDeclNode>();
+    Token name = consume(TokenKind::Identifier, "Expected interface name");
+    interface->m_name = name.m_symbol_id;
+    if (check(TokenKind::Less)) interface->m_type_params = parse_generic_params();
 
-    consume(TokenKind::OpenBrace, "Expected '{' after ruleset name");
+    consume(TokenKind::OpenBrace, "Expected '{' after interface name");
     while (!check(TokenKind::CloseBrace) && !is_at_end()) {
         size_t before = m_cursor;
         const bool is_static_fn = match(TokenKind::KwStatic);
@@ -1295,16 +1304,231 @@ RulesetDeclNode* Parser::parse_ruleset() {
         if (match(TokenKind::KwFn)) {
             if (FunctionDeclNode* fn = parse_function(is_async)) {
                 if (is_static_fn && fn->m_receiver.m_kind != ReceiverKind::None) error(fn->m_span, "a 'static' function has no receiver: remove 'static' or the 'this' parameter");
-                ruleset->m_methods.push_back(fn);
+                interface->m_methods.push_back(fn);
             }
         } else {
-            error_here("Expected 'fn' inside ruleset, found '" + describe(current()) + "'");
+            error_here("Expected 'fn' inside interface, found '" + describe(current()) + "'");
             synchronize_statement();
         }
         if (m_cursor == before) advance();
     }
-    consume(TokenKind::CloseBrace, "Expected '}' to close ruleset");
+    consume(TokenKind::CloseBrace, "Expected '}' to close interface");
+    return interface;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Rulesets and constraints
+// ---------------------------------------------------------------------------------------------
+
+/// `ruleset Name<T> { requires ...; field ...; }` or `ruleset Name<T> = <constraint>;`
+RulesetDeclNode* Parser::parse_ruleset() {
+    auto* ruleset = m_arena.create<RulesetDeclNode>();
+    const SourceLocation start = current().m_span.m_start;
+    Token name = consume(TokenKind::Identifier, "Expected ruleset name");
+    ruleset->m_name = name.m_symbol_id;
+    if (check(TokenKind::Less)) ruleset->m_type_params = parse_generic_params();
+    else error_here("a ruleset is a condition on types: write its type parameters, e.g. 'ruleset Small<T> { ... }'");
+    if (match(TokenKind::Equal)) {
+        ruleset->m_alias = parse_constraint();
+        consume(TokenKind::Semicolon, "Expected ';' after 'ruleset " + std::string(StringInterner::get().resolve(ruleset->m_name)) + "<...> = ...'");
+        ruleset->m_span = span_from(start);
+        return ruleset;
+    }
+    consume(TokenKind::OpenBrace, "Expected '{' or '=' after the ruleset's type parameters");
+    while (!check(TokenKind::CloseBrace) && !is_at_end()) {
+        const size_t before = m_cursor;
+        const SourceLocation item_start = current().m_span.m_start;
+        if (check_identifier("requires") && peek().m_kind == TokenKind::OpenParen && looks_like_requires_params()) {
+            advance();   // 'requires'
+            RequiresBlock block;
+            consume(TokenKind::OpenParen, "Expected '(' after 'requires'");
+            while (!check(TokenKind::CloseParen) && !is_at_end()) {
+                ParameterDecl param;
+                param.m_span.m_start = current().m_span.m_start;
+                Token param_name = consume(TokenKind::Identifier, "Expected a name for a made-up value, e.g. 'requires (c: &const C)'");
+                if (param_name.m_kind == TokenKind::Invalid) break;
+                param.m_name = param_name.m_symbol_id;
+                consume(TokenKind::Colon, "Expected ':' and a type after '" + std::string(param_name.m_raw_lexeme) + "'");
+                param.m_type = parse_type();
+                param.m_span.m_end = previous_end();
+                if (param.m_type == nullptr) break;
+                block.m_params.push_back(param);
+                if (!match(TokenKind::Comma)) break;
+            }
+            consume(TokenKind::CloseParen, "Expected ')' after the values of 'requires'");
+            consume(TokenKind::OpenBrace, "Expected '{' and the expressions that must compile");
+            while (!check(TokenKind::CloseBrace) && !is_at_end()) {
+                const size_t requirement_start = m_cursor;
+                ExprRequirement requirement;
+                const SourceLocation expr_start = current().m_span.m_start;
+                requirement.m_expr = parse_expression();
+                if (requirement.m_expr == nullptr) {
+                    synchronize_statement();
+                    if (m_cursor == requirement_start) advance();
+                    continue;
+                }
+                if (match(TokenKind::Arrow)) requirement.m_result = parse_type();
+                if (check_identifier("nothrow")) {
+                    error_here("'nothrow' requirements are not supported yet: Fool does not track which functions can panic");
+                    advance();
+                }
+                requirement.m_span = span_from(expr_start);
+                consume(TokenKind::Semicolon, "Expected ';' after a requirement");
+                block.m_requirements.push_back(requirement);
+            }
+            consume(TokenKind::CloseBrace, "Expected '}' to close the requirements");
+            block.m_span = span_from(item_start);
+            ruleset->m_blocks.push_back(std::move(block));
+        } else if (check_identifier("requires")) {
+            advance();
+            if (ConstraintNode* constraint = parse_constraint()) ruleset->m_constraints.push_back(constraint);
+            consume(TokenKind::Semicolon, "Expected ';' after a 'requires' condition");
+        } else if (check_identifier("field")) {
+            advance();
+            FieldRequirement field;
+            // `field C::capacity: usize;`: the owner type, then `::` and the field's name
+            if (!check(TokenKind::Identifier)) {
+                error_here("Expected 'field Type::name: FieldType;'");
+                synchronize_statement();
+            } else {
+                auto* owner = m_arena.create<TypeNode>(TypeNodeKind::Path);
+                owner->m_path.push_back(unaliased(advance().m_symbol_id));
+                if (check(TokenKind::Less)) owner->m_generic_args = parse_generic_args();
+                owner->m_span = span_from(item_start);
+                field.m_owner = owner;
+                consume(TokenKind::DoubleColon, "Expected '::' and the field's name, e.g. 'field C::len: usize;'");
+                Token field_name = consume(TokenKind::Identifier, "Expected the field's name");
+                field.m_field = field_name.m_symbol_id;
+                consume(TokenKind::Colon, "Expected ':' and the field's type");
+                field.m_type = parse_type();
+                field.m_span = span_from(item_start);
+                consume(TokenKind::Semicolon, "Expected ';' after a field requirement");
+                if (field.m_type != nullptr && field.m_field != INVALID_SYMBOL_ID) ruleset->m_fields.push_back(field);
+            }
+        } else if (check_identifier("type") && peek().m_kind == TokenKind::Identifier) {
+            error_here("associated types ('type C::Item;') are not supported yet: Fool types have no member types");
+            synchronize_statement();
+        } else if (check(TokenKind::KwFn) || check(TokenKind::KwStatic) || check(TokenKind::KwAsync)) {
+            error_here("a ruleset lists requirements, not functions: a set of functions that types promise with 'impl' is an 'interface' "
+                       "(or write 'requires (x: &const T) { x.name(); }')");
+            // read the whole function so that its parts are not reported one by one
+            match(TokenKind::KwStatic);
+            match(TokenKind::KwAsync);
+            if (match(TokenKind::KwFn)) {
+                begin_speculation();
+                parse_function(false);
+                end_speculation();
+            }
+        } else {
+            error_here("Expected 'requires', 'field' or '}' in a ruleset, found '" + describe(current()) + "'");
+            synchronize_statement();
+        }
+        if (m_cursor == before) advance();
+    }
+    consume(TokenKind::CloseBrace, "Expected '}' to close the ruleset");
+    ruleset->m_span = span_from(start);
     return ruleset;
+}
+
+/// After `requires`: `(name: Type, ...)` (made-up values) rather than a parenthesized condition such as `(N > 0)`.
+bool Parser::looks_like_requires_params() const {
+    // `requires (` then `)` (no values) or an identifier followed by ':' (not '::')
+    if (peek(2).m_kind == TokenKind::CloseParen) return true;
+    return peek(2).m_kind == TokenKind::Identifier && peek(3).m_kind == TokenKind::Colon;
+}
+
+ConstraintNode* Parser::parse_constraint() {
+    ConstraintNode* lhs = parse_constraint_and();
+    while (lhs != nullptr && check(TokenKind::PipePipe)) {
+        const SourceLocation start = lhs->m_span.m_start;
+        advance();
+        auto* node = m_arena.create<ConstraintNode>(ConstraintKind::Or);
+        node->m_lhs = lhs;
+        node->m_rhs = parse_constraint_and();
+        if (node->m_rhs == nullptr) return nullptr;
+        node->m_span = span_from(start);
+        lhs = node;
+    }
+    return lhs;
+}
+
+ConstraintNode* Parser::parse_constraint_and() {
+    ConstraintNode* lhs = parse_constraint_unary();
+    while (lhs != nullptr && check(TokenKind::AmpAmp)) {
+        const SourceLocation start = lhs->m_span.m_start;
+        advance();
+        auto* node = m_arena.create<ConstraintNode>(ConstraintKind::And);
+        node->m_lhs = lhs;
+        node->m_rhs = parse_constraint_unary();
+        if (node->m_rhs == nullptr) return nullptr;
+        node->m_span = span_from(start);
+        lhs = node;
+    }
+    return lhs;
+}
+
+ConstraintNode* Parser::parse_constraint_unary() {
+    const NestingScope nesting(*this);
+    if (m_too_deep) return nullptr;
+    const SourceLocation start = current().m_span.m_start;
+    if (match(TokenKind::Bang)) {
+        auto* node = m_arena.create<ConstraintNode>(ConstraintKind::Not);
+        node->m_lhs = parse_constraint_unary();
+        if (node->m_lhs == nullptr) return nullptr;
+        node->m_span = span_from(start);
+        return node;
+    }
+    if (check(TokenKind::OpenParen)) {
+        // `(Hashable<T> || Small<T>)` groups conditions; `(N > 0)` / `(@size_of<T>() <= 8)` is a constant expression
+        const bool group = peek().m_kind == TokenKind::OpenParen || peek().m_kind == TokenKind::Bang ||
+                           (peek().m_kind == TokenKind::Identifier &&
+                            (peek(2).m_kind == TokenKind::Less || (peek(2).m_kind == TokenKind::Colon)));
+        if (group) {
+            advance();
+            ConstraintNode* inner = parse_constraint();
+            consume(TokenKind::CloseParen, "Expected ')' to close the condition");
+            return inner;
+        }
+        auto* node = m_arena.create<ConstraintNode>(ConstraintKind::Expr);
+        advance();   // '('
+        const bool saved_angle = m_in_angle_list;
+        const bool saved_no_struct = m_no_struct_literal;
+        m_in_angle_list = false;
+        m_no_struct_literal = false;
+        node->m_expr = parse_expression();
+        m_in_angle_list = saved_angle;
+        m_no_struct_literal = saved_no_struct;
+        consume(TokenKind::CloseParen, "Expected ')' after the condition");
+        if (node->m_expr == nullptr) return nullptr;
+        node->m_span = span_from(start);
+        return node;
+    }
+    if (check(TokenKind::Identifier) && peek().m_kind == TokenKind::Colon) {
+        // `T: Shape`, `T: Hashable` (a ruleset of one type)
+        auto* node = m_arena.create<ConstraintNode>(ConstraintKind::Implements);
+        node->m_type = parse_type();
+        consume(TokenKind::Colon, "Expected ':'");
+        Token name = consume(TokenKind::Identifier, "Expected an interface or a ruleset after ':'");
+        node->m_name = unaliased(name.m_symbol_id);
+        if (check(TokenKind::Less)) node->m_args = parse_generic_args();
+        node->m_span = span_from(start);
+        return node;
+    }
+    if (check(TokenKind::Identifier)) {
+        auto* node = m_arena.create<ConstraintNode>(ConstraintKind::Ruleset);
+        node->m_name = unaliased(advance().m_symbol_id);
+        if (!check(TokenKind::Less)) {
+            error_here("Expected '<' and the types the condition is about, e.g. '" +
+                       std::string(StringInterner::get().resolve(node->m_name)) + "<T>' (or 'T: " +
+                       std::string(StringInterner::get().resolve(node->m_name)) + "')");
+            return nullptr;
+        }
+        node->m_args = parse_generic_args();
+        node->m_span = span_from(start);
+        return node;
+    }
+    error_here("Expected a condition on types, such as 'Hashable<T>', 'T: Shape', '(N > 0)' or '!Pointer<T>', found '" + describe(current()) + "'");
+    return nullptr;
 }
 
 ClassDeclNode* Parser::parse_class(bool is_struct) {
@@ -1378,6 +1602,10 @@ ClassDeclNode* Parser::parse_class(bool is_struct) {
             field.m_name = advance().m_symbol_id;
             advance(); // ':'
             field.m_type = parse_type();
+            if (check_identifier("where")) {   // `cache: u64 where Hashable<T>;`: only in the instances that meet it
+                advance();
+                field.m_where = parse_constraint();
+            }
             field.m_span.m_end = previous_end();
             consume(TokenKind::Semicolon, "Expected ';' after field declaration");
             if (field.m_type != nullptr) cls->m_fields.push_back(field);
@@ -1805,6 +2033,18 @@ StmtNode* Parser::parse_conditional_stmt() {
     while (true) {
         ConditionalBranch branch;
         if (!is_else) {
+            // `@if Hashable<T> { ... }` / `@if T: Shape { ... }`: a condition on types, decided for each instance of the generic
+            if ((check(TokenKind::Identifier) && (peek().m_kind == TokenKind::Less || peek().m_kind == TokenKind::Colon)) ||
+                (check(TokenKind::Bang) && peek().m_kind == TokenKind::Identifier && peek(2).m_kind == TokenKind::Less)) {
+                const size_t save = m_cursor;
+                begin_speculation();
+                ConstraintNode* constraint = parse_constraint();
+                const bool ok = end_speculation() && constraint != nullptr && check(TokenKind::OpenBrace);
+                if (ok) branch.m_constraint = constraint;
+                else m_cursor = save;
+            }
+        }
+        if (!is_else && branch.m_constraint == nullptr) {
             bool saved = m_no_struct_literal;
             m_no_struct_literal = true;
             branch.m_condition = parse_expression();

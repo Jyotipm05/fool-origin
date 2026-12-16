@@ -1,11 +1,11 @@
 module std:io;
 #import @std:core;
 
-pub ruleset Reader {
+pub interface Reader {
     fn read(this &self, buffer: &Span<u8>) -> isize;
 }
 
-pub ruleset Writer {
+pub interface Writer {
     fn write(this &self, data: &const Span<u8>) -> isize;
     fn flush(this &self);
 }

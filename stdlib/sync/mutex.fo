@@ -1,7 +1,7 @@
 module std:sync;
 #import @std:core;
 
-pub ruleset Lockable<T> {
+pub interface Lockable<T> {
     fn lock(this &self);
     fn unlock(this &self);
 }

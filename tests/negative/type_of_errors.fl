@@ -1,0 +1,12 @@
+// `@type_of(...)` takes an expression whose names are in scope; `@declval<T>()` exists only where nothing is evaluated; the type
+// computed is checked like any other.
+
+module tests:negative:type_of_errors;
+
+fn main() {
+    var small: i32 = 1;
+    var b: @type_of(small) = true; // expect-error: cannot convert 'bool' to 'i32'
+    var c: i64 = @declval<i64>(); // expect-error: '@declval<T>()' only stands for a value inside '@type_of(...)'
+    var d: @ref_type_of(small) = 3; // expect-error: cannot convert
+    var e: @if_type<(1), i32, i64> = 0; // expect-error: the condition of '@if_type' must be a 'bool' constant
+}

@@ -73,9 +73,47 @@ bool TargetConfig::file_applies(const std::filesystem::path& path) const {
 // type_to_string
 // ---------------------------------------------------------------------------------------------
 
+std::string expression_to_string(const ExprNode* expr) {
+    if (expr == nullptr) return "";
+    if (const auto* id = dynamic_cast<const IdentifierExpr*>(expr)) return std::string(text_of(id->m_identifier));
+    if (const auto* path = dynamic_cast<const PathExpr*>(expr)) {
+        return join(path->m_segments, "::", [](SymbolID segment) { return std::string(text_of(segment)); });
+    }
+    if (const auto* integer = dynamic_cast<const IntegerLiteralExpr*>(expr)) return std::to_string(integer->m_value);
+    if (const auto* real = dynamic_cast<const FloatLiteralExpr*>(expr)) return std::to_string(real->m_value);
+    if (const auto* boolean = dynamic_cast<const BooleanLiteralExpr*>(expr)) return boolean->m_value ? "true" : "false";
+    if (const auto* text = dynamic_cast<const StringLiteralExpr*>(expr)) return std::string(text->m_value);
+    if (dynamic_cast<const NullLiteralExpr*>(expr) != nullptr) return "null";
+    if (const auto* unary = dynamic_cast<const UnaryExpr*>(expr)) return std::string(token_kind_to_str(unary->m_op)) + expression_to_string(unary->m_operand);
+    if (const auto* binary = dynamic_cast<const BinaryExpr*>(expr)) {
+        return "(" + expression_to_string(binary->m_lhs) + " " + token_kind_to_str(binary->m_op) + " " + expression_to_string(binary->m_rhs) + ")";
+    }
+    if (const auto* member = dynamic_cast<const MemberExpr*>(expr)) return expression_to_string(member->m_object) + "." + std::string(text_of(member->m_member));
+    if (const auto* index = dynamic_cast<const IndexExpr*>(expr)) return expression_to_string(index->m_base) + "[" + expression_to_string(index->m_index) + "]";
+    if (const auto* call = dynamic_cast<const CallExpr*>(expr)) {
+        return expression_to_string(call->m_callee) + "(" + join(call->m_args, ", ", [](const CallArg& arg) {
+            return (arg.m_label != INVALID_SYMBOL_ID ? std::string(text_of(arg.m_label)) + ": " : std::string()) + expression_to_string(arg.m_expr);
+        }) + ")";
+    }
+    if (const auto* cast = dynamic_cast<const CastExpr*>(expr)) return expression_to_string(cast->m_operand) + " as " + type_to_string(cast->m_target);
+    if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(expr)) {
+        std::string out = "@" + std::string(text_of(intrinsic->m_name));
+        if (intrinsic->m_type != nullptr) out += "<" + type_to_string(intrinsic->m_type) + ">";
+        return out + "(" + join(intrinsic->m_args, ", ", [](const ExprNode* arg) { return expression_to_string(arg); }) + ")";
+    }
+    return "<expression>";
+}
+
 std::string type_to_string(const TypeNode* type) {
     if (type == nullptr) return "void";
     switch (type->m_kind) {
+        case TypeNodeKind::TypeOf:
+            return std::string(type->m_keep_ref ? "@ref_type_of(" : "@type_of(") + expression_to_string(type->m_expr) + ")";
+        case TypeNodeKind::Intrinsic:
+            return "@" + std::string(type->m_path.empty() ? "?" : text_of(type->m_path.front())) + "<" +
+                   join(type->m_generic_args, ", ", [](const GenericArg& arg) {
+                       return arg.m_type != nullptr ? type_to_string(arg.m_type) : "(" + expression_to_string(arg.m_value) + ")";
+                   }) + ">";
         case TypeNodeKind::Never:
             return "!";
         case TypeNodeKind::Optional:
@@ -348,6 +386,8 @@ void SymbolTablePass0::register_declaration(DeclNode* decl) {
     } else if (auto* cls = dynamic_cast<ClassDeclNode*>(decl)) {
         if (!m_classes.emplace(cls->m_name, cls).second) redefinition(cls->m_is_struct ? "struct" : "class", cls->m_name);
         for (VarDeclNode* member : cls->m_statics) register_declaration(member);   // `Class::name`, like a variable of a namespace `Class`
+    } else if (auto* interface = dynamic_cast<InterfaceDeclNode*>(decl)) {
+        if (!m_interfaces.emplace(interface->m_name, interface).second) redefinition("interface", interface->m_name);
     } else if (auto* ruleset = dynamic_cast<RulesetDeclNode*>(decl)) {
         if (!m_rulesets.emplace(ruleset->m_name, ruleset).second) redefinition("ruleset", ruleset->m_name);
     } else if (auto* impl = dynamic_cast<ImplDeclNode*>(decl)) {
@@ -484,6 +524,7 @@ void SymbolTablePass0::check_selective_imports() const {
                 }
                 for (const DeclNode* other : {static_cast<const DeclNode*>(table.find_local_class(name)),
                                               static_cast<const DeclNode*>(table.find_local_enum(name)),
+                                              static_cast<const DeclNode*>(table.find_local_interface(name)),
                                               static_cast<const DeclNode*>(table.find_local_ruleset(name)),
                                               static_cast<const DeclNode*>(table.find_local_blueprint(name)),
                                               static_cast<const DeclNode*>(table.find_local_global(name))}) {
@@ -596,6 +637,13 @@ ClassDeclNode* SymbolTablePass0::find_class(SymbolID name) const {
     return nullptr;
 }
 
+InterfaceDeclNode* SymbolTablePass0::find_interface(SymbolID name) const {
+    auto it = m_interfaces.find(name);
+    if (it != m_interfaces.end()) return it->second;
+    FOOL_FIND_IN_VIEWS(m_interfaces, name)
+    return nullptr;
+}
+
 RulesetDeclNode* SymbolTablePass0::find_ruleset(SymbolID name) const {
     auto it = m_rulesets.find(name);
     if (it != m_rulesets.end()) return it->second;
@@ -633,7 +681,7 @@ EnumDeclNode* SymbolTablePass0::find_enum(SymbolID name) const {
 
 bool SymbolTablePass0::is_known_global(SymbolID name) const {
     auto known_locally = [](const SymbolTablePass0& t, SymbolID key) {
-        return t.m_functions.contains(key) || t.m_classes.contains(key) || t.m_rulesets.contains(key) ||
+        return t.m_functions.contains(key) || t.m_classes.contains(key) || t.m_interfaces.contains(key) || t.m_rulesets.contains(key) ||
                t.m_blueprints.contains(key) || t.m_enums.contains(key) || t.m_globals.contains(key) ||
                t.m_definitions.contains(key);
     };

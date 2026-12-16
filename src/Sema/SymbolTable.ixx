@@ -203,6 +203,8 @@ EnumValues evaluate_enum_values(const EnumDeclNode& en, const ConstTable& consta
 
 /// Renders a type for diagnostics and signature comparison, e.g. `&const Span<u8>`.
 std::string type_to_string(const TypeNode* type);
+/// An expression as source-like text (`(a + b)`, `x.len()`): how `@type_of(...)` appears in a type's text.
+std::string expression_to_string(const ExprNode* expr);
 
 /// The privacy unit of a source file: directory plus stem, without a platform suffix. `a/mutex.fo`, `a/mutex.fl` and
 /// `a/mutex_linux.fex` all give `a/mutex`, so they see each other's private declarations.
@@ -275,8 +277,9 @@ class SymbolTablePass0 {
     std::unordered_map<SymbolID, std::vector<FunctionDeclNode*>> m_functions; ///< Free functions by name
     std::unordered_map<SymbolID, std::vector<FunctionDeclNode*>> m_methods;   ///< `Owner::name` and class-body methods, keyed by owner
     std::unordered_map<SymbolID, ClassDeclNode*> m_classes;
-    std::unordered_map<SymbolID, RulesetDeclNode*> m_rulesets;
-    std::vector<ImplDeclNode*> m_impls;                      ///< every `impl Ruleset for Type` of this module
+    std::unordered_map<SymbolID, InterfaceDeclNode*> m_interfaces;
+    std::unordered_map<SymbolID, RulesetDeclNode*> m_rulesets;   ///< `ruleset Name<T> { ... }`: conditions on types
+    std::vector<ImplDeclNode*> m_impls;                      ///< every `impl Interface for Type` of this module
     std::unordered_map<SymbolID, BlueprintDeclNode*> m_blueprints;
     std::unordered_map<SymbolID, EnumDeclNode*> m_enums;
     std::unordered_map<SymbolID, VarDeclNode*> m_globals;
@@ -309,11 +312,13 @@ public:
     // This module's own declarations only (no imports).
     [[nodiscard]] ClassDeclNode* find_local_class(SymbolID name) const { auto it = m_classes.find(name); return it == m_classes.end() ? nullptr : it->second; }
     [[nodiscard]] EnumDeclNode* find_local_enum(SymbolID name) const { auto it = m_enums.find(name); return it == m_enums.end() ? nullptr : it->second; }
+    [[nodiscard]] InterfaceDeclNode* find_local_interface(SymbolID name) const { auto it = m_interfaces.find(name); return it == m_interfaces.end() ? nullptr : it->second; }
     [[nodiscard]] RulesetDeclNode* find_local_ruleset(SymbolID name) const { auto it = m_rulesets.find(name); return it == m_rulesets.end() ? nullptr : it->second; }
     [[nodiscard]] BlueprintDeclNode* find_local_blueprint(SymbolID name) const { auto it = m_blueprints.find(name); return it == m_blueprints.end() ? nullptr : it->second; }
     [[nodiscard]] VarDeclNode* find_local_global(SymbolID name) const { auto it = m_globals.find(name); return it == m_globals.end() ? nullptr : it->second; }
     [[nodiscard]] FunctionDeclNode* find_method(SymbolID owner, SymbolID name) const;
     [[nodiscard]] ClassDeclNode* find_class(SymbolID name) const;
+    [[nodiscard]] InterfaceDeclNode* find_interface(SymbolID name) const;
     [[nodiscard]] RulesetDeclNode* find_ruleset(SymbolID name) const;
     [[nodiscard]] const std::vector<ImplDeclNode*>& impls() const { return m_impls; }
     [[nodiscard]] BlueprintDeclNode* find_blueprint(SymbolID name) const;
@@ -613,12 +618,14 @@ class TypeCheckerPass2 {
     const ClassDeclNode* m_current_owner{nullptr};
     SymbolID m_namespace{INVALID_SYMBOL_ID};   ///< qualified namespace of the function or global being checked
     int m_loop_depth{0};
+    int m_unevaluated{0};   ///< inside `@type_of(...)` / a ruleset requirement: nothing runs, `@declval` is allowed
     std::vector<SymbolID> m_narrow_log;   ///< names narrowed so far, undone in LIFO order when their scope ends
     std::vector<size_t> m_narrow_marks;   ///< m_narrow_log size at the start of each open scope
     bool m_strict_names{false};
     bool m_strict_types{false};
     bool m_warn_shadow{false};
     std::unordered_map<const ExprNode*, StaticType> m_expr_types;     ///< inferred type of every expression checked
+    std::unordered_map<const TypeNode*, StaticType> m_computed_types; ///< `@type_of(...)` / `@ref_type_of(...)` checked with the names in scope
     std::vector<ResolvedCall> m_resolved_calls;                       ///< in the order the calls were checked
     std::unordered_map<const CallExpr*, size_t> m_resolved_call_index;
     std::deque<CallExpr> m_operator_calls;                            ///< `a + b` of a class read as `a.operator+(b)`: the calls the checker builds (stable addresses)
@@ -686,7 +693,7 @@ private:
 
     // declarations
     void check_declaration_consistency() const;
-    void check_ruleset_impls() const;
+    void check_interface_impls() const;
     void check_type_declarations() const;
     void check_global_variable(const VarDeclNode* var);
     void check_extern_rules(const FunctionDeclNode* fn) const;
@@ -695,6 +702,10 @@ private:
     void check_statements(const std::vector<StmtNode*>& stmts);
     void check_statement(const StmtNode* stmt);
     void check_var_decl(const VarDeclNode* var);
+    /// Checks the expressions inside a type (`@type_of(x + 1)`) with the names in scope, as never evaluated.
+    void check_type_expressions(const TypeNode* type);
+    /// Is `expr` a place (a variable, a field, an element, a dereference)? Whether it is read-only, if so.
+    [[nodiscard]] std::optional<bool> place_is_const(const ExprNode* expr);
     void check_block_scoped(const BlockStmt* block);
     /// `match`: the arms name variants of one enum, bind its payload, and must cover every variant (or end with `_`).
     void check_match(const MatchStmt* match);
@@ -716,6 +727,13 @@ private:
     void kill_assigned_in(const ExprNode* expr);
     void require_non_null(const ExprNode* object, SourceSpan span);
     [[nodiscard]] const ConditionalBranch* select_branch(const ConditionalStmt* stmt, bool report) const;
+    /// `@if Hashable<T> { ... }`: a branch on a condition about types, chosen when the generic is instantiated.
+    [[nodiscard]] static bool on_types(const ConditionalStmt* stmt) {
+        for (const ConditionalBranch& branch : stmt->m_branches) {
+            if (branch.m_constraint != nullptr) return true;
+        }
+        return false;
+    }
     [[nodiscard]] bool is_generic_parameter(SymbolID name) const;
     [[nodiscard]] const FunctionDeclNode* resolve_callee(const CallExpr* call) const;
 

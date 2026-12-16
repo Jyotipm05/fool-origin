@@ -21,6 +21,8 @@ module;
 #include <cstdint>
 #include <algorithm>
 #include <deque>
+#include <map>
+#include <set>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -170,13 +172,19 @@ class Lowerer final : public DropHost {
     std::vector<std::unique_ptr<BinaryExpr>> m_compound_nodes;   ///< `a += b` read as `a = a + b`: the `a + b` the lowering builds
     Bindings m_subst;                                ///< type arguments of the function being lowered
     std::vector<Instantiation> m_queue;              ///< instantiations requested so far; lowered after the non-generic functions
-    std::vector<ModuleContext> m_contexts;           ///< this module and the imported ones: where `impl Ruleset for Type` blocks are looked for
+    std::vector<ModuleContext> m_contexts;           ///< this module and the imported ones: where `impl Interface for Type` blocks are looked for
     std::deque<ResolvedCall> m_late_calls;           ///< method calls bound while lowering an instance (their receiver's class was a type parameter)
     std::vector<PendingLambda> m_pending;            ///< lambdas met in the function being lowered; their bodies are lowered when it is done
     size_t m_lambda_count{0};                        ///< lambdas met so far in the function being lowered (they are numbered)
     std::unordered_map<const FunctionDeclNode*, const ClassDeclNode*> m_method_owner;   ///< methods declared inside a class body -> that class
     std::unordered_set<SymbolID> m_registering;      ///< enums whose payload types are being lowered right now
     std::unordered_set<SymbolID> m_registering_classes;   ///< classes whose field types are being lowered right now
+    const FunctionDeclNode* m_signature{nullptr};    ///< the function whose parameter or result types are being lowered: `@type_of` sees its parameters
+    TypeId m_signature_self{NO_TYPE};                ///< the receiver's type for m_signature (an instance's owner), else found from the declaration
+    int m_type_of_depth{0};                          ///< `@type_of` inside `@type_of`: a type that names itself is cut off
+    std::map<std::pair<const RulesetDeclNode*, std::vector<TypeId>>, std::string> m_ruleset_results;   ///< "" = met, else why not
+    std::set<std::pair<const RulesetDeclNode*, std::vector<TypeId>>> m_ruleset_checking;              ///< being checked (a ruleset that uses itself)
+    ClassDeclNode m_absent_decl;                     ///< the empty struct a field takes in an instance that does not meet its `where` (no bytes)
 
     /// Looks names up and reads checker results in another module for the duration of a scope: a generic that was declared
     /// there is lowered as that module wrote it, whichever module asked for the instance.
@@ -197,6 +205,23 @@ class Lowerer final : public DropHost {
         ~ContextScope() {
             m_lowerer.m_checker = m_checker;
             m_lowerer.m_pass0 = m_pass0;
+        }
+    };
+
+    /// Marks the types lowered in a scope as the signature of `decl`: a `@type_of` among them sees its parameters.
+    class SignatureScope {
+        Lowerer& m_lowerer;
+        const FunctionDeclNode* m_saved;
+        TypeId m_saved_self;
+
+    public:
+        SignatureScope(Lowerer& lowerer, const FunctionDeclNode* decl, TypeId self = NO_TYPE)
+            : m_lowerer(lowerer), m_saved(std::exchange(lowerer.m_signature, decl)), m_saved_self(std::exchange(lowerer.m_signature_self, self)) {}
+        SignatureScope(const SignatureScope&) = delete;
+        SignatureScope& operator=(const SignatureScope&) = delete;
+        ~SignatureScope() {
+            m_lowerer.m_signature = m_saved;
+            m_lowerer.m_signature_self = m_saved_self;
         }
     };
 
@@ -423,6 +448,8 @@ private:
                 type.m_inner = lower_type(node->m_inner);
                 return intern(std::move(type));
             }
+            case TypeNodeKind::TypeOf: return lower_type_of(node);
+            case TypeNodeKind::Intrinsic: return lower_type_function(node);
             case TypeNodeKind::Path: break;
         }
         if (node->m_path.empty()) fail("empty type path", node->m_span);
@@ -446,8 +473,224 @@ private:
             const std::vector<TypeId> args = lower_type_arguments(en, en->m_type_params, node->m_generic_args, text, node->m_span);
             return enum_type(en, node->m_span, args);
         }
-        if (m_pass0->find_ruleset(last) != nullptr) fail("ruleset type '" + text + "' (ruleset views are not lowerable yet)", node->m_span);
+        if (m_pass0->find_interface(last) != nullptr) fail("interface type '" + text + "' (interface views are not lowerable yet)", node->m_span);
         fail("cannot resolve type '" + text + "' (generic parameters and types of modules that are not loaded are not lowerable yet)", node->m_span);
+    }
+
+    // ---- computed types ------------------------------------------------------------------------
+
+    /// The receiver type of m_signature when no instance gave one: the class or scalar the method belongs to.
+    [[nodiscard]] TypeId signature_receiver_type(const FunctionDeclNode* decl) {
+        if (m_signature_self != NO_TYPE) return m_signature_self;
+        SymbolID owner = decl->m_owner;
+        if (owner == INVALID_SYMBOL_ID) {
+            if (const auto found = m_method_owner.find(decl); found != m_method_owner.end()) owner = found->second->m_name;
+        }
+        if (owner == INVALID_SYMBOL_ID) fail("'@type_of' in the signature of a method without an owner type", decl->m_span);
+        if (const auto scalar = primitive(name_of(owner))) return *scalar;
+        return named(owner);
+    }
+
+    /// Is the value of `e` a place (a variable, a field, an element, a dereference)? Its constness, if so.
+    [[nodiscard]] std::optional<bool> place_is_const(const Expr& e) const {
+        switch (e.m_kind) {
+            case ExprKind::Local: return !m_fn->m_locals[e.m_local].m_mutable;
+            case ExprKind::Global: return false;
+            case ExprKind::Field:
+            case ExprKind::Index: {
+                if (e.m_operands.empty()) return std::nullopt;
+                const Type& base = ty(e.m_operands.front()->m_type);
+                if (base.m_kind == TypeKind::Pointer || base.m_kind == TypeKind::Reference) return base.m_const;
+                return place_is_const(*e.m_operands.front());
+            }
+            case ExprKind::Deref: {
+                if (e.m_operands.empty()) return std::nullopt;
+                const Type& view_type = ty(e.m_operands.front()->m_type);
+                return view_type.m_const;
+            }
+            default: return std::nullopt;
+        }
+    }
+
+    /// The value of an integer or `bool` expression made of literals, constant globals and operators; nothing otherwise.
+    [[nodiscard]] std::optional<int64_t> fold_constant(const Expr& e) const {
+        switch (e.m_kind) {
+            case ExprKind::IntLit:
+            case ExprKind::BoolLit: return e.m_int;
+            case ExprKind::Convert:
+            case ExprKind::Cast: return e.m_operands.empty() ? std::nullopt : fold_constant(*e.m_operands.front());
+            case ExprKind::Unary: {
+                if (e.m_operands.empty()) return std::nullopt;
+                const auto operand = fold_constant(*e.m_operands.front());
+                if (!operand) return std::nullopt;
+                if (e.m_op == TokenKind::Bang) return *operand == 0 ? 1 : 0;
+                if (e.m_op == TokenKind::Minus) return -*operand;
+                return std::nullopt;
+            }
+            case ExprKind::Binary: {
+                if (e.m_operands.size() != 2) return std::nullopt;
+                const auto a = fold_constant(*e.m_operands[0]);
+                const auto b = fold_constant(*e.m_operands[1]);
+                if (!a || !b) return std::nullopt;
+                switch (e.m_op) {
+                    case TokenKind::EqualEqual: return *a == *b;
+                    case TokenKind::ExclaimEqual: return *a != *b;
+                    case TokenKind::Less: return *a < *b;
+                    case TokenKind::LessEqual: return *a <= *b;
+                    case TokenKind::Greater: return *a > *b;
+                    case TokenKind::GreaterEqual: return *a >= *b;
+                    case TokenKind::AmpAmp: return (*a != 0 && *b != 0) ? 1 : 0;
+                    case TokenKind::PipePipe: return (*a != 0 || *b != 0) ? 1 : 0;
+                    case TokenKind::Plus: return *a + *b;
+                    case TokenKind::Minus: return *a - *b;
+                    case TokenKind::Star: return *a * *b;
+                    case TokenKind::Slash: return *b == 0 ? std::nullopt : std::optional<int64_t>(*a / *b);
+                    case TokenKind::Percent: return *b == 0 ? std::nullopt : std::optional<int64_t>(*a % *b);
+                    default: return std::nullopt;
+                }
+            }
+            default: return std::nullopt;
+        }
+    }
+
+    /// `@type_of(expr)` / `@ref_type_of(expr)`: lowers the expression only for its type, then throws it away. In a body it sees the
+    /// locals in scope; in a signature (m_signature) it sees the receiver and the parameters.
+    [[nodiscard]] TypeId lower_type_of(const TypeNode* node) {
+        static constexpr int max_depth = 64;
+        if (m_type_of_depth >= max_depth) {
+            fail("'@type_of' nested more than " + std::to_string(max_depth) + " deep: does the type depend on itself (e.g. 'fn f() -> @type_of(f())')?", node->m_span);
+        }
+        struct DepthGuard {
+            int& m_depth;
+            explicit DepthGuard(int& depth) : m_depth(depth) { ++m_depth; }
+            ~DepthGuard() { --m_depth; }
+        } depth_guard(m_type_of_depth);
+
+        TypeId type = NO_TYPE;
+        std::optional<bool> place;
+        if (m_signature == nullptr && m_fn != nullptr) {
+            // Inside a body: lower into the current function and roll back everything the expression added.
+            const size_t locals = m_fn->m_locals.size();
+            const size_t pending = m_pending.size();
+            const size_t lambdas = m_lambda_count;
+            const auto scopes = m_scopes;
+            auto restore = [&] {
+                m_fn->m_locals.resize(locals);
+                m_pending.resize(pending);
+                m_lambda_count = lambdas;
+                m_scopes = scopes;
+            };
+            try {
+                const ExprPtr value = lower_expr(node->m_expr, NO_TYPE);
+                type = value->m_type;
+                place = place_is_const(*value);
+            } catch (...) {
+                restore();
+                throw;
+            }
+            restore();
+        } else {
+            // In a signature (or a field): a scratch function holding the receiver and the parameters.
+            Function scratch;
+            Function* const saved_fn = std::exchange(m_fn, &scratch);
+            auto saved_scopes = std::exchange(m_scopes, {});
+            const bool saved_isolated = std::exchange(m_isolated, false);
+            const size_t pending = m_pending.size();
+            const size_t lambdas = m_lambda_count;
+            const FunctionDeclNode* const signature = m_signature;
+            const TypeId signature_self = m_signature_self;
+            auto restore = [&] {
+                m_fn = saved_fn;
+                m_scopes = std::move(saved_scopes);
+                m_isolated = saved_isolated;
+                m_pending.resize(pending);
+                m_lambda_count = lambdas;
+                m_signature = signature;
+                m_signature_self = signature_self;
+            };
+            try {
+                push_scope();
+                if (signature != nullptr) {
+                    if (signature->m_receiver.m_kind != ReceiverKind::None) {
+                        const TypeId self_type = signature_receiver_type(signature);
+                        switch (signature->m_receiver.m_kind) {
+                            case ReceiverKind::ByValue: declare(signature->m_receiver.m_self_name, self_type, true, true); break;
+                            case ReceiverKind::ByConstRef:
+                            case ReceiverKind::Deduced: declare(signature->m_receiver.m_self_name, view(TypeKind::Reference, true, self_type), false, true); break;
+                            default: declare(signature->m_receiver.m_self_name, view(TypeKind::Reference, false, self_type), true, true); break;
+                        }
+                    }
+                    for (const ParameterDecl& param : signature->m_params) {
+                        if (param.m_type == node) break;   // a parameter's own type sees only the parameters before it
+                        const TypeId param_type = lower_type(param.m_type);
+                        declare(param.m_name, param_type, !param.m_is_const, true);
+                    }
+                }
+                const ExprPtr value = lower_expr(node->m_expr, NO_TYPE);
+                type = value->m_type;
+                place = place_is_const(*value);
+            } catch (...) {
+                restore();
+                throw;
+            }
+            restore();
+        }
+        if (type == NO_TYPE) fail("the expression of '@type_of' has no type", node->m_span);
+        const Type& result = ty(type);
+        if (!node->m_keep_ref) {
+            return result.m_kind == TypeKind::Reference ? result.m_inner : type;   // `@type_of`: the value's type, without the reference
+        }
+        if (result.m_kind == TypeKind::Reference || !place.has_value()) return type;   // already a reference, or not a place: the value
+        return view(TypeKind::Reference, *place, type);   // `@ref_type_of` of a place: a reference to it
+    }
+
+    /// `@remove_ref<T>`, `@remove_const<T>`, `@pointee<T>`, `@result_of<F, A...>` and `@if_type<(cond), A, B>`.
+    [[nodiscard]] TypeId lower_type_function(const TypeNode* node) {
+        const std::string name = node->m_path.empty() ? std::string() : name_of(node->m_path.front());
+        const auto& args = node->m_generic_args;
+        if (name == "if_type") {
+            if (args.size() != 3 || args[0].m_value == nullptr) fail("'@if_type' takes a condition and two types", node->m_span);
+            const ExprPtr condition = lower_expr(args[0].m_value, bool_type());
+            const std::optional<int64_t> value = fold_constant(*condition);
+            if (!value.has_value()) {
+                fail("the condition of '@if_type' must be a constant known at compile time (literals, constants and their operators; "
+                     "'@size_of' is not folded yet)", node->m_span);
+            }
+            return lower_type(*value != 0 ? args[1].m_type : args[2].m_type);
+        }
+        if (args.empty() || args.front().m_type == nullptr) fail("'@" + name + "' needs a type", node->m_span);
+        const TypeId first = lower_type(args.front().m_type);
+        const Type& type = ty(first);
+        if (name == "remove_ref") return type.m_kind == TypeKind::Reference ? type.m_inner : first;
+        if (name == "remove_const") {
+            if (type.m_kind != TypeKind::Pointer && type.m_kind != TypeKind::Reference) return first;
+            return view(type.m_kind, false, type.m_inner);
+        }
+        if (name == "pointee") {
+            if (type.m_kind != TypeKind::Pointer && type.m_kind != TypeKind::Reference) {
+                fail("'@pointee<" + m_module.m_types.text(first) + ">': the type is not a pointer or a reference", node->m_span);
+            }
+            return type.m_inner;
+        }
+        if (name == "result_of") {
+            if (type.m_kind != TypeKind::Function) fail("'@result_of<" + m_module.m_types.text(first) + ", ...>': the first type is not a function type", node->m_span);
+            const TypeId result = type.m_inner;
+            const std::vector<TypeId> params = type.m_params;
+            if (params.size() != args.size() - 1) {
+                fail("'@result_of': the function takes " + std::to_string(params.size()) + " argument(s), " + std::to_string(args.size() - 1) + " given",
+                     node->m_span);
+            }
+            for (size_t i = 1; i < args.size(); ++i) {
+                if (args[i].m_type == nullptr) fail("'@result_of' takes types", node->m_span);
+                const TypeId given = lower_type(args[i].m_type);
+                if (given != params[i - 1]) {
+                    fail("'@result_of': argument " + std::to_string(i) + " is '" + m_module.m_types.text(given) + "', the function takes '" +
+                         m_module.m_types.text(params[i - 1]) + "'", node->m_span);
+                }
+            }
+            return result;
+        }
+        fail("unknown type function '@" + name + "'", node->m_span);
     }
 
     // ---- enums ---------------------------------------------------------------------------------
@@ -600,7 +843,7 @@ private:
         return args;
     }
 
-    /// The name an `impl Ruleset for Name` block uses for a type: the class (not the instance) or the primitive.
+    /// The name an `impl Interface for Name` block uses for a type: the class (not the instance) or the primitive.
     [[nodiscard]] SymbolID impl_owner_name(TypeId type) const {
         const Type& shape = ty(type);
         if (shape.m_kind != TypeKind::Named) return StringInterner::get().intern(m_module.m_types.text(type));
@@ -608,32 +851,272 @@ private:
         return shape.m_name;
     }
 
-    /// Whether `type` keeps the promise of `ruleset`: an `impl` block names it, or it is a number and the ruleset is one that numbers satisfy.
-    [[nodiscard]] bool implements(TypeId type, SymbolID ruleset) const {
+    /// Whether `type` keeps the promise of `interface`: an `impl` block names it, or it is a number and the interface is one that numbers satisfy.
+    [[nodiscard]] bool implements(TypeId type, SymbolID interface) const {
         const Type& shape = ty(type);
-        if (shape.m_kind == TypeKind::Reference || shape.m_kind == TypeKind::Pointer) return implements(shape.m_inner, ruleset);
+        if (shape.m_kind == TypeKind::Reference || shape.m_kind == TypeKind::Pointer) return implements(shape.m_inner, interface);
         const SymbolID owner = impl_owner_name(type);
         for (const ModuleContext& context : m_contexts) {
             for (const ImplDeclNode* impl : context.m_pass0->impls()) {
-                if (impl->m_ruleset == ruleset && impl->m_owner == owner) return true;
+                if (impl->m_interface == interface && impl->m_owner == owner) return true;
             }
         }
         if (shape.m_kind == TypeKind::Named) return false;
-        const std::string rule = name_of(ruleset);
+        const std::string rule = name_of(interface);
         return rule == "Equatable" || rule == "Comparable" || rule == "Numeric" || rule == "Droppable";   // what the language gives its scalars
     }
 
-    /// `K: Hashable` asks `args[k]` to implement the ruleset; a bound that names no ruleset (a constant's type) is not this check's.
-    void require_bounds(const std::vector<GenericParam>& params, const std::vector<TypeId>& args, const std::string& what, SourceSpan span) const {
+    /// `K: Hashable` asks `args[k]` to implement the interface; a bound that names no interface (a constant's type) is not this check's.
+    void require_bounds(const std::vector<GenericParam>& params, const std::vector<TypeId>& args, const std::string& what, SourceSpan span) {
         for (size_t k = 0; k < params.size() && k < args.size(); ++k) {
             const TypeNode* bound = params[k].m_constraint;
             if (bound == nullptr || bound->m_kind != TypeNodeKind::Path || bound->m_path.empty()) continue;
-            const SymbolID ruleset = bound->m_path.back();
-            if (m_pass0->find_ruleset(ruleset) == nullptr) continue;
-            if (!implements(args[k], ruleset)) {
-                fail("type '" + m_module.m_types.text(args[k]) + "' does not implement ruleset '" + name_of(ruleset) + "', which '" + name_of(params[k].m_name) +
-                         "' of " + what + " requires (write 'impl " + name_of(ruleset) + " for " + m_module.m_types.text(args[k]) + " { ... }')",
+            if (const RulesetDeclNode* ruleset = m_pass0->find_ruleset(bound->m_path.back())) {
+                // `K: Key`: the type argument (then the bound's own arguments) must meet the ruleset
+                std::vector<TypeId> ruleset_args{args[k]};
+                {
+                    Bindings earlier;
+                    for (size_t j = 0; j < params.size() && j < args.size(); ++j) earlier[params[j].m_name] = args[j];
+                    const SubstScope scope(*this, std::move(earlier));
+                    for (const GenericArg& arg : bound->m_generic_args) {
+                        if (arg.m_type != nullptr) ruleset_args.push_back(lower_type(arg.m_type));
+                    }
+                }
+                std::string why;
+                if (!satisfies_ruleset(ruleset, ruleset_args, why)) {
+                    fail("type '" + m_module.m_types.text(args[k]) + "' does not meet ruleset '" + type_to_string(bound) + "', which '" +
+                             name_of(params[k].m_name) + "' of " + what + " requires: " + why, span);
+                }
+                continue;
+            }
+            const SymbolID interface = bound->m_path.back();
+            if (m_pass0->find_interface(interface) == nullptr) continue;
+            if (!implements(args[k], interface)) {
+                fail("type '" + m_module.m_types.text(args[k]) + "' does not implement interface '" + name_of(interface) + "', which '" + name_of(params[k].m_name) +
+                         "' of " + what + " requires (write 'impl " + name_of(interface) + " for " + m_module.m_types.text(args[k]) + " { ... }')",
                      span);
+            }
+        }
+    }
+
+    // ---- rulesets ------------------------------------------------------------------------------
+
+    /// Runs `body` with a scratch function whose locals are `values` (made-up values of their types): what a ruleset's
+    /// requirements are lowered in, never evaluated and thrown away afterwards.
+    template <class Body>
+    void unevaluated(const std::vector<std::pair<SymbolID, TypeId>>& values, Body&& body) {
+        Function scratch;
+        Function* const saved_fn = std::exchange(m_fn, &scratch);
+        auto saved_scopes = std::exchange(m_scopes, {});
+        const bool saved_isolated = std::exchange(m_isolated, false);
+        const size_t pending = m_pending.size();
+        const size_t lambdas = m_lambda_count;
+        const FunctionDeclNode* const signature = std::exchange(m_signature, nullptr);
+        const TypeId signature_self = m_signature_self;
+        ++m_type_of_depth;   // `@declval` is allowed
+        auto restore = [&] {
+            --m_type_of_depth;
+            m_fn = saved_fn;
+            m_scopes = std::move(saved_scopes);
+            m_isolated = saved_isolated;
+            m_pending.resize(pending);
+            m_lambda_count = lambdas;
+            m_signature = signature;
+            m_signature_self = signature_self;
+        };
+        try {
+            push_scope();
+            for (const auto& [name, type] : values) declare(name, type, true, true);
+            body();
+        } catch (...) {
+            restore();
+            throw;
+        }
+        restore();
+    }
+
+    /// The written spelling of a condition, for messages.
+    [[nodiscard]] static std::string constraint_text(const ConstraintNode* c) {
+        if (c == nullptr) return "";
+        auto args = [](const std::vector<GenericArg>& list) {
+            std::string out = "<";
+            for (size_t k = 0; k < list.size(); ++k) {
+                out += (k == 0 ? "" : ", ") + (list[k].m_type != nullptr ? type_to_string(list[k].m_type) : expression_to_string(list[k].m_value));
+            }
+            return out + ">";
+        };
+        switch (c->m_kind) {
+            case ConstraintKind::Ruleset: return name_of(c->m_name) + args(c->m_args);
+            case ConstraintKind::Implements: return type_to_string(c->m_type) + ": " + name_of(c->m_name) + (c->m_args.empty() ? "" : args(c->m_args));
+            case ConstraintKind::Expr: return "(" + expression_to_string(c->m_expr) + ")";
+            case ConstraintKind::And: return constraint_text(c->m_lhs) + " && " + constraint_text(c->m_rhs);
+            case ConstraintKind::Or: return constraint_text(c->m_lhs) + " || " + constraint_text(c->m_rhs);
+            case ConstraintKind::Not: return "!" + constraint_text(c->m_lhs);
+        }
+        return "";
+    }
+
+    /// Whether `types` meet the ruleset or the interface `name` (an interface: the first type has an `impl` of it).
+    bool satisfies_named(SymbolID name, const std::vector<TypeId>& types, std::string& why, SourceSpan span) {
+        if (const RulesetDeclNode* ruleset = m_pass0->find_ruleset(name)) return satisfies_ruleset(ruleset, types, why);
+        if (m_pass0->find_interface(name) != nullptr) {
+            if (types.empty()) {
+                why = "interface '" + name_of(name) + "' needs the type that implements it";
+                return false;
+            }
+            if (implements(types.front(), name)) return true;
+            why = "type '" + m_module.m_types.text(types.front()) + "' does not implement interface '" + name_of(name) + "'";
+            return false;
+        }
+        fail("'" + name_of(name) + "' is neither a ruleset nor an interface", span);
+    }
+
+    /// Whether the condition holds for the type arguments in force (m_subst); `why` says what failed.
+    bool satisfies(const ConstraintNode* c, std::string& why) {
+        if (c == nullptr) return true;
+        auto lower_args = [this](const std::vector<GenericArg>& list, SourceSpan span) {
+            std::vector<TypeId> out;
+            for (const GenericArg& arg : list) {
+                if (arg.m_type == nullptr) fail("a condition on types takes types, not named constants", span);
+                out.push_back(lower_type(arg.m_type));
+            }
+            return out;
+        };
+        switch (c->m_kind) {
+            case ConstraintKind::Ruleset: {
+                std::string inner;
+                if (satisfies_named(c->m_name, lower_args(c->m_args, c->m_span), inner, c->m_span)) return true;
+                why = "'" + constraint_text(c) + "' is not met: " + inner;
+                return false;
+            }
+            case ConstraintKind::Implements: {
+                std::vector<TypeId> types{lower_type(c->m_type)};
+                for (const TypeId extra : lower_args(c->m_args, c->m_span)) types.push_back(extra);
+                std::string inner;
+                if (satisfies_named(c->m_name, types, inner, c->m_span)) return true;
+                why = "'" + constraint_text(c) + "' is not met: " + inner;
+                return false;
+            }
+            case ConstraintKind::Expr: {
+                std::optional<int64_t> value;
+                unevaluated({}, [&] {
+                    const ExprPtr condition = lower_expr(c->m_expr, bool_type());
+                    value = fold_constant(*condition);
+                });
+                if (!value.has_value()) fail("the condition '" + constraint_text(c) + "' is not a constant known at compile time ('@size_of' cannot be part of it yet)", c->m_span);
+                if (*value != 0) return true;
+                why = "'" + constraint_text(c) + "' is false";
+                return false;
+            }
+            case ConstraintKind::And: return satisfies(c->m_lhs, why) && satisfies(c->m_rhs, why);
+            case ConstraintKind::Or: {
+                std::string left;
+                std::string right;
+                if (satisfies(c->m_lhs, left) || satisfies(c->m_rhs, right)) return true;
+                why = "neither holds: " + left + "; " + right;
+                return false;
+            }
+            case ConstraintKind::Not: {
+                std::string ignored;
+                if (!satisfies(c->m_lhs, ignored)) return true;
+                why = "'" + constraint_text(c->m_lhs) + "' holds, and the condition asks for it not to";
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// Whether `args` meet `ruleset`: every requirement of it, checked with its type parameters bound to them. Remembered per arguments.
+    bool satisfies_ruleset(const RulesetDeclNode* ruleset, const std::vector<TypeId>& args, std::string& why) {
+        const auto key = std::make_pair(ruleset, args);
+        if (const auto known = m_ruleset_results.find(key); known != m_ruleset_results.end()) {
+            why = known->second;
+            return why.empty();
+        }
+        if (m_ruleset_checking.contains(key)) return true;   // a ruleset that requires itself: met unless something else fails
+        if (args.size() != ruleset->m_type_params.size()) {
+            why = "ruleset '" + name_of(ruleset->m_name) + "' is about " + std::to_string(ruleset->m_type_params.size()) + " type(s), " +
+                  std::to_string(args.size()) + " given";
+            return false;
+        }
+        m_ruleset_checking.insert(key);
+        std::string reason;
+        try {
+            Bindings bindings;
+            for (size_t k = 0; k < args.size(); ++k) bindings[ruleset->m_type_params[k].m_name] = args[k];
+            const ContextScope context(*this, ruleset);
+            const SubstScope scope(*this, std::move(bindings));
+            check_ruleset_requirements(ruleset, reason);
+        } catch (...) {
+            m_ruleset_checking.erase(key);
+            throw;
+        }
+        m_ruleset_checking.erase(key);
+        m_ruleset_results[key] = reason;
+        why = reason;
+        return reason.empty();
+    }
+
+    /// The requirements of a ruleset in order; `reason` is left empty when all hold.
+    void check_ruleset_requirements(const RulesetDeclNode* ruleset, std::string& reason) {
+        if (ruleset->m_alias != nullptr && !satisfies(ruleset->m_alias, reason)) return;
+        for (const ConstraintNode* constraint : ruleset->m_constraints) {
+            if (!satisfies(constraint, reason)) return;
+        }
+        for (const FieldRequirement& field : ruleset->m_fields) {
+            const TypeId owner = lower_type(field.m_owner);
+            const TypeId wanted = lower_type(field.m_type);
+            const Type& shape = ty(owner);
+            const ClassInfo* info = shape.m_kind == TypeKind::Named ? m_module.find_class(shape.m_name) : nullptr;
+            const std::string where = "field '" + type_to_string(field.m_owner) + "::" + name_of(field.m_field) + "'";
+            if (info == nullptr) {
+                reason = where + ": '" + m_module.m_types.text(owner) + "' is not a class or struct";
+                return;
+            }
+            const auto found = std::ranges::find_if(info->m_fields, [&field](const ClassFieldInfo& f) { return f.m_name == field.m_field; });
+            if (found == info->m_fields.end()) {
+                reason = where + ": '" + m_module.m_types.text(owner) + "' has no field '" + name_of(field.m_field) + "'";
+                return;
+            }
+            if (found->m_type != wanted) {
+                reason = where + ": it is '" + m_module.m_types.text(found->m_type) + "', not '" + m_module.m_types.text(wanted) + "'";
+                return;
+            }
+        }
+        for (const RequiresBlock& block : ruleset->m_blocks) {
+            std::vector<std::pair<SymbolID, TypeId>> values;
+            for (const ParameterDecl& param : block.m_params) values.emplace_back(param.m_name, lower_type(param.m_type));
+            for (const ExprRequirement& requirement : block.m_requirements) {
+                const std::string text = "'" + expression_to_string(requirement.m_expr) + "'";
+                TypeId result = NO_TYPE;
+                try {
+                    unevaluated(values, [&] { result = lower_expr(requirement.m_expr, NO_TYPE)->m_type; });
+                } catch (const NotLowerable& problem) {
+                    reason = text + " does not compile: " + problem.m_reason;
+                    return;
+                }
+                if (requirement.m_result == nullptr) continue;
+                const TypeNode* wanted = requirement.m_result;
+                // `-> Iterator` / `-> Hashable<u64>`: the result's type must meet it; `-> usize`: must be that type
+                if (wanted->m_kind == TypeNodeKind::Path && wanted->m_path.size() == 1 &&
+                    (m_pass0->find_ruleset(wanted->m_path[0]) != nullptr || m_pass0->find_interface(wanted->m_path[0]) != nullptr)) {
+                    std::vector<TypeId> types{ty(result).m_kind == TypeKind::Reference ? ty(result).m_inner : result};
+                    for (const GenericArg& arg : wanted->m_generic_args) {
+                        if (arg.m_type != nullptr) types.push_back(lower_type(arg.m_type));
+                    }
+                    std::string inner;
+                    if (!satisfies_named(wanted->m_path[0], types, inner, requirement.m_span)) {
+                        reason = text + " gives '" + m_module.m_types.text(result) + "', which does not meet '" + type_to_string(wanted) + "': " + inner;
+                        return;
+                    }
+                    continue;
+                }
+                const TypeId expected = lower_type(wanted);
+                const TypeId bare = ty(result).m_kind == TypeKind::Reference ? ty(result).m_inner : result;
+                if (result != expected && bare != expected) {
+                    reason = text + " gives '" + m_module.m_types.text(result) + "', not '" + m_module.m_types.text(expected) + "'";
+                    return;
+                }
             }
         }
     }
@@ -671,7 +1154,11 @@ private:
             Bindings bindings;
             for (const auto& [param, arg] : std::views::zip(cls->m_type_params, args)) bindings[param.m_name] = arg;
             const SubstScope scope(*this, std::move(bindings));   // the field types name the class's own type parameters
-            for (const ParameterDecl& field : cls->m_fields) info.m_fields.push_back(ClassFieldInfo{field.m_name, lower_type(field.m_type)});
+            for (const ParameterDecl& field : cls->m_fields) {
+                std::string why;
+                const bool present = field.m_where == nullptr || satisfies(field.m_where, why);
+                info.m_fields.push_back(ClassFieldInfo{field.m_name, present ? lower_type(field.m_type) : absent_type()});
+            }
         } catch (const NotLowerable& problem) {
             info.m_problem = problem.m_reason;
         } catch (...) {
@@ -739,6 +1226,14 @@ private:
                 }
                 return mentions_unbound(node->m_inner, generics, bindings);
             case TypeNodeKind::Never: return false;
+            case TypeNodeKind::TypeOf:   // the expression may use anything: known once every type argument is
+                return std::ranges::any_of(generics, [&bindings](SymbolID name) { return !bindings.contains(name); });
+            case TypeNodeKind::Intrinsic:
+                for (const GenericArg& arg : node->m_generic_args) {
+                    if (mentions_unbound(arg.m_type, generics, bindings)) return true;
+                    if (arg.m_value != nullptr && std::ranges::any_of(generics, [&bindings](SymbolID name) { return !bindings.contains(name); })) return true;
+                }
+                return false;
         }
         return false;
     }
@@ -765,6 +1260,8 @@ private:
                 if (type.m_kind == TypeKind::Pointer || type.m_kind == TypeKind::Reference) infer(pattern->m_inner, type.m_inner, bound, generics);
                 return;
             case TypeNodeKind::Optional: infer(pattern->m_inner, type.m_kind == TypeKind::Optional ? type.m_inner : actual, bound, generics); return;
+            case TypeNodeKind::TypeOf:
+            case TypeNodeKind::Intrinsic: return;   // nothing to read type arguments from: they come from the other arguments
             case TypeNodeKind::Function:
                 if (type.m_kind != TypeKind::Function || type.m_params.size() != pattern->m_param_types.size()) return;
                 for (const auto& [param_pattern, param] : std::views::zip(pattern->m_param_types, type.m_params)) infer(param_pattern, param, bound, generics);
@@ -1106,9 +1603,16 @@ private:
         m_retypes.clear();
         lower_attempts(pending.m_subst, [&] {
             const FunctionDeclNode* decl = pending.m_lambda->m_function;
-            m_fn->m_return = lower_type(decl->m_return_type);
+            {
+                const SignatureScope signature(*this, decl);
+                m_fn->m_return = lower_type(decl->m_return_type);
+            }
             push_scope();
-            for (const ParameterDecl& param : decl->m_params) declare(param.m_name, lower_type(param.m_type), true, true);
+            for (const ParameterDecl& param : decl->m_params) {
+                const SignatureScope signature(*this, decl);
+                const TypeId type = lower_type(param.m_type);
+                declare(param.m_name, type, true, true);
+            }
             m_fn->m_param_count = m_fn->m_locals.size();
             for (size_t i = 0; i < pending.m_captures.size(); ++i) {
                 const PendingLambda::Capture& capture = pending.m_captures[i];
@@ -1130,7 +1634,11 @@ private:
             if (!decl->m_type_params.empty()) fail("generic function lowered without type arguments", decl->m_span);
             if (owner != nullptr && !owner->m_type_params.empty()) fail("method of a generic type lowered without type arguments", decl->m_span);
         }
-        m_fn->m_return = lower_type(decl->m_return_type);
+        const TypeId signature_self = instantiation != nullptr ? instantiation->m_self : NO_TYPE;
+        {
+            const SignatureScope signature(*this, decl, signature_self);
+            m_fn->m_return = lower_type(decl->m_return_type);
+        }
         push_scope();
         if (decl->m_receiver.m_kind != ReceiverKind::None) {
             TypeId self_type = instantiation != nullptr ? instantiation->m_self : NO_TYPE;
@@ -1148,7 +1656,11 @@ private:
                 default: declare(decl->m_receiver.m_self_name, view(TypeKind::Reference, false, self_type), true, true); break;
             }
         }
-        for (const ParameterDecl& param : decl->m_params) declare(param.m_name, lower_type(param.m_type), true, true);
+        for (const ParameterDecl& param : decl->m_params) {
+            const SignatureScope signature(*this, decl, signature_self);
+            const TypeId type = lower_type(param.m_type);
+            declare(param.m_name, type, true, true);
+        }
         m_fn->m_param_count = m_fn->m_locals.size();
         if (decl->m_is_ctor) {
             // A constructor fills the object `self` field by field (the checker proved that every field is set) and hands it back.
@@ -1251,7 +1763,31 @@ private:
         } else if (dynamic_cast<const ContinueStmt*>(stmt) != nullptr) {
             out.push_back(make_stmt(StmtKind::Continue, stmt->m_span));
         } else if (const auto* conditional = dynamic_cast<const ConditionalStmt*>(stmt)) {
-            if (const ConditionalBranch* branch = m_checker->active_branch(conditional)) {
+            const bool on_types = std::ranges::any_of(conditional->m_branches, [](const ConditionalBranch& b) { return b.m_constraint != nullptr; });
+            const ConditionalBranch* chosen = nullptr;
+            if (on_types) {
+                // `@if Hashable<T> { ... } @else { ... }`: decided for this instance (an `@elif` among them is folded here too)
+                for (const ConditionalBranch& branch : conditional->m_branches) {
+                    std::string ignored;
+                    if (branch.m_constraint != nullptr) {
+                        if (satisfies(branch.m_constraint, ignored)) { chosen = &branch; break; }
+                    } else if (branch.m_condition == nullptr) {
+                        chosen = &branch;   // @else
+                        break;
+                    } else {
+                        std::optional<int64_t> value;
+                        unevaluated({}, [&] { value = fold_constant(*lower_expr(branch.m_condition, bool_type())); });
+                        if (!value.has_value()) fail("the condition of '@elif' is not a constant known at compile time", branch.m_condition->m_span);
+                        if (*value != 0) {
+                            chosen = &branch;
+                            break;
+                        }
+                    }
+                }
+            } else {
+                chosen = m_checker->active_branch(conditional);
+            }
+            if (const ConditionalBranch* branch = chosen) {
                 Stmt s = make_stmt(StmtKind::Block, stmt->m_span);
                 push_scope();
                 lower_statements(branch->m_body, s.m_body);
@@ -1467,6 +2003,14 @@ private:
         if (const auto* literal = dynamic_cast<const StructLiteralExpr*>(e)) return lower_struct_literal(literal);
         if (const auto* match = dynamic_cast<const MatchExpr*>(e)) return lower_match_expr(match, expected);
         if (const auto* lambda = dynamic_cast<const LambdaExpr*>(e)) return lower_lambda(lambda);
+        if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(e); intrinsic != nullptr && intrinsic->m_type != nullptr && name_of(intrinsic->m_name) == "declval") {
+            // A made-up value of a type, for `@type_of`: a local nobody initializes, dropped with the rest of the expression.
+            if (m_type_of_depth == 0) fail("'@declval<T>()' outside '@type_of(...)' (it is never evaluated)", e->m_span);
+            const LocalId local = declare(INVALID_SYMBOL_ID, lower_type(intrinsic->m_type), true, false);
+            ExprPtr out = node(ExprKind::Local, m_fn->m_locals[local].m_type, e->m_span);
+            out->m_local = local;
+            return out;
+        }
         if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(e); intrinsic != nullptr && intrinsic->m_type != nullptr && name_of(intrinsic->m_name) == "needs_drop") {
             ExprPtr out = node(ExprKind::BoolLit, bool_type(), e->m_span);
             out->m_int = m_drops.kind_of(lower_type(intrinsic->m_type)) != DropKind::None ? 1 : 0;
@@ -1636,6 +2180,7 @@ private:
     [[nodiscard]] TypeId function_type_of(const FunctionDeclNode* decl) {
         Type type;
         type.m_kind = TypeKind::Function;
+        const SignatureScope signature(*this, decl);
         for (const ParameterDecl& param : decl->m_params) type.m_params.push_back(lower_type(param.m_type));
         type.m_inner = lower_type(decl->m_return_type);
         return intern(std::move(type));
@@ -1884,10 +2429,41 @@ private:
         return out;
     }
 
-    /// The type of a field of the class behind `cls`, written in terms of the class's own type parameters.
+    /// The type of a field of the class behind `cls`, written in terms of the class's own type parameters; absent_type() for a
+    /// field whose `where` the instance does not meet.
     [[nodiscard]] TypeId field_type(const ClassView& cls, const ParameterDecl& field) {
+        const ContextScope context(*this, cls.m_decl);
         SubstScope scope(*this, cls.m_bindings);
+        std::string why;
+        if (field.m_where != nullptr && !satisfies(field.m_where, why)) return absent_type();
         return lower_type(field.m_type);
+    }
+
+    /// The type of a field that an instance leaves out: an empty struct, which takes no bytes.
+    [[nodiscard]] TypeId absent_type() {
+        const SymbolID name = StringInterner::get().intern("where.absent");
+        if (m_absent_decl.m_name == INVALID_SYMBOL_ID) {
+            m_absent_decl.m_name = name;
+            m_absent_decl.m_is_struct = true;
+        }
+        register_class(&m_absent_decl, name, {});
+        return named(name);
+    }
+
+    /// Fails when the field `field` of `cls` is left out of this instance: it exists only where its `where` holds.
+    void require_present(const ClassView& cls, const ParameterDecl& field, SourceSpan span) {
+        if (field.m_where == nullptr) return;
+        const ContextScope context(*this, cls.m_decl);
+        SubstScope scope(*this, cls.m_bindings);
+        std::string why;
+        if (satisfies(field.m_where, why)) return;
+        std::string instance = name_of(cls.m_decl->m_name);
+        if (!cls.m_args.empty()) {
+            instance += "<";
+            for (size_t k = 0; k < cls.m_args.size(); ++k) instance += (k == 0 ? "" : ", ") + m_module.m_types.text(cls.m_args[k]);
+            instance += ">";
+        }
+        fail("field '" + name_of(field.m_name) + "' of '" + instance + "' exists only 'where " + constraint_text(field.m_where) + "': " + why, span);
     }
 
     [[nodiscard]] ExprPtr lower_member(const MemberExpr* member) {
@@ -1895,6 +2471,7 @@ private:
         const ClassView cls = class_view(object->m_type, member->m_span);
         for (size_t i = 0; i < cls.m_decl->m_fields.size(); ++i) {
             if (cls.m_decl->m_fields[i].m_name != member->m_member) continue;
+            require_present(cls, cls.m_decl->m_fields[i], member->m_span);
             ExprPtr out = node(ExprKind::Field, field_type(cls, cls.m_decl->m_fields[i]), member->m_span);
             out->m_index = i;
             out->m_name = member->m_member;
@@ -1933,7 +2510,7 @@ private:
         return out;
     }
 
-    /// The function `name` of a type argument: a method of its class, or a function of an `impl Ruleset for i32` block of a scalar (in any
+    /// The function `name` of a type argument: a method of its class, or a function of an `impl Interface for i32` block of a scalar (in any
     /// module the program reaches). Null when the type has none.
     [[nodiscard]] const FunctionDeclNode* bound_function(TypeId type, SymbolID name) {
         if (const std::optional<ClassView> holder = lookup_class(type); holder.has_value()) {
@@ -2017,6 +2594,15 @@ private:
                 if (method != nullptr && method->m_receiver.m_kind != ReceiverKind::None && !method->m_is_ctor && !method->m_is_dtor) {
                     resolved = bind_late(call, method, member->m_object);
                     early_receiver = std::move(object);
+                } else if (method == nullptr && m_type_of_depth > 0) {
+                    // in a requirement or `@type_of`: say what is missing (a field holding a function is still tried below)
+                    const TypeId type = value_type(object->m_type);
+                    bool field = false;
+                    if (ty(type).m_kind == TypeKind::Named) {
+                        const ClassView cls = class_view(type, member->m_span);
+                        for (const ParameterDecl& candidate : cls.m_decl->m_fields) field = field || candidate.m_name == member->m_member;
+                    }
+                    if (!field) fail("'" + m_module.m_types.text(type) + "' has no method '" + name_of(member->m_member) + "'", call->m_span);
                 }
             }
         }
@@ -2110,6 +2696,7 @@ private:
                 if (!unbound) {
                     const ContextScope context(*this, generic_owner || generic_fn ? callee : nullptr);   // the callee's spelling of its types
                     SubstScope scope(*this, bindings);
+                    const SignatureScope signature(*this, callee);
                     expected = lower_type(param_node);
                 }
                 const bool saved_isolated = m_isolated;
@@ -2147,6 +2734,24 @@ private:
             const ContextScope context(*this, callee);
             require_bounds(callee->m_type_params, arguments, "'" + resolved->m_display + "'", call->m_span);
         }
+        // `where ...` on the declaration (in the class body, with the class's names) or on the definition (with its own)
+        std::vector<const FunctionDeclNode*> conditions{declaration};
+        if (callee != declaration) conditions.push_back(callee);
+        for (const FunctionDeclNode* written : conditions) {
+            if (written->m_where == nullptr) continue;
+            Bindings condition_bindings = bindings;
+            if (written == declaration && generic_owner && declaration != callee) {
+                for (size_t k = 0; k < owner_params.size() && k < owner->m_type_params.size(); ++k) {
+                    if (const auto bound = bindings.find(owner_params[k]); bound != bindings.end()) condition_bindings[owner->m_type_params[k].m_name] = bound->second;
+                }
+            }
+            const ContextScope context(*this, written);
+            const SubstScope scope(*this, std::move(condition_bindings));
+            std::string why;
+            if (!satisfies(written->m_where, why)) {
+                fail("'" + resolved->m_display + "' can only be called 'where " + constraint_text(written->m_where) + "': " + why, call->m_span);
+            }
+        }
 
         // The signature under the type arguments.
         TypeId return_type = NO_TYPE;
@@ -2154,6 +2759,7 @@ private:
         {
             const ContextScope context(*this, generic_owner || generic_fn ? callee : nullptr);
             SubstScope scope(*this, bindings);
+            const SignatureScope signature(*this, callee);
             return_type = lower_type(callee->m_return_type);
             if (callee->m_return_type != nullptr && callee->m_return_type->m_is_auto && m_checker->deduced_call_is_mutable(call)) {
                 // `&auto T` of a method called on a mutable object is `&T` (the method itself is compiled with `&const T`)
@@ -2223,6 +2829,11 @@ private:
             const FieldInit* init = nullptr;
             for (const FieldInit& candidate : literal->m_fields) {
                 if (candidate.m_name == field.m_name) init = &candidate;
+            }
+            if (field.m_where != nullptr && declared == absent_type()) {
+                if (init != nullptr) require_present(cls, field, init->m_span);   // fails: the instance has no such field
+                out->m_operands.push_back(node(ExprKind::StructLit, declared, literal->m_span));
+                continue;
             }
             if (init != nullptr) {
                 out->m_operands.push_back(coerce(lower_expr(init->m_value, declared), declared, init->m_span));

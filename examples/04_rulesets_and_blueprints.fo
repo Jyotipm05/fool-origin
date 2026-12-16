@@ -1,16 +1,16 @@
 //
 // examples/04_rulesets_and_blueprints.fo
-// Interface blueprint: nominal capability bounds (ruleset) and templates (blueprint).
+// Interface blueprint: nominal capability bounds (interface) and templates (blueprint).
 //
 
 module examples:rulesets_and_blueprints;
 
 // Nominal capability contract (concept / trait equivalent, no class inheritance)
-pub ruleset Equatable<T> {
+pub interface Equatable<T> {
     fn equals(this &const self, other: &const T) -> bool;
 }
 
-pub ruleset Printable<T: Equatable> {
+pub interface Printable<T: Equatable> {
     fn to_string(this &const self) -> StringView;
 }
 

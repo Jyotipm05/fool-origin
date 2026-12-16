@@ -120,7 +120,7 @@ struct GenericArg {
 struct GenericParam {
     // 1. Member variables
     SymbolID m_name{INVALID_SYMBOL_ID};
-    TypeNode* m_constraint{nullptr};    ///< Ruleset bound or constant type
+    TypeNode* m_constraint{nullptr};    ///< Interface bound or constant type
     ExprNode* m_default{nullptr};
     TypeNode* m_default_type{nullptr};  ///< `A: Allocator = Global`: the type used when the argument is left out
 };
@@ -131,7 +131,9 @@ enum class TypeNodeKind : uint8_t {
     Reference, ///< &T / &const T
     Never,     ///< !
     Optional,  ///< T? (m_inner = T): a value that may be `null`
-    Function   ///< fn(A, B) -> R (m_param_types, m_inner = R; nullptr means void): a function or lambda value
+    Function,  ///< fn(A, B) -> R (m_param_types, m_inner = R; nullptr means void): a function or lambda value
+    TypeOf,    ///< @type_of(expr) / @ref_type_of(expr) (m_expr, m_keep_ref): the type of an expression that is never evaluated
+    Intrinsic  ///< @remove_ref<T>, @remove_const<T>, @pointee<T>, @result_of<F, A...>, @if_type<(cond), A, B>: m_path = {name}, m_generic_args
 };
 
 /**
@@ -148,6 +150,8 @@ public:
     std::vector<GenericArg> m_generic_args;
     TypeNode* m_inner{nullptr};          ///< Pointee / referent (Pointer, Reference), wrapped type (Optional), result (Function)
     std::vector<TypeNode*> m_param_types; ///< Parameter types (Function only)
+    ExprNode* m_expr{nullptr};           ///< TypeOf: the expression whose type this is
+    bool m_keep_ref{false};              ///< TypeOf: `@ref_type_of`, the exact type (a place is `&T` / `&const T`); else references are removed
 
     // 2. Constructors
     TypeNode() = default;
@@ -260,7 +264,7 @@ public:
 enum class CastKind : uint8_t {
     Unchecked,   ///< `expr as T`: unchecked, C-style conversion (kept for FFI and low-level code)
     Static,      ///< `@static_cast<T>(expr)`: value-preserving numeric / pointer-qualification conversion
-    Dynamic,     ///< `@dynamic_cast<*T>(expr)`: checked downcast of a ruleset view, null on mismatch
+    Dynamic,     ///< `@dynamic_cast<*T>(expr)`: checked downcast of an interface view, null on mismatch
     Reinterpret, ///< `@reinterpret_cast<T>(expr)`: pointer <-> pointer / pointer-sized integer, never drops const
     Bit          ///< `@bit_cast<T>(expr)`: reinterpret the object representation of a same-sized value
 };
@@ -484,6 +488,36 @@ public:
 class BreakStmt : public StmtNode {};
 class ContinueStmt : public StmtNode {};
 
+enum class ConstraintKind : uint8_t {
+    Ruleset,     ///< `Hashable<T>`: a ruleset (or an interface) applied to types: m_name, m_args
+    Implements,  ///< `T: Shape`: the type has an `impl` of the interface, or meets the ruleset: m_type, m_name, m_args (extra arguments)
+    Expr,        ///< `(N > 0)`, `(@size_of<T>() <= 16)`: a constant `bool` expression: m_expr
+    And,         ///< m_lhs && m_rhs
+    Or,          ///< m_lhs || m_rhs
+    Not          ///< !m_lhs
+};
+
+/**
+ * @class ConstraintNode
+ * @brief A condition on types, checked when a generic is instantiated: `where Key<T> && !Pointer<T>`, `ruleset Key<T> = ...`,
+ *        `@if Hashable<T> { ... }`.
+ */
+class ConstraintNode : public ASTNode {
+public:
+    // 1. Member variables
+    ConstraintKind m_kind{ConstraintKind::Ruleset};
+    SymbolID m_name{INVALID_SYMBOL_ID};
+    std::vector<GenericArg> m_args;
+    TypeNode* m_type{nullptr};
+    ExprNode* m_expr{nullptr};
+    ConstraintNode* m_lhs{nullptr};
+    ConstraintNode* m_rhs{nullptr};
+
+    // 2. Constructors
+    ConstraintNode() = default;
+    explicit ConstraintNode(ConstraintKind kind) : m_kind(kind) {}
+};
+
 /**
  * @struct ConditionalBranch
  * @brief Represents a branch in a compile-time @if, @elif, or @else directive inside a function.
@@ -491,6 +525,7 @@ class ContinueStmt : public StmtNode {};
 struct ConditionalBranch {
     // 1. Member variables
     ExprNode* m_condition{nullptr};  ///< nullptr for @else
+    ConstraintNode* m_constraint{nullptr};   ///< `@if Hashable<T> { ... }`: decided when the generic is instantiated (m_condition is then nullptr)
     std::vector<StmtNode*> m_body;   ///< Statements inside this branch
 
     // 2. Constructors
@@ -642,6 +677,7 @@ struct ParameterDecl {
     SourceSpan m_span;
     bool m_is_pub{false};               ///< class / struct fields: written `pub`
     bool m_is_const{false};             ///< function parameters: written `const name: T` (the parameter cannot be assigned)
+    ConstraintNode* m_where{nullptr};   ///< class / struct fields: `cache: u64 where Hashable<T>;` exists only in the instances that meet it
 
     // 2. Constructors
     ParameterDecl() = default;
@@ -667,8 +703,8 @@ public:
     SymbolID m_owner{INVALID_SYMBOL_ID};        ///< 'Owner' in `fn Owner::name(...)`
     std::vector<GenericArg> m_owner_args;       ///< `fn Owner<T>::name` / `fn Owner<SIMD = true>::name`
     std::vector<GenericParam> m_type_params;    ///< `fn name<T>(...)`
-    SymbolID m_implements{INVALID_SYMBOL_ID};   ///< the ruleset of `impl Ruleset for Owner { fn name(...) }` that this function is a part of
-    std::vector<GenericArg> m_implements_args;  ///< `impl Equatable<Pt> for Pt`: the ruleset's type arguments
+    SymbolID m_implements{INVALID_SYMBOL_ID};   ///< the interface of `impl Interface for Owner { fn name(...) }` that this function is a part of
+    std::vector<GenericArg> m_implements_args;  ///< `impl Equatable<Pt> for Pt`: the interface's type arguments
     bool m_is_async{false};                     ///< Lowers to a poll-based state machine
     bool m_is_constx{false};                    ///< `constx fn`: an ordinary function that may also run inside the compiler (constant expressions, macros)
     bool m_has_body{false};                     ///< false for interface declarations ending in ';'
@@ -678,6 +714,7 @@ public:
     ReceiverDecl m_receiver;
     std::vector<ParameterDecl> m_params;
     TypeNode* m_return_type{nullptr};           ///< nullptr means void
+    ConstraintNode* m_where{nullptr};           ///< `where Comparable<T>`: callable only when it holds (a method of a generic type exists only then)
     std::vector<StmtNode*> m_body;
 
     // 2. Constructors
@@ -709,7 +746,7 @@ public:
     LambdaExpr() = default;
 };
 
-class RulesetDeclNode : public DeclNode {
+class InterfaceDeclNode : public DeclNode {
 public:
     // 1. Member variables
     SymbolID m_name{INVALID_SYMBOL_ID};
@@ -717,20 +754,65 @@ public:
     std::vector<FunctionDeclNode*> m_methods;
 
     // 2. Constructors
+    InterfaceDeclNode() = default;
+};
+
+/// One requirement of a `requires (params) { ... }` block: the expression must compile; `-> R` also checks its type (or, if `R` names a
+/// ruleset or an interface, that its type meets it).
+struct ExprRequirement {
+    // 1. Member variables
+    ExprNode* m_expr{nullptr};
+    TypeNode* m_result{nullptr};
+    SourceSpan m_span;
+};
+
+/// `requires (c: &const C, i: usize) { c.len() -> usize; c[i]; }`: made-up values of the given types, and expressions that must compile.
+struct RequiresBlock {
+    // 1. Member variables
+    std::vector<ParameterDecl> m_params;
+    std::vector<ExprRequirement> m_requirements;
+    SourceSpan m_span;
+};
+
+/// `field C::capacity: usize;`: the type has a field of that name and type.
+struct FieldRequirement {
+    // 1. Member variables
+    TypeNode* m_owner{nullptr};
+    SymbolID m_field{INVALID_SYMBOL_ID};
+    TypeNode* m_type{nullptr};
+    SourceSpan m_span;
+};
+
+/**
+ * @class RulesetDeclNode
+ * @brief `ruleset Name<T> { ... }`: a compile-time condition on types, met by every type that satisfies it (structural, like a C++
+ *        concept); nothing is declared by the types themselves. `ruleset Name<T> = <constraint>;` names a combination.
+ */
+class RulesetDeclNode : public DeclNode {
+public:
+    // 1. Member variables
+    SymbolID m_name{INVALID_SYMBOL_ID};
+    std::vector<GenericParam> m_type_params;
+    ConstraintNode* m_alias{nullptr};               ///< `= Hashable<T> && Small<T>`
+    std::vector<RequiresBlock> m_blocks;
+    std::vector<ConstraintNode*> m_constraints;     ///< `requires Movable<C>;`, `requires (@size_of<C>() <= 64);`, `requires C: Shape;`
+    std::vector<FieldRequirement> m_fields;
+
+    // 2. Constructors
     RulesetDeclNode() = default;
 };
 
 /**
  * @class ImplDeclNode
- * @brief The header of `impl Ruleset<Args> for Owner<Args> { fn ... }`: the type `Owner` promises every function of the ruleset.
- * @details The functions of the block are ordinary definitions of `Owner` (owner set, `m_implements` naming the ruleset); this node
- *          records that the promise was made, also for a ruleset without functions.
+ * @brief The header of `impl Interface<Args> for Owner<Args> { fn ... }`: the type `Owner` promises every function of the interface.
+ * @details The functions of the block are ordinary definitions of `Owner` (owner set, `m_implements` naming the interface); this node
+ *          records that the promise was made, also for an interface without functions.
  */
 class ImplDeclNode : public DeclNode {
 public:
     // 1. Member variables
-    SymbolID m_ruleset{INVALID_SYMBOL_ID};
-    std::vector<GenericArg> m_ruleset_args;
+    SymbolID m_interface{INVALID_SYMBOL_ID};
+    std::vector<GenericArg> m_interface_args;
     SymbolID m_owner{INVALID_SYMBOL_ID};
     std::vector<GenericArg> m_owner_args;
     std::vector<SymbolID> m_functions;   ///< names of the functions the block defines

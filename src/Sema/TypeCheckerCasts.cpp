@@ -105,6 +105,35 @@ bool is_pointee_void(const StaticType& view) { return view.m_pointee && view.m_p
 
 StaticType TypeCheckerPass2::static_type_of(const TypeNode* node) const {
     if (node == nullptr) return {};
+    if (node->m_kind == TypeNodeKind::TypeOf) {
+        // The type check_type_expressions recorded with the names in scope; unknown until then (or inside a generic: after instantiation).
+        const auto recorded = m_computed_types.find(node);
+        return recorded == m_computed_types.end() ? StaticType{} : recorded->second;
+    }
+    if (node->m_kind == TypeNodeKind::Intrinsic) {
+        const std::string_view name = node->m_path.empty() ? std::string_view{} : text_of(node->m_path.front());
+        if (node->m_generic_args.empty()) return {};
+        const StaticType first = static_type_of(node->m_generic_args.front().m_type);
+        if (name == "remove_ref") {
+            if (first.m_kind == StaticType::Kind::Reference && first.m_pointee) return *first.m_pointee;
+            return first;
+        }
+        if (name == "remove_const") {
+            StaticType copy = first;
+            copy.m_const = false;
+            return copy;
+        }
+        if (name == "pointee") {
+            if ((first.m_kind == StaticType::Kind::Pointer || first.m_kind == StaticType::Kind::Reference) && first.m_pointee) return *first.m_pointee;
+            return {};
+        }
+        if (name == "result_of") {
+            if (first.m_kind == StaticType::Kind::Function && first.m_pointee) return *first.m_pointee;
+            return {};
+        }
+        // @if_type<(cond), A, B>: the condition is a constant only known for certain after instantiation
+        return {};
+    }
     if (node->m_kind == TypeNodeKind::Function) {
         StaticType function;
         function.m_kind = StaticType::Kind::Function;
@@ -422,7 +451,7 @@ std::string TypeCheckerPass2::describe(const StaticType& type) const {
 
 bool TypeCheckerPass2::is_nominal(const StaticType& type) const {
     return type.m_kind == StaticType::Kind::Named &&
-           (m_pass0.find_class(type.m_name) != nullptr || m_pass0.find_ruleset(type.m_name) != nullptr ||
+           (m_pass0.find_class(type.m_name) != nullptr || m_pass0.find_interface(type.m_name) != nullptr ||
             m_pass0.find_enum(type.m_name) != nullptr);
 }
 
@@ -491,7 +520,7 @@ std::string TypeCheckerPass2::conversion_error(const StaticType& to, const Stati
             if (from.m_const && !to.m_const) return base + " (discards const)";
             const StaticType* a = to.m_pointee.get();
             const StaticType* b = from.m_pointee.get();
-            // Pointees are only compared when both are primitive: a named pointee may be a ruleset the other implements.
+            // Pointees are only compared when both are primitive: a named pointee may be an interface the other implements.
             const auto primitive = [](const StaticType* t) { return t != nullptr && t->known() && t->m_kind != Kind::Named && t->m_kind != Kind::Void; };
             if (primitive(a) && primitive(b) && !same_type(*a, *b)) return base + "; use @reinterpret_cast to change the pointee type";
             return {};
@@ -499,7 +528,7 @@ std::string TypeCheckerPass2::conversion_error(const StaticType& to, const Stati
         case Kind::Named: {
             if (from.m_kind != Kind::Named) return base;
             if (from.m_name == to.m_name) return {};
-            // Distinct classes never convert; rulesets and enums may relate through conformance, so they are not judged.
+            // Distinct classes never convert; interfaces and enums may relate through conformance, so they are not judged.
             if (m_pass0.find_class(to.m_name) != nullptr && m_pass0.find_class(from.m_name) != nullptr) return base;
             return {};
         }
@@ -767,17 +796,17 @@ void TypeCheckerPass2::check_named_cast(const CastExpr* cast) {
         if (target.m_pointee) {
             const StaticType& to = *target.m_pointee;
             if ((to.known() && to.m_kind != Kind::Named) ||
-                (to.m_kind == Kind::Named && (m_pass0.find_ruleset(to.m_name) != nullptr || m_pass0.find_enum(to.m_name) != nullptr))) {
+                (to.m_kind == Kind::Named && (m_pass0.find_interface(to.m_name) != nullptr || m_pass0.find_enum(to.m_name) != nullptr))) {
                 fail(name + " target must point to a class or struct, found '" + describe(*target.m_pointee) + "'");
                 return;
             }
         }
         if (!source.known()) return;
         const StaticType* from = source.is_view() ? source.m_pointee.get() : nullptr;
-        const bool is_ruleset_view = from != nullptr && from->m_kind == Kind::Named && m_pass0.find_ruleset(from->m_name) != nullptr;
-        const bool known_not_ruleset = from == nullptr || (from->known() && !(from->m_kind == Kind::Named && m_pass0.find_ruleset(from->m_name) == nullptr && m_pass0.find_class(from->m_name) == nullptr));
-        if (!is_ruleset_view && known_not_ruleset) {
-            fail(name + " needs a view of a ruleset (&Ruleset / *Ruleset) as operand, found '" + describe(source) + "'; use @static_cast for statically known types");
+        const bool is_interface_view = from != nullptr && from->m_kind == Kind::Named && m_pass0.find_interface(from->m_name) != nullptr;
+        const bool known_not_interface = from == nullptr || (from->known() && !(from->m_kind == Kind::Named && m_pass0.find_interface(from->m_name) == nullptr && m_pass0.find_class(from->m_name) == nullptr));
+        if (!is_interface_view && known_not_interface) {
+            fail(name + " needs a view of an interface (&Interface / *Interface) as operand, found '" + describe(source) + "'; use @static_cast for statically known types");
             return;
         }
         if (would_discard_const()) fail(name + " would discard 'const'");

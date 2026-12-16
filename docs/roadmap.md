@@ -1,0 +1,190 @@
+# Fool roadmap
+
+What is still to build, what to improve, how to depend less on other languages without losing interop, and what it takes
+for Fool to compile itself. Section 10 of [language.md](language.md) ("What does not exist yet") and the status table in the
+README stay the source of truth for what works today; this file is the plan.
+
+Priorities: **P1** blocks real programs or self-hosting, **P2** is needed for a usable language, **P3** can wait.
+
+---
+
+## 1. Language features
+
+### Types and generics
+- **P1** Check generic bodies once against their bounds, instead of only when instantiated; the checker still treats generic
+  parameters as unknown types.
+- **P1** Generics across modules in the LLVM backend (instantiating a generic defined in another module).
+- **P2** Constant generic arguments (`Array<T, N: usize>`).
+- **P2** Types inside namespaces.
+- **P2** Interface default methods, bounds on `impl Interface for Box<T>`, and the runtime test behind `@dynamic_cast`.
+- **Done:** structural rulesets (`ruleset`, `requires`, `field`, combinations), bounds and `where` on functions, methods and
+  fields, `@if Ruleset<T>`; computed types (`@type_of`, `@ref_type_of`, `@declval`, type functions). Today's nominal
+  `ruleset` became `interface`.
+- **P2** Rest of rulesets: associated types (`type C::Item;`), `nothrow`, `@size_of` in constant conditions, choosing an
+  overload by the more specific condition, `impl Ruleset` parameters, type aliases (`type Name<T> = ...;`).
+- **P2** Inheritance as decided: single base plus interfaces, static dispatch first, references/pointers only with explicit
+  slicing (`@slice<Base>(x)`, `from_base`, `into_base`).
+- **P3** Overloading operators by argument type; declaring unary operators (`-x`, `!x`).
+
+### Control flow and patterns
+- **P1** Iteration over collections (`for x in v`), with a ruleset such as `Iterable` / `Iterator`.
+- **P1** Matching on integers and strings, nested patterns, and guards.
+- **P2** `++` / `--`.
+- **P2** An error-handling form (a `Result<T, E>` enum plus a propagation operator, or an agreed alternative).
+
+### Ownership
+- **P1** Droppable values in optionals (`Token?`) and enum payloads.
+- **P2** Partial moves out of fields; borrowed temporaries (`make().peek()`); move captures in lambdas.
+- **P2** Moves in loop conditions and in `&&` / `||` operands.
+- **P2** Borrow checking across functions; today it is intra-procedural and opt-in (`--check-borrow`). Decide when it becomes on
+  by default.
+
+### Code generation gaps
+- **P1** Computed (non-literal) global initializers.
+- **P1** Code generation for optionals in every position, `$serialize`, reflection intrinsics, and `deserialize`.
+- **P2** HIR for async functions, reflection intrinsics, and generic functions used as values.
+- **P2** Dynamic linking: `--shared`, `[link] kind = "shared"`, `@export` with a C ABI, loading libraries at run time.
+- **P3** Hot reloading on top of dynamic linking.
+
+### Packages
+- **P2** A package manager: download (`git = "..."`, a registry later), verify, install into `name@version` folders.
+- **P2** Pre-release versions (`1.0.0-beta`) and `||` alternatives in requirements.
+- **P2** Restrict what a dependency's `[link] args` and `fool:link-arg` lines may pass to the linker (today: anything).
+
+---
+
+## 2. Compiler and tooling improvements
+
+### Correctness and safety
+- **P1** CI on GitHub Actions: Windows (clang + MSVC target), Linux, macOS. The POSIX paths (`run_with_stack` with pthreads,
+  `run_process` with fork/execve) have never been compiled.
+- **P1** Sanitizer presets (ASan, UBSan) in `CMakePresets.json`, run in CI.
+- **P2** Fuzzing the lexer, parser, TOML reader and `.flbmi` decoder (libFuzzer); the nesting limit and BOM fixes came from
+  malformed-input testing.
+- **P2** A test for the BMI codec depth limit (`MAX_DEPTH` 1000): files nested deeper are simply not cached.
+
+### Code health
+- **P2** Replace the ~380 `dynamic_cast`s on AST/HIR nodes with a kind tag and `switch` (faster, and the compiler sees missing
+  cases).
+- **P2** Split the largest files (`HIR/Lower.cpp` ~2250 lines, `Parser/ParserDecl.cpp` ~1900) by topic, as was done for
+  `TypeChecker*.cpp`.
+- **P2** Remove the global `StringInterner` singleton; pass it through a compilation context so several compilations can run
+  in one process (needed for a language server and for parallel builds).
+- **P3** Keep the modules-only rule: `.ixx` interfaces, `.cpp` implementation units, no headers.
+
+### Performance
+- **P2** Optimization: run LLVM passes (`-O1`/`-O2` exist only at the clang step), then Fool-level passes on MIR (inlining,
+  constant propagation, dead code).
+- **P2** Parallel compilation of modules; the build steps already run in parallel.
+- **P3** Incremental builds beyond the `.flbmi` parse cache: cache type-checked interfaces and generated objects.
+
+### Developer tools
+- **P1** Debug information (CodeView on Windows, DWARF elsewhere), so programs and later the self-hosted compiler can be
+  debugged.
+- **P2** A language server (diagnostics, go to definition, completion) shared by the VS Code and CLion plugins.
+- **P2** A formatter (`foolc fmt`) and a doc generator from `.fo` files.
+- **P3** A test runner (`foolc test`) for Fool projects.
+
+### Repository
+- **P3** Remove the duplicated binaries in the root (`fool-vscode-0.1.0.vsix`, `Fool.tmbundle.zip`, already under
+  `editors/`); publish them as release assets instead.
+- **P3** Update `examples/04_rulesets_and_blueprints` to the current `impl Ruleset for Type` syntax.
+- **P3** `instruction.md` still says C++20; the code is C++23.
+
+---
+
+## 3. Depending less on other languages, keeping all interop
+
+Today a Fool program depends on:
+
+| Dependency | Used for |
+| :--- | :--- |
+| C++ (`foolc` itself) | the whole compiler |
+| clang | turning LLVM IR into objects and driving the link |
+| LLVM | optimization and machine code (through clang) |
+| the C runtime and libc | program start-up (`main`), `malloc` / `realloc` / `free`, `write`, `read`, `exit`, sockets |
+| the system linker (lld-link, ld) | producing the executable |
+| CMake | the test runner scripts and building `foolc` |
+| external tools in build steps | whatever a package's `[build.steps]` call |
+
+The rule: **interop is a door, not a foundation.** Every foreign path stays available, but none is needed by default.
+
+### Keep (interop that must never go away)
+- `@extern("C", ...)` for calling C, and `@export` (planned) for being called from C.
+- `@extern("llvm", ...)` intrinsics while the LLVM backend exists.
+- `[link]` for C libraries, objects and C sources; `[build.steps]` for external build systems.
+- The LLVM backend itself, as an option for best optimization and the most targets.
+
+### Replace the defaults
+1. **Own program start-up (P1).** Emit the entry point in Fool (`_start` on Linux, `mainCRTStartup` on Windows) with a
+   `--no-libc` / `[build] runtime = "fool"` option. Arguments, environment and exit come from the OS directly.
+2. **Allocator in Fool (P1).** `stdlib/core/sys/sys_mem_*.fex` already reach `mmap` / `VirtualAlloc`; build the general
+   allocator (`Global`) on those instead of `malloc`. Keep a `Libc` allocator as one choice among the `Allocator`s.
+3. **OS calls without libc (P2).** Linux: raw `syscall`. Windows: `kernel32` / `ntdll` (the OS's own API, not another
+   language). macOS: libSystem stays, because Apple does not support raw syscalls. Keep the libc versions behind
+   `@target` / a feature so programs that link C libraries still share one libc.
+4. **Call the linker directly (P2).** Run `lld-link` / `ld.lld` / `ld64.lld` instead of going through the clang driver;
+   needs the library paths clang finds today (Windows SDK, MSVC, sysroots).
+5. **Use LLVM as a library or emit bitcode (P3).** Through LLVM's C API, or by writing bitcode, so `clang` is no longer
+   needed; an LLVM toolchain still is.
+6. **Native backend, `FastEmitter` (P2, long).** MIR → x86-64 / AArch64 machine code → COFF / ELF / Mach-O objects, written
+   in Fool once self-hosting works. Fast debug builds with no LLVM at all; LLVM stays for release builds.
+7. **Own linker (P3, long).** Only after the native backend; until then `lld` is enough.
+8. **Tests and build steps in Fool (P2).** A `foolc test` runner replacing the CMake case scripts, and build steps written as
+   a Fool program (`build.fl`) with a small `std:build` API, so a Fool package needs no shell, CMake or Perl unless it
+   wraps a C library.
+
+### Order
+Steps 1–2 first (they make "hello world" independent of the C runtime), then 8, then 4, then 3, then 6 and 5, then 7.
+
+---
+
+## 4. Self-hosting: writing `foolc` in Fool
+
+### What the language needs first
+- **Collections:** `HashMap`, `HashSet`, sorting, iteration (`for x in`). The C++ compiler leans on `std::unordered_map`
+  everywhere.
+- **Enums with droppable payloads and full pattern matching** (nested patterns, integers, strings, guards). AST, HIR and MIR
+  nodes are naturally enums with payloads.
+- **Error handling** with propagation (see section 1).
+- **Generics checked against bounds and usable across modules** (`Vec<Node>` defined in `std:core`, used everywhere).
+- **Arena allocation** through the `Allocator` work, for AST and HIR nodes.
+- **Strings:** formatting (`format`/`print` with arguments), building, UTF-8 iteration, number ↔ text conversion.
+- **Code generation for everything the compiler uses**: optionals, computed globals, lambdas with captured state.
+
+### What the standard library needs first
+- File system: read and write whole files, directories, paths, timestamps (the BMI cache and stamps need them).
+- Processes: spawn with arguments, folder and environment, capture output (what `fool.platform` does now).
+- Environment variables, command-line arguments, exit codes.
+- Threads and a large-stack thread (the compiler runs on 512 MiB today), and later a thread pool.
+- SHA-256 (the BMI cache key) and a fast hash for maps.
+- Time, for build stamps.
+
+### What the compiler needs first
+- Debug info, so the Fool-written compiler can be debugged.
+- Reasonable speed: at least `-O1` through LLVM, or the self-hosted compiler will be slow to build itself.
+- Stable diagnostics output, so the existing negative tests (`// expect-error:`) can check both compilers.
+
+### Stages
+1. **Stage 0** is the C++ `foolc`. It stays the reference until stage 2 passes the whole test suite.
+2. **Port bottom-up, smallest and most self-contained first**, each piece tested against the C++ one:
+   TOML reader → manifest and version resolution → lexer → parser and AST → module graph and symbol tables → type checker
+   → HIR lowering → MIR → LLVM IR writer → driver.
+3. **Stage 1** = the Fool compiler built by stage 0. **Stage 2** = the Fool compiler built by stage 1. Stage 1 and stage 2
+   must produce the same output (the same LLVM IR) for the whole test suite and for themselves.
+4. **Bootstrapping afterwards:** a fresh machine needs a way to get the first compiler. Pick one:
+   - publish prebuilt seed binaries per platform;
+   - keep the C++ compiler able to build the Fool compiler for some versions, then freeze it;
+   - have the Fool compiler emit portable LLVM IR or C for itself, committed as the seed.
+5. **Move the tests off C++ and CMake:** the `.fl` cases and their expected outputs already describe behaviour rather than
+   the implementation; the runner moves into `foolc test` (section 3, step 8).
+
+### Milestones
+| Milestone | Meaning |
+| :--- | :--- |
+| M1 | A Fool program reads a file, parses TOML into a `HashMap`, and prints it, with no C runtime |
+| M2 | The Fool lexer and parser give the same AST dump as the C++ ones on the whole test suite |
+| M3 | The Fool front end gives the same diagnostics on all negative tests |
+| M4 | Stage 1 builds every test program; its output matches stage 0 |
+| M5 | Stage 2 equals stage 1: Fool compiles itself |
+| M6 | The C++ compiler is frozen as the bootstrap; new features are written in Fool only |

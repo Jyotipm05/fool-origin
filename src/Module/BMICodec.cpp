@@ -46,7 +46,7 @@ enum Tag : uint8_t {
     // statements
     StmtReturn = 1, StmtExpr, StmtDecl, StmtBlock, StmtIf, StmtWhile, StmtFor, StmtBreak, StmtContinue, StmtConditional, StmtMatch,
     // declarations
-    DeclCondBlock = 1, DeclImport, DeclVar, DeclFunction, DeclRuleset, DeclClass, DeclBlueprint, DeclEnum, DeclNamespace, DeclImpl
+    DeclCondBlock = 1, DeclImport, DeclVar, DeclFunction, DeclInterface, DeclClass, DeclBlueprint, DeclEnum, DeclNamespace, DeclImpl, DeclRuleset
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -160,7 +160,23 @@ private:
             span(p.m_span);
             boolean(p.m_is_pub);
             boolean(p.m_is_const);
+            constraint(p.m_where);
         }
+    }
+
+    void constraint(const ConstraintNode* c) {
+        if (c == nullptr) { u8(0); return; }
+        DepthGuard guard(*this);
+        if (guard.too_deep()) return;
+        u8(1);
+        span(c->m_span);
+        u8(static_cast<uint8_t>(c->m_kind));
+        sym(c->m_name);
+        generic_args(c->m_args);
+        type(c->m_type);
+        expr(c->m_expr);
+        constraint(c->m_lhs);
+        constraint(c->m_rhs);
     }
 
     void type(const TypeNode* t) {
@@ -177,6 +193,8 @@ private:
         type(t->m_inner);
         count(t->m_param_types.size());
         for (const TypeNode* param : t->m_param_types) type(param);
+        expr(t->m_expr);
+        boolean(t->m_keep_ref);
     }
 
     void exprs(const std::vector<ExprNode*>& v) {
@@ -279,7 +297,7 @@ private:
         } else if (auto* n = dynamic_cast<const ConditionalStmt*>(s)) {
             u8(StmtConditional); span(n->m_span);
             count(n->m_branches.size());
-            for (const ConditionalBranch& b : n->m_branches) { expr(b.m_condition); stmts(b.m_body); }
+            for (const ConditionalBranch& b : n->m_branches) { expr(b.m_condition); constraint(b.m_constraint); stmts(b.m_body); }
         } else {
             fail();
         }
@@ -310,6 +328,7 @@ private:
         else if (dynamic_cast<const ImportDeclNode*>(d)) tag = DeclImport;
         else if (dynamic_cast<const VarDeclNode*>(d)) tag = DeclVar;
         else if (dynamic_cast<const FunctionDeclNode*>(d)) tag = DeclFunction;
+        else if (dynamic_cast<const InterfaceDeclNode*>(d)) tag = DeclInterface;
         else if (dynamic_cast<const RulesetDeclNode*>(d)) tag = DeclRuleset;
         else if (dynamic_cast<const ImplDeclNode*>(d)) tag = DeclImpl;
         else if (dynamic_cast<const ClassDeclNode*>(d)) tag = DeclClass;
@@ -368,6 +387,7 @@ private:
             u8(static_cast<uint8_t>(n->m_receiver.m_kind)); sym(n->m_receiver.m_self_name);
             parameters(n->m_params);
             type(n->m_return_type);
+            constraint(n->m_where);
             stmts(n->m_body);
             break;
         }
@@ -378,14 +398,30 @@ private:
         }
         case DeclImpl: {
             const auto* n = static_cast<const ImplDeclNode*>(d);
-            sym(n->m_ruleset); generic_args(n->m_ruleset_args); sym(n->m_owner); generic_args(n->m_owner_args);
+            sym(n->m_interface); generic_args(n->m_interface_args); sym(n->m_owner); generic_args(n->m_owner_args);
             count(n->m_functions.size());
             for (SymbolID s : n->m_functions) sym(s);
             break;
         }
+        case DeclInterface: {
+            const auto* n = static_cast<const InterfaceDeclNode*>(d);
+            sym(n->m_name); generic_params(n->m_type_params); methods(n->m_methods);
+            break;
+        }
         case DeclRuleset: {
             const auto* n = static_cast<const RulesetDeclNode*>(d);
-            sym(n->m_name); generic_params(n->m_type_params); methods(n->m_methods);
+            sym(n->m_name); generic_params(n->m_type_params); constraint(n->m_alias);
+            count(n->m_blocks.size());
+            for (const RequiresBlock& block : n->m_blocks) {
+                parameters(block.m_params);
+                count(block.m_requirements.size());
+                for (const ExprRequirement& r : block.m_requirements) { expr(r.m_expr); type(r.m_result); span(r.m_span); }
+                span(block.m_span);
+            }
+            count(n->m_constraints.size());
+            for (const ConstraintNode* c : n->m_constraints) constraint(c);
+            count(n->m_fields.size());
+            for (const FieldRequirement& f : n->m_fields) { type(f.m_owner); sym(f.m_field); type(f.m_type); span(f.m_span); }
             break;
         }
         case DeclClass: {
@@ -562,6 +598,24 @@ private:
         return out;
     }
 
+    ConstraintNode* constraint() {
+        const uint8_t tag = u8();
+        if (!m_ok || tag == 0) return nullptr;
+        if (tag != 1) { fail(); return nullptr; }
+        DepthGuard guard(*this);
+        if (guard.too_deep()) return nullptr;
+        auto* c = m_arena.create<ConstraintNode>();
+        c->m_span = span();
+        c->m_kind = enum8<ConstraintKind>(static_cast<uint8_t>(ConstraintKind::Not));
+        c->m_name = sym();
+        c->m_args = generic_args();
+        c->m_type = type();
+        c->m_expr = expr();
+        c->m_lhs = constraint();
+        c->m_rhs = constraint();
+        return m_ok ? c : nullptr;
+    }
+
     std::vector<GenericParam> generic_params() {
         std::vector<GenericParam> out;
         uint32_t n = count(6);
@@ -587,6 +641,7 @@ private:
             p.m_span = span();
             p.m_is_pub = boolean();
             p.m_is_const = boolean();
+            p.m_where = constraint();
             out.push_back(p);
         }
         return out;
@@ -600,7 +655,7 @@ private:
         if (guard.too_deep()) return nullptr;
         auto* t = m_arena.create<TypeNode>();
         t->m_span = span();
-        t->m_kind = enum8<TypeNodeKind>(static_cast<uint8_t>(TypeNodeKind::Function));
+        t->m_kind = enum8<TypeNodeKind>(static_cast<uint8_t>(TypeNodeKind::Intrinsic));
         t->m_is_const = boolean();
         t->m_is_auto = boolean();
         t->m_path = syms();
@@ -608,6 +663,8 @@ private:
         t->m_inner = type();
         uint32_t params = count(1);
         for (uint32_t i = 0; i < params && m_ok; ++i) t->m_param_types.push_back(type());
+        t->m_expr = expr();
+        t->m_keep_ref = boolean();
         return m_ok ? t : nullptr;
     }
 
@@ -847,6 +904,7 @@ private:
             for (uint32_t i = 0; i < branches && m_ok; ++i) {
                 ConditionalBranch b;
                 b.m_condition = expr();
+                b.m_constraint = constraint();
                 b.m_body = stmts();
                 n->m_branches.push_back(std::move(b));
             }
@@ -903,6 +961,7 @@ private:
         case DeclImport: d = m_arena.create<ImportDeclNode>(); break;
         case DeclVar: d = m_arena.create<VarDeclNode>(); break;
         case DeclFunction: d = m_arena.create<FunctionDeclNode>(); break;
+        case DeclInterface: d = m_arena.create<InterfaceDeclNode>(); break;
         case DeclRuleset: d = m_arena.create<RulesetDeclNode>(); break;
         case DeclImpl: d = m_arena.create<ImplDeclNode>(); break;
         case DeclClass: d = m_arena.create<ClassDeclNode>(); break;
@@ -988,6 +1047,7 @@ private:
             n->m_receiver.m_self_name = sym();
             n->m_params = parameters();
             n->m_return_type = type();
+            n->m_where = constraint();
             n->m_body = stmts();
             break;
         }
@@ -999,18 +1059,47 @@ private:
         }
         case DeclImpl: {
             auto* n = static_cast<ImplDeclNode*>(d);
-            n->m_ruleset = sym();
-            n->m_ruleset_args = generic_args();
+            n->m_interface = sym();
+            n->m_interface_args = generic_args();
             n->m_owner = sym();
             n->m_owner_args = generic_args();
             for (uint32_t i = 0, names = count(4); i < names && m_ok; ++i) n->m_functions.push_back(sym());
+            break;
+        }
+        case DeclInterface: {
+            auto* n = static_cast<InterfaceDeclNode*>(d);
+            n->m_name = sym();
+            n->m_type_params = generic_params();
+            n->m_methods = methods();
             break;
         }
         case DeclRuleset: {
             auto* n = static_cast<RulesetDeclNode*>(d);
             n->m_name = sym();
             n->m_type_params = generic_params();
-            n->m_methods = methods();
+            n->m_alias = constraint();
+            for (uint32_t i = 0, blocks = count(4); i < blocks && m_ok; ++i) {
+                RequiresBlock block;
+                block.m_params = parameters();
+                for (uint32_t k = 0, requirements = count(4); k < requirements && m_ok; ++k) {
+                    ExprRequirement r;
+                    r.m_expr = expr();
+                    r.m_result = type();
+                    r.m_span = span();
+                    block.m_requirements.push_back(r);
+                }
+                block.m_span = span();
+                n->m_blocks.push_back(std::move(block));
+            }
+            for (uint32_t i = 0, constraints = count(4); i < constraints && m_ok; ++i) n->m_constraints.push_back(constraint());
+            for (uint32_t i = 0, fields = count(4); i < fields && m_ok; ++i) {
+                FieldRequirement f;
+                f.m_owner = type();
+                f.m_field = sym();
+                f.m_type = type();
+                f.m_span = span();
+                n->m_fields.push_back(f);
+            }
             break;
         }
         case DeclClass: {

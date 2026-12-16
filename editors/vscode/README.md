@@ -16,12 +16,12 @@ Official syntax highlighting, code snippets, and IntelliSense configuration for 
   - Explicit receivers: `this &self` (mutable borrow), `this &const self` (immutable borrow), `this self` (consuming move)
   - Raw pointers: `*T`, `*const T`
   - References: `&T`, `&const T`
-  - Nominal capabilities: `ruleset`
+  - Nominal capabilities: `interface`; compile-time conditions on types: `ruleset`
   - Monomorphized templates: `blueprint`
   - Directives: `@target(...)`, `@extern(...)`, `@inline(...)`, `@align_as(...)`
 - **Productivity Snippets**:
   - `fn`, `asyncfn`, `method_mut`, `method_const`, `method_move`
-  - `ruleset`, `blueprint`, `class`
+  - `interface`, `ruleset`, `blueprint`, `class`
   - `target`, `extern`, `constx`
 
 ## Installation
