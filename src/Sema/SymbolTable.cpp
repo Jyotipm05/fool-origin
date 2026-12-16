@@ -596,6 +596,24 @@ FunctionDeclNode* SymbolTablePass0::find_function(SymbolID name) const {
     return nullptr;
 }
 
+ClassDeclNode* SymbolTablePass0::base_class(const ClassDeclNode* cls) const {
+    if (cls == nullptr || cls->m_base == nullptr || cls->m_base->m_kind != TypeNodeKind::Path || cls->m_base->m_path.empty()) return nullptr;
+    return find_class(cls->m_base->m_path.back());
+}
+
+FunctionDeclNode* SymbolTablePass0::find_method_inherited(SymbolID owner, SymbolID name, SymbolID* declared_in) const {
+    constexpr int MAX_DEPTH = 64;   // a cycle of bases is reported elsewhere; this only stops the walk
+    for (int depth = 0; depth < MAX_DEPTH && owner != INVALID_SYMBOL_ID; ++depth) {
+        if (FunctionDeclNode* method = find_method(owner, name)) {
+            if (declared_in != nullptr) *declared_in = owner;
+            return method;
+        }
+        const ClassDeclNode* base = base_class(find_class(owner));
+        owner = base != nullptr ? base->m_name : INVALID_SYMBOL_ID;
+    }
+    return nullptr;
+}
+
 FunctionDeclNode* SymbolTablePass0::find_method(SymbolID owner, SymbolID name) const {
     auto search = [&](const SymbolTablePass0& table, const ImportedModule* view) -> FunctionDeclNode* {
         if (view != nullptr && !view->admits_name(owner)) return nullptr;

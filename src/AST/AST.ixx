@@ -827,6 +827,7 @@ public:
     SymbolID m_name{INVALID_SYMBOL_ID};
     bool m_is_struct{false};
     std::vector<GenericParam> m_type_params;
+    TypeNode* m_base{nullptr};             ///< `class Dog: Animal`: the base class, kept as the first field `super` (private to the file unit)
     std::vector<ParameterDecl> m_fields;
     std::vector<FunctionDeclNode*> m_methods;
     std::vector<VarDeclNode*> m_statics;   ///< `static var` / `static const` / `static constx` members: module-level variables named `Class::name`

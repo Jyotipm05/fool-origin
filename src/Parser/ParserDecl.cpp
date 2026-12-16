@@ -1537,6 +1537,15 @@ ClassDeclNode* Parser::parse_class(bool is_struct) {
     Token name = consume(TokenKind::Identifier, is_struct ? "Expected struct name" : "Expected class name");
     cls->m_name = name.m_symbol_id;
     if (check(TokenKind::Less)) cls->m_type_params = parse_generic_params();
+    if (match(TokenKind::Colon)) {
+        // `class Dog: Animal { ... }`: the base class is stored first, as the private field `super`
+        cls->m_base = parse_type();
+        if (cls->m_base != nullptr) {
+            ParameterDecl super_field(StringInterner::get().intern("super"), cls->m_base);
+            super_field.m_span = cls->m_base->m_span;
+            cls->m_fields.push_back(super_field);
+        }
+    }
 
     consume(TokenKind::OpenBrace, "Expected '{' after type name");
     while (!check(TokenKind::CloseBrace) && !is_at_end()) {

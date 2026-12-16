@@ -426,7 +426,7 @@ private:
         }
         case DeclClass: {
             const auto* n = static_cast<const ClassDeclNode*>(d);
-            sym(n->m_name); boolean(n->m_is_struct); generic_params(n->m_type_params);
+            sym(n->m_name); boolean(n->m_is_struct); generic_params(n->m_type_params); type(n->m_base);
             parameters(n->m_fields); methods(n->m_methods); variables(n->m_statics);
             break;
         }
@@ -1107,6 +1107,7 @@ private:
             n->m_name = sym();
             n->m_is_struct = boolean();
             n->m_type_params = generic_params();
+            n->m_base = type();
             n->m_fields = parameters();
             n->m_methods = methods();
             n->m_statics = variables();

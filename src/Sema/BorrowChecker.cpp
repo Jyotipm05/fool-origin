@@ -267,7 +267,7 @@ void BorrowCheckerPass::walk_call(const CallExpr* call) {
     const FunctionDeclNode* method = nullptr;
     if (object != nullptr) {
         auto cls = m_class_of.find(resolve(object->m_identifier));
-        if (cls != m_class_of.end()) method = m_symbols.find_method(cls->second, member->m_member);
+        if (cls != m_class_of.end()) method = m_symbols.find_method_inherited(cls->second, member->m_member);
     }
     if (method != nullptr && method->m_receiver.m_kind == ReceiverKind::ByMutRef) {
         std::vector<SymbolID> place;

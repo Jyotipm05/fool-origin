@@ -509,9 +509,56 @@ enum Shape {
 - Fields are written `name: Type;` and laid out in declaration order with natural C alignment.
 - A class declares its methods without bodies (in the `.fo`, or at the top of the `.fl`); the definition is outside:
   `fn Counter::bump(this &self, by: i32) -> i32 { ... }`. The two must agree (checked).
-- There is **no inheritance**. Shared behaviour is expressed with interfaces, and conditions on generic types with rulesets.
+- A class has at most one base class (`class Dog: Animal`, see [Inheritance](#inheritance)). Shared behaviour between unrelated classes is expressed with interfaces, and conditions on generic types with rulesets.
 - Struct literal: `Vec2 { x: 1.0, y: 2.0 }`; an optional field that the literal leaves out starts as `null`.
 - Duplicate fields, variants and definitions are errors.
+
+#### Inheritance
+
+A class can have one base class: `class Dog: Animal { tail: i32; }`, and a generic base is written the same way
+(`class Labeled<T>: Crate<T>`). The base object is the first part of the derived one (at offset 0), so:
+
+- A `Dog` has the fields and the methods of an `Animal` as well as its own (`d.legs`, `d.legs_count()`), through any number of levels.
+- The base is the private field `super` of the derived class (it is declared by `: Animal` and cannot be declared by hand). A constructor
+  builds it, `self.super = Animal::make(4, id);`, and the usual rule applies that every field is set. A method that has the same name as a
+  base method *shadows* it, and `self.super.describe()` still reaches the base version. Outside the derived class's file the base is not
+  reachable by name, only through the conversions below.
+- Calls are **static**: the method of the type the compiler sees runs. A `&Animal` that refers to a `Dog` calls `Animal::describe`, not
+  `Dog::describe` (there is no virtual dispatch yet; an interface is how a function picks the implementation of a type at its call site).
+- `&Dog` and `&const Dog` convert to `&Animal` and `&const Animal` (pointers too), so a function taking the base accepts any derived
+  object and changes the very same object. The other way, from a base to a derived reference, is an error.
+- A derived object is **not** copied into a base one by accident: `var a: Animal = dog;` is an error that points at the two ways out,
+  a reference (`&dog`) or `@slice<Animal>(dog)`, which copies just the base part. Only a base without a destructor can be sliced: such a
+  value has one owner, so it is borrowed instead.
+- Destructors: the derived destructor runs first, then the base's (the base is a field, and fields drop after the object's own `dtor`).
+- Errors: a base that is not a class (an enum, an unknown name), a cycle (`class A: B`, `class B: A`), and a field named `super`.
+
+```fool
+class Animal {
+    legs: i32;
+    pub ctor make(this &out self, legs: i32);
+    pub fn legs_count(this &const self) -> i32;
+}
+
+class Dog: Animal {
+    tail: i32;
+    pub ctor puppy(this &out self);
+}
+
+impl Dog {
+    ctor puppy() {
+        self.super = Animal::make(4);
+        self.tail = 1;
+    }
+}
+
+fn legs_of(a: &const Animal) -> i32 { return a.legs_count(); }
+
+fn main() -> i32 {
+    var d = Dog::puppy();
+    return legs_of(&d) + d.legs_count();     // 8
+}
+```
 
 #### Enums with numbers
 

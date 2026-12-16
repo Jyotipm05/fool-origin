@@ -353,7 +353,7 @@ Inside a call's argument list `name = value` is always a label, never an assignm
 
 ### 5. Interfaces, Rulesets & Blueprints
 
-Fool deliberately rejects class inheritance in favor of pure data structures, nominal interfaces (`interface`, kept with
+Fool has single inheritance for classes (`class Dog: Animal`, static dispatch) and otherwise relies on pure data structures, nominal interfaces (`interface`, kept with
 `impl Interface for Type`) and structural conditions on generic types (`ruleset`, like C++ concepts):
 
 ```fool

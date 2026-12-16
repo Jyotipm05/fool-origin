@@ -1,0 +1,60 @@
+/*
+   Negative test: single inheritance. The base must be a class that exists and does not lead back to the derived class; `super` is the
+   base and cannot be declared; a derived object is not copied into a base one (a reference converts, `@slice` copies); the private
+   `super` and the private fields of a base stay behind their class.
+*/
+module tests:negative:inheritance_errors;
+
+class Animal {
+    legs: i32;
+    secret: i32;
+    pub open: i32;
+}
+
+class Dog: Animal {
+    tail: i32;
+}
+
+class Cat {
+    lives: i32;
+}
+
+enum Color { Red, Green }
+
+class Odd: Color {                            // expect-error: must be a class, not an enum
+    x: i32;
+}
+
+class Loop1: Loop2 {                          // expect-error: cycle
+    a: i32;
+}
+
+class Loop2: Loop1 {                          // expect-error: cycle
+    b: i32;
+}
+
+class Shadow: Animal {
+    super: i32;                               // expect-error: 'super' names the base class
+}
+
+fn take(a: Animal) -> i32 {
+    return a.legs;
+}
+
+fn by_value(d: Dog) -> i32 {
+    return take(d);                           // expect-error: write @slice<Animal>(x)
+}
+
+fn unrelated(c: Cat) -> i32 {
+    var a = @slice<Animal>(c);                // expect-error: does not derive from
+    return a.legs;
+}
+
+fn upcast_wrong(a: &Animal) -> i32 {
+    var f: &Dog = a;                          // expect-error: is a base of
+    return 0;
+}
+
+fn nothing(d: &Dog) -> i32 {
+    return d.missing;                         // expect-error: has no field 'missing'
+}

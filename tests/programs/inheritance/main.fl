@@ -1,0 +1,44 @@
+/*
+   Program test: a class derives from a class of another module. The derived class sees the public fields and methods of the base,
+   builds the base in its constructor, and a function of the base module takes the derived object as a `&Account`. The private
+   `balance` stays behind the base's module: only the base's own methods touch it.
+*/
+// expect-exit: 0
+
+module tests:programs:inheritance:main;
+
+#import lib;
+
+class Savings: Account {
+    rate: i64;
+
+    pub ctor open(this &out self, owner: i32, balance: i64, rate: i64);
+    pub fn earn(this &self);
+}
+
+impl Savings {
+    ctor open(owner: i32, balance: i64, rate: i64) {
+        self.super = Account::open(owner, balance);
+        self.rate = rate;
+    }
+
+    fn earn() {
+        self.deposit(self.balance_of() * self.rate / 100);
+    }
+}
+
+fn main() -> i32 {
+    var s = Savings::open(5, 200, 10);
+    s.earn();
+    s.deposit(30);
+    if (s.owner != 5) {
+        return 1;
+    }
+    if (s.balance_of() != 250) {
+        return 2;
+    }
+    if (total(&s) != 250) {
+        return 3;
+    }
+    return 0;
+}
