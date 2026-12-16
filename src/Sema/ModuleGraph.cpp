@@ -31,6 +31,7 @@ import fool.lexer;
 import fool.macros;
 import fool.manifest;
 import fool.parser;
+import fool.resolve;
 
 namespace fool {
 
@@ -74,12 +75,17 @@ void ModuleGraphPass1::add_search_path(const std::filesystem::path& path) {
     m_search_paths.push_back(path);
 }
 
+void ModuleGraphPass1::add_project(const std::filesystem::path& dir) {
+    if (!dir.empty()) m_extra_projects.push_back(dir);
+}
+
 void ModuleGraphPass1::index_search_paths() {
     // Installed packages are not part of the project: they are loaded when something imports them, not indexed up front.
     std::set<std::string> installed;
     for (const std::filesystem::path& project : workspace_projects()) {
         installed.insert(folder_key(manifest_for(project).packages_dir()));   // also reports manifest problems up front
     }
+    (void)resolution();   // conflicts are reported even for packages nothing imports
     std::vector<std::filesystem::path> files;
     for (const auto& root : m_search_paths) {
         std::error_code ec;
@@ -239,10 +245,27 @@ std::vector<std::filesystem::path> ModuleGraphPass1::workspace_projects() const 
         if (dir.empty()) dir = root;
         if (seen.insert(folder_key(dir)).second) projects.push_back(dir);
     }
+    for (const std::filesystem::path& dir : m_extra_projects) {
+        if (seen.insert(folder_key(dir)).second) projects.push_back(dir);
+    }
     return projects;
 }
 
+const Resolution& ModuleGraphPass1::resolution() const {
+    if (!m_resolution) {
+        std::vector<const Manifest*> roots;
+        for (const std::filesystem::path& dir : workspace_projects()) roots.push_back(&manifest_for(dir));
+        m_resolution = resolve_packages(roots, [this](const std::filesystem::path& dir) -> const Manifest& { return manifest_for(dir); },
+                                        m_resolve_options, m_diag);
+    }
+    return *m_resolution;
+}
+
 PackageLocation ModuleGraphPass1::find_package(std::string_view name, const std::filesystem::path& from) const {
+    const std::string package(name);
+    if (const ResolvedPackage* resolved = resolution().find(package)) return PackageLocation{resolved->m_root, {}};
+    if (const std::string* failure = resolution().failure(package)) return PackageLocation{{}, *failure};
+    // A package nothing declares: the first installed copy, without a version check.
     std::vector<const Manifest*> projects;
     std::set<std::string> seen;
     auto add = [&](const std::filesystem::path& dir) {
@@ -276,6 +299,18 @@ std::string ModuleGraphPass1::describe_projects() const {
             const PackageLocation found = find_package(dependency.m_name, dir / "fool.toml");
             if (found.m_root.empty()) out << " -> not found: " << found.m_error << "\n";
             else out << " -> " << found.m_root.generic_string() << "\n";
+        }
+    }
+    const Resolution& resolved = resolution();
+    if (!resolved.m_packages.empty()) {
+        out << "resolved packages:\n";
+        for (const auto& [name, package] : resolved.m_packages) {
+            out << "  " << name << " " << (package.m_version.empty() ? std::string("(unversioned)") : package.m_version) << " -> "
+                << package.m_root.generic_string() << " (" << package.m_source;
+            if (package.m_override) out << ", override";
+            if (package.m_locked) out << ", locked";
+            if (!package.m_commit.empty()) out << ", commit " << package.m_commit.substr(0, 12);
+            out << ")\n";
         }
     }
     return out.str();

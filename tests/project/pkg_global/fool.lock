@@ -1,0 +1,11 @@
+# fool.lock: the package versions foolc resolved for this project. Written by foolc; commit it with fool.toml.
+lock-version = 1
+
+[package.localtool]
+source = "installed"
+dependencies = []
+
+[package.mathx]
+version = "2.0.1"
+source = "installed"
+dependencies = []

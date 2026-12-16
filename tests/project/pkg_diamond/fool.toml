@@ -1,0 +1,7 @@
+# left and right both use shapes: one version of shapes must suit both.
+[package]
+name = "diamond-app"
+
+[dependencies]
+left = "1"
+right = "1"

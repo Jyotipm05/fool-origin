@@ -10,12 +10,14 @@
 module;
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <initializer_list>
 #include <iostream>
+#include <optional>
 #include <ranges>
 #include <set>
 #include <sstream>
@@ -86,6 +88,8 @@ public:
     void warning(const toml::Value& at, std::string message) {
         report(Severity::Warning, at.m_origin, at.m_line, at.m_column, std::move(message));
     }
+
+    [[nodiscard]] const std::string& file(uint8_t origin) const { return m_files[origin < 2 ? origin : 0]; }
 };
 
 bool read_file(const fs::path& path, std::string& out) {
@@ -229,17 +233,26 @@ void read_dependencies(Reporter& reporter, const toml::Value& root, Manifest& ma
         const toml::Value& entry = dependencies->m_items[i];
         Dependency dependency;
         dependency.m_name = dependencies->m_keys[i];
+        dependency.m_file = reporter.file(entry.m_origin);
+        dependency.m_line = entry.m_line;
+        dependency.m_column = entry.m_column;
+        const toml::Value* version_at = &entry;
         if (entry.is_string()) {
             dependency.m_version = entry.m_string;
         } else if (entry.is_table()) {
             const std::string where = "dependency '" + dependency.m_name + "'";
             string_field(reporter, entry, "version", "version", dependency.m_version);
+            if (const toml::Value* version = entry.find("version")) version_at = version;
             string_field(reporter, entry, "git", "git", dependency.m_git);
+            string_field(reporter, entry, "rev", "rev", dependency.m_rev);
+            string_field(reporter, entry, "tag", "tag", dependency.m_tag);
+            string_field(reporter, entry, "branch", "branch", dependency.m_branch);
             if (const toml::Value* path = entry.find("path")) {
                 if (!path->is_string()) {
                     reporter.error(*path, std::string("'path' must be a string, not ") + toml::Value::describe(path->m_kind));
                 } else {
                     resolve_path(reporter, *path, manifest.m_dir, dependency.m_path);
+                    dependency.m_path_from_overwrite = path->m_origin == 1;
                 }
             }
             warn_unknown_keys(reporter, entry, {"version", "path", "git", "branch", "tag", "rev"}, where);
@@ -247,6 +260,11 @@ void read_dependencies(Reporter& reporter, const toml::Value& root, Manifest& ma
             reporter.error(entry, "dependency '" + dependency.m_name + "' must be a version string or a table, not " +
                                   toml::Value::describe(entry.m_kind));
             continue;
+        }
+        std::string error;
+        if (!parse_requirement(dependency.m_version, dependency.m_requirement, error)) {
+            reporter.error(*version_at, "dependency '" + dependency.m_name + "': " + error);
+            dependency.m_requirement = VersionReq{};
         }
         manifest.m_dependencies.push_back(std::move(dependency));
     }
@@ -277,6 +295,82 @@ bool string_list(Reporter& reporter, const toml::Value& table, const char* key, 
 }
 
 constexpr std::initializer_list<const char*> kOperatingSystems = {"linux", "macos", "windows", "freebsd"};
+
+/// `table[key]` as a boolean; a missing key leaves `out` alone, another kind is an error.
+bool bool_field(Reporter& reporter, const toml::Value& table, const char* key, const char* where, bool& out) {
+    const toml::Value* value = table.find(key);
+    if (value == nullptr) return true;
+    if (value->m_kind != toml::Kind::Boolean) {
+        reporter.error(*value, std::string("'") + where + "' must be true or false, not " + toml::Value::describe(value->m_kind));
+        return false;
+    }
+    out = value->m_boolean;
+    return true;
+}
+
+/// Whether a step limited to `systems` (empty: every system) runs everywhere a step limited to `needed` runs.
+bool runs_wherever(const std::vector<std::string>& systems, const std::vector<std::string>& needed) {
+    if (systems.empty()) return true;
+    if (needed.empty()) return false;
+    return std::ranges::all_of(needed, [&](const std::string& system) { return std::ranges::contains(systems, system); });
+}
+
+std::string describe_systems(const std::vector<std::string>& systems) {
+    if (systems.empty()) return "every system";
+    std::string text;
+    for (const std::string& system : systems) text += (text.empty() ? "" : ", ") + system;
+    return text;
+}
+
+/// The `after` lists of a project's steps: every name is a step of the project that runs on every system the waiting step runs on,
+/// and no step waits for itself through others. `items[i]` is where step `i` was written.
+void check_step_order(Reporter& reporter, const std::vector<BuildStep>& steps, const std::vector<const toml::Value*>& items) {
+    std::vector<std::vector<size_t>> before(steps.size());   // before[i]: the steps i waits for
+    for (size_t i = 0; i < steps.size(); ++i) {
+        for (const std::string& name : steps[i].m_after) {
+            const auto found = std::ranges::find(steps, name, &BuildStep::m_name);
+            if (found == steps.end()) {
+                std::string known;
+                for (const BuildStep& step : steps) known += (known.empty() ? "" : ", ") + step.m_name;
+                reporter.error(*items[i], "build step '" + steps[i].m_name + "' runs after '" + name + "', which is not a step of this project (steps: " + known + ")");
+                continue;
+            }
+            const size_t j = static_cast<size_t>(found - steps.begin());
+            if (!runs_wherever(found->m_os, steps[i].m_os)) {
+                reporter.error(*items[i], "build step '" + steps[i].m_name + "' runs after '" + name + "', but '" + name + "' runs only on " +
+                                              describe_systems(found->m_os) + " and '" + steps[i].m_name + "' on " + describe_systems(steps[i].m_os) +
+                                              " (give '" + steps[i].m_name + "' an 'os' that '" + name + "' also has)");
+                continue;
+            }
+            if (!std::ranges::contains(before[i], j)) before[i].push_back(j);
+        }
+    }
+    // Depth-first search; a step met again while it is on the path closes a cycle, which is reported once, from its first step.
+    enum class Mark : uint8_t { Unseen, OnPath, Done };
+    std::vector<Mark> marks(steps.size(), Mark::Unseen);
+    std::vector<size_t> path;
+    auto visit = [&](auto&& self, size_t i) -> bool {
+        marks[i] = Mark::OnPath;
+        path.push_back(i);
+        for (const size_t j : before[i]) {
+            if (marks[j] == Mark::OnPath) {
+                const auto start = std::ranges::find(path, j);
+                std::string cycle;
+                for (auto it = start; it != path.end(); ++it) cycle += steps[*it].m_name + " -> ";
+                cycle += steps[j].m_name;
+                reporter.error(*items[j], "build steps wait for each other in a cycle (each runs after the next): " + cycle);
+                return false;
+            }
+            if (marks[j] == Mark::Unseen && !self(self, j)) return false;
+        }
+        path.pop_back();
+        marks[i] = Mark::Done;
+        return true;
+    };
+    for (size_t i = 0; i < steps.size(); ++i) {
+        if (marks[i] == Mark::Unseen && !visit(visit, i)) return;   // one cycle is enough to report
+    }
+}
 
 void read_link_table(Reporter& reporter, const toml::Value& table, const std::string& where, LinkConfig& link, bool allow_systems) {
     string_list(reporter, table, "libs", where, link.m_libs);
@@ -318,13 +412,23 @@ void read_build(Reporter& reporter, const toml::Value& root, Manifest& manifest)
     }
     string_field(reporter, *build, "out", "build.out", manifest.m_build_out);
     check_folder_name(reporter, *build, "out", manifest.m_build_out, ".fool_build/out");
-    warn_unknown_keys(reporter, *build, {"out", "steps"}, "[build]");
+    bool_field(reporter, *build, "allow_steps", "build.allow_steps", manifest.m_allow_steps);
+    string_list(reporter, *build, "allow_package_steps", "build", manifest.m_allow_package_steps);
+    if (const toml::Value* jobs = build->find("jobs")) {
+        if (jobs->m_kind != toml::Kind::Integer || jobs->m_integer < 1 || jobs->m_integer > 1024) {
+            reporter.error(*jobs, "'build.jobs' must be a whole number from 1 to 1024 (how many steps may run at the same time)");
+        } else {
+            manifest.m_jobs = static_cast<unsigned>(jobs->m_integer);
+        }
+    }
+    warn_unknown_keys(reporter, *build, {"out", "steps", "allow_steps", "allow_package_steps", "jobs"}, "[build]");
     const toml::Value* steps = build->find("steps");
     if (steps == nullptr) return;
     if (!steps->is_table()) {
         reporter.error(*steps, std::string("'build.steps' must be a table of steps ([build.steps.<name>]), not ") + toml::Value::describe(steps->m_kind));
         return;
     }
+    std::vector<const toml::Value*> items;   // parallel to manifest.m_steps
     for (const auto& [name, item] : std::views::zip(steps->m_keys, steps->m_items)) {
         const std::string where = "[build.steps." + name + "]";
         if (!item.is_table()) {
@@ -338,6 +442,8 @@ void read_build(Reporter& reporter, const toml::Value& root, Manifest& manifest)
         string_list(reporter, item, "os", where, step.m_os);
         string_list(reporter, item, "inputs", where, step.m_inputs);
         string_list(reporter, item, "outputs", where, step.m_outputs);
+        string_list(reporter, item, "after", where, step.m_after);
+        step.m_has_after = item.find("after") != nullptr;
         if (const toml::Value* env = item.find("env")) {
             if (!env->is_table()) {
                 reporter.error(*env, "'" + where + ".env' must be a table of strings, not " + toml::Value::describe(env->m_kind));
@@ -351,7 +457,7 @@ void read_build(Reporter& reporter, const toml::Value& root, Manifest& manifest)
                 }
             }
         }
-        warn_unknown_keys(reporter, item, {"run", "cwd", "env", "os", "inputs", "outputs"}, where);
+        warn_unknown_keys(reporter, item, {"run", "cwd", "env", "os", "inputs", "outputs", "after"}, where);
         if (step.m_run.empty()) {
             reporter.error(item, "build step '" + name + "' has no 'run' (the program and its arguments, as an array)");
             continue;
@@ -362,17 +468,98 @@ void read_build(Reporter& reporter, const toml::Value& root, Manifest& manifest)
             }
         }
         manifest.m_steps.push_back(std::move(step));
+        items.push_back(&item);
+    }
+    check_step_order(reporter, manifest.m_steps, items);
+}
+
+std::string_view trim(std::string_view text) {
+    while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) text.remove_prefix(1);
+    while (!text.empty() && (text.back() == ' ' || text.back() == '\t')) text.remove_suffix(1);
+    return text;
+}
+
+/// Reads the dot-separated numbers of a version; `allow_wildcard` stops at a final `*` part. Returns the number of parts read
+/// (1 to 3), or 0 when the text is not a version.
+size_t read_version_parts(std::string_view text, uint64_t (&parts)[3], bool allow_wildcard, bool& wildcard) {
+    wildcard = false;
+    parts[0] = parts[1] = parts[2] = 0;
+    size_t count = 0;
+    while (true) {
+        const size_t dot = text.find('.');
+        const std::string_view part = text.substr(0, dot);
+        if (allow_wildcard && part == "*" && dot == std::string_view::npos) {
+            wildcard = true;
+            return count;
+        }
+        if (count == 3 || part.empty() || part.size() > 18 || (part.size() > 1 && part.front() == '0')) return 0;
+        uint64_t value = 0;
+        for (const char c : part) {
+            if (c < '0' || c > '9') return 0;
+            value = value * 10 + static_cast<uint64_t>(c - '0');
+        }
+        parts[count++] = value;
+        if (dot == std::string_view::npos) return count;
+        text.remove_prefix(dot + 1);
     }
 }
 
-std::vector<std::string_view> split_version(std::string_view text) {
-    std::vector<std::string_view> parts;
-    while (true) {
-        const size_t dot = text.find('.');
-        parts.push_back(text.substr(0, dot));
-        if (dot == std::string_view::npos) return parts;
-        text.remove_prefix(dot + 1);
+/// `>=` the first `count` parts and `<` the version with part `bump` raised by one (parts after it zero).
+void add_bounded(VersionReq& out, const uint64_t (&parts)[3], size_t bump) {
+    const Version low{parts[0], parts[1], parts[2]};
+    Version high{bump == 0 ? parts[0] + 1 : parts[0], bump == 1 ? parts[1] + 1 : (bump > 1 ? parts[1] : 0),
+                 bump == 2 ? parts[2] + 1 : 0};
+    out.m_all.push_back({VersionComparator::Op::Ge, low});
+    out.m_all.push_back({VersionComparator::Op::Lt, high});
+}
+
+bool parse_requirement_part(std::string_view text, VersionReq& out, std::string& error) {
+    using Op = VersionComparator::Op;
+    struct Prefix { const char* text; Op op; };
+    static constexpr Prefix kOperators[] = {{">=", Op::Ge}, {"<=", Op::Le}, {">", Op::Gt}, {"<", Op::Lt}, {"=", Op::Eq}};
+    uint64_t parts[3];
+    bool wildcard = false;
+    for (const Prefix& prefix : kOperators) {
+        if (!text.starts_with(prefix.text)) continue;
+        const std::string_view rest = trim(text.substr(std::char_traits<char>::length(prefix.text)));
+        if (read_version_parts(rest, parts, false, wildcard) == 0) {
+            error = "'" + std::string(rest) + "' is not a version (expected MAJOR.MINOR.PATCH)";
+            return false;
+        }
+        out.m_all.push_back({prefix.op, Version{parts[0], parts[1], parts[2]}});
+        return true;
     }
+    if (text.starts_with('^') || text.starts_with('~')) {
+        const bool caret = text.front() == '^';
+        const std::string_view rest = trim(text.substr(1));
+        const size_t count = read_version_parts(rest, parts, false, wildcard);
+        if (count == 0) {
+            error = "'" + std::string(rest) + "' is not a version (expected MAJOR.MINOR.PATCH)";
+            return false;
+        }
+        if (!caret) {
+            add_bounded(out, parts, count == 1 ? 0 : 1);
+        } else if (parts[0] > 0 || count == 1) {
+            add_bounded(out, parts, 0);
+        } else if (parts[1] > 0 || count == 2) {
+            add_bounded(out, parts, 1);
+        } else {
+            add_bounded(out, parts, 2);
+        }
+        return true;
+    }
+    const size_t count = read_version_parts(text, parts, true, wildcard);
+    if (count == 0 && !wildcard) {
+        error = "'" + std::string(text) + "' is not a version requirement (expected for example 1.4, ^1.4.2, ~1.4, >=1.2, <2 or *)";
+        return false;
+    }
+    if (count == 0) return true;                       // `*`
+    if (count == 3) {
+        out.m_all.push_back({Op::Eq, Version{parts[0], parts[1], parts[2]}});
+        return true;
+    }
+    add_bounded(out, parts, count - 1);                // `1` = 1.x, `1.4` = 1.4.x
+    return true;
 }
 
 }  // namespace
@@ -410,16 +597,60 @@ Manifest load_manifest(const fs::path& dir, DiagnosticEngine& diag) {
     return manifest;
 }
 
-bool version_matches(std::string_view requirement, std::string_view actual) {
-    while (!requirement.empty() && (requirement.front() == '=' || requirement.front() == '^' ||
-                                    requirement.front() == '~' || requirement.front() == ' ')) {
-        requirement.remove_prefix(1);
+std::string Version::to_string() const {
+    return std::to_string(m_major) + "." + std::to_string(m_minor) + "." + std::to_string(m_patch);
+}
+
+std::optional<Version> parse_version(std::string_view text) {
+    uint64_t parts[3];
+    bool wildcard = false;
+    if (read_version_parts(text, parts, false, wildcard) == 0) return std::nullopt;
+    return Version{parts[0], parts[1], parts[2]};
+}
+
+bool VersionComparator::matches(const Version& version) const {
+    switch (m_op) {
+        case Op::Eq: return version == m_version;
+        case Op::Gt: return version > m_version;
+        case Op::Ge: return version >= m_version;
+        case Op::Lt: return version < m_version;
+        case Op::Le: return version <= m_version;
     }
-    if (requirement.empty() || requirement == "*") return true;
-    const std::vector<std::string_view> wanted = split_version(requirement);
-    const std::vector<std::string_view> have = split_version(actual);
-    if (have.size() < wanted.size()) return false;
-    return std::ranges::equal(wanted, have | std::views::take(wanted.size()));
+    return false;
+}
+
+bool VersionReq::matches(const Version& version) const {
+    return std::ranges::all_of(m_all, [&](const VersionComparator& comparator) { return comparator.matches(version); });
+}
+
+bool parse_requirement(std::string_view text, VersionReq& out, std::string& error) {
+    out = VersionReq{};
+    text = trim(text);
+    if (text.empty() || text == "*") return true;
+    if (text.find("||") != std::string_view::npos) {
+        error = "alternatives ('||') in a version requirement are not supported";
+        return false;
+    }
+    while (true) {
+        const size_t comma = text.find(',');
+        const std::string_view part = trim(text.substr(0, comma));
+        if (part.empty()) {
+            error = "empty part in the version requirement";
+            return false;
+        }
+        if (!parse_requirement_part(part, out, error)) return false;
+        if (comma == std::string_view::npos) return true;
+        text.remove_prefix(comma + 1);
+    }
+}
+
+bool version_matches(std::string_view requirement, std::string_view actual) {
+    VersionReq parsed;
+    std::string error;
+    if (!parse_requirement(requirement, parsed, error)) return false;
+    if (parsed.any()) return true;
+    const std::optional<Version> version = parse_version(trim(actual));
+    return version.has_value() && parsed.matches(*version);
 }
 
 PackageLocation locate_package(std::string_view name, const std::vector<const Manifest*>& projects,
@@ -499,6 +730,12 @@ bool run_manifest_selftest(std::ostream& out) {
         {"", "1.2.3", true},      {"*", "0.0.1", true},     {"1", "1.2.3", true},    {"1.2", "1.2.9", true},
         {"1.2", "1.3.0", false},  {"2", "1.9.9", false},    {"1.2.3", "1.2", false}, {"^1", "1.4.0", true},
         {"=1.2.3", "1.2.3", true}, {"1", "10.0.0", false},  {"1.0", "1.00", false},
+        {"^1.2.3", "1.9.0", true}, {"^1.2.3", "1.2.2", false}, {"^1.2.3", "2.0.0", false}, {"^0.3.1", "0.3.9", true},
+        {"^0.3.1", "0.4.0", false}, {"^0.0.3", "0.0.3", true}, {"^0.0.3", "0.0.4", false}, {"~1.4.2", "1.4.9", true},
+        {"~1.4.2", "1.5.0", false}, {"~1", "1.9.0", true},     {">=1.2, <2", "1.9.9", true}, {">=1.2, <2", "2.0.0", false},
+        {">1.2", "1.2.0", false},  {"<=1.4", "1.4.0", true},  {"1.*", "1.7.1", true},  {"1.4.*", "1.5.0", false},
+        {"=1.4", "1.4.1", false},  {"1.2", "1.2", true},      {"1 || 2", "1.0.0", false}, {"^x", "1.0.0", false},
+        {"1", "1.0.0-beta", false},
     };
     size_t failures = 0;
     for (const Case& c : cases) {

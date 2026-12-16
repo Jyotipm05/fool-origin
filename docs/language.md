@@ -138,28 +138,120 @@ the usual uses are the machine's package collection and local copies of dependen
 Paths are relative to the project folder; `~` is the home folder. Problems are reported against the file they are in, with
 line and column; unknown keys and tables are warnings.
 
-**Where `@pack:name:...` looks**, first match wins:
+**Where `@pack:name:...` looks**: at the folder the resolver chose for `name` ("Versions and resolution", below), which
+it picked among these places, in this search order:
 
 1. the project's own `path` for the dependency (`[dependencies]`, possibly from `overwrite.toml`);
 2. `<project>/packages/name`;
 3. `<collection>/name` for each shared collection, in the order listed.
 
 A package is a folder `name` containing its source (and optionally its own `fool.toml`). Its importable files are in its
-`lib` folder when it has one, else the folder itself. A dependency's `version` is a prefix of the package's version
-(`1` accepts `1.4.2`, `1.4` does not accept `1.5.0`; `*` or no version accepts anything); the version comes from the
-package's own `fool.toml` and is only checked when both sides state one. A project can use local and shared packages
-side by side, so one shared copy serves every project that depends on it.
+`lib` folder when it has one, else the folder itself. A project can use local and shared packages side by side, so one
+shared copy serves every project that depends on it. Several versions of one package can sit side by side in a folder of
+packages as `name@version` (`~/.fool/packages/shapes@1.4.2`, `shapes@2.0.0`); a plain `name` folder is one more candidate.
 
-A package that has its own `fool.toml` resolves its own `@pack:` imports first through that file, then through the
-project being compiled (its `packages` folder and collections). Installed packages are not scanned up front: a package
-is read only when something imports it. `foolc --show-packages` prints each project's settings and where every
-dependency resolves.
+Installed packages are not scanned up front: a package's sources are read only when something imports it (its
+`fool.toml` is read during resolution, below). `foolc --show-packages` prints each project's settings, where every
+dependency resolves, and the resolved version of every package in the graph.
+
+### Versions and resolution
+
+A version is `MAJOR.MINOR.PATCH`, plain non-negative numbers without leading zeros; missing parts are 0 (`1.4` is
+`1.4.0`). A package's version comes from `[package] version` in its own `fool.toml`, else from the `@version` of its folder
+name (both given and different is an error). Pre-release tags (`1.0.0-beta`) are not supported yet.
+
+A dependency's `version` is a requirement:
+
+| Written            | Accepts                                  | Example                              |
+|--------------------|------------------------------------------|--------------------------------------|
+| `*` or nothing     | any version                              |                                      |
+| `1`, `1.4`, `1.4.2`| versions starting with those parts       | `1.4` = `>=1.4.0, <1.5.0`            |
+| `1.*`, `1.4.*`     | the same, written as a wildcard          |                                      |
+| `=1.4.2`           | exactly that version                     | `=1.4` = `1.4.0` only                |
+| `^1.4.2`           | compatible: same first non-zero part     | `^1.4.2` = `>=1.4.2, <2.0.0`; `^0.3.1` = `>=0.3.1, <0.4.0`; `^0.0.3` = `=0.0.3` |
+| `~1.4.2`           | same major and minor (or major, for `~1`)| `~1.4.2` = `>=1.4.2, <1.5.0`         |
+| `>=1.2, <2`        | comparators (`>`, `>=`, `<`, `<=`, `=`), all of which must hold | `>=1.2.0, <1.9`  |
+
+A plain number is a prefix, as before: `1` accepts `1.9.0` but not `10.0.0`, and `1.4` does not accept `1.5.0`. A package
+with no version at all accepts any requirement, but a versioned candidate is always preferred to it. A requirement that
+cannot be read is an error at its line in `fool.toml`.
+
+**One version per package.** The packages of a program form one graph: every project being compiled (the project of each
+`-I` root, or of the entry file) is a root, and each package's own `[dependencies]` are its edges. Every package gets
+exactly one version for the whole graph, because two versions of one package would declare the same modules. The
+resolver chooses, for each package, a candidate that satisfies the requirement of **every** dependant:
+
+- The candidates of a package are its folders `name` and `name@version` in the folders of packages of the root projects
+  (`packages`, then each collection, in order), then in those of the packages that depend on it. A `path = ".."` in a
+  dependant's `fool.toml` makes that folder the only candidate; two different paths for one package are a conflict.
+- Candidates are tried best first: the version recorded in `fool.lock` (below), then the highest version, then the
+  first folder in search order, then unversioned folders. Choosing a version brings in its own dependencies; when a
+  later requirement rules out an earlier choice, the resolver goes back and tries the next candidate (backtracking,
+  bounded to 100 000 steps).
+- A package that nothing declares but a file still imports with `@pack:` is found the old way, first match in search
+  order, without a version check.
+
+**Conflicts** name every dependant with the chain that leads to it from a root, and what is installed:
+
+```text
+app/fool.toml:6:1: error: no version of package 'shapes' satisfies every dependant
+    diamond-app requires shapes '1'
+    diamond-app -> left 1.0.0 requires shapes '^1.2'
+    diamond-app -> right 2.1.0 requires shapes '2'
+  installed: 1.4.0 in 'app/packages/shapes', 2.0.0 in '~/.fool/packages/shapes@2.0.0'
+```
+
+The error is reported at the root's dependency that leads to the package (and, if a file imports the package, again
+as the reason of that `unresolved import`). With one dependant and one candidate the message stays short:
+`package 'shapes' 1.2.0 in 'packages/shapes' does not satisfy the required version '2'`. A package found nowhere is
+`package 'x' is not installed (expected in ...)`, listing the folders searched.
+
+**`fool.lock`.** Next to a root project's `fool.toml`, `foolc` keeps `fool.lock`, a TOML file recording what was resolved
+for that project: every package it reaches, with its version, where it came from, the git URL and commit of a git
+dependency (read from the installed checkout's `.git`, without running git), and the names of its own dependencies.
+Commit it with `fool.toml`: everyone who builds the project then gets the same versions as long as they are installed.
+
+```toml
+# fool.lock: the package versions foolc resolved for this project. Written by foolc; commit it with fool.toml.
+lock-version = 1
+
+[package.shapes]
+version = "1.4.0"
+source = "installed"                 # "installed", "path" (with path = "..") or "git"
+dependencies = []
+
+[package.remote]
+version = "0.4.0"
+source = "git"
+git = "https://example.com/r.git"
+commit = "9fceb02d0ae598e95dc970b74767f19372d61af8"
+dependencies = ["shapes"]
+```
+
+- It is **read** on every run, and a locked version is preferred as long as it is installed and still satisfies every
+  requirement. A locked git commit that differs from the installed checkout's is a warning.
+- It is **written** after a resolution without errors when its content would change (a dependency added, removed or
+  re-resolved because `fool.toml` changed or a locked version is no longer installed), and only for a project that
+  declares dependencies or already has a `fool.lock`. Folder paths of collections are never recorded, so the file does
+  not depend on the machine.
+- `--locked` never writes it: a resolution that differs from it (or a missing `fool.lock`) is an error, for CI.
+- `--update-lock` ignores the recorded versions, picks the highest compatible ones and writes the result. Together with
+  `--locked` it writes nothing and checks that a fresh resolution gives exactly what `fool.lock` records.
+- Only the roots' lock files count; a package's own `fool.lock` is ignored.
+
+**Overrides from `overwrite.toml`.** A `path` that comes from `overwrite.toml` (`[dependencies] shapes = { path = ".." }`
+in a root project) is an override: that folder is the package for the whole graph, whoever depends on it. Requirements
+that the override's version does not satisfy are warnings, not errors (`override of 'shapes' (2.0.0) does not satisfy
+'1' required by app -> left 1.0.0; using it anyway`), since the point is to try a local copy. An override is personal, so
+it is not written to `fool.lock`: the package keeps the entry it had there. A requirement changed in `overwrite.toml`
+(`shapes = "2"`) is just a requirement, and collections added there are just more candidates.
 
 ### Build steps and linking: `[build]` and `[link]`
 
 `foolc --build` can run the commands a project needs before it links: generate sources, run a `Configure` script, compile a
-C library with `make`. They are written in `fool.toml` as **steps**, in the order they are to run, and tell the linker what
-they made:
+C library with `make`. They are written in `fool.toml` as **steps**, run in the order they are written unless `after` says
+otherwise, and tell the linker what they made. A step runs any program, so `--build` runs steps only when the project allows
+them (see "Who may run steps" below):
 
 ```toml
 [package]
@@ -167,6 +259,9 @@ name = "tls-demo"
 
 [build]
 out = ".fool_build/out"                    # where steps put their results (the default); `{out}` below
+allow_steps = true                         # --build may run this project's steps (default: false)
+allow_package_steps = ["zlib"]             # and those of these packages ("*": every package); default: none
+jobs = 4                                   # steps that run at the same time at most (default: the processor count)
 
 [build.steps.configure]                    # `perl Configure` writes the Makefile and the headers
 run     = ["perl", "Configure", "linux-x86_64", "no-shared", "no-tests"]
@@ -176,13 +271,14 @@ inputs  = ["vendor/openssl/Configure"]
 outputs = ["vendor/openssl/Makefile"]
 os      = ["linux", "macos"]               # skip the step elsewhere (linux, macos, windows, freebsd); default: everywhere
 
-[build.steps.openssl]
+[build.steps.openssl]                      # no `after`: waits for the step written before it (configure)
 run     = ["make", "-C", "vendor/openssl", "-j8", "build_libs"]
 inputs  = ["vendor/openssl/Makefile"]
 outputs = ["vendor/openssl/libssl.a", "vendor/openssl/libcrypto.a"]
 
 [build.steps.shim]
 run = ["{clang}", "-c", "native/shim.c", "-I", "vendor/openssl/include", "-o", "{out}/shim.o"]
+after   = ["configure"]                    # needs the headers only, so it runs while `make` builds the libraries
 inputs  = ["native/shim.c"]
 outputs = ["{out}/shim.o"]
 
@@ -196,18 +292,35 @@ args    = ["-pthread"]                     # passed to clang as they are
 libs = ["ws2_32", "crypt32"]
 ```
 
+- **Who may run steps.** A step is a program from the project or from a package, possibly one fetched from the network, so
+  none runs until the project being built allows it:
+
+  | allows | in the project's `fool.toml` or `overwrite.toml` | on the command line |
+  |---|---|---|
+  | the project's own steps | `[build] allow_steps = true` | `--allow-build-steps`, or `--allow-build-steps=<its [package] name>` |
+  | the steps of package `zlib` | `[build] allow_package_steps = ["zlib"]` | `--allow-build-steps=zlib` (several: `=zlib,openssl`) |
+  | the steps of every package | `[build] allow_package_steps = ["*"]` | `--allow-build-steps` (also allows the project's) |
+
+  A package is named as it is found: its key in `[dependencies]` (a package used through another package: the key in that
+  package's `fool.toml`). Only the project being built decides; the same keys in a package's own `fool.toml` are ignored, so
+  a package cannot allow itself. When a project or package has steps for this system that are not allowed, `--build` stops
+  before running any step and says how to allow them, against that project's `fool.toml`:
+  `the build steps of package 'zlib' (configure, make) did not run: ...`. Steps of another
+  `os` need no permission. `--no-build-steps` builds without running any step.
 - **No shell.** `run` is the program and its arguments, one array element each, so quoting and spaces never matter and a
   script behaves the same on every system. To use pipes or redirection, run the shell yourself (`["sh", "-c", "..."]`).
-  The program is found like a command (the step's folder, then the `PATH`; on Windows also with the extensions of `PATHEXT`).
-  On Windows a `.bat` or `.cmd` program can only run through `cmd.exe`, which would interpret its arguments, so an argument
-  of one may not contain `%`, `!`, `"` or a line break.
+  The program is found like a command: a name with a folder is taken from the step's folder; a bare name is searched in the
+  `PATH` (on Windows first in the step's folder, and with the extensions of `PATHEXT`). Each step gets its own folder and
+  environment, so steps can run at the same time. On Windows a `.bat` or `.cmd` program can only run through `cmd.exe`, which
+  would interpret its arguments, so an argument of one may not contain `%`, `!`, `"` or a line break.
 - **Placeholders** in `run`, `cwd`, `env` values, `inputs`, `outputs` and the `[link]` lists: `{out}` (the output folder, made
   if missing), `{project}` (the folder of this `fool.toml`), `{clang}` (the clang that links the program), `{os}`, `{arch}`
   and `{target}` (for example `linux`, `x86_64`, `linux-x86_64`). `{{` and `}}` are literal braces; any other name is an error.
   Relative paths in `inputs`, `outputs`, `objects`, `c_sources` and `search` are relative to the `fool.toml`.
 - **Up to date.** A step with `outputs` is skipped when every output exists, no input is newer than the oldest output, and
-  its command, folder and environment are the same as the last time it ran. A step without `outputs` always runs. Stamps
-  and captured output are in `<project>/.fool_build/steps/`; delete that folder to force every step.
+  its command, folder and environment are the same as the last time it ran. This is checked when the step's turn comes,
+  after the steps it waits for, so an input they rewrote counts. A step without `outputs` always runs. Stamps and captured
+  output (`<step>.stdout`, `<step>.stderr`) are in `<project>/.fool_build/steps/`; delete that folder to force every step.
 - **Telling the linker.** A step may print lines on its standard output that start with `fool:`; the rest of its output
   is passed through (hidden by `-q`) and the directives are saved with the step, so a skipped step still counts:
 
@@ -221,9 +334,19 @@ libs = ["ws2_32", "crypt32"]
 
   This is how a step that finds a library (`pkg-config --libs`, a `configure` probe) feeds the link.
 - **Order.** Steps run when `--build` starts, before any module is read, so a step may generate Fool sources. A project's
-  dependencies run first (each package's own steps and `[link]`), then the project's; within a project, in file order. A step
-  that fails stops the build: `build step 'openssl' failed (exit status 2): make`. `--no-build-steps` skips them all
-  (saved directives are not replayed either), for a build that only checks the Fool side.
+  dependencies run first (each package's own steps and `[link]`), then the project's. Within a project a step waits for the
+  steps named in its `after`; a step without `after` waits for the step written before it (on this system), so steps written
+  without `after` run one after the other in file order. `after = []` waits for nothing. Every name in `after` must be a step
+  of the same project that runs on every system the waiting step runs on (a step for all systems cannot wait for a
+  `os = "linux"` one), and steps may not wait for each other in a cycle; both are errors in `fool.toml`
+  (`build steps wait for each other in a cycle (each runs after the next): a -> b -> a`).
+- **At the same time.** Steps whose prerequisites have finished start together, at most `jobs` at once: `-j <n>` (or
+  `--jobs <n>`), else `[build] jobs` of the project being built (a package's is ignored), else the number of processors. Each
+  step's output and error are captured and printed as one block when it ends, in the order the steps would run one at a time
+  (not the order they end), and their `fool:` lines are applied in that order, so the link is the same for any `jobs`. A step
+  that fails stops the steps that wait for it (`build step 'make' was not run: it runs after 'configure', which did not
+  succeed`); the others still finish, then the build stops: `build step 'openssl' failed (exit status 2): make`.
+  `--no-build-steps` skips them all (saved directives are not replayed either), for a build that only checks the Fool side.
 - **`[link]` of dependencies.** The libraries, objects and C sources of every package in use are added to the program's;
   `overwrite.toml` can change any of it on this machine (a different `search`, a system `libs` instead of the vendored one).
 
@@ -1122,8 +1245,9 @@ missed error is possible but a wrong one should not be.
 ## 10. What does not exist yet
 
 - **A package manager.** Packages are found where they were put (`packages/`, a shared collection, a `path`); nothing
-  downloads them yet. A `git = "..."` dependency is recorded and reported as needing the package manager. Version
-  requirements are a plain prefix match, with no ranges, resolution or lock file.
+  downloads them yet. A `git = "..."` dependency is recorded (and its installed commit locked) and reported as needing the
+  package manager when it is not installed. Versions are resolved and locked (see "Versions and resolution"), but
+  pre-release versions and `||` alternatives in requirements are not supported.
 - **Types inside namespaces.**
 - **Code generation beyond the first step.** `foolc --build` already compiles programs made of integers, floats, bools, pointers, classes,
   structs, enums with `match`, optionals, string literals, control flow and calls through LLVM IR and clang (README, "LLVM backend").

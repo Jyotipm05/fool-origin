@@ -1,7 +1,7 @@
 /**
  * @file Platform.ixx
- * @brief Module fool.platform: the few things foolc needs from the operating system directly, a thread with a large stack and (on
- *        Windows) starting a program without a shell.
+ * @brief Module fool.platform: the few things foolc needs from the operating system directly, a thread with a large stack and starting a
+ *        program without a shell, with its own working folder and environment.
  * @details <windows.h> is included only by the implementation unit (Platform.cpp), in its global module fragment, so none of its
  *          macros reach a unit that imports this module.
  */
@@ -38,14 +38,19 @@ struct ProcessResult {
 /// One environment variable to set (a value) or remove (nullopt) for the child only.
 using EnvironmentChange = std::pair<std::string, std::optional<std::string>>;
 
-#ifdef _WIN32
 /// Starts `argv[0]` with the arguments `argv` and waits for it; no shell is involved, so no character of an argument is interpreted.
-/// The program is looked up like a command: a name without a folder is searched in `cwd` and then the PATH, with the extensions of
-/// PATHEXT; a relative path is taken from `cwd`. A `.bat` / `.cmd` file can only run through cmd.exe, which would interpret its
-/// arguments, so one that contains `%`, `"`, `!` or a line break is refused. `cwd` empty: the current folder. `capture_stdout` not
-/// empty: the program's standard output is written to that file (standard error stays the console's).
+/// The child gets its own working folder and environment (this process's variables with `environment` applied), so several may run
+/// at once from different threads. `cwd` empty: the current folder. `capture_stdout` / `capture_stderr` not empty: the program's
+/// standard output / error is written to that file (otherwise it is this process's). Standard input is this process's.
+///
+/// Windows: a name without a folder is searched in `cwd` and then the PATH, with the extensions of PATHEXT; a relative path is taken
+/// from `cwd`. A `.bat` / `.cmd` file can only run through cmd.exe, which would interpret its arguments, so one that contains `%`,
+/// `"`, `!` or a line break is refused. Only the three standard handles are inherited.
+///
+/// Linux / macOS / FreeBSD: fork and exec, as `sh` finds a command: a name with a '/' is taken from `cwd`, any other name is searched
+/// in the PATH (the child's, after `environment`). Descriptors other than the three standard ones are not inherited. A program that
+/// ends on a signal reports 128 + the signal number.
 ProcessResult run_process(const std::vector<std::string>& argv, const std::filesystem::path& cwd, const std::vector<EnvironmentChange>& environment,
-                          const std::filesystem::path& capture_stdout);
-#endif
+                          const std::filesystem::path& capture_stdout, const std::filesystem::path& capture_stderr = {});
 
 } // namespace fool::platform

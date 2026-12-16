@@ -1,0 +1,6 @@
+[package]
+name = "conflict-app"
+
+[dependencies]
+left = "1"
+right = "1"

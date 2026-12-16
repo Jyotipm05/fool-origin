@@ -49,6 +49,7 @@ add_executable(foolc
         src/Module/Toml.cpp
         src/Module/TomlSelfTest.cpp
         src/Module/Manifest.cpp
+        src/Module/Resolve.cpp
         src/Module/BuildScript.cpp
         src/Module/BMICodec.cpp
         src/Module/BMICache.cpp
@@ -76,6 +77,7 @@ target_sources(foolc
         src/Module/BMICache.ixx
         src/Module/Toml.ixx
         src/Module/Manifest.ixx
+        src/Module/Resolve.ixx
         src/Module/BuildScript.ixx
 )
 
@@ -263,7 +265,7 @@ if (BUILD_TESTING)
 
     # 3. fool.toml / overwrite.toml: package lookup in the project's `packages` folder and in shared collections.
     function(add_package_test NAME DIR REGEX LABELS)
-        add_foolc_run_test("${NAME}" "${DIR}" "${REGEX}" "${LABELS}" --show-packages)
+        add_foolc_run_test("${NAME}" "${DIR}" "${REGEX}" "${LABELS}" --show-packages ${ARGN})
     endfunction()
 
     fool_case(packages ok "toml selftest" @FOOLC@ --toml-selftest EXTRA "toml selftest: ok .*manifest selftest: ok")
@@ -290,6 +292,18 @@ if (BUILD_TESTING)
     # start at the file name; messages that quote a path (`generic_string`) always use `/`.
     add_package_test(foolc_pkg_syntax_error pkg_syntax "fool.toml:3:11: error: unterminated string" "project;packages;negative")
     add_package_test(foolc_pkg_syntax_error_overwrite pkg_syntax_overwrite "overwrite.toml:2:21: error: expected a value" "project;packages;negative")
+    # Version resolution (docs/language.md, "Versions and resolution"). `--locked` never writes fool.lock, so the fixtures stay
+    # untouched; with `--update-lock` as well, the recorded versions are ignored and the fresh result must equal the file.
+    # A diamond that needs backtracking: left 1.1.0 wants shapes 2 but right wants 1.x, so left falls back to 1.0.0.
+    add_package_test(foolc_pkg_diamond pkg_diamond "left 1.0.0 -> tests/project/pkg_diamond/packages/left@1.0.0 .installed.*right 1.0.0 -> .*shapes 1.4.0 -> tests/project/pkg_diamond/packages/shapes@1.4.0 .installed.*checked 4 module.s. from 4 file.s.*, 0 error" "project;packages;positive" --update-lock --locked)
+    add_package_test(foolc_pkg_conflict pkg_conflict "fool.toml:5:8: error: no version of package 'shapes' satisfies every dependant.    conflict-app -> left 1.0.0 requires shapes '\\^1.2'.    conflict-app -> right 1.0.0 requires shapes '2'.  installed: 2.0.0 in '[^']*shapes@2.0.0', 1.4.0 in '[^']*shapes@1.4.0'" "project;packages;negative" --locked)
+    add_package_test(foolc_pkg_conflict_import pkg_conflict "api.fl:3:1: error: unresolved import '@pack:shapes:area': no version of package 'shapes' satisfies every dependant" "project;packages;negative" --locked)
+    # fool.lock pins shapes 1.2.0 although 1.5.0 is installed; a pin that is no longer installed is stale.
+    add_package_test(foolc_pkg_lock_reuse pkg_lock "shapes 1.2.0 -> tests/project/pkg_lock/packages/shapes@1.2.0 .installed, locked.*, 0 error" "project;packages;positive" --locked)
+    add_package_test(foolc_pkg_lock_stale pkg_lock_stale "fool.lock:1:1: error: fool.lock is out of date" "project;packages;negative" --locked)
+    # An overwrite.toml path replaces shapes for the whole graph; left's requirement becomes a warning; fool.lock leaves it out.
+    add_package_test(foolc_pkg_override_graph pkg_override_graph "overwrite.toml:3:10: warning: override of 'shapes' .2.0.0. does not satisfy '\\^1' required by override-app -> left 1.0.0; using it anyway" "project;packages;positive" --locked)
+    add_package_test(foolc_pkg_override_graph_resolved pkg_override_graph "shapes 2.0.0 -> tests/project/pkg_override_graph/fork/shapes .path, override.*checked 3 module.s. from 3 file.s.*, 0 error" "project;packages;positive" --locked)
     fool_group_test(packages project packages positive negative)
 
     # 4. Per-file parse + local checks for every example and stdlib file.

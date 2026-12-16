@@ -1,0 +1,6 @@
+[package]
+name = "right"
+version = "1.0.0"
+
+[dependencies]
+shapes = ">=1.3, <2"

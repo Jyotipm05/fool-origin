@@ -1,6 +1,7 @@
 /**
  * @file Platform.cpp
- * @brief Implementation unit of fool.platform: a thread with a large stack, and starting a program on Windows without cmd.exe.
+ * @brief Implementation unit of fool.platform: a thread with a large stack, and starting a program without a shell
+ *        (CreateProcessW on Windows, fork and execve elsewhere).
  * @details <windows.h> is included here, in the global module fragment, so its macros stay in this unit.
  */
 
@@ -31,7 +32,15 @@ module;
 #include <windows.h>
 #include <cwctype>
 #else
+#include <cerrno>
+#include <cstring>
+#include <mutex>
+#include <fcntl.h>
 #include <pthread.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+extern char** environ;
 #endif
 
 module fool.platform;
@@ -201,7 +210,7 @@ int run_with_stack(std::size_t stack_bytes, int (*body)(void*), void* context) {
 }
 
 ProcessResult run_process(const std::vector<std::string>& argv, const std::filesystem::path& cwd, const std::vector<EnvironmentChange>& environment,
-                          const std::filesystem::path& capture_stdout) {
+                          const std::filesystem::path& capture_stdout, const std::filesystem::path& capture_stderr) {
     ProcessResult result;
     if (argv.empty() || argv.front().empty()) {
         result.m_error = "no program to run";
@@ -209,6 +218,10 @@ ProcessResult run_process(const std::vector<std::string>& argv, const std::files
     }
     std::error_code ec;
     const std::filesystem::path folder = cwd.empty() ? std::filesystem::current_path(ec) : cwd;
+    if (!std::filesystem::is_directory(folder, ec)) {
+        result.m_error = "the folder '" + folder.string() + "' does not exist";
+        return result;
+    }
     const std::optional<std::filesystem::path> program = find_program(argv.front(), folder, environment);
     if (!program) {
         result.m_error = "cannot find the program '" + argv.front() + "' (in '" + folder.string() + "' or on the PATH)";
@@ -244,18 +257,26 @@ ProcessResult run_process(const std::vector<std::string>& argv, const std::files
         }
     }
 
-    HANDLE capture = nullptr;
-    if (!capture_stdout.empty()) {
+    // The capture files are inheritable, but the handle list below keeps them out of every other child (several may start at once).
+    const auto open_capture = [&](const std::filesystem::path& path, HANDLE& handle) {
+        if (path.empty()) return true;
         SECURITY_ATTRIBUTES inherit{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
-        capture = CreateFileW(capture_stdout.wstring().c_str(), GENERIC_WRITE, FILE_SHARE_READ, &inherit, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (capture == INVALID_HANDLE_VALUE) {
-            result.m_error = "cannot write '" + capture_stdout.string() + "': " + last_error_text();
-            return result;
-        }
+        handle = CreateFileW(path.wstring().c_str(), GENERIC_WRITE, FILE_SHARE_READ, &inherit, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (handle != INVALID_HANDLE_VALUE) return true;
+        handle = nullptr;
+        result.m_error = "cannot write '" + path.string() + "': " + last_error_text();
+        return false;
+    };
+    HANDLE capture_out = nullptr;
+    HANDLE capture_err = nullptr;
+    if (!open_capture(capture_stdout, capture_out)) return result;
+    if (!open_capture(capture_stderr, capture_err)) {
+        if (capture_out != nullptr) CloseHandle(capture_out);
+        return result;
     }
     HANDLE in = inheritable(GetStdHandle(STD_INPUT_HANDLE));
-    HANDLE out = capture != nullptr ? capture : inheritable(GetStdHandle(STD_OUTPUT_HANDLE));
-    HANDLE err = inheritable(GetStdHandle(STD_ERROR_HANDLE));
+    HANDLE out = capture_out != nullptr ? capture_out : inheritable(GetStdHandle(STD_OUTPUT_HANDLE));
+    HANDLE err = capture_err != nullptr ? capture_err : inheritable(GetStdHandle(STD_ERROR_HANDLE));
     std::vector<HANDLE> handles;
     for (HANDLE handle : {in, out, err}) {
         if (handle != nullptr && std::ranges::find(handles, handle) == handles.end()) handles.push_back(handle);
@@ -323,6 +344,156 @@ int run_with_stack(std::size_t stack_bytes, int (*body)(void*), void* context) {
     if (!created) return body(context);
     pthread_join(thread, nullptr);
     return call.m_result;
+}
+
+namespace {
+
+/// The child's environment: this process's variables with the changes made.
+std::vector<std::string> child_environment(const std::vector<EnvironmentChange>& environment) {
+    std::vector<std::string> entries;
+    for (char** entry = environ; entry != nullptr && *entry != nullptr; ++entry) entries.emplace_back(*entry);
+    for (const auto& [name, value] : environment) {
+        std::erase_if(entries, [&](const std::string& entry) { return entry.size() > name.size() && entry.starts_with(name) && entry[name.size()] == '='; });
+        if (value) entries.push_back(name + "=" + *value);
+    }
+    return entries;
+}
+
+bool is_executable(const std::filesystem::path& path) {
+    struct stat info {};
+    return ::stat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode) && ::access(path.c_str(), X_OK) == 0;
+}
+
+/// The file a command name stands for, found as `sh` finds it (see run_process).
+std::optional<std::filesystem::path> find_program(const std::string& name, const std::filesystem::path& cwd, const std::vector<std::string>& environment) {
+    if (name.find('/') != std::string::npos) {
+        const std::filesystem::path written(name);
+        return written.is_absolute() ? written : cwd / written;   // exec reports a missing or unusable file itself
+    }
+    std::string path = "/usr/local/bin:/usr/bin:/bin";
+    for (const std::string& entry : environment) {
+        if (entry.starts_with("PATH=")) path = entry.substr(5);
+    }
+    size_t start = 0;
+    while (start <= path.size()) {
+        const size_t end = std::min(path.find(':', start), path.size());
+        const std::filesystem::path folder = end > start ? std::filesystem::path(path.substr(start, end - start)) : std::filesystem::path(".");
+        const std::filesystem::path candidate = (folder.is_absolute() ? folder : cwd / folder) / name;
+        if (is_executable(candidate)) return candidate;
+        start = end + 1;
+    }
+    return std::nullopt;
+}
+
+/// Opens `path` for the child's output, close-on-exec so no other child inherits it; -1 with `error` set when it cannot.
+int open_capture(const std::filesystem::path& path, std::string& error) {
+    if (path.empty()) return -1;
+    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0) error = "cannot write '" + path.string() + "': " + std::strerror(errno);
+    return fd;
+}
+
+/// Serialises creating the error pipe and forking, so a pipe made by one thread never leaks into a child forked by another
+/// between pipe() and fcntl() (where pipe2 with O_CLOEXEC is missing, as on macOS).
+std::mutex g_fork_mutex;
+
+} // namespace
+
+ProcessResult run_process(const std::vector<std::string>& argv, const std::filesystem::path& cwd, const std::vector<EnvironmentChange>& environment,
+                          const std::filesystem::path& capture_stdout, const std::filesystem::path& capture_stderr) {
+    ProcessResult result;
+    if (argv.empty() || argv.front().empty()) {
+        result.m_error = "no program to run";
+        return result;
+    }
+    std::error_code ec;
+    const std::filesystem::path folder = cwd.empty() ? std::filesystem::current_path(ec) : cwd;
+    if (!std::filesystem::is_directory(folder, ec)) {
+        result.m_error = "the folder '" + folder.string() + "' does not exist";
+        return result;
+    }
+    const std::vector<std::string> variables = child_environment(environment);
+    const std::optional<std::filesystem::path> program = find_program(argv.front(), folder, variables);
+    if (!program) {
+        result.m_error = "cannot find the program '" + argv.front() + "' on the PATH";
+        return result;
+    }
+
+    // Everything the child needs is made before fork: between fork and exec only async-signal-safe calls are allowed.
+    const std::string program_text = program->string();
+    const std::string folder_text = folder.string();
+    std::vector<char*> child_argv;
+    for (const std::string& argument : argv) child_argv.push_back(const_cast<char*>(argument.c_str()));
+    child_argv.push_back(nullptr);
+    std::vector<char*> child_envp;
+    for (const std::string& entry : variables) child_envp.push_back(const_cast<char*>(entry.c_str()));
+    child_envp.push_back(nullptr);
+
+    const int out_fd = open_capture(capture_stdout, result.m_error);
+    if (!result.m_error.empty()) return result;
+    const int err_fd = open_capture(capture_stderr, result.m_error);
+    if (!result.m_error.empty()) {
+        if (out_fd >= 0) ::close(out_fd);
+        return result;
+    }
+    if (out_fd < 0) {
+        std::cout.flush();
+        std::fflush(stdout);
+    }
+    if (err_fd < 0) {
+        std::cerr.flush();
+        std::fflush(stderr);
+    }
+
+    int report[2] = {-1, -1};   // the child writes errno here when chdir or exec fails; exec closes it otherwise
+    pid_t pid = -1;
+    {
+        const std::lock_guard lock(g_fork_mutex);
+        if (::pipe(report) == 0) {
+            (void)::fcntl(report[0], F_SETFD, FD_CLOEXEC);
+            (void)::fcntl(report[1], F_SETFD, FD_CLOEXEC);
+            pid = ::fork();
+        }
+        if (pid == 0) {
+            int failure = 0;
+            if (::chdir(folder_text.c_str()) != 0) failure = errno;
+            if (failure == 0 && out_fd >= 0 && ::dup2(out_fd, STDOUT_FILENO) < 0) failure = errno;
+            if (failure == 0 && err_fd >= 0 && ::dup2(err_fd, STDERR_FILENO) < 0) failure = errno;
+            if (failure == 0) {
+                ::execve(program_text.c_str(), child_argv.data(), child_envp.data());
+                failure = errno;
+            }
+            [[maybe_unused]] const ssize_t written = ::write(report[1], &failure, sizeof(failure));
+            ::_exit(127);
+        }
+    }
+    const int saved_errno = errno;
+    if (out_fd >= 0) ::close(out_fd);
+    if (err_fd >= 0) ::close(err_fd);
+    if (report[1] >= 0) ::close(report[1]);
+    if (pid < 0) {
+        if (report[0] >= 0) ::close(report[0]);
+        result.m_error = "cannot start '" + program_text + "': " + std::strerror(saved_errno);
+        return result;
+    }
+
+    int failure = 0;
+    ssize_t got = 0;
+    do {
+        got = ::read(report[0], &failure, sizeof(failure));
+    } while (got < 0 && errno == EINTR);
+    ::close(report[0]);
+
+    int status = 0;
+    while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+    }
+    if (got == static_cast<ssize_t>(sizeof(failure))) {
+        result.m_error = "cannot start '" + program_text + "' in '" + folder_text + "': " + std::strerror(failure);
+        return result;
+    }
+    result.m_started = true;
+    result.m_status = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + (WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+    return result;
 }
 
 #endif

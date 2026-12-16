@@ -2,6 +2,10 @@
 [package]
 name = "steps"
 
+# A step runs any program, so `foolc --build` runs this project's steps only because this line allows them.
+[build]
+allow_steps = true
+
 # Step 1 generates a C source (here with a CMake script; an OpenSSL build would run `perl Configure` and `make`).
 [build.steps.generate]
 run = ["cmake", "-DOUT={out}/generated.c", "-P", "tools/generate.cmake"]

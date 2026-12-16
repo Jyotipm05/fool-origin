@@ -37,6 +37,7 @@ import fool.ast;
 import fool.bmi;
 import fool.macros;
 import fool.manifest;
+import fool.resolve;
 
 export namespace fool {
 
@@ -424,6 +425,7 @@ class ModuleGraphPass1 {
     DiagnosticEngine& m_diag;
     TargetConfig m_target;
     std::vector<std::filesystem::path> m_search_paths;
+    std::vector<std::filesystem::path> m_extra_projects;   ///< projects compiled without being search roots (the `--build` entry's)
     std::map<std::string, ModuleNode> m_modules;   ///< Ordered by name for deterministic output
     std::vector<SymbolID> m_topological_order;
     std::vector<ModuleFile> m_files;                       ///< every parsed file, in the order it was added
@@ -431,6 +433,8 @@ class ModuleGraphPass1 {
     std::map<const ImportDeclNode*, ResolvedImport> m_resolved;
     std::filesystem::path m_std_root{"stdlib"};            ///< what `@std:` means
     mutable std::map<std::string, Manifest> m_manifests;   ///< `fool.toml` / `overwrite.toml` of each project folder, loaded on first use
+    ResolveOptions m_resolve_options;                      ///< `--locked`, `--update-lock`
+    mutable std::optional<Resolution> m_resolution;        ///< the packages' versions for the workspace, resolved on first use
     size_t m_indexed_files{0};
     BMICacheManager* m_cache{nullptr};   ///< optional `.flbmi` cache used instead of re-parsing unchanged files
 
@@ -453,12 +457,17 @@ public:
 
     // 3. Member functions LAST at the bottom
     void add_search_path(const std::filesystem::path& path);
+    /// Adds a project that is compiled but not indexed (the project of the `--build` entry): its dependencies are resolved with
+    /// those of the search roots' projects. Call before anything resolves packages.
+    void add_project(const std::filesystem::path& dir);
     /// Parses files through `cache` (nullptr: always parse). The cache must outlive the graph.
     void set_cache(BMICacheManager* cache) { m_cache = cache; }
     /// Parses every source file below the search paths that applies to the target.
     void index_search_paths();
     /// Parses one file and registers it under every module section it declares.
     void add_source_file(const std::filesystem::path& path);
+    /// How `fool.lock` is treated when the packages are resolved (before `index_search_paths`).
+    void set_resolve_options(const ResolveOptions& options) { m_resolve_options = options; }
     /// Where `@std:` points (default `stdlib`).
     void set_std_root(const std::filesystem::path& root) { m_std_root = root; }
     /// Resolves imports (loading the files they name that were not indexed yet), validates template arguments and
@@ -475,6 +484,10 @@ public:
     [[nodiscard]] std::string describe_projects() const;
     /// Orders modules so dependencies come first; reports import cycles.
     bool sort_topological();
+    /// The manifest of the project in `dir` (defaults when it has no `fool.toml`); loaded once, so its problems are reported once.
+    [[nodiscard]] const Manifest& manifest_for(const std::filesystem::path& dir) const;
+    /// The versions resolved for the dependency graph of the workspace projects (resolved, and reported, on first use).
+    [[nodiscard]] const Resolution& resolution() const;
 
     [[nodiscard]] const std::vector<SymbolID>& get_compilation_order() const { return m_topological_order; }
     [[nodiscard]] const ModuleNode* get_module(SymbolID name) const;
@@ -493,11 +506,10 @@ private:
     [[nodiscard]] std::filesystem::path project_root(const std::filesystem::path& file) const;
     /// The nearest folder holding `fool.toml` at or above `dir`, written the way `dir` is (empty when there is none).
     [[nodiscard]] std::filesystem::path find_manifest_dir(const std::filesystem::path& dir) const;
-    /// The manifest of the project in `dir` (defaults when it has no `fool.toml`); loaded once, so its problems are reported once.
-    [[nodiscard]] const Manifest& manifest_for(const std::filesystem::path& dir) const;
-    /// The projects behind the search paths, each once.
+    /// The projects behind the search paths, then those added with add_project, each once.
     [[nodiscard]] std::vector<std::filesystem::path> workspace_projects() const;
-    /// Where the package `name` is, for an import in `from`: the importing file's project first, then the workspace projects.
+    /// Where the package `name` is, for an import in `from`: the version resolved for the workspace when `name` is in the
+    /// dependency graph, else (an undeclared package) the importing file's project first, then the workspace projects.
     [[nodiscard]] PackageLocation find_package(std::string_view name, const std::filesystem::path& from) const;
 };
 

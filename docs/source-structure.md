@@ -44,7 +44,7 @@ src/
 ├── Common/
 │   ├── Common.ixx            module fool.common: SourceLocation/Span, FileRole, Arena, StringInterner/SymbolID
 │   ├── Diagnostics.ixx       module fool.diagnostics: Severity, Diagnostic, DiagnosticEngine
-│   ├── Platform.ixx / .cpp   module fool.platform: the compiler's large-stack thread; starting a program on Windows without cmd.exe
+│   ├── Platform.ixx / .cpp   module fool.platform: the compiler's large-stack thread; starting a program without a shell, with its own folder, environment and captured output (CreateProcessW / fork+execve)
 │   └── StringInterner.cpp
 ├── Lexer/                    module fool.lexer: TokenKind, Token, Lexer (zero-copy)
 ├── AST/                      module fool.ast: every node type; arena-allocated, never mutated after parsing
@@ -75,15 +75,16 @@ src/
 │   ├── MIR.ixx               module fool.mir: Place, Operand, Rvalue, Statement, Terminator, Block, Function, Module
 │   ├── MIR.cpp               the `--dump-mir` printer, the verifier, `--mir-selftest`
 │   └── Build.cpp             the Builder: HIR -> blocks (control flow, evaluation order, places)
-├── Module/                   modules fool.bmi (the `.flbmi` cache), fool.toml, fool.manifest, fool.buildscript
+├── Module/                   modules fool.bmi (the `.flbmi` cache), fool.toml, fool.manifest, fool.resolve, fool.buildscript
 │   ├── BMICache.ixx / .cpp   Sha256, BMICacheManager, key and file layout, BMI_FORMAT_VERSION
 │   ├── BMICodec.cpp          lossless binary encoding of the AST (one case per node type)
 │   ├── BMISelfTest.cpp       `--bmi-selftest`
 │   ├── Sha256.cpp
 │   ├── Toml.ixx / .cpp       module fool.toml: the TOML reader (tables, strings, numbers, arrays, inline tables), `merge`
 │   ├── TomlSelfTest.cpp      `--toml-selftest`
-│   ├── Manifest.ixx / .cpp   module fool.manifest: `fool.toml` + `overwrite.toml` -> Manifest (packages, `[build]`, `[link]`), `locate_package`
-│   └── BuildScript.ixx / .cpp module fool.buildscript: runs `[build.steps]` (placeholders, up-to-date stamps, `fool:` directives) -> LinkConfig
+│   ├── Manifest.ixx / .cpp   module fool.manifest: `fool.toml` + `overwrite.toml` -> Manifest (packages, `[build]`, `[link]`), versions and requirements, `locate_package`
+│   ├── Resolve.ixx / .cpp    module fool.resolve: one version per package for the dependency graph (backtracking), conflicts, `fool.lock`
+│   └── BuildScript.ixx / .cpp module fool.buildscript: runs `[build.steps]` (opt-in check, `after` order, `jobs` workers, placeholders, up-to-date stamps, `fool:` directives) -> LinkConfig
 └── Codegen/
     ├── LLVM/
     │   ├── LLVMCodeGen.ixx   module fool.llvm: EmitOptions, EmitResult, SkippedFunction, emit
@@ -140,7 +141,9 @@ folder), which names a same-stem unit or else a folder (`match_files`). Files no
 template arguments, reports unresolved, self and cyclic imports, and produces the compilation order.
 The project root of a file is the nearest folder with a `fool.toml` (`find_manifest_dir`); `manifest_for` loads that
 folder's `fool.toml` + `overwrite.toml` once (`Manifest`), which renames `@src`/`@lib` and drives `@pack:` through
-`find_package` (the importing file's project first, then the project of every `-I` root; see `locate_package`). The
+`find_package`: a package in the dependency graph goes to the version `resolution()` chose (`resolve_packages` over the
+projects of the `-I` roots, run once, which also reads and writes their `fool.lock`); an undeclared one to the first copy
+`locate_package` finds (the importing file's project first, then the project of every `-I` root). The
 recursive indexing of a search root skips each project's `packages` folder, so installed packages load only when imported.
 Pass 0 turns each resolved target into an `ImportedModule` view (files covered, `{names}` selected, `pub` re-export);
 every `find_*` lookup walks the views, so a name that was not imported is simply not found.
@@ -174,7 +177,7 @@ projections. Blocks that nothing reaches (the code after a `return`) are removed
 | :--- | :--- | :--- |
 | `fool.common` | `Common/Common.ixx` | `SourceLocation`, `SourceSpan`, `FileRole`, `Arena`, `StringInterner`, `SymbolID` |
 | `fool.diagnostics` | `Common/Diagnostics.ixx` | `Severity`, `Diagnostic`, `DiagnosticEngine` |
-| `fool.platform` | `Common/Platform.*` | `run_with_stack`, `COMPILER_STACK_BYTES`, `run_process` (Windows), `ProcessResult` |
+| `fool.platform` | `Common/Platform.*` | `run_with_stack`, `COMPILER_STACK_BYTES`, `run_process` (every system), `ProcessResult`, `EnvironmentChange` |
 | `fool.lexer` | `Lexer/` | `TokenKind`, `Token`, `Lexer` |
 | `fool.ast` | `AST/AST.ixx` | the node classes (`ExprNode`, `StmtNode`, `DeclNode`, `TypeNode` hierarchies) |
 | `fool.parser` | `Parser/` | `Parser` |
@@ -186,12 +189,13 @@ projections. Blocks that nothing reaches (the code after a `return`) are removed
 | `fool.llvm` | `Codegen/LLVM/` | `EmitOptions`, `EmitResult`, `SkippedFunction`, `emit` |
 | `fool.bmi` | `Module/` | `Sha256`, `BMICacheManager`, the codec |
 | `fool.toml` | `Module/Toml.*` | `toml::Value`, `parse`, `merge` |
-| `fool.manifest` | `Module/Manifest.*` | `Manifest`, `BuildStep`, `LinkConfig`, `load_manifest`, `locate_package`, `version_matches` |
-| `fool.buildscript` | `Module/BuildScript.*` | `BuildEnvironment`, `run_build_steps`, `quote_argument` |
+| `fool.manifest` | `Module/Manifest.*` | `Manifest`, `BuildStep`, `LinkConfig`, `Version`, `VersionReq`, `parse_requirement`, `load_manifest`, `locate_package`, `version_matches` |
+| `fool.resolve` | `Module/Resolve.*` | `ResolveOptions`, `Resolution`, `ResolvedPackage`, `resolve_packages`, `git_commit_of` |
+| `fool.buildscript` | `Module/BuildScript.*` | `BuildEnvironment`, `BuildProject`, `run_build_steps`, `quote_argument` |
 
 Dependency order, each importing only what is above it: `common` → `diagnostics` → `lexer` → `ast` → `parser`;
 `sema` uses `ast` and `parser`; `borrow` and `hir` use `sema`; `mir` uses `hir` (it never looks at the AST or the checker
-again); `llvm` uses `mir`; `bmi` uses `parser` and `ast`; `manifest` uses `toml` and `diagnostics`, and `sema` uses `manifest`; `buildscript` uses `manifest`, `diagnostics` and `platform`; `platform` imports nothing; `main.cpp` uses all.
+again); `llvm` uses `mir`; `bmi` uses `parser` and `ast`; `manifest` uses `toml` and `diagnostics`; `resolve` uses `manifest` and `toml`, and `sema` uses `manifest` and `resolve`; `buildscript` uses `manifest`, `diagnostics` and `platform`; `platform` imports nothing; `main.cpp` uses all.
 
 ---
 
@@ -307,7 +311,7 @@ next configure and the case appears in its group.
 | `tests/mir/` | `--dump-mir` golden files; the verifier runs on each dump. The `foolc_mir` group also runs `--mir-selftest`, and `foolc_workspace` builds MIR for every function of `stdlib/` + `examples/` | `mir` |
 | `tests/llvm/` | `--emit-llvm` golden IR files (also with `--bmi-roundtrip`) and the `--build` refusals (`tests/build_fail/`: a reached unsupported function; no `fn main`) | `llvm` |
 | `tests/programs/` | programs of several modules: `<name>/main.fl` is the entry (with the `// expect-exit` / `// expect-output` comments), the other files are found through its `#import`s | `llvm;run;program` |
-| `tests/build_steps/` | `fool.toml` build steps and `[link]`: `basic/` is copied and built several times by `run_steps.cmake` (first build, up to date, changed input, `--no-build-steps`, failing step, bad placeholder, missing `run`); registered only when a `clang` is found | `llvm;run;program` |
+| `tests/build_steps/` | `fool.toml` build steps and `[link]`: `basic/` is copied and built several times by `run_steps.cmake` (first build, up to date, changed input, `--no-build-steps`, failing step, bad placeholder, missing `run`, steps and package steps refused until allowed, `after` ordering, cycle / unknown / other-system `after` errors, a failing prerequisite, parallel runs within `jobs` / `-j` with output in file order; `tools/probe.cmake` records how many steps ran at once); registered only when a `clang` is found | `llvm;run;program` |
 | `tests/run/` | programs built with `--build`, run, and checked against `// expect-exit: N` and `// expect-output: text` (`tests/run_program.cmake`); registered only when a `clang` is found | `llvm;run` |
 | `tests/project/` | multi-file module graphs (ok, cycle, unresolved, bad template, interface-only, ...) and visibility (`vis_ok`, `vis_private`: one run per expected message) | `project` |
 | `tests/project/pkg_*` | `fool.toml` / `overwrite.toml`: local and shared packages, overrides, renamed folders, version and git-source errors, broken manifests; run with `--show-packages`. The `foolc_packages` group also runs `--toml-selftest` (the TOML reader and version matching) | `packages` |

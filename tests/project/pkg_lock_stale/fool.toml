@@ -1,0 +1,5 @@
+[package]
+name = "stale-app"
+
+[dependencies]
+shapes = "1"

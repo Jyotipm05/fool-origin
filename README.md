@@ -703,9 +703,12 @@ is a `clang` (`--clang <path>`, else `$FOOL_CLANG`, else `clang` on the PATH; `-
   variables and types. Each module that needs an instance defines it itself as `linkonce_odr`, so two modules that both use
   `twice<i32>` link without a duplicate symbol.
 - **Build steps and link settings.** `fool.toml` can list `[build.steps.<name>]` commands (an argument array, no shell, with
-  `{out}`, `{clang}`, `{os}`... placeholders, `inputs`/`outputs` for up-to-date checks, `os`, `env`, `cwd`) that run before the
-  modules are read, and a `[link]` table (`libs`, `search`, `objects`, `c_sources`, `args`, also per system) for the final
-  link. A step can print `fool:link-lib=...` style lines to feed the linker. That is enough to build a C library with its own
+  `{out}`, `{clang}`, `{os}`... placeholders, `inputs`/`outputs` for up-to-date checks, `os`, `env`, `cwd`, `after` for the
+  steps that must finish first) that run before the modules are read, several at a time (`[build] jobs`, `-j N`), and a
+  `[link]` table (`libs`, `search`, `objects`, `c_sources`, `args`, also per system) for the final
+  link. A step can print `fool:link-lib=...` style lines to feed the linker. Steps run only when the project being built
+  allows them (`[build] allow_steps = true` for its own, `allow_package_steps = ["name"]` for a package's, or
+  `--allow-build-steps[=name,...]`); a package cannot allow its own. That is enough to build a C library with its own
   `perl Configure` + `make` and link it (`docs/language.md`, "Build steps and linking"). Dynamic linking and hot reloading
   are planned on top of it.
 - **What is not emitted yet.** Globals whose initial value is not a literal, except a `constx` (`constx N: i32 = 2 + 3;` is stored
@@ -734,7 +737,8 @@ is a `clang` (`--clang <path>`, else `$FOOL_CLANG`, else `clang` on the PATH; `-
 | HIR v1 (`--dump-hir`): typed, resolved, desugared bodies, generics monomorphized | Implemented (see above; unsupported functions are reported, not skipped) |
 | MIR v1 (`--dump-mir`): control-flow graph of basic blocks built from the HIR, verified | Implemented (see above) |
 | LLVM backend (`--emit-llvm`, `--build`): integers, floats, bools, pointers, classes, structs, enums and `match`, optionals, string literals, globals with literal values or folded `constx` values, methods, control flow, calls, `@extern("C")`, `main`, programs of several modules | Implemented (see above; generics across modules not yet) |
-| Build steps and `[link]` in `fool.toml` (external build scripts such as `perl Configure` + `make`, directives, up-to-date stamps) | Implemented; dynamic linking and hot reloading planned |
+| Package version resolution: `^`/`~`/range requirements, one version per package across the graph (backtracking), conflicts with the chain of dependants, `fool.lock` (`--locked`, `--update-lock`), `overwrite.toml` overrides | Implemented (no downloads: packages are found where they are installed) |
+| Build steps and `[link]` in `fool.toml` (external build scripts such as `perl Configure` + `make`, directives, up-to-date stamps, opt-in per project and package, `after` ordering, parallel `jobs`) | Implemented; dynamic linking and hot reloading planned |
 | Native emitter (`FastEmitter`) | **Planned** |
 
 > Import-template instantiations are checked as separate runs of the importing module's dependency, but cross-module lookups currently use the default instantiation of the imported module.
@@ -831,6 +835,8 @@ foolc                                   # project mode over stdlib/ and examples
 foolc --project -I stdlib -I examples   # explicit search roots
 foolc --graph                           # also print the module compilation order
 foolc --show-packages                   # print each project's fool.toml settings and where its packages resolve
+foolc --locked                          # use fool.lock as it is; a resolution that differs from it is an error (CI)
+foolc --update-lock                     # ignore fool.lock, pick the highest compatible versions and rewrite it
 foolc --check-borrow                    # additionally run the opt-in borrow checker
 foolc --warn-shadow -Werror             # warn about shadowing declarations; fail on any warning
 foolc --dump-types file.fl              # inferred type of every expression
@@ -839,6 +845,8 @@ foolc --dump-mir file.fl                # MIR control-flow graph of every lowere
 foolc --emit-llvm file.fl               # LLVM IR text of every function the backend can emit (the others are listed as comments)
 foolc --build main.fl -o prog           # compile a program (main.fl and the modules it imports) with clang (--clang <path>, --keep-ll, -I root)
 foolc --build main.fl --no-build-steps -o prog   # skip the [build.steps] of fool.toml (see "Build steps" in docs/language.md)
+foolc --build main.fl --allow-build-steps -o prog         # run the steps of the project and every package, even if fool.toml does not allow them
+foolc --build main.fl --allow-build-steps=zlib -j 2 -o prog   # also allow package zlib's steps; run at most 2 steps at once
 foolc --dump-reflection file.fl         # $serialize metadata: fields and why a field is not serializable
 foolc --cache                           # reuse parsed files from .fool_cache/bmi (see "The .flbmi cache")
 foolc --target windows-x86_64 --project # check a different target (default: linux-x86_64; --build targets the host)

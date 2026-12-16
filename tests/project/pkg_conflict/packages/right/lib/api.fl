@@ -1,0 +1,5 @@
+module right:api;
+
+#import @pack:shapes:area;
+
+pub fn right_value() -> i32 { return area() + 1; }

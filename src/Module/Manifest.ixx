@@ -17,6 +17,7 @@ module;
 #include <filesystem>
 #include <functional>
 #include <iosfwd>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -28,17 +29,66 @@ import fool.diagnostics;
 
 export namespace fool {
 
+/// A package version: `MAJOR.MINOR.PATCH`, missing parts 0.
+struct Version {
+    // 1. Member variables FIRST
+    uint64_t m_major{0};
+    uint64_t m_minor{0};
+    uint64_t m_patch{0};
+
+    // 2. Member functions
+    [[nodiscard]] std::string to_string() const;
+    friend auto operator<=>(const Version&, const Version&) = default;
+};
+
+/// Reads `1`, `1.4` or `1.4.2` (plain numbers, no leading zeros); nothing on anything else.
+std::optional<Version> parse_version(std::string_view text);
+
+/// One comparison of a requirement (`>=1.4.0`).
+struct VersionComparator {
+    enum class Op : uint8_t { Eq, Gt, Ge, Lt, Le };
+
+    // 1. Member variables FIRST
+    Op m_op{Op::Eq};
+    Version m_version;
+
+    // 2. Member functions
+    [[nodiscard]] bool matches(const Version& version) const;
+};
+
+/// A dependency's version requirement, as the comparisons that must all hold; none accepts any version.
+struct VersionReq {
+    // 1. Member variables FIRST
+    std::vector<VersionComparator> m_all;
+
+    // 2. Member functions
+    [[nodiscard]] bool any() const { return m_all.empty(); }
+    [[nodiscard]] bool matches(const Version& version) const;
+};
+
+/// Reads a requirement (`*`, `1.4`, `1.*`, `=1.4.2`, `^1.4`, `~1.4.2`, `>=1.2, <2`); false with `error` set when it cannot.
+bool parse_requirement(std::string_view text, VersionReq& out, std::string& error);
+
 /// One `[dependencies]` entry.
 struct Dependency {
     // 1. Member variables FIRST
     std::string m_name;
-    std::string m_version;               ///< wanted version (a prefix such as `1` or `1.2`); empty accepts any
+    std::string m_version;               ///< the requirement as written (`1`, `^1.2`, `>=1, <2`); empty accepts any
+    VersionReq m_requirement;            ///< `m_version` read; any version when it could not be read (already reported)
     std::filesystem::path m_path;        ///< `path = ".."`: use this folder (resolved against the project folder)
+    bool m_path_from_overwrite{false};   ///< the `path` comes from `overwrite.toml`: an override (see fool.resolve)
     std::string m_git;                   ///< `git = ".."`: recorded for the package manager, which does not exist yet
+    std::string m_rev;                   ///< `rev`, `tag`, `branch`: recorded with the git source
+    std::string m_tag;
+    std::string m_branch;
+    std::string m_file;                  ///< the file and position of the entry, for diagnostics
+    uint32_t m_line{0};
+    uint32_t m_column{0};
 };
 
 /// One `[build.steps.<name>]`: a command that `--build` runs before it compiles (for example `perl Configure` and `make` for a C
-/// library). Strings may use `{out}`, `{project}`, `{clang}`, `{os}`, `{arch}` and `{target}`.
+/// library), once the project allows it (`[build] allow_steps`). Strings may use `{out}`, `{project}`, `{clang}`, `{os}`, `{arch}`
+/// and `{target}`. Steps that do not wait for each other (`after`) may run at the same time.
 struct BuildStep {
     // 1. Member variables FIRST
     std::string m_name;
@@ -48,6 +98,8 @@ struct BuildStep {
     std::vector<std::string> m_os;                                   ///< only on these systems (`linux`, `macos`, `windows`); empty: all
     std::vector<std::string> m_inputs;                               ///< files or folders: when one is newer than every output, the step runs again
     std::vector<std::string> m_outputs;                              ///< files or folders the step makes; none: the step always runs
+    std::vector<std::string> m_after;                                ///< steps of the same project that must finish first
+    bool m_has_after{false};                                         ///< `after` written (even empty); without it the step waits for the one before it
 };
 
 /// What the linker is given besides the program's own IR: libraries, search folders, object files and C sources (clang compiles
@@ -82,7 +134,11 @@ struct Manifest {
     std::vector<Dependency> m_dependencies;
     std::vector<std::filesystem::path> m_collections;   ///< shared package collections searched after the install folder
     std::string m_build_out{".fool_build/out"};         ///< `[build] out`: where the steps put what they make (`{out}`), relative to `m_dir`
-    std::vector<BuildStep> m_steps;                      ///< `[build.steps.*]` in file order
+    std::vector<BuildStep> m_steps;                      ///< `[build.steps.*]` in file order; `after` names known, acyclic, same systems
+    // Read only from the project being built (a package cannot allow its own steps or set the build's limits):
+    bool m_allow_steps{false};                           ///< `[build] allow_steps`: `--build` may run this project's own steps
+    std::vector<std::string> m_allow_package_steps;      ///< `[build] allow_package_steps`: packages whose steps may run; `*`: all
+    unsigned m_jobs{0};                                  ///< `[build] jobs`: steps run at the same time at most; 0: not set
     LinkConfig m_link;                                   ///< `[link]`
     std::vector<std::pair<std::string, LinkConfig>> m_link_by_os;   ///< `[link.linux]`, `[link.windows]`, ...
 
@@ -96,8 +152,9 @@ struct Manifest {
 /// Reads `<dir>/fool.toml` and `<dir>/overwrite.toml` (either may be missing); problems are reported through `diag`.
 Manifest load_manifest(const std::filesystem::path& dir, DiagnosticEngine& diag);
 
-/// Whether `actual` satisfies `requirement`: empty or `*` accepts anything; otherwise the dot-separated parts of the
-/// requirement must equal the leading parts of the version (`1` matches `1.4.2`, `1.4` does not match `1.5.0`).
+/// Whether the version `actual` satisfies `requirement` (see parse_requirement): empty or `*` accepts anything, a plain
+/// number is a prefix (`1` matches `1.4.2`, `1.4` does not match `1.5.0`). A requirement or version that cannot be read
+/// matches nothing (except an empty requirement).
 bool version_matches(std::string_view requirement, std::string_view actual);
 
 /// Where a package was found, or why it was not.

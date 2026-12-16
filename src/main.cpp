@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cstddef>
 #endif
+#include <charconv>
 #include <cstdint>
 #if defined(__MINGW64__) || defined(__GNUC__)
 #include <cstdlib>
@@ -28,6 +29,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -45,6 +47,7 @@ import fool.mir;
 import fool.llvm;
 import fool.bmi;
 import fool.manifest;
+import fool.resolve;
 import fool.buildscript;
 import fool.platform;
 
@@ -67,6 +70,7 @@ struct Options {
     bool m_graph{false};
     bool m_expand{false};                  ///< `--expand`: print the source of every file that uses macros after expansion
     bool m_show_packages{false};
+    fool::ResolveOptions m_resolve;   ///< --locked, --update-lock
     bool m_quiet{false};
     bool m_check_borrow{false};
     bool m_warn_shadow{false};
@@ -80,6 +84,9 @@ struct Options {
     bool m_build{false};              ///< --build: write the IR, let clang produce the executable
     bool m_keep_ll{false};            ///< --keep-ll: keep `<output>.ll` after a build
     bool m_no_steps{false};           ///< --no-build-steps: do not run the `[build.steps]` of fool.toml before a build
+    bool m_allow_all_steps{false};    ///< --allow-build-steps: run the steps of the project and of every package
+    std::vector<std::string> m_allowed_steps;   ///< --allow-build-steps=a,b: the packages whose steps may run
+    unsigned m_jobs{0};               ///< -j N: build steps that run at the same time at most; 0: [build] jobs, else the processor count
     std::vector<ModuleIR>* m_ir_sink{nullptr};   ///< set by a build: every checked module's IR is collected here instead of printed
     fs::path m_output;                ///< -o
     std::string m_clang;              ///< --clang (else $FOOL_CLANG, else `clang`)
@@ -357,6 +364,8 @@ void print_usage() {
         "  --graph                print the module compilation order (project mode)\n"
         "  --expand               print the source of each file that uses macros, with every call replaced by its expansion\n"
         "  --show-packages        print each project's fool.toml settings and where its packages resolve (project mode)\n"
+        "  --locked               never write fool.lock; a resolution that differs from it is an error\n"
+        "  --update-lock          ignore the versions in fool.lock, pick the highest compatible ones and write them\n"
         "  --check-borrow         also run the opt-in borrow checker (aliasing XOR mutability)\n"
         "  --warn-shadow          warn when a declaration shadows one from an enclosing scope or a global\n"
         "  -Werror                treat warnings as errors\n"
@@ -373,6 +382,11 @@ void print_usage() {
         "  --clang <path>         the clang used by --build (default: $FOOL_CLANG, else `clang` on the PATH)\n"
         "  --keep-ll              keep <output>.ll after --build\n"
         "  --no-build-steps       do not run the [build.steps] of fool.toml (and its dependencies') before --build\n"
+        "  --allow-build-steps    let --build run the [build.steps] of the project and of every package it uses (steps run\n"
+        "                         any program, so by default only those allowed in the project's fool.toml or overwrite.toml run)\n"
+        "  --allow-build-steps=<name>[,<name>...]\n"
+        "                         let --build run the steps of these packages (or of the project, by its [package] name)\n"
+        "  -j <n>, --jobs <n>     run at most n build steps at the same time (default: [build] jobs, else the processor count)\n"
         "  --cache                reuse parsed files from the .flbmi cache in .fool_cache/bmi\n"
         "  --cache-dir <dir>      like --cache, with an explicit cache directory\n"
         "  --bmi-roundtrip        debug: check every file on the tree decoded from its encoded .flbmi form\n"
@@ -681,6 +695,7 @@ int run_project_mode(const Options& options) {
     for (const fs::path& root : options.m_roots) graph.add_search_path(root);
     graph.set_cache(options.m_cache.get());
     graph.set_std_root(options.m_std_root);
+    graph.set_resolve_options(options.m_resolve);
 
     graph.index_search_paths();
     if (options.m_show_packages) std::cout << graph.describe_projects();
@@ -736,7 +751,9 @@ int run_project_mode(const Options& options) {
 }
 
 /// Runs the `[build.steps]` and gathers the `[link]` of the project the entry file belongs to and of its dependencies (a package
-/// is built before the projects that use it). Dependencies that cannot be found are left to the import resolution to report.
+/// is built before the projects that use it). Each package is the folder version resolution chose, the one `@pack:` imports
+/// compile from (an `overwrite.toml` `path` included); a package resolution does not cover is looked up as the graph looks up
+/// an undeclared one. A package that could not be resolved was reported by the resolution and runs nothing.
 bool run_project_build_steps(const fool::ModuleGraphPass1& graph, const Options& options, const fs::path& entry, fool::DiagnosticEngine& diag,
                              fool::LinkConfig& link) {
     std::error_code ignored;
@@ -744,26 +761,26 @@ bool run_project_build_steps(const fool::ModuleGraphPass1& graph, const Options&
     const fs::path project_dir = graph.project_dir_of(entry_dir);
     if (project_dir.empty()) return true;   // no fool.toml: nothing to run
 
-    std::map<fs::path, fool::Manifest> manifests;   // node-stable: references stay valid
-    auto manifest_of = [&](const fs::path& dir) -> const fool::Manifest& {
-        const fs::path key = fs::weakly_canonical(dir, ignored);
-        const auto found = manifests.find(key);
-        if (found != manifests.end()) return found->second;
-        return manifests.emplace(key, fool::load_manifest(dir, diag)).first->second;
-    };
+    // The graph's manifests and resolution: the same folders and versions the build compiles, each manifest loaded (and its
+    // problems reported) once.
+    auto manifest_of = [&](const fs::path& dir) -> const fool::Manifest& { return graph.manifest_for(dir); };
+    const fool::Resolution& resolution = graph.resolution();
 
-    std::vector<const fool::Manifest*> order;   // dependencies first
+    std::vector<fool::BuildProject> order;   // dependencies first, the project last
     std::set<const fool::Manifest*> visited;
-    auto visit = [&](auto&& self, const fool::Manifest& manifest, std::vector<const fool::Manifest*> chain) -> void {
+    auto visit = [&](auto&& self, const fool::Manifest& manifest, const std::string& name, std::vector<const fool::Manifest*> chain) -> void {
         if (!visited.insert(&manifest).second) return;
         chain.insert(chain.begin(), &manifest);
         for (const fool::Dependency& dependency : manifest.m_dependencies) {
-            const fool::PackageLocation location = fool::locate_package(dependency.m_name, chain, manifest_of);
-            if (!location.m_root.empty()) self(self, manifest_of(location.m_root), chain);
+            fs::path root;
+            if (const fool::ResolvedPackage* resolved = resolution.find(dependency.m_name)) root = resolved->m_root;
+            else if (resolution.failure(dependency.m_name) == nullptr) root = fool::locate_package(dependency.m_name, chain, manifest_of).m_root;
+            if (!root.empty()) self(self, manifest_of(root), dependency.m_name, chain);
         }
-        order.push_back(&manifest);
+        order.push_back(fool::BuildProject{&manifest, name, chain.size() == 1});
     };
-    visit(visit, manifest_of(project_dir), {});
+    const fool::Manifest& project = manifest_of(project_dir);
+    visit(visit, project, project.m_name, {});
     if (diag.has_errors()) return false;
 
     fool::BuildEnvironment environment;
@@ -771,10 +788,10 @@ bool run_project_build_steps(const fool::ModuleGraphPass1& graph, const Options&
     environment.m_os = options.m_target.m_os;
     environment.m_arch = options.m_target.m_arch;
     environment.m_quiet = options.m_quiet;
-    for (const fool::Manifest* manifest : order) {
-        if (!fool::run_build_steps(*manifest, environment, diag, link)) return false;
-    }
-    return true;
+    environment.m_allow_all = options.m_allow_all_steps;
+    environment.m_allowed = options.m_allowed_steps;
+    environment.m_jobs = options.m_jobs;
+    return fool::run_build_steps(order, environment, diag, link);
 }
 
 /// `--build entry.fl`: loads the entry's module with everything it imports (through `#import` and the `-I` roots), checks each
@@ -787,8 +804,15 @@ int run_build_mode(Options& options) {
     for (const fs::path& root : options.m_roots) graph.add_search_path(root);
     graph.set_cache(options.m_cache.get());
     graph.set_std_root(options.m_std_root);
+    graph.set_resolve_options(options.m_resolve);
 
     // The build steps of the entry's project and of its declared dependencies run first: a step may make sources the graph loads.
+    // The entry's project is resolved with the search roots' projects (without being indexed), so its packages are the versions
+    // its fool.toml and fool.lock ask for, both for the steps and for the `@pack:` imports compiled after them.
+    {
+        std::error_code ignored;
+        graph.add_project(graph.project_dir_of(fs::absolute(entry, ignored).parent_path()));
+    }
     fool::LinkConfig link;
     if (!options.m_no_steps && !run_project_build_steps(graph, options, entry, diag, link)) return 1;
 
@@ -886,10 +910,36 @@ int run_compiler(const int argc, char** argv) {
             options.m_keep_ll = true;
         } else if (arg == "--no-build-steps") {
             options.m_no_steps = true;
+        } else if (arg == "--allow-build-steps") {
+            options.m_allow_all_steps = true;
+        } else if (arg.starts_with("--allow-build-steps=")) {
+            std::string_view names = std::string_view(arg).substr(std::string_view("--allow-build-steps=").size());
+            while (!names.empty()) {
+                const size_t comma = names.find(',');
+                if (const std::string_view name = names.substr(0, comma); !name.empty()) options.m_allowed_steps.emplace_back(name);
+                names = comma == std::string_view::npos ? std::string_view() : names.substr(comma + 1);
+            }
+            if (options.m_allowed_steps.empty()) {
+                std::cerr << "foolc: --allow-build-steps= needs package names (--allow-build-steps=openssl,zlib), or no '=' for all\n";
+                return 2;
+            }
+        } else if (arg == "-j" || arg == "--jobs" || (arg.starts_with("-j") && arg.size() > 2)) {
+            const std::string value = arg.size() > 2 && arg[1] == 'j' ? arg.substr(2) : (i + 1 < argc ? std::string(argv[++i]) : std::string());
+            unsigned jobs = 0;
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), jobs);
+            if (value.empty() || error != std::errc() || end != value.data() + value.size() || jobs < 1 || jobs > 1024) {
+                std::cerr << "foolc: " << arg.substr(0, arg.starts_with("--") ? std::string::npos : 2) << " needs a number from 1 to 1024 (build steps run at the same time)\n";
+                return 2;
+            }
+            options.m_jobs = jobs;
         } else if (arg == "-o" && i + 1 < argc) {
             options.m_output = argv[++i];
         } else if (arg == "--clang" && i + 1 < argc) {
             options.m_clang = argv[++i];
+        } else if (arg == "--locked") {
+            options.m_resolve.m_locked = true;
+        } else if (arg == "--update-lock") {
+            options.m_resolve.m_update_lock = true;
         } else if (arg == "--show-packages") {
             options.m_show_packages = true;
         } else if (arg == "--graph") {
