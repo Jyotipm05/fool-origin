@@ -43,3 +43,25 @@ pub interface Allocator {
     fn reallocate(this &self, block: *u8, old_bytes: usize, bytes: usize, alignment: usize) -> *u8;
     fn deallocate(this &self, block: *u8, bytes: usize, alignment: usize);
 }
+
+/*
+   A hash generator: the state of one hash computation. `start` makes a fresh one, the bytes and numbers of a key are fed to it
+   (`Hashable::hash_into`), and `finish` gives the 64-bit hash. A hash map is generic over it (`HashMap<K, V, H: Hasher = DefaultHasher>`),
+   so a map can use a seeded, a faster or a keyed (collision-resistant) generator instead of the default one.
+*/
+pub interface Hasher {
+    static fn start() -> Self;
+    fn write_bytes(this &self, bytes: *const u8, length: usize);
+    fn write_u64(this &self, value: u64);
+    fn finish(this &const self) -> u64;
+}
+
+/*
+   A type that can be a key of a hash map: it feeds itself to any hash generator and says when two values are the same key. Values that
+   are the same key must write the same hash (`key.hash_into(&state)` writes what identifies the value; a class writes its fields in
+   turn: `self.a.hash_into(state); self.b.hash_into(state);`). The two promises are one interface because they must agree.
+*/
+pub interface Hashable {
+    fn hash_into<H: Hasher>(this &const self, state: &H);
+    fn same_key(this &const self, other: &const Self) -> bool;
+}

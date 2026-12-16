@@ -1,0 +1,260 @@
+/*
+   Run test: `HashMap<K, V, H: Hasher = DefaultHasher, A: Allocator = Global>`. Keys are `Hashable` (numbers, `bool`, characters and
+   `String` are; a class of the program writes its own `impl Hashable`). The hash generator and the allocator are type parameters with
+   defaults that a program replaces: here by a generator that hashes everything to one value (all keys collide, the map still works) and
+   one that counts its uses, by an arena and by an allocator that counts requests. Values and keys that need dropping are dropped when
+   removed, replaced, cleared or when the map goes.
+*/
+// expect-exit: 0
+
+module tests:run:hashmap;
+
+#import @std:core;
+
+var live: i32 = 0;
+var hashes: i32 = 0;
+
+/* A value with a destructor, to see that the map drops what it owns. */
+class Token {
+    id: i32;
+
+    pub ctor make(this &out self, id: i32);
+    pub fn value(this &const self) -> i32;
+    dtor(this &self);
+}
+
+impl Token {
+    ctor make(id: i32) {
+        self.id = id;
+        live = live + 1;
+    }
+
+    fn value() -> i32 {
+        return self.id;
+    }
+
+    dtor() {
+        live = live - 1;
+    }
+}
+
+/* A key of the program: two numbers. */
+class Point {
+    x: i32;
+    y: i32;
+}
+
+impl Hashable for Point {
+    fn hash_into<H: Hasher>(this &const self, state: &H) {
+        self.x.hash_into(state);
+        self.y.hash_into(state);
+    }
+
+    fn same_key(this &const self, other: &const Point) -> bool {
+        return self.x == other.x && self.y == other.y;
+    }
+}
+
+/* A generator that sends every key to the same hash: the worst case, every key collides. */
+struct Collide {
+    unused: u64;
+}
+
+impl Hasher for Collide {
+    static fn start() -> Collide {
+        return Collide { unused: 0 };
+    }
+
+    fn write_bytes(this &self, bytes: *const u8, length: usize) {
+    }
+
+    fn write_u64(this &self, value: u64) {
+    }
+
+    fn finish(this &const self) -> u64 {
+        return 42;
+    }
+}
+
+/* A generator that counts how many hashes were asked for, and otherwise hashes like the default one. */
+struct Counted {
+    inner: DefaultHasher;
+}
+
+impl Hasher for Counted {
+    static fn start() -> Counted {
+        return Counted { inner: DefaultHasher::start() };
+    }
+
+    fn write_bytes(this &self, bytes: *const u8, length: usize) {
+        self.inner.write_bytes(bytes, length);
+    }
+
+    fn write_u64(this &self, value: u64) {
+        self.inner.write_u64(value);
+    }
+
+    fn finish(this &const self) -> u64 {
+        hashes = hashes + 1;
+        return self.inner.finish();
+    }
+}
+
+/* An allocator of the program: counts the requests (behind a pointer, so that copies agree). */
+class Counting {
+    requests: *i64;
+}
+
+impl Allocator for Counting {
+    fn allocate(this &self, bytes: usize, alignment: usize) -> *u8 {
+        *self.requests = *self.requests + 1;
+        return Global { }.allocate(bytes, alignment);
+    }
+
+    fn reallocate(this &self, block: *u8, old_bytes: usize, bytes: usize, alignment: usize) -> *u8 {
+        *self.requests = *self.requests + 1;
+        return Global { }.reallocate(block, old_bytes, bytes, alignment);
+    }
+
+    fn deallocate(this &self, block: *u8, bytes: usize, alignment: usize) {
+        *self.requests = *self.requests + 1000;
+        Global { }.deallocate(block, bytes, alignment);
+    }
+}
+
+fn main() -> i32 {
+    var bad: i32 = 0;
+
+    /* numbers: growth, lookup, removal, reuse of deleted slots */
+    var numbers: HashMap<u32, i64> = HashMap<u32, i64>::create();
+    for (var i: u32 = 0; i < 2000; i = i + 1) {
+        if (!numbers.insert(i, (i as i64) * 3)) { bad = bad + 1; }
+    }
+    if (numbers.len() != 2000) { bad = bad + 1; }
+    var probe: u32 = 1234;
+    if (numbers[probe] != 3702) { bad = bad + 1; }
+    for (var i: u32 = 0; i < 2000; i = i + 2) {
+        if (!numbers.remove(&i)) { bad = bad + 1; }
+    }
+    if (numbers.len() != 1000) { bad = bad + 1; }
+    if (numbers.contains_key(&probe)) { bad = bad + 1; }     /* 1234 is even: removed */
+    var odd: u32 = 1235;
+    if (!numbers.contains_key(&odd) || numbers[odd] != 3705) { bad = bad + 1; }
+    for (var i: u32 = 0; i < 2000; i = i + 2) {
+        numbers.insert(i, 1);                                  /* the deleted slots are used again */
+    }
+    if (numbers.len() != 2000 || numbers[probe] != 1) { bad = bad + 1; }
+    var again: u32 = 5;
+    if (numbers.insert(again, 77)) { bad = bad + 1; }          /* an existing key: false, the value is replaced */
+    if (numbers[again] != 77 || numbers.len() != 2000) { bad = bad + 1; }
+    numbers[again] += 3;                                       /* the value is a place */
+    if (numbers[again] != 80) { bad = bad + 1; }
+    var missing: u32 = 99999;
+    if (numbers.get_or(&missing, -1) != -1 || numbers.get_or(&again, -1) != 80) { bad = bad + 1; }
+    var found: *i64 = numbers.find(&again);
+    if (@reinterpret_cast<usize>(found) == 0 || *found != 80) { bad = bad + 1; }
+    if (@reinterpret_cast<usize>(numbers.find(&missing)) != 0) { bad = bad + 1; }
+
+    /* walking the entries visits each one once */
+    var visited: usize = 0;
+    var total: i64 = 0;
+    var slot: usize = numbers.next_slot(0);
+    while (slot != numbers.slot_count()) {
+        visited = visited + 1;
+        var entry: i64 = *numbers.value_at(slot);
+        total = total + entry;
+        slot = numbers.next_slot(slot + 1);
+    }
+    if (visited != 2000) { bad = bad + 1; }
+    numbers.clear();
+    if (numbers.len() != 0 || !numbers.is_empty() || numbers.contains_key(&again)) { bad = bad + 1; }
+
+    /* strings as keys, and as values */
+    var words: HashMap<String, String> = HashMap<String, String>::create();
+    words.insert(String::from_view("one"), String::from_view("uno"));
+    words.insert(String::from_view("two"), String::from_view("dos"));
+    var two = String::from_view("two");
+    var spanish: *String = words.find(&two);
+    if (words.len() != 2 || @reinterpret_cast<usize>(spanish) == 0 || !spanish.equals("dos")) { bad = bad + 1; }
+    var three = String::from_view("three");
+    if (words.contains_key(&three)) { bad = bad + 1; }
+
+    /* a key class of the program, a character key and a bool key */
+    var grid: HashMap<Point, i32> = HashMap<Point, i32>::create();
+    for (var x: i32 = 0; x < 20; x = x + 1) {
+        for (var y: i32 = 0; y < 20; y = y + 1) {
+            grid.insert(Point { x: x, y: y }, x * 100 + y);
+        }
+    }
+    var corner = Point { x: 19, y: 7 };
+    if (grid.len() != 400 || grid[corner] != 1907) { bad = bad + 1; }
+    var letters: HashMap<char8, i32> = HashMap<char8, i32>::create();
+    letters.insert('a', 1);
+    letters.insert('b', 2);
+    var b_key: char8 = 'b';
+    if (letters[b_key] != 2) { bad = bad + 1; }
+    var flags: HashMap<bool, i32> = HashMap<bool, i32>::create();
+    flags.insert(true, 10);
+    flags.insert(false, 20);
+    var yes: bool = true;
+    if (flags[yes] != 10) { bad = bad + 1; }
+
+    /* the hash generator is a parameter: all keys collide and everything still works */
+    var worst: HashMap<u32, u32, Collide> = HashMap<u32, u32, Collide>::create();
+    for (var i: u32 = 0; i < 100; i = i + 1) {
+        worst.insert(i, i + 1);
+    }
+    var fifty: u32 = 50;
+    if (worst.len() != 100 || worst[fifty] != 51) { bad = bad + 1; }
+    worst.remove(&fifty);
+    if (worst.contains_key(&fifty) || worst.len() != 99) { bad = bad + 1; }
+
+    /* ...and so is the counting generator: it is asked for at least one hash per operation */
+    var counted: HashMap<u32, u32, Counted> = HashMap<u32, u32, Counted>::create();
+    counted.insert(1, 2);
+    counted.insert(3, 4);
+    var one: u32 = 1;
+    if (counted[one] != 2) { bad = bad + 1; }
+    if (hashes < 3) { bad = bad + 1; }
+
+    /* the allocator is a parameter: an arena, and one that counts */
+    var in_arena: HashMap<u32, u32, DefaultHasher, ArenaAllocator> =
+        HashMap<u32, u32, DefaultHasher, ArenaAllocator>::with_allocator(ArenaAllocator::create(1048576));
+    for (var i: u32 = 0; i < 300; i = i + 1) {
+        in_arena.insert(i, i * 2);
+    }
+    var two_hundred: u32 = 200;
+    if (in_arena.len() != 300 || in_arena[two_hundred] != 400) { bad = bad + 1; }
+    var requests: i64 = 0;
+    {
+        var tallied: HashMap<u32, u32, DefaultHasher, Counting> =
+            HashMap<u32, u32, DefaultHasher, Counting>::with_allocator(Counting { requests: &requests });
+        tallied.insert(1, 1);                                  /* 8 slots: three arrays */
+        if (requests != 3) { bad = bad + 1; }
+    }
+    if (requests != 3003) { bad = bad + 1; }                   /* dropped: the three arrays are freed */
+
+    /* what the map owns is dropped with it: removal, replacement, clear and the end of the map */
+    {
+        var owned: HashMap<u32, Token> = HashMap<u32, Token>::create();
+        for (var i: u32 = 0; i < 10; i = i + 1) {
+            owned.insert(i, Token::make(i as i32));
+        }
+        if (live != 10) { bad = bad + 1; }
+        var four: u32 = 4;
+        owned.remove(&four);
+        if (live != 9) { bad = bad + 1; }
+        owned.insert(2, Token::make(200));                     /* replaces: the old token goes */
+        var replaced_key: u32 = 2;
+        var replaced: *Token = owned.find(&replaced_key);
+        if (live != 9 || replaced.value() != 200) { bad = bad + 1; }
+        owned.clear();
+        if (live != 0) { bad = bad + 1; }
+        owned.insert(1, Token::make(1));
+        owned.insert(2, Token::make(2));
+        if (live != 2) { bad = bad + 1; }
+    }
+    if (live != 0) { bad = bad + 1; }
+
+    return bad;
+}

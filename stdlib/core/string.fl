@@ -162,3 +162,14 @@ impl String<A> {
         return !self.equals(other);
     }
 }
+
+impl Hashable for String<A> {
+    fn hash_into<H: Hasher>(this &const self, state: &H) {
+        state.write_bytes(@reinterpret_cast<*const u8>(self.data), self.length);
+        state.write_u64(self.length as u64);   /* the length too, so that keys made of several strings do not run together */
+    }
+
+    fn same_key(this &const self, other: &const String<A>) -> bool {
+        return self.equals(other.as_view());
+    }
+}

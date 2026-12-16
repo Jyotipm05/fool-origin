@@ -13,11 +13,11 @@ class Id {
     value: u64;
 }
 
-impl Hashable for Id {
+impl Fingerprint for Id {
     fn hash(this &const self) -> u64 { return self.value * 3; }
 }
 
-impl Hashable for u8 {
+impl Fingerprint for u8 {
     fn hash(this &const self) -> u64 { return (*self as u64) + 100; }
 }
 
@@ -25,8 +25,8 @@ fn main() -> i32 {
     var bad: i32 = 0;
     var id: Id = Id { value: 5 };
     var byte: u8 = 4;
-    if (hash_of(&id) != 15) { bad = bad + 1; }
-    if (hash_of(&byte) != 104) { bad = bad + 1; }
+    if (fingerprint_of(&id) != 15) { bad = bad + 1; }
+    if (fingerprint_of(&byte) != 104) { bad = bad + 1; }
     var table: Table<Id> = Table<Id>::make(id);
     if (table.slot(4) != 3) { bad = bad + 1; }
     return bad;

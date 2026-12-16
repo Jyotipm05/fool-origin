@@ -1,0 +1,269 @@
+module std:core;
+
+impl HashMap<K, V, H, A> {
+    ctor create() {
+        self = HashMap<K, V, H, A>::with_allocator(A::default());
+    }
+
+    ctor with_capacity(capacity: usize) {
+        self = HashMap<K, V, H, A>::with_capacity_in(capacity, A::default());
+    }
+
+    ctor with_allocator(alloc: A) {
+        self.control = Heap<u8>::dangling();   /* owns no memory while there are no slots */
+        self.keys = Heap<K>::dangling();
+        self.values = Heap<V>::dangling();
+        self.slots = 0;
+        self.count = 0;
+        self.used = 0;
+        self.alloc = alloc;
+    }
+
+    ctor with_capacity_in(capacity: usize, alloc: A) {
+        self = HashMap<K, V, H, A>::with_allocator(alloc);
+        self.reserve(capacity);
+    }
+
+    fn len() -> usize {
+        return self.count;
+    }
+
+    fn is_empty() -> bool {
+        return self.count == 0;
+    }
+
+    fn hash_key(key: &const K) -> u64 {
+        var state = H::start();
+        key.hash_into(&state);
+        return state.finish();
+    }
+
+    /* The slot that holds `key`, or `slot_count()` when it is not in the map. */
+    fn locate(key: &const K) -> usize {
+        if (self.slots == 0) {
+            return self.slots;
+        }
+        var mask: usize = self.slots - 1;
+        var index: usize = (self.hash_key(key) as usize) & mask;
+        var probed: usize = 0;
+        while (probed < self.slots) {
+            var state: u8 = self.control[index];
+            if (state == 0) {
+                return self.slots;
+            }
+            if (state == 1 && self.keys[index].same_key(key)) {
+                return index;
+            }
+            index = (index + 1) & mask;
+            probed = probed + 1;
+        }
+        return self.slots;
+    }
+
+    /* Moves every entry into new arrays of `slots` slots (a power of two, enough for the entries); deleted slots are not carried over. */
+    fn rebuild(slots: usize) {
+        var most: usize = (!(0 as usize)) / 16;
+        if (slots > most) {
+            Panic::abort("HashMap: the capacity overflows the address space");
+        }
+        var new_control: *u8 = @reinterpret_cast<*u8>(self.alloc.allocate(slots, 1));
+        var new_keys: *K = Heap<K>::dangling();
+        var new_values: *V = Heap<V>::dangling();
+        if (@size_of<K>() != 0) {
+            new_keys = @reinterpret_cast<*K>(self.alloc.allocate(slots * @size_of<K>(), @align_of<K>()));
+        }
+        if (@size_of<V>() != 0) {
+            new_values = @reinterpret_cast<*V>(self.alloc.allocate(slots * @size_of<V>(), @align_of<V>()));
+        }
+        if (@reinterpret_cast<usize>(new_control) == 0 ||
+            (@size_of<K>() != 0 && @reinterpret_cast<usize>(new_keys) == 0) ||
+            (@size_of<V>() != 0 && @reinterpret_cast<usize>(new_values) == 0)) {
+            Panic::abort("HashMap: out of memory");
+        }
+        var clearing: usize = 0;
+        while (clearing < slots) {
+            new_control[clearing] = 0;
+            clearing = clearing + 1;
+        }
+        var mask: usize = slots - 1;
+        var from: usize = 0;
+        while (from < self.slots) {
+            if (self.control[from] == 1) {
+                var index: usize = (self.hash_key(&self.keys[from]) as usize) & mask;
+                while (new_control[index] != 0) {
+                    index = (index + 1) & mask;
+                }
+                @ptr_write(&new_keys[index], @ptr_read(&self.keys[from]));       /* the entry moves: nothing is dropped here */
+                @ptr_write(&new_values[index], @ptr_read(&self.values[from]));
+                new_control[index] = 1;
+            }
+            from = from + 1;
+        }
+        if (self.slots != 0) {
+            self.alloc.deallocate(@reinterpret_cast<*u8>(self.control), self.slots, 1);
+            if (@size_of<K>() != 0) {
+                self.alloc.deallocate(@reinterpret_cast<*u8>(self.keys), self.slots * @size_of<K>(), @align_of<K>());
+            }
+            if (@size_of<V>() != 0) {
+                self.alloc.deallocate(@reinterpret_cast<*u8>(self.values), self.slots * @size_of<V>(), @align_of<V>());
+            }
+        }
+        self.control = new_control;
+        self.keys = new_keys;
+        self.values = new_values;
+        self.slots = slots;
+        self.used = self.count;
+    }
+
+    /* Makes room for `capacity` entries in all (no growing happens before they are in). */
+    fn reserve(capacity: usize) {
+        var wanted: usize = 8;
+        while (wanted * 7 < capacity * 8) {
+            if (wanted > (!(0 as usize)) / 4) {
+                Panic::abort("HashMap::reserve: the capacity overflows");
+            }
+            wanted = wanted * 2;
+        }
+        if (wanted > self.slots) {
+            self.rebuild(wanted);
+        }
+    }
+
+    /* True when the key is new; an existing key keeps its place and its value is replaced (the old value is dropped). */
+    fn insert(key: K, value: V) -> bool {
+        var found: usize = self.locate(&key);
+        if (found != self.slots) {
+            self.values[found] = value;
+            return false;
+        }
+        if ((self.used + 1) * 8 > self.slots * 7) {
+            /* too full: grow, or only clean out the deleted slots when most of the load is them */
+            var target: usize = self.slots;
+            if (self.slots == 0) {
+                target = 8;
+            } else if ((self.count + 1) * 2 > self.slots) {
+                target = self.slots * 2;
+            }
+            self.rebuild(target);
+        }
+        var mask: usize = self.slots - 1;
+        var index: usize = (self.hash_key(&key) as usize) & mask;
+        while (self.control[index] == 1) {
+            index = (index + 1) & mask;
+        }
+        if (self.control[index] == 0) {
+            self.used = self.used + 1;
+        }
+        @ptr_write(&self.keys[index], key);
+        @ptr_write(&self.values[index], value);
+        self.control[index] = 1;
+        self.count = self.count + 1;
+        return true;
+    }
+
+    fn contains_key(key: &const K) -> bool {
+        return self.locate(key) != self.slots;
+    }
+
+    /* A pointer to the value of the key, or null when there is none. */
+    fn find(key: &const K) -> *V {
+        var slot: usize = self.locate(key);
+        if (slot == self.slots) {
+            return @reinterpret_cast<*V>(0);
+        }
+        return &self.values[slot];
+    }
+
+    fn get_or(key: &const K, fallback: V) -> V {
+        var slot: usize = self.locate(key);
+        if (slot == self.slots) {
+            return fallback;
+        }
+        return self.values[slot];
+    }
+
+    fn operator[](key: &const K) -> &auto V {
+        var slot: usize = self.locate(key);
+        if (slot == self.slots) {
+            Panic::abort("HashMap: no such key");
+        }
+        return &self.values[slot];
+    }
+
+    fn remove(key: &const K) -> bool {
+        var slot: usize = self.locate(key);
+        if (slot == self.slots) {
+            return false;
+        }
+        @drop_in_place(&self.keys[slot]);
+        @drop_in_place(&self.values[slot]);
+        self.control[slot] = 2;
+        self.count = self.count - 1;
+        return true;
+    }
+
+    /* Drops every entry and keeps the memory. */
+    fn clear() {
+        var slot: usize = 0;
+        while (slot < self.slots) {
+            if (self.control[slot] == 1) {
+                @drop_in_place(&self.keys[slot]);
+                @drop_in_place(&self.values[slot]);
+            }
+            self.control[slot] = 0;
+            slot = slot + 1;
+        }
+        self.count = 0;
+        self.used = 0;
+    }
+
+    fn slot_count() -> usize {
+        return self.slots;
+    }
+
+    /* The first full slot at or after `from`, or `slot_count()` when there is none. */
+    fn next_slot(from: usize) -> usize {
+        var slot: usize = from;
+        while (slot < self.slots && self.control[slot] != 1) {
+            slot = slot + 1;
+        }
+        if (slot > self.slots) {
+            return self.slots;
+        }
+        return slot;
+    }
+
+    fn key_at(slot: usize) -> &const K {
+        if (slot >= self.slots || self.control[slot] != 1) {
+            Panic::abort("HashMap::key_at: the slot holds no entry");
+        }
+        return &self.keys[slot];
+    }
+
+    fn value_at(slot: usize) -> &auto V {
+        if (slot >= self.slots || self.control[slot] != 1) {
+            Panic::abort("HashMap::value_at: the slot holds no entry");
+        }
+        return &self.values[slot];
+    }
+
+    dtor() {
+        var slot: usize = 0;
+        while (slot < self.slots) {
+            if (self.control[slot] == 1) {
+                @drop_in_place(&self.keys[slot]);
+                @drop_in_place(&self.values[slot]);
+            }
+            slot = slot + 1;
+        }
+        if (self.slots != 0) {
+            self.alloc.deallocate(@reinterpret_cast<*u8>(self.control), self.slots, 1);
+            if (@size_of<K>() != 0) {
+                self.alloc.deallocate(@reinterpret_cast<*u8>(self.keys), self.slots * @size_of<K>(), @align_of<K>());
+            }
+            if (@size_of<V>() != 0) {
+                self.alloc.deallocate(@reinterpret_cast<*u8>(self.values), self.slots * @size_of<V>(), @align_of<V>());
+            }
+        }
+    }
+}

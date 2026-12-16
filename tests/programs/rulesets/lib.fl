@@ -1,14 +1,14 @@
 module tests:programs:interfaces:lib;
 
-pub interface Hashable {
+pub interface Fingerprint {
     fn hash(this &const self) -> u64;
 }
 
-pub fn hash_of<K: Hashable>(key: &const K) -> u64 {
+pub fn fingerprint_of<K: Fingerprint>(key: &const K) -> u64 {
     return key.hash();
 }
 
-pub class Table<K: Hashable> {
+pub class Table<K: Fingerprint> {
     pub key: K;
 
     pub static fn make(key: K) -> Table<K>;

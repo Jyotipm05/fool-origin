@@ -1,0 +1,12 @@
+module std:core;
+
+/*
+   `DefaultHasher` is the hash generator of `HashMap` unless another is named: every word and byte fed to it is mixed into a 64-bit state
+   (multiply and fold), and `finish` scrambles the state so that the low bits, which a map uses to pick a slot, depend on every input bit.
+   It is fast and well spread but not secret: it does not defend against someone who chooses the keys. A program that needs that (or a
+   seed, or a faster generator for one kind of key) writes its own `impl Hasher for MyHasher` and names it: `HashMap<K, V, MyHasher>`.
+   The integers, `bool`, `char8` and `String` are `Hashable`.
+*/
+pub struct DefaultHasher {
+    state: u64;
+}

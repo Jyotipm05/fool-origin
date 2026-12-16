@@ -974,7 +974,37 @@ var arena: Vec<i64, ArenaAllocator> = Vec<i64, ArenaAllocator>::with_allocator(A
 exist for allocators that have one; `with_allocator(alloc)` and `with_capacity_in(capacity, alloc)` take it. A program's own allocator
 is a class with `impl Allocator for MyAlloc { ... }`. `ArenaAllocator` is a bump allocator: it grows its newest block in place, copies
 other blocks, and frees everything at once when it is dropped (the containers that hold it go with it). Not done yet: a container
-that borrows an allocator instead of owning it, `HashMap`'s hasher parameter, and a fallible `try v.push(x)` for out-of-memory.
+that borrows an allocator instead of owning it, and a fallible `try v.push(x)` for out-of-memory.
+
+#### Hash maps and hash generators
+
+`HashMap<K, V, H: Hasher = DefaultHasher, A: Allocator = Global>` is an open-addressing hash table (linear probing, deleted-slot
+markers, growth before it is seven eighths full). Like `Vec`, it takes its allocator as the last type parameter; the hash generator is
+the one before:
+
+```fool
+var ages = HashMap<String, i32>::create();                  // DefaultHasher, Global
+ages.insert(String::from_view("ada"), 36);                  // true: a new key (false: the old value was replaced and dropped)
+var who = String::from_view("ada");
+var age = ages[who];                                        // a place: ages[who] += 1; stops the program when the key is missing
+var found: *i32 = ages.find(&who);                          // null when absent
+ages.contains_key(&who);  ages.get_or(&who, -1);  ages.remove(&who);  ages.clear();  ages.len();
+
+var fast = HashMap<u32, u32, MyHasher>::create();           // another hash generator
+var arena = HashMap<u32, u32, DefaultHasher, ArenaAllocator>::with_allocator(ArenaAllocator::create(1 << 20));
+```
+
+- A **key** is `Hashable`: `fn hash_into<H: Hasher>(this &const self, state: &H)` writes what identifies the value into any hash
+  generator, and `fn same_key(this &const self, other: &const Self) -> bool` says when two values are the same key (equal keys must
+  write the same hash, so the two are one promise). The integers, `bool`, `char`, `char8` and `String` are `Hashable`; a class writes
+  its fields in turn: `self.x.hash_into(state); self.y.hash_into(state);`. A key type without the `impl` is refused when the map is
+  instantiated.
+- A **hash generator** is a `Hasher`: `static fn start() -> Self`, `write_bytes`, `write_u64` and `finish`. The map starts a fresh one
+  (`H::start()`) for every key it hashes, so a generator that wants a seed or a secret key keeps it in what `start` returns.
+  `DefaultHasher` is fast and well spread but not collision-resistant against chosen keys; write an `impl Hasher` for that.
+- There is no `for` loop over collections yet: `next_slot(from)` walks the entries (`var s = m.next_slot(0); while (s != m.slot_count())
+  { ... m.key_at(s) ... m.value_at(s) ... s = m.next_slot(s + 1); }`), in no particular order.
+- References to values (`find`, `value_at`, `m[key]`) stay valid until the map grows (an `insert` may) or the entry is removed.
 
 `A::default()` shows a general rule of generic code: `T::name(...)` calls a function without receiver of the type argument (a class
 function, or one of an `impl Interface for i32` block). An interface may declare such a function (`static fn default() -> Self;`, where

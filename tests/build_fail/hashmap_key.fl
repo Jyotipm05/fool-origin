@@ -1,0 +1,13 @@
+// A hash map key must be `Hashable`: a class that has no `impl Hashable` is refused when the map is instantiated, with the way out.
+module tests:build_fail:hashmap_key;
+
+#import @std:core;
+
+class Plain {
+    value: i32;
+}
+
+fn main() -> i32 {
+    var map = HashMap<Plain, i32>::create();
+    return map.len() as i32;
+}
