@@ -346,6 +346,10 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
             // (its result may mention the class's parameters).
             if (const ResolvedCall* resolved = find_resolved_call(call)) {
                 const ClassDeclNode* owner = resolved->m_callee->m_owner != INVALID_SYMBOL_ID ? m_pass0.find_class(resolved->m_callee->m_owner) : nullptr;
+                if (owner == nullptr && resolved->m_receiver != nullptr) {
+                    // a method declared in its class's body carries no owner name: the class is the receiver's
+                    owner = receiver_class(resolved->m_receiver);
+                }
                 if (owner == nullptr || owner->m_type_params.empty()) fn = resolved->m_callee;
             }
         }

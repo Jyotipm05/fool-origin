@@ -22,8 +22,10 @@ Priorities: **P1** blocks real programs or self-hosting, **P2** is needed for a 
   `ruleset` became `interface`.
 - **P2** Rest of rulesets: associated types (`type C::Item;`), `nothrow`, `@size_of` in constant conditions, choosing an
   overload by the more specific condition, `impl Ruleset` parameters, type aliases (`type Name<T> = ...;`).
-- **P2** Inheritance as decided: single base plus interfaces, static dispatch first, references/pointers only with explicit
-  slicing (`@slice<Base>(x)`, `from_base`, `into_base`).
+- **Done:** single inheritance (`class Dog: Animal`, static dispatch, `&Dog` converts to `&Animal`, `@slice<Base>(x)` for bases
+  without a destructor). **P2** left: virtual dispatch through interface views, `from_base` / `into_base`.
+- **P2** A method call on the result of an index operator (`map[key].method()`, `v[i].method()`) is not bound by the checker; bind
+  it to the element type, or call through a pointer from `find`.
 - **P3** Overloading operators by argument type; declaring unary operators (`-x`, `!x`).
 
 ### Control flow and patterns
@@ -142,7 +144,7 @@ Steps 1–2 first (they make "hello world" independent of the C runtime), then 8
 ## 4. Self-hosting: writing `foolc` in Fool
 
 ### What the language needs first
-- **Collections:** `HashMap`, `HashSet`, sorting, iteration (`for x in`). The C++ compiler leans on `std::unordered_map`
+- **Collections:** `HashMap` exists (generic over hasher and allocator); `HashSet`, sorting, iteration (`for x in`) remain. The C++ compiler leans on `std::unordered_map`
   everywhere.
 - **Enums with droppable payloads and full pattern matching** (nested patterns, integers, strings, guards). AST, HIR and MIR
   nodes are naturally enums with payloads.

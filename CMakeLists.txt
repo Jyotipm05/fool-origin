@@ -392,6 +392,10 @@ if (BUILD_TESTING)
               @FOOLC@ -q --build "${CMAKE_SOURCE_DIR}/tests/llvm/scalars.fl"
               -o "${CMAKE_BINARY_DIR}/tests_llvm/scalars${CMAKE_EXECUTABLE_SUFFIX}"
               EXTRA "the program has no 'fn main\\(\\)'")
+    fool_case(llvm fail "a hash map key must be Hashable"
+              @FOOLC@ --build "${CMAKE_SOURCE_DIR}/tests/build_fail/hashmap_key.fl"
+              -o "${CMAKE_BINARY_DIR}/tests_llvm/hashmap_key${CMAKE_EXECUTABLE_SUFFIX}"
+              EXTRA "type 'Plain' does not implement interface 'Hashable', which 'K' of")
     fool_group_test(llvm llvm bmi)
 
     # 16. Programs that are built with clang, run, and checked for their exit status and output (tests/run_program.cmake).

@@ -2752,7 +2752,7 @@ private:
                 const bool unbound = mentions_unbound(param_node, generics, bindings);
                 TypeId expected = NO_TYPE;
                 if (!unbound) {
-                    const ContextScope context(*this, generic_owner || generic_fn ? callee : nullptr);   // the callee's spelling of its types
+                    const ContextScope context(*this, callee);   // the callee's spelling of its types, in the callee's module
                     SubstScope scope(*this, bindings);
                     const SignatureScope signature(*this, callee);
                     expected = lower_type(param_node);
@@ -2815,7 +2815,7 @@ private:
         TypeId return_type = NO_TYPE;
         std::vector<TypeId> param_types(count, NO_TYPE);
         {
-            const ContextScope context(*this, generic_owner || generic_fn ? callee : nullptr);
+            const ContextScope context(*this, callee);   /* the signature is spelled in the callee's module (`impl Hashable for Point` in the program's) */
             SubstScope scope(*this, bindings);
             const SignatureScope signature(*this, callee);
             return_type = lower_type(callee->m_return_type);
@@ -2841,6 +2841,8 @@ private:
                     display = name_of(owner->m_name);
                 }
                 display += "::";
+            } else if (callee->m_owner != INVALID_SYMBOL_ID) {
+                display = name_of(callee->m_owner) + "::";   // `impl Hashable for u32 { fn hash_into<H>... }`: each owner has its own instances
             } else if (callee->m_namespace != INVALID_SYMBOL_ID) {
                 display = name_of(callee->m_namespace) + "::";
             }
