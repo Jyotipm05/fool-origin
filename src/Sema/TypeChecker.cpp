@@ -504,7 +504,8 @@ namespace fool {
             const std::string owner_name = name_of(impl->m_owner);
             const RulesetDeclNode *ruleset = m_pass0.find_ruleset(impl->m_ruleset);
             if (ruleset == nullptr) {
-                m_diag.error(impl->m_span, "'" + ruleset_name + "' is not a ruleset");
+                // a file checked alone does not see the other units: an unknown name is only an error once every unit is known
+                if (m_strict_names || m_pass0.find_class(impl->m_ruleset) != nullptr) m_diag.error(impl->m_span, "'" + ruleset_name + "' is not a ruleset");
                 continue;
             }
             if (ruleset->m_type_params.size() != impl->m_ruleset_args.size()) {
@@ -513,6 +514,16 @@ namespace fool {
                 continue;
             }
             std::unordered_map<SymbolID, std::string> substitution;
+            {
+                // `Self` in the ruleset is the type that keeps the promise
+                std::string self_text = owner_name;
+                if (!impl->m_owner_args.empty()) {
+                    self_text += "<";
+                    for (size_t k = 0; k < impl->m_owner_args.size(); ++k) self_text += (k == 0 ? "" : ", ") + render_type(impl->m_owner_args[k].m_type, {});
+                    self_text += ">";
+                }
+                substitution[StringInterner::get().intern("Self")] = self_text;
+            }
             for (size_t k = 0; k < ruleset->m_type_params.size(); ++k) {
                 substitution[ruleset->m_type_params[k].m_name] = render_type(impl->m_ruleset_args[k].m_type, {});
             }

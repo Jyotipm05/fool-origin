@@ -198,6 +198,9 @@ libs = ["ws2_32", "crypt32"]
 
 - **No shell.** `run` is the program and its arguments, one array element each, so quoting and spaces never matter and a
   script behaves the same on every system. To use pipes or redirection, run the shell yourself (`["sh", "-c", "..."]`).
+  The program is found like a command (the step's folder, then the `PATH`; on Windows also with the extensions of `PATHEXT`).
+  On Windows a `.bat` or `.cmd` program can only run through `cmd.exe`, which would interpret its arguments, so an argument
+  of one may not contain `%`, `!`, `"` or a line break.
 - **Placeholders** in `run`, `cwd`, `env` values, `inputs`, `outputs` and the `[link]` lists: `{out}` (the output folder, made
   if missing), `{project}` (the folder of this `fool.toml`), `{clang}` (the clang that links the program), `{os}`, `{arch}`
   and `{target}` (for example `linux`, `x86_64`, `linux-x86_64`). `{{` and `}}` are literal braces; any other name is an error.
@@ -720,6 +723,28 @@ owns no memory yet) keeps the standard library free of byte-pointer casts.
 
 Every owner of the standard library works this way: `Vec`, `String`, `Utf8String`, `Output` (flushes), `Input`, `File` (closes) and
 `ArenaAllocator` have no `destroy()` any more; a variable that goes out of scope gives its memory back.
+
+### Allocators
+
+Containers are generic over their allocator, as in C++ and Rust, with the C heap as the default: `Vec<T, A: Allocator = Global>` and
+`String<A: Allocator = Global>`; `Vec<i32>` and `String` mean `Vec<i32, Global>` and `String<Global>`. The container owns one `A`
+(`Global` has no state, so it costs nothing). The `Allocator` ruleset has three functions on bytes: `allocate(bytes, alignment) ->
+*u8` (null when there is no memory), `reallocate(block, old_bytes, bytes, alignment) -> *u8` and `deallocate(block, bytes, alignment)`.
+
+```fool
+var plain: Vec<i32> = Vec<i32>::create();                                            // Global
+var arena: Vec<i64, ArenaAllocator> = Vec<i64, ArenaAllocator>::with_allocator(ArenaAllocator::create(4096));
+```
+
+`create` and `with_capacity` make the allocator with `A::default()` (the `Default` ruleset: `static fn default() -> Self`), so they
+exist for allocators that have one; `with_allocator(alloc)` and `with_capacity_in(capacity, alloc)` take it. A program's own allocator
+is a class with `impl Allocator for MyAlloc { ... }`. `ArenaAllocator` is a bump allocator: it grows its newest block in place, copies
+other blocks, and frees everything at once when it is dropped (the containers that hold it go with it). Not done yet: a container
+that borrows an allocator instead of owning it, `HashMap`'s hasher parameter, and a fallible `try v.push(x)` for out-of-memory.
+
+`A::default()` shows a general rule of generic code: `T::name(...)` calls a function without receiver of the type argument (a class
+function, or one of an `impl Ruleset for i32` block). A ruleset may declare such a function (`static fn default() -> Self;`, where
+`Self` is the type that keeps the promise).
 
 ### Defaults and named arguments
 

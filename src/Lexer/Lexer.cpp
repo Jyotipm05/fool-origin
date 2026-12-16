@@ -115,7 +115,14 @@ const char* token_kind_to_str(TokenKind kind) {
 }
 
 Lexer::Lexer(std::string_view source, std::string_view filename, DiagnosticEngine& diag)
-    : m_source(source), m_filename(filename), m_diag(diag) {}
+    : m_source(source), m_filename(filename), m_diag(diag) {
+    // A UTF-8 byte order mark (Windows editors write one for "UTF-8 with BOM") is not part of the text. Offsets still count it, so
+    // spans keep pointing at the right bytes; the first line still starts at column 1.
+    if (m_source.starts_with("\xEF\xBB\xBF")) {
+        m_cursor = 3;
+        m_loc.m_offset = 3;
+    }
+}
 
 char Lexer::peek(size_t ahead) const {
     if (m_cursor + ahead >= m_source.size()) return '\0';

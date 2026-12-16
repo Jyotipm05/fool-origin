@@ -46,6 +46,7 @@ import fool.llvm;
 import fool.bmi;
 import fool.manifest;
 import fool.buildscript;
+import fool.platform;
 
 namespace {
 
@@ -299,18 +300,25 @@ bool build_program(const Options& options, const fs::path& source, const std::ve
     arguments.insert(arguments.end(), link.m_args.begin(), link.m_args.end());
     arguments.insert(arguments.end(), {"-o", output.string()});
 
+#ifdef _WIN32
+    // Started directly, without cmd.exe, which would expand `%VAR%` in a path and cannot quote one that ends in '\'.
+    const fool::platform::ProcessResult run = fool::platform::run_process(arguments, {}, {}, {});
+    if (!run.m_started) {
+        diag.error(fool::SourceSpan{}, "cannot build: " + run.m_error + "; is clang installed? use --clang <path> or FOOL_CLANG");
+        return false;
+    }
+    const int status = run.m_status;
+#else
     std::string command;
     for (const std::string& argument : arguments) {
         if (!command.empty()) command += " ";
         if (!fool::quote_argument(argument, command)) {
-            diag.error(fool::SourceSpan{}, "cannot build: the argument '" + argument + "' cannot be passed to clang (a line break, or a double quote on Windows)");
+            diag.error(fool::SourceSpan{}, "cannot build: the argument '" + argument + "' cannot be passed to clang (it contains a line break)");
             return false;
         }
     }
-#ifdef _WIN32
-    command = "\"" + command + "\"";   // cmd.exe strips one pair of outer quotes
-#endif
     const int status = std::system(command.c_str());
+#endif
     if (!options.m_keep_ll) {
         for (const fs::path& ll_path : ll_paths) {
             std::error_code ignored;
@@ -839,9 +847,7 @@ int run_build_mode(Options& options) {
     return build_program(options, entry, modules, link, diag) && !diag.has_errors() ? 0 : 1;
 }
 
-} // namespace
-
-int main(const int argc, char** argv) {
+int run_compiler(const int argc, char** argv) {
     Options options;
     bool target_given = false;
     for (int i = 1; i < argc; ++i) {
@@ -950,4 +956,23 @@ int main(const int argc, char** argv) {
         return run_project_mode(options);
     }
     return run_file_mode(options);
+}
+
+struct CommandLine {
+    int m_argc;
+    char** m_argv;
+};
+
+int run_compiler_on_thread(void* context) {
+    const auto* command = static_cast<const CommandLine*>(context);
+    return run_compiler(command->m_argc, command->m_argv);
+}
+
+} // namespace
+
+/// Every pass recurses over the tree, so the compiler runs on a thread whose stack is large enough for the deepest program the
+/// parser accepts (Parser::MAX_NESTING), not on the main thread (1 MiB on Windows, `ulimit -s` elsewhere).
+int main(const int argc, char** argv) {
+    CommandLine command{argc, argv};
+    return fool::platform::run_with_stack(fool::platform::COMPILER_STACK_BYTES, run_compiler_on_thread, &command);
 }

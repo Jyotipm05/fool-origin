@@ -9,6 +9,7 @@
 
 module;
 
+#include <algorithm>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
@@ -87,6 +88,7 @@ bool Parser::match(TokenKind k) {
 bool Parser::is_at_end() const { return current().m_kind == TokenKind::Eof; }
 
 void Parser::error(const SourceSpan& span, std::string message) {
+    if (m_too_deep) return;   // the parse was abandoned at the end of the file: what the open constructs say next is noise
     if (m_speculation_depth > 0) {
         m_speculation_failed = true;
         return;
@@ -108,6 +110,23 @@ bool Parser::end_speculation() {
     --m_speculation_depth;
     m_speculation_failed = false;
     return ok;
+}
+
+void Parser::too_deep() {
+    if (!m_too_deep) {
+        // Reported even while speculating: the real parse would reach the same place, and by then the file is abandoned.
+        m_diag.error(current().m_span, "the code here is nested more than " + std::to_string(MAX_NESTING) +
+                                           " levels deep (brackets, blocks, or a chain like 'a + b + ...' or 'x.f().g()...'): split it into smaller pieces");
+        m_too_deep = true;
+    }
+    m_cursor = m_tokens.size() - 1;   // the Eof token: every loop and every open construct ends
+}
+
+bool Parser::fits_nesting(int extra) {
+    if (m_too_deep) return false;
+    if (m_nesting + extra <= MAX_NESTING) return true;
+    too_deep();
+    return false;
 }
 
 Token Parser::consume(TokenKind k, std::string_view err_msg) {
@@ -160,11 +179,26 @@ int Parser::get_precedence(TokenKind k) {
 }
 
 ExprNode* Parser::parse_expression(int min_precedence) {
+    const NestingScope nesting(*this);
+    if (m_too_deep) return nullptr;
+    // The loop below builds `a + b + c` without recursing, but the tree it makes is as deep as the chain is long, and every later
+    // pass recurses down it: each operator counts as a level, on top of the tallest expression already parsed inside this one.
+    const int outer_height = m_subtree_height;
+    m_subtree_height = 0;
+    int chain = 0;
+    struct HeightScope {
+        int& m_height;
+        const int& m_chain;
+        int m_outer;
+        ~HeightScope() { m_height = std::max(m_outer, m_height + m_chain + 1); }
+    } height{m_subtree_height, chain, outer_height};
+
     SourceLocation start = current().m_span.m_start;
     ExprNode* lhs = parse_unary();
     if (lhs == nullptr) return nullptr;
 
     while (true) {
+        if (!fits_nesting(m_subtree_height + chain + 1)) return lhs;
         TokenKind op = current().m_kind;
         if (op == TokenKind::Greater && m_in_angle_list) break; // '>' closes a generic list
         // '>>' and '>>=' are two adjacent tokens ('>' and '>' or '>='): the lexer keeps them apart so that `Vec<Vec<T>>` closes twice.
@@ -183,6 +217,7 @@ ExprNode* Parser::parse_expression(int min_precedence) {
             auto* cast = m_arena.create<CastExpr>(lhs, target);
             cast->m_span = span_from(start);
             lhs = cast;
+            ++chain;
             continue;
         }
 
@@ -192,6 +227,7 @@ ExprNode* Parser::parse_expression(int min_precedence) {
         auto* bin = m_arena.create<BinaryExpr>(op, lhs, rhs);
         bin->m_span = span_from(start);
         lhs = bin;
+        ++chain;
     }
     return lhs;
 }
@@ -213,8 +249,11 @@ ExprNode* Parser::parse_unary() {
     if (k == TokenKind::Bang || k == TokenKind::Minus || k == TokenKind::Ampersand ||
         k == TokenKind::Star || k == TokenKind::KwAwait) {
         advance();
+        const NestingScope nesting(*this);   // `- - - x` recurses here, not through parse_expression
+        if (m_too_deep) return nullptr;
         ExprNode* operand = parse_unary();
         if (operand == nullptr) return nullptr;
+        ++m_subtree_height;
         auto* un = m_arena.create<UnaryExpr>(k, operand);
         un->m_span = span_from(start);
         return un;
@@ -324,7 +363,17 @@ LambdaExpr* Parser::parse_lambda() {
 
 ExprNode* Parser::parse_postfix(ExprNode* base) {
     SourceLocation start = base->m_span.m_start;
+    // `x.f().g()[i]...` is a chain like `a + b + ...`: each link is a level of the tree (see parse_expression). `turns` counts the
+    // turns of the loop; the last one finds no link and returns, so the chain has one link less.
+    int turns = 0;
+    struct HeightScope {
+        int& m_height;
+        const int& m_turns;
+        ~HeightScope() { m_height += std::max(0, m_turns - 1); }
+    } height{m_subtree_height, turns};
     while (true) {
+        if (!fits_nesting(m_subtree_height + turns)) return base;
+        ++turns;
         if (check(TokenKind::Dot)) {
             advance();
             if (check(TokenKind::KwDtor)) {   // `value.dtor()`: the one call that is never written
@@ -704,6 +753,8 @@ TypeNode* Parser::parse_type(bool allow_generic_args) {
 }
 
 TypeNode* Parser::parse_type_without_optional(bool allow_generic_args) {
+    const NestingScope nesting(*this);   // `***T`, `Vec<Vec<T>>`, `fn(fn(T))`: every type inside a type passes here
+    if (m_too_deep) return nullptr;
     SourceLocation start = current().m_span.m_start;
 
     if (at_macro_call()) {

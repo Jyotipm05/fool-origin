@@ -56,7 +56,7 @@ impl Shape for Line {
     fn shrink(this &self) { }                                       // expect-error: ruleset 'Shape' has no function 'shrink'
 }
 
-impl Missing for Ray {                        // expect-error: 'Missing' is not a ruleset
+impl Dot for Ray {                            // expect-error: 'Dot' is not a ruleset
     fn area(this &const self) -> i64 { return 0; }
 }
 

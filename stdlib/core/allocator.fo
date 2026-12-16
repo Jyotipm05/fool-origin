@@ -1,0 +1,9 @@
+module std:core;
+
+/*
+   `Global` is the default allocator of every container: the C heap (`malloc`, `realloc`, `free`). It has no state, so a container that
+   uses it pays nothing for holding one. It serves alignments up to 16 bytes (what `malloc` guarantees) and answers a larger one with
+   null. Another allocator is chosen with the container's last type argument: `Vec<i32, ArenaAllocator>`.
+*/
+pub struct Global {
+}

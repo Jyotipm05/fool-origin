@@ -44,6 +44,7 @@ src/
 ├── Common/
 │   ├── Common.ixx            module fool.common: SourceLocation/Span, FileRole, Arena, StringInterner/SymbolID
 │   ├── Diagnostics.ixx       module fool.diagnostics: Severity, Diagnostic, DiagnosticEngine
+│   ├── Platform.ixx / .cpp   module fool.platform: the compiler's large-stack thread; starting a program on Windows without cmd.exe
 │   └── StringInterner.cpp
 ├── Lexer/                    module fool.lexer: TokenKind, Token, Lexer (zero-copy)
 ├── AST/                      module fool.ast: every node type; arena-allocated, never mutated after parsing
@@ -101,13 +102,19 @@ docs/         language.md, source-structure.md
 
 ## 3. The pipeline
 
-**Driver (`main.cpp`).** File mode checks the named files as one workspace; project mode (the default with no files)
+**Driver (`main.cpp`).** `main` runs the whole compiler on a thread whose stack reserves `COMPILER_STACK_BYTES` (512 MiB on a
+64-bit host; only what is used is committed), because every pass recurses over the tree and the main thread's stack is 1 MiB
+on Windows. File mode checks the named files as one workspace; project mode (the default with no files)
 indexes `stdlib/` and `examples/` plus any `-I` roots. Both build a `ModuleGraphPass1`, then, for each module in
 topological order, call `check_module_group`: build a `SymbolTablePass0`, add the imports that were already built, run
 `TypeCheckerPass2`, optionally the borrow checker, and then whichever dump the flags ask for. Each distinct set of
 import-template arguments is checked again as its own instantiation.
 
-**Lexer and parser.** The lexer returns tokens that point into the source text (no copies; identifiers are interned).
+**Lexer and parser.** The lexer returns tokens that point into the source text (no copies; identifiers are interned); a
+UTF-8 byte order mark at the start of a file is skipped. The parser refuses a file that nests deeper than
+`Parser::MAX_NESTING` (10 000) levels, counting open brackets, blocks and types plus the length of chains like `a + b + ...`
+and `x.f().g()`, which nest the tree as deeply: one error, then the rest of the file is skipped. Every later pass recurses
+over the tree, and the compiler's stack holds that depth in each of them (`tests/limits/`).
 The parser is recursive descent with a Pratt loop for binary operators (`Parser::get_precedence`) and error recovery:
 `synchronize_statement` skips to the next `;`, `}` or statement keyword, and every recovery path must consume at least
 one token. Nodes are allocated in an `Arena`.
@@ -167,6 +174,7 @@ projections. Blocks that nothing reaches (the code after a `return`) are removed
 | :--- | :--- | :--- |
 | `fool.common` | `Common/Common.ixx` | `SourceLocation`, `SourceSpan`, `FileRole`, `Arena`, `StringInterner`, `SymbolID` |
 | `fool.diagnostics` | `Common/Diagnostics.ixx` | `Severity`, `Diagnostic`, `DiagnosticEngine` |
+| `fool.platform` | `Common/Platform.*` | `run_with_stack`, `COMPILER_STACK_BYTES`, `run_process` (Windows), `ProcessResult` |
 | `fool.lexer` | `Lexer/` | `TokenKind`, `Token`, `Lexer` |
 | `fool.ast` | `AST/AST.ixx` | the node classes (`ExprNode`, `StmtNode`, `DeclNode`, `TypeNode` hierarchies) |
 | `fool.parser` | `Parser/` | `Parser` |
@@ -183,7 +191,7 @@ projections. Blocks that nothing reaches (the code after a `return`) are removed
 
 Dependency order, each importing only what is above it: `common` → `diagnostics` → `lexer` → `ast` → `parser`;
 `sema` uses `ast` and `parser`; `borrow` and `hir` use `sema`; `mir` uses `hir` (it never looks at the AST or the checker
-again); `llvm` uses `mir`; `bmi` uses `parser` and `ast`; `manifest` uses `toml` and `diagnostics`, and `sema` uses `manifest`; `buildscript` uses `manifest` and `diagnostics`; `main.cpp` uses all.
+again); `llvm` uses `mir`; `bmi` uses `parser` and `ast`; `manifest` uses `toml` and `diagnostics`, and `sema` uses `manifest`; `buildscript` uses `manifest`, `diagnostics` and `platform`; `platform` imports nothing; `main.cpp` uses all.
 
 ---
 
@@ -288,6 +296,7 @@ next configure and the case appears in its group.
 | Directory | What it checks | Label |
 | :--- | :--- | :--- |
 | `tests/positive/` | must produce no errors | `positive` |
+| `tests/limits/` | generated at test time by `run_limits.cmake`: 5000-term chains, 5000 nested brackets and 2000 nested blocks go through every pass; 20 000 levels give one nesting-limit error, never a crash; a UTF-8 byte order mark is accepted | `limits` |
 | `tests/negative/` | each `// expect-error: <text>` must be reported (matched by text) | `negative` |
 | `tests/borrow/` | the borrow checker (`--check-borrow`) with the same markers | `borrow` |
 | `tests/warn/` | `--warn-shadow` with `// expect-warning:`; a clean file must also pass `-Werror` | `warn` |

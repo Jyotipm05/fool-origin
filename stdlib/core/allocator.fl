@@ -1,0 +1,32 @@
+module std:core;
+
+#import @std:core:sys:sys_heap;
+
+/* The most `malloc` aligns to without being asked. */
+constx GLOBAL_MAX_ALIGNMENT: usize = 16;
+
+impl Allocator for Global {
+    fn allocate(this &self, bytes: usize, alignment: usize) -> *u8 {
+        if (alignment > GLOBAL_MAX_ALIGNMENT) {
+            return @reinterpret_cast<*u8>(0);
+        }
+        return sys_heap::heap_alloc(bytes);
+    }
+
+    fn reallocate(this &self, block: *u8, old_bytes: usize, bytes: usize, alignment: usize) -> *u8 {
+        if (alignment > GLOBAL_MAX_ALIGNMENT) {
+            return @reinterpret_cast<*u8>(0);
+        }
+        return sys_heap::heap_resize(block, bytes);
+    }
+
+    fn deallocate(this &self, block: *u8, bytes: usize, alignment: usize) {
+        sys_heap::heap_free(block);
+    }
+}
+
+impl Default for Global {
+    static fn default() -> Global {
+        return Global { };
+    }
+}

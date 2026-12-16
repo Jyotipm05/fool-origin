@@ -27,8 +27,19 @@ pub ruleset Droppable {
     fn drop(this &self);
 }
 
-/// Custom heap or memory space allocator capability
+/// A type that can make a value of itself without arguments (`A::default()` in generic code)
+pub ruleset Default {
+    static fn default() -> Self;
+}
+
+/*
+   Custom heap or memory space allocator capability. Containers are generic over it (`Vec<T, A: Allocator = Global>`) and keep one.
+   `allocate` returns a block of `bytes` bytes aligned to `alignment`, or null when there is none; `reallocate` resizes a block that
+   `allocate` returned (the old contents are kept up to the smaller size; the old block is no longer valid when it succeeds, and stays
+   valid when it returns null); `deallocate` gives a block back with the size and alignment it was allocated with.
+*/
 pub ruleset Allocator {
     fn allocate(this &self, bytes: usize, alignment: usize) -> *u8;
-    fn deallocate(this &self, ptr:*u8, bytes: usize, alignment: usize);
+    fn reallocate(this &self, block: *u8, old_bytes: usize, bytes: usize, alignment: usize) -> *u8;
+    fn deallocate(this &self, block: *u8, bytes: usize, alignment: usize);
 }

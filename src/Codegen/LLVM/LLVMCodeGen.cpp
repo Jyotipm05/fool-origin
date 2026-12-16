@@ -976,9 +976,31 @@ private:
         m_body += blocks;
 
         const char* linkage = fn.m_is_lambda ? "internal " : fn.m_is_instance ? "linkonce_odr " : "";
-        std::string out = std::string("define ") + linkage + ret + " " + symbol + "(" + params + ") {\n" + m_body + "}\n\n";
+        // An instantiation (`String<Global>::append`) is emitted by every module that uses it, and the linker keeps one copy. ELF does that for
+        // linkonce_odr alone, but COFF (Windows) needs the function in a COMDAT of its own: without one LLVM writes a weak external per object,
+        // and lld-link reports the second as a duplicate symbol. Mach-O has no COMDATs (and needs none).
+        const bool in_comdat = fn.m_is_instance && !fn.m_is_lambda && target_has_comdat();
+        std::string out;
+        if (in_comdat) out += "$" + symbol.substr(1) + " = comdat any\n";
+        out += std::string("define ") + linkage + ret + " " + symbol + "(" + params + ")" + (in_comdat ? " comdat" : "") + " {\n" + m_body + "}\n\n";
         if (is_entry(fn)) out += entry_wrapper(fn, symbol);
         return out;
+    }
+
+    /// False for Mach-O (Apple targets), where LLVM rejects COMDATs; an empty triple is the host's.
+    [[nodiscard]] bool target_has_comdat() const {
+        const std::string& triple = m_options.m_target_triple;
+        if (triple.empty()) {
+#if defined(__APPLE__)
+            return false;
+#else
+            return true;
+#endif
+        }
+        for (const char* apple : {"apple", "darwin", "macos", "ios"}) {
+            if (triple.find(apple) != std::string::npos) return false;
+        }
+        return true;
     }
 
     /// The C `main` that runs a Fool `fn main`: its integer result is the exit status; a function returning nothing exits with 0.

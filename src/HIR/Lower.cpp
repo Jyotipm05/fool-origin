@@ -1933,6 +1933,22 @@ private:
         return out;
     }
 
+    /// The function `name` of a type argument: a method of its class, or a function of an `impl Ruleset for i32` block of a scalar (in any
+    /// module the program reaches). Null when the type has none.
+    [[nodiscard]] const FunctionDeclNode* bound_function(TypeId type, SymbolID name) {
+        if (const std::optional<ClassView> holder = lookup_class(type); holder.has_value()) {
+            const ContextScope context(*this, holder->m_decl);
+            return m_pass0->find_method(holder->m_decl->m_name, name);
+        }
+        if (const TypeKind kind = ty(type).m_kind; kind != TypeKind::Named && kind != TypeKind::Optional) {
+            const SymbolID scalar = impl_owner_name(type);
+            for (const ModuleContext& context : m_contexts) {
+                if (const FunctionDeclNode* method = context.m_pass0->find_method(scalar, name)) return method;
+            }
+        }
+        return nullptr;
+    }
+
     /// Binds the arguments of `object.method(...)` where the checker could not: the type of `object` is a type parameter of the generic
     /// being instantiated, so its class (and with it the method) is only known now. Same rules as the checker's binding of a call.
     [[nodiscard]] const ResolvedCall* bind_late(const CallExpr* call, const FunctionDeclNode* method, const ExprNode* receiver) {
@@ -1983,21 +1999,21 @@ private:
         const ResolvedCall* resolved = m_checker->find_resolved_call(call);
         ExprPtr early_receiver;
         if (resolved == nullptr) {
+            // `A::default()` where `A` is a type parameter here: a function of the type argument without a receiver.
+            if (const auto* path = dynamic_cast<const PathExpr*>(call->m_callee); path != nullptr && path->m_segments.size() == 2 && path->m_generic_args.empty()) {
+                if (const auto bound = m_subst.find(path->m_segments[0]); bound != m_subst.end()) {
+                    const FunctionDeclNode* function = bound_function(bound->second, path->m_segments[1]);
+                    if (function == nullptr) fail("type '" + m_module.m_types.text(bound->second) + "' has no function '" + name_of(path->m_segments[1]) + "' (required through '" + name_of(path->m_segments[0]) + "')", call->m_span);
+                    if (function->m_receiver.m_kind != ReceiverKind::None) fail("'" + name_of(path->m_segments[1]) + "' of '" + m_module.m_types.text(bound->second) + "' needs a receiver: call it on a value", call->m_span);
+                    resolved = bind_late(call, function, nullptr);
+                }
+            }
+        }
+        if (resolved == nullptr) {
             // `value.method(...)` on a value whose type is a type parameter here: bound now that the type argument is known.
             if (const auto* member = dynamic_cast<const MemberExpr*>(call->m_callee); member != nullptr && !m_subst.empty()) {
                 ExprPtr object = lower_expr(member->m_object, NO_TYPE);
-                const std::optional<ClassView> holder = lookup_class(value_type(object->m_type));
-                const FunctionDeclNode* method = nullptr;
-                if (holder.has_value()) {
-                    const ContextScope context(*this, holder->m_decl);
-                    method = m_pass0->find_method(holder->m_decl->m_name, member->m_member);
-                } else if (const TypeKind kind = ty(value_type(object->m_type)).m_kind; kind != TypeKind::Named && kind != TypeKind::Optional) {
-                    // a scalar: its functions are the ones of `impl Ruleset for i32` blocks, in any module the program reaches
-                    const SymbolID scalar = impl_owner_name(value_type(object->m_type));
-                    for (const ModuleContext& context : m_contexts) {
-                        if ((method = context.m_pass0->find_method(scalar, member->m_member)) != nullptr) break;
-                    }
-                }
+                const FunctionDeclNode* method = bound_function(value_type(object->m_type), member->m_member);
                 if (method != nullptr && method->m_receiver.m_kind != ReceiverKind::None && !method->m_is_ctor && !method->m_is_dtor) {
                     resolved = bind_late(call, method, member->m_object);
                     early_receiver = std::move(object);
@@ -2106,6 +2122,20 @@ private:
                 }
                 m_isolated = saved_isolated;
                 if (unbound) infer(param_node, values[i]->m_type, bindings, generics);
+            }
+        }
+        if (generic_owner) {
+            // `String::create()` names no `A`, and nothing else decides it: the parameter's default does (`A = Global`)
+            for (size_t k = 0; k < owner_params.size(); ++k) {
+                const GenericParam& param = owner->m_type_params[k];
+                if (bindings.contains(owner_params[k]) || param.m_default_type == nullptr) continue;
+                Bindings earlier;
+                for (size_t j = 0; j < k; ++j) {
+                    if (const auto bound = bindings.find(owner_params[j]); bound != bindings.end()) earlier[owner->m_type_params[j].m_name] = bound->second;
+                }
+                const ContextScope context(*this, owner);
+                const SubstScope scope(*this, std::move(earlier));
+                bindings[owner_params[k]] = lower_type(param.m_default_type);
             }
         }
         for (const SymbolID name : generics) {

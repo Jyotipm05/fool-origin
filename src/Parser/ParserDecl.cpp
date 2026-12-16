@@ -1221,6 +1221,7 @@ void Parser::parse_impl(ModuleAST* module_ast) {
             error_here(promise != nullptr ? "the functions of 'impl Ruleset for Type' are public: remove 'pub'" : "visibility is declared in the class: remove 'pub' from a method of an 'impl'");
             advance();
         }
+        const bool is_static_fn = promise != nullptr && match(TokenKind::KwStatic);   // `static fn default() -> Self` of a ruleset
         const bool is_async = match(TokenKind::KwAsync);
         if (match(TokenKind::KwFn)) {
             const SourceLocation fn_start = current().m_span.m_start;
@@ -1235,6 +1236,7 @@ void Parser::parse_impl(ModuleAST* module_ast) {
                 }
                 fn->m_owner = owner.m_symbol_id;
                 fn->m_owner_args = args;
+                if (is_static_fn && fn->m_receiver.m_kind != ReceiverKind::None) error(fn->m_span, "a 'static' function has no receiver: remove 'static' or the 'this' parameter");
                 if (promise != nullptr) {
                     fn->m_implements = promise->m_ruleset;
                     fn->m_implements_args = promise->m_ruleset_args;
@@ -1288,9 +1290,13 @@ RulesetDeclNode* Parser::parse_ruleset() {
     consume(TokenKind::OpenBrace, "Expected '{' after ruleset name");
     while (!check(TokenKind::CloseBrace) && !is_at_end()) {
         size_t before = m_cursor;
+        const bool is_static_fn = match(TokenKind::KwStatic);
         bool is_async = match(TokenKind::KwAsync);
         if (match(TokenKind::KwFn)) {
-            if (FunctionDeclNode* fn = parse_function(is_async)) ruleset->m_methods.push_back(fn);
+            if (FunctionDeclNode* fn = parse_function(is_async)) {
+                if (is_static_fn && fn->m_receiver.m_kind != ReceiverKind::None) error(fn->m_span, "a 'static' function has no receiver: remove 'static' or the 'this' parameter");
+                ruleset->m_methods.push_back(fn);
+            }
         } else {
             error_here("Expected 'fn' inside ruleset, found '" + describe(current()) + "'");
             synchronize_statement();
@@ -1531,6 +1537,8 @@ void Parser::synchronize_statement() {
 }
 
 BlockStmt* Parser::parse_block() {
+    const NestingScope nesting(*this);
+    if (m_too_deep) return nullptr;
     SourceLocation start = current().m_span.m_start;
     if (!check(TokenKind::OpenBrace)) {
         error_here("Expected '{', found '" + describe(current()) + "'");
@@ -1555,6 +1563,8 @@ BlockStmt* Parser::parse_block() {
 }
 
 StmtNode* Parser::parse_if() {
+    const NestingScope nesting(*this);   // `else if` chains recurse here
+    if (m_too_deep) return nullptr;
     SourceLocation start = current().m_span.m_start;
     advance(); // 'if'
     auto* stmt = m_arena.create<IfStmt>();
@@ -1826,6 +1836,8 @@ StmtNode* Parser::parse_conditional_stmt() {
 }
 
 StmtNode* Parser::parse_statement() {
+    const NestingScope nesting(*this);
+    if (m_too_deep) return nullptr;
     SourceLocation start = current().m_span.m_start;
     switch (current().m_kind) {
         case TokenKind::KwReturn: {

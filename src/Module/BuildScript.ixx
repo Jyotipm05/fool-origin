@@ -39,8 +39,8 @@ struct BuildEnvironment {
 /// Errors (a step that fails, a bad placeholder) are reported through `diag`; false when there were any.
 bool run_build_steps(const Manifest& manifest, const BuildEnvironment& environment, DiagnosticEngine& diag, LinkConfig& link);
 
-/// `text` as one command-line argument for the system shell (`std::system`): quoted for `sh`, or for `cmd.exe` on Windows.
-/// False (and `out` untouched) when it cannot be quoted: a line break, or a double quote on Windows.
+/// `text` as one command-line argument for `sh` (`std::system` on Linux and macOS). Windows starts programs without a shell
+/// (fool::platform::run_process), so it does not use this. False (and `out` untouched) when it cannot be quoted: a line break.
 bool quote_argument(std::string_view text, std::string& out);
 
 }  // namespace fool

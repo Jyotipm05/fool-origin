@@ -49,8 +49,16 @@ class Parser {
     bool m_allow_auto{false};                      ///< The return type being parsed may be `&auto T` (a method with a deduced receiver)
     std::vector<CaptureName> m_pending_captures;   ///< `capture=[...]` of the call whose arguments were just parsed
     bool m_pending_has_capture{false};
+    int m_nesting{0};                              ///< constructs open around the one being parsed (expressions, statements, types)
+    int m_subtree_height{0};                       ///< height of the tallest expression finished inside the one being parsed
+    bool m_too_deep{false};                        ///< MAX_NESTING was passed: reported once, the rest of the file is skipped
 
 public:
+    /// How deep the tree of a file may nest: open expressions, statements and types around a node, plus the length of chains such as
+    /// `a + b + c` or `x.f().g()`, which nest as deeply as brackets do. Every later pass recurses over the tree, and the compiler's
+    /// stack (fool::platform::COMPILER_STACK_BYTES) holds this many levels in each of them with room to spare, also in a Debug build.
+    static constexpr int MAX_NESTING = 10'000;
+
     // 2. Constructors and Destructors in the MIDDLE
     Parser(std::vector<Token> tokens, Arena& arena, DiagnosticEngine& diag);
     ~Parser() = default;
@@ -81,6 +89,25 @@ private:
     [[nodiscard]] SourceSpan span_from(SourceLocation start) const;
     void begin_speculation();
     bool end_speculation(); ///< Returns true if the speculative parse had no error
+
+    // --- nesting limit (Parser.cpp)
+    /// Reports that the file nests deeper than MAX_NESTING (once) and moves to the end of the file, so that every open construct
+    /// returns at once; the errors that would follow are not reported.
+    void too_deep();
+    /// False (after too_deep) when `extra` more levels below the open constructs would pass MAX_NESTING.
+    [[nodiscard]] bool fits_nesting(int extra);
+    /// Counts one open construct for the length of a scope.
+    class NestingScope {
+        Parser& m_parser;
+
+    public:
+        explicit NestingScope(Parser& parser) : m_parser(parser) {
+            if (++m_parser.m_nesting > MAX_NESTING) m_parser.too_deep();
+        }
+        NestingScope(const NestingScope&) = delete;
+        NestingScope& operator=(const NestingScope&) = delete;
+        ~NestingScope() { --m_parser.m_nesting; }
+    };
 
     // --- expressions (Parser.cpp)
     static int get_precedence(TokenKind k);

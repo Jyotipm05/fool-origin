@@ -18,6 +18,11 @@ outputs = ["{out}/generated.o"]
 [build.steps.announce]
 run = ["cmake", "-E", "echo", "fool:link-object={out}/generated.o"]
 
+# Arguments reach the program exactly as written: `%PATH%` is not expanded (cmd.exe would), and an argument that ends in '\' does
+# not swallow the next one (cmd.exe's quoting would). run_steps.cmake looks for the echoed line.
+[build.steps.arguments]
+run = ["cmake", "-E", "echo", "percent=%PATH%", 'trail\', "next"]
+
 # Steps of another operating system are skipped. `--build` targets the host, so run_steps.cmake puts an operating system that
 # is not the host in place of @OTHER_OS@ (when it copies the project): the test passes on Windows, macOS and Linux alike.
 [build.steps.other_os_only]

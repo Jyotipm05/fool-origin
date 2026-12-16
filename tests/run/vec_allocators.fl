@@ -1,0 +1,82 @@
+/*
+   Run test: containers are generic over an allocator (`Vec<T, A: Allocator = Global>`). `Global` (the C heap) is the default; an
+   `ArenaAllocator` serves a vector or a string too, and so does an allocator written in the program, which also counts what it is asked for.
+*/
+// expect-exit: 0
+
+module tests:run:vec_allocators;
+
+#import @std:core;
+
+/* An allocator of the program's own: the C heap, plus a count of the requests (the count lives behind a pointer so copies agree). */
+class Counting {
+    requests: *i64;
+}
+
+impl Allocator for Counting {
+    fn allocate(this &self, bytes: usize, alignment: usize) -> *u8 {
+        *self.requests = *self.requests + 1;
+        return Global { }.allocate(bytes, alignment);
+    }
+
+    fn reallocate(this &self, block: *u8, old_bytes: usize, bytes: usize, alignment: usize) -> *u8 {
+        *self.requests = *self.requests + 1;
+        return Global { }.reallocate(block, old_bytes, bytes, alignment);
+    }
+
+    fn deallocate(this &self, block: *u8, bytes: usize, alignment: usize) {
+        *self.requests = *self.requests + 100;
+        Global { }.deallocate(block, bytes, alignment);
+    }
+}
+
+fn main() -> i32 {
+    var bad: i32 = 0;
+
+    /* the default allocator */
+    var plain: Vec<i32> = Vec<i32>::create();
+    plain << 1 << 2 << 3;
+    if (plain.len() != 3 || plain[2] != 3) { bad = bad + 1; }
+
+    /* the same type written out */
+    var named: Vec<i32, Global> = Vec<i32, Global>::with_capacity(8);
+    named += 7;
+    if (named.len() != 1 || named[0] != 7) { bad = bad + 1; }
+
+    /* an arena: growth copies or extends inside its pages, nothing is freed one by one */
+    var arena: Vec<i64, ArenaAllocator> = Vec<i64, ArenaAllocator>::with_allocator(ArenaAllocator::create(4096));
+    for (var i: i64 = 0; i < 100; i = i + 1) {
+        arena << i * 2;
+    }
+    if (arena.len() != 100 || arena[99] != 198 || arena[50] != 100) { bad = bad + 1; }
+
+    /* an allocator of the program: it is asked to allocate, grow (4 -> 8 -> 16) and finally to free */
+    var requests: i64 = 0;
+    {
+        var counted: Vec<i32, Counting> = Vec<i32, Counting>::with_allocator(Counting { requests: &requests });
+        for (var i: i32 = 0; i < 10; i = i + 1) {
+            counted << i;
+        }
+        if (counted.len() != 10 || counted[9] != 9) { bad = bad + 1; }
+        if (requests != 3) { bad = bad + 1; }    /* allocate 4, grow to 8, grow to 16 */
+    }
+    if (requests != 103) { bad = bad + 1; }      /* the drop of the vector freed the block (+100) */
+
+    /* strings take an allocator too; `String` alone is `String<Global>` */
+    var text: String = String::create();
+    text << "plain " << "text";
+    if (text.len() != 10) { bad = bad + 1; }
+    var in_arena: String<ArenaAllocator> = String<ArenaAllocator>::with_allocator(ArenaAllocator::create(1024));
+    for (var i: i32 = 0; i < 20; i = i + 1) {
+        in_arena << "ab";
+    }
+    if (in_arena.len() != 40 || in_arena[39] != 'b') { bad = bad + 1; }
+    var tally: i64 = 0;
+    {
+        var counted_text: String<Counting> = String<Counting>::with_allocator(Counting { requests: &tally });
+        counted_text << "hello";
+        if (tally != 1) { bad = bad + 1; }
+    }
+    if (tally != 101) { bad = bad + 1; }
+    return bad;
+}

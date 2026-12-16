@@ -1,14 +1,19 @@
 module std:core;
 
-impl String {
+impl String<A> {
     ctor create() {
+        self = String<A>::with_allocator(A::default());
+    }
+
+    ctor with_allocator(alloc: A) {
         self.data = Heap<char8>::dangling();   /* owns no memory while the capacity is 0 */
         self.length = 0;
         self.capacity = 0;
+        self.alloc = alloc;
     }
 
     ctor from_view(view: StringView) {
-        self = String::create();
+        self = String<A>::create();
         self.append(view);
     }
 
@@ -24,20 +29,20 @@ impl String {
         if (capacity <= self.capacity) {
             return;
         }
-        var block: *char8 = Heap<char8>::dangling();
+        var raw: *u8 = @reinterpret_cast<*u8>(0);
         if (self.capacity == 0) {
-            block = Heap<char8>::allocate(capacity);
+            raw = self.alloc.allocate(capacity, @align_of<char8>());
         } else {
-            block = Heap<char8>::reallocate(self.data, capacity);
+            raw = self.alloc.reallocate(@reinterpret_cast<*u8>(self.data), self.capacity, capacity, @align_of<char8>());
         }
-        if (@reinterpret_cast<usize>(block) == 0) {
+        if (@reinterpret_cast<usize>(raw) == 0) {
             Panic::abort("String::reserve: out of memory");
         }
-        self.data = block;
+        self.data = @reinterpret_cast<*char8>(raw);
         self.capacity = capacity;
     }
 
-    fn push(unit: char8) -> &String {
+    fn push(unit: char8) -> &String<A> {
         if (self.length == self.capacity) {
             var grown: usize = self.capacity * 2;   /* read before `self` is borrowed for the call */
             if (grown < self.capacity) {
@@ -51,7 +56,7 @@ impl String {
         return self;
     }
 
-    fn append(view: StringView) -> &String {
+    fn append(view: StringView) -> &String<A> {
         if (view.length == 0) {
             return self;
         }
@@ -84,7 +89,7 @@ impl String {
         return self.data;
     }
 
-    fn append_u64(value: u64) -> &String {
+    fn append_u64(value: u64) -> &String<A> {
         var count: usize = 1;
         var rest: u64 = value / 10;
         while (rest != 0) {
@@ -107,7 +112,7 @@ impl String {
         return self;
     }
 
-    fn append_i64(value: i64) -> &String {
+    fn append_i64(value: i64) -> &String<A> {
         if (value < 0) {
             self.push('-');
             /* Two's complement negation in unsigned arithmetic: right for the most negative value too. */
@@ -130,11 +135,11 @@ impl String {
 
     dtor() {
         if (self.capacity != 0) {
-            Heap<char8>::release(self.data);
+            self.alloc.deallocate(@reinterpret_cast<*u8>(self.data), self.capacity, @align_of<char8>());
         }
     }
 
-    fn operator<<(text: StringView) -> &String {
+    fn operator<<(text: StringView) -> &String<A> {
         return self.append(text);
     }
 

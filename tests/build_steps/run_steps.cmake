@@ -74,6 +74,7 @@ expect_success("first build")
 expect_log("first build" "build step 'generate'")
 expect_exit_status(42)
 expect_no_log("first build" "no-such-program")
+expect_log("first build: arguments passed as written" "percent=%PATH% trail\\\\ next")
 
 # 2. Second build: the steps with outputs are up to date and the directive of `announce` is still honoured.
 file(REMOVE "${EXE}")

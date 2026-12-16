@@ -1,14 +1,23 @@
 module std:core;
 
-impl Vec<T> {
+impl Vec<T, A> {
     ctor create() {
-        self.data = Heap<T>::dangling();   /* owns no memory while the capacity is 0 */
-        self.length = 0;
-        self.capacity = 0;
+        self = Vec<T, A>::with_allocator(A::default());
     }
 
     ctor with_capacity(capacity: usize) {
-        self = Vec<T>::create();     /* the whole object, then it can be used */
+        self = Vec<T, A>::with_capacity_in(capacity, A::default());
+    }
+
+    ctor with_allocator(alloc: A) {
+        self.data = Heap<T>::dangling();   /* owns no memory while the capacity is 0 */
+        self.length = 0;
+        self.capacity = 0;
+        self.alloc = alloc;
+    }
+
+    ctor with_capacity_in(capacity: usize, alloc: A) {
+        self = Vec<T, A>::with_allocator(alloc);     /* the whole object, then it can be used */
         self.reserve(capacity);
     }
 
@@ -33,20 +42,20 @@ impl Vec<T> {
         if (capacity > most) {
             Panic::abort("Vec::reserve: the capacity overflows the address space");
         }
-        var block: *T = Heap<T>::dangling();
+        var raw: *u8 = @reinterpret_cast<*u8>(0);
         if (self.capacity == 0) {
-            block = Heap<T>::allocate(capacity);
+            raw = self.alloc.allocate(capacity * element, @align_of<T>());
         } else {
-            block = Heap<T>::reallocate(self.data, capacity);
+            raw = self.alloc.reallocate(@reinterpret_cast<*u8>(self.data), self.capacity * element, capacity * element, @align_of<T>());
         }
-        if (@reinterpret_cast<usize>(block) == 0) {
+        if (@reinterpret_cast<usize>(raw) == 0) {
             Panic::abort("Vec::reserve: out of memory");
         }
-        self.data = block;
+        self.data = @reinterpret_cast<*T>(raw);
         self.capacity = capacity;
     }
 
-    fn push(value: T) -> &Vec<T> {
+    fn push(value: T) -> &Vec<T, A> {
         if (self.length == self.capacity) {
             if (self.capacity == 0) {
                 self.reserve(4);
@@ -85,7 +94,7 @@ impl Vec<T> {
         self.data[index] = value;
     }
 
-    fn operator<<(value: T) -> &Vec<T> {
+    fn operator<<(value: T) -> &Vec<T, A> {
         return self.push(value);
     }
 
@@ -119,7 +128,7 @@ impl Vec<T> {
     dtor() {
         self.truncate(0);
         if (self.capacity != 0 && @size_of<T>() != 0) {
-            Heap<T>::release(self.data);
+            self.alloc.deallocate(@reinterpret_cast<*u8>(self.data), self.capacity * @size_of<T>(), @align_of<T>());
         }
     }
 }

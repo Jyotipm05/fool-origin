@@ -32,6 +32,7 @@ module fool.buildscript;
 import fool.common;
 import fool.diagnostics;
 import fool.manifest;
+import fool.platform;
 
 namespace fool {
 
@@ -39,22 +40,20 @@ namespace fs = std::filesystem;
 
 bool quote_argument(std::string_view text, std::string& out) {
     if (text.find_first_of("\r\n") != std::string_view::npos) return false;
-#ifdef _WIN32
-    if (text.find('"') != std::string_view::npos) return false;
-    out += "\"" + std::string(text) + "\"";
-#else
     out += "'";
     for (const char c : text) {
         if (c == '\'') out += "'\\''";
         else out += c;
     }
     out += "'";
-#endif
     return true;
 }
 
 namespace {
 
+#ifndef _WIN32
+// The shell runs a step: the working folder and the variables are this process's, changed for the length of the call. (Windows
+// starts the program directly, with its own folder and variables: fool::platform::run_process.)
 std::optional<std::string> environment_variable(const std::string& name) {
 #ifdef _MSC_VER
     char* value = nullptr;
@@ -118,6 +117,7 @@ public:
     }
     [[nodiscard]] bool changed() const { return m_changed; }
 };
+#endif
 
 class Runner {
     const Manifest& m_manifest;
@@ -341,11 +341,27 @@ private:
     /// Runs the program with the step's folder and variables; its output goes to `capture`. -1 when it cannot be started.
     int execute(const std::vector<std::string>& argv, const fs::path& cwd, const std::vector<std::pair<std::string, std::string>>& variables,
                 const fs::path& capture, const std::string& where) {
+#ifdef _WIN32
+        // No cmd.exe in between: it would expand `%VAR%` inside quotes, and its quoting cannot pass an argument that ends in '\'.
+        std::error_code ec;
+        if (!fs::is_directory(cwd, ec)) {
+            fail(where + ": the folder '" + cwd.string() + "' does not exist");
+            return -1;
+        }
+        std::vector<platform::EnvironmentChange> changes;
+        for (const auto& [name, value] : variables) changes.emplace_back(name, value);
+        const platform::ProcessResult result = platform::run_process(argv, cwd, changes, capture);
+        if (!result.m_started) {
+            fail(where + ": " + result.m_error);
+            return -1;
+        }
+        return result.m_status;
+#else
         std::string command;
         for (const std::string& argument : argv) {
             if (!command.empty()) command += " ";
             if (!quote_argument(argument, command)) {
-                fail(where + ": the argument '" + argument + "' cannot be passed (a line break, or a double quote on Windows)");
+                fail(where + ": the argument '" + argument + "' cannot be passed (it contains a line break)");
                 return -1;
             }
         }
@@ -354,9 +370,6 @@ private:
             fail(where + ": cannot capture the output in '" + capture.string() + "'");
             return -1;
         }
-#ifdef _WIN32
-        command = "\"" + command + "\"";   // cmd.exe strips one pair of outer quotes
-#endif
         const WorkingFolderScope folder(cwd);
         if (!folder.changed()) {
             fail(where + ": the folder '" + cwd.string() + "' does not exist");
@@ -364,9 +377,6 @@ private:
         }
         const EnvironmentScope environment(variables);
         const int raw = std::system(command.c_str());
-#ifdef _WIN32
-        return raw;
-#else
         if (raw == -1) return -1;
         return WIFEXITED(raw) ? WEXITSTATUS(raw) : 128 + (WIFSIGNALED(raw) ? WTERMSIG(raw) : 0);
 #endif

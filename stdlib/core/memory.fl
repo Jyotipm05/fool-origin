@@ -20,16 +20,6 @@ impl ArenaAllocator {
         self.offset = 0;
     }
 
-    fn allocate(bytes: usize, align: usize) -> *u8 {
-        var aligned_offset = (self.offset + align - 1) & !(align - 1);
-        if aligned_offset + bytes > self.capacity {
-            return 0 as*u8; // Out of memory
-        }
-        var ptr = (self.buffer as usize + aligned_offset) as *u8;
-        self.offset = aligned_offset + bytes;
-        return ptr;
-    }
-
     fn reset() {
         self.offset = 0;
     }
@@ -37,6 +27,47 @@ impl ArenaAllocator {
     dtor() {
         if (self.buffer as usize) != 0 {
             sys_mem::os_free_pages(self.buffer, self.capacity);
+        }
+    }
+}
+
+impl Allocator for ArenaAllocator {
+    fn allocate(this &self, bytes: usize, alignment: usize) -> *u8 {
+        var aligned_offset = (self.offset + alignment - 1) & !(alignment - 1);
+        if (aligned_offset + bytes > self.capacity) {
+            return @reinterpret_cast<*u8>(0);   /* out of memory */
+        }
+        var block = @reinterpret_cast<*u8>(@reinterpret_cast<usize>(self.buffer) + aligned_offset);
+        self.offset = aligned_offset + bytes;
+        return block;
+    }
+
+    fn reallocate(this &self, block: *u8, old_bytes: usize, bytes: usize, alignment: usize) -> *u8 {
+        var start = @reinterpret_cast<usize>(self.buffer);
+        if (@reinterpret_cast<usize>(block) + old_bytes == start + self.offset) {
+            /* the newest block: grow or shrink it where it is */
+            if (@reinterpret_cast<usize>(block) - start + bytes > self.capacity) {
+                return @reinterpret_cast<*u8>(0);
+            }
+            self.offset = @reinterpret_cast<usize>(block) - start + bytes;
+            return block;
+        }
+        var fresh = self.allocate(bytes, alignment);
+        if (@reinterpret_cast<usize>(fresh) == 0) {
+            return fresh;
+        }
+        var keep = old_bytes;
+        if (bytes < keep) {
+            keep = bytes;
+        }
+        RawMemory::copy(fresh, block, keep);
+        return fresh;
+    }
+
+    fn deallocate(this &self, block: *u8, bytes: usize, alignment: usize) {
+        var start = @reinterpret_cast<usize>(self.buffer);
+        if (@reinterpret_cast<usize>(block) + bytes == start + self.offset) {
+            self.offset = @reinterpret_cast<usize>(block) - start;   /* the newest block goes back */
         }
     }
 }
