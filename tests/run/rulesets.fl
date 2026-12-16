@@ -1,0 +1,110 @@
+/*
+   Run test: rulesets, compile-time conditions on types that every type meeting them satisfies (structural, like C++ concepts).
+   A ruleset lists expressions that must compile (`requires (x: T) { x.len() -> usize; }`), conditions (`requires Other<T>;`,
+   `requires (N > 0);`, `requires T: Interface;`) and fields (`field T::len: usize;`); `ruleset Key<T> = A<T> && B<T>;` names a
+   combination. Bounds (`T: Sized`), `where` clauses, methods and fields that exist only `where` a condition holds, and
+   `@if Ruleset<T> { ... }` choose per instance.
+*/
+// expect-exit: 0
+
+module tests:run:rulesets;
+
+#import @std:core;
+
+interface Shape {
+    fn area(this &const self) -> i64;
+}
+
+ruleset HasLen<C> {
+    requires (c: &const C) {
+        c.len() -> usize;
+    }
+}
+
+ruleset Measured<T> {
+    field T::size: i64;
+}
+
+ruleset Small<T> = !Big<T>;
+
+ruleset Big<T> {
+    requires (t: &const T) {
+        t.weight() -> i64;
+    }
+}
+
+ruleset Drawable<T> = T: Shape && Measured<T>;
+
+class Square {
+    size: i64;
+}
+
+impl Shape for Square {
+    fn area(this &const self) -> i64 { return self.size * self.size; }
+}
+
+class Rope {
+    size: i64;
+    fn len(this &const self) -> usize;
+    fn weight(this &const self) -> i64;
+}
+
+fn Rope::len(this &const self) -> usize { return self.size as usize; }
+fn Rope::weight(this &const self) -> i64 { return self.size * 3; }
+
+fn length_of<C: HasLen>(c: &const C) -> usize {
+    return c.len();
+}
+
+fn describe<T>(x: &const T) -> i64 where Drawable<T> {
+    return x.area() + x.size;
+}
+
+fn is_small<T>(x: &const T) -> bool where Small<T> {
+    return true;
+}
+
+/* chosen per instance */
+fn weigh<T>(x: &const T) -> i64 {
+    @if Big<T> {
+        return x.weight();
+    } @else {
+        return -1;
+    }
+}
+
+class Holder<T> {
+    value: T;
+    cached: i64 where Big<T>;
+    fn heavy(this &const self) -> i64 where Big<T>;
+    fn get(this &const self) -> T;
+}
+
+fn Holder<T>::heavy(this &const self) -> i64 { return self.value.weight() + self.cached; }
+fn Holder<T>::get(this &const self) -> T { return self.value; }
+
+var failures: i32 = 0;
+
+fn expect(ok: bool) {
+    if (!ok) {
+        failures = failures + 1;
+    }
+}
+
+fn main() -> i32 {
+    var rope: Rope = Rope { size: 7 };
+    var square: Square = Square { size: 3 };
+    expect(length_of(&rope) == 7);
+    expect(describe(&square) == 12);
+    expect(weigh(&rope) == 21);
+    expect(weigh(&square) == -1);
+    expect(is_small(&square));
+
+    var heavy: Holder<Rope> = Holder<Rope> { value: rope, cached: 100 };
+    expect(heavy.heavy() == 121);
+    var light: Holder<Square> = Holder<Square> { value: square };   /* no `cached`: Square is not Big */
+    expect(light.get().size == 3);
+    expect(@size_of<Holder<Square>>() == 8);
+    expect(@size_of<Holder<Rope>>() == 16);
+    return failures;
+}

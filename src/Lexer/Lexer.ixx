@@ -42,7 +42,8 @@ enum class TokenKind : uint16_t {
     KwPub,           ///< 'pub'
     KwNamespace,     ///< 'namespace'
     KwClass,         ///< 'class'
-    KwRuleset,       ///< 'ruleset'
+    KwInterface,     ///< 'interface' a nominal set of functions a type promises with `impl Interface for Type`
+    KwRuleset,       ///< 'ruleset' a compile-time condition on types, met structurally (like a C++ concept)
     KwBlueprint,     ///< 'blueprint'
     KwEnum,          ///< 'enum'
     KwFn,            ///< 'fn'

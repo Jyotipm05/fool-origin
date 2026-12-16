@@ -55,6 +55,8 @@ public:
     void run() {
         InitState state;
         state.m_init.assign(m_owner->m_fields.size(), false);
+        // a field that exists only `where` a condition holds is set (if at all) inside `@if <condition>`, per instance
+        for (size_t i = 0; i < m_owner->m_fields.size(); ++i) state.m_init[i] = m_owner->m_fields[i].m_where != nullptr;
         for (const StmtNode* stmt : m_fn->m_body) statement(stmt, state);
         if (!state.m_dead) require_complete(state, m_fn->m_span, "the constructor ends");
     }
@@ -187,7 +189,7 @@ private:
             expression(assign->m_rhs, state);
             if (state.m_dead) return;
             const auto slot = static_cast<size_t>(index);
-            if (state.m_init[slot]) {
+            if (state.m_init[slot] && m_owner->m_fields[slot].m_where == nullptr) {
                 m_diag.error(assign->m_span, "field '" + name_of(m_owner->m_fields[slot].m_name) + "' is already initialized; a constructor sets each field once");
             }
             state.m_init[slot] = true;

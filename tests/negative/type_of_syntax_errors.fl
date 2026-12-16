@@ -1,0 +1,8 @@
+// Computed types are written `@name(expr)` or `@name<types>`.
+
+module tests:negative:type_of_syntax_errors;
+
+fn main() {
+    var a: @remove_ref<i32, i64> = 1; // expect-error: '@remove_ref' takes 1 type, not 2
+    var b: @if_type<true, i32, i64> = 1; // expect-error: Expected '(' around the condition of '@if_type'
+}

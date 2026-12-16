@@ -323,7 +323,7 @@ private:
         const std::vector<Token>& item = bound.m_values.front();
         for (size_t k = 0; k + 1 < item.size(); ++k) {
             switch (item[k].m_kind) {
-                case TokenKind::KwFn: case TokenKind::KwClass: case TokenKind::KwStruct: case TokenKind::KwEnum: case TokenKind::KwRuleset:
+                case TokenKind::KwFn: case TokenKind::KwClass: case TokenKind::KwStruct: case TokenKind::KwEnum: case TokenKind::KwInterface:
                 case TokenKind::KwBlueprint: case TokenKind::KwVar: case TokenKind::KwConst: case TokenKind::KwConstx: case TokenKind::KwNamespace:
                     if (item[k + 1].m_kind == TokenKind::Identifier) return item[k + 1];
                     break;

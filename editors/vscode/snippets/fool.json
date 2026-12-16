@@ -99,14 +99,14 @@
     ],
     "description": "Declare a consuming method with ownership transfer (this self)"
   },
-  "Ruleset": {
-    "prefix": "ruleset",
+  "Interface": {
+    "prefix": "interface",
     "body": [
-      "ruleset ${1:Equatable}<T> {",
+      "interface ${1:Equatable}<T> {",
       "\tfn ${2:equals}(this &const self, other: &const T) -> bool;",
       "}"
     ],
-    "description": "Declare a nominal capability contract (ruleset)"
+    "description": "Declare a nominal capability contract (interface)"
   },
   "Blueprint": {
     "prefix": "blueprint",
@@ -147,6 +147,16 @@
       "@if def(${1:FLAG}) && (${1:FLAG} == ${2:1})"
     ],
     "description": "Compile-time conditional attribute checking module configuration parameters"
+  },
+  "Ruleset": {
+    "prefix": "ruleset",
+    "body": [
+      "ruleset ${1:HasLen}<${2:T}> {",
+      "\trequires (${3:x}: &const $2) {",
+      "\t\t$3.${4:len}() -> ${5:usize};",
+      "\t}",
+      "}"
+    ],
+    "description": "Declare a compile-time condition on types (ruleset, like a C++ concept)"
   }
 }
-

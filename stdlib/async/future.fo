@@ -5,6 +5,6 @@ pub enum Poll<T> {
     Pending,
 }
 
-pub ruleset Future<T> {
+pub interface Future<T> {
     fn poll(this &self) -> Poll<T>;
 }

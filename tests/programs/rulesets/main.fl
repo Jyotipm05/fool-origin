@@ -1,10 +1,10 @@
 /*
-   Program test: a ruleset and its generic users are declared in one module, the types that keep the promise in another (and in the
+   Program test: an interface and its generic users are declared in one module, the types that keep the promise in another (and in the
    program's own module). The generic code runs the functions of the `impl` blocks of the module that instantiates it.
 */
 // expect-exit: 0
 
-module tests:programs:rulesets:main;
+module tests:programs:interfaces:main;
 
 #import @std:core;
 #import lib;

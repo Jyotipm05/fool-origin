@@ -31,6 +31,7 @@ const char* token_kind_to_str(TokenKind kind) {
         case TokenKind::KwPub: return "pub";
         case TokenKind::KwNamespace: return "namespace";
         case TokenKind::KwClass: return "class";
+        case TokenKind::KwInterface: return "interface";
         case TokenKind::KwRuleset: return "ruleset";
         case TokenKind::KwBlueprint: return "blueprint";
         case TokenKind::KwEnum: return "enum";
@@ -207,7 +208,8 @@ TokenKind Lexer::classify_keyword(std::string_view text) {
     if (text == "pub")       return TokenKind::KwPub;
     if (text == "namespace") return TokenKind::KwNamespace;
     if (text == "class")     return TokenKind::KwClass;
-    if (text == "ruleset")   return TokenKind::KwRuleset;
+    if (text == "interface")   return TokenKind::KwInterface;
+    if (text == "ruleset")     return TokenKind::KwRuleset;
     if (text == "blueprint") return TokenKind::KwBlueprint;
     if (text == "enum")      return TokenKind::KwEnum;
     if (text == "fn")        return TokenKind::KwFn;

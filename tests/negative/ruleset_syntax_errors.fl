@@ -1,0 +1,17 @@
+// A ruleset lists requirements on types; functions that types promise belong in an interface.
+
+module tests:negative:ruleset_syntax_errors;
+
+ruleset Printable<T> {
+    fn print(this &const self); // expect-error: a ruleset lists requirements, not functions
+}
+
+ruleset Container<C> {
+    type C::Item; // expect-error: associated types ('type C::Item;') are not supported yet
+}
+
+ruleset Unbounded { // expect-error: a ruleset is a condition on types: write its type parameters
+}
+
+fn bad<T>(x: T) where Printable { // expect-error: Expected '<' and the types the condition is about
+}

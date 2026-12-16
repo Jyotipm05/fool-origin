@@ -1,6 +1,6 @@
-module tests:programs:rulesets:lib;
+module tests:programs:interfaces:lib;
 
-pub ruleset Hashable {
+pub interface Hashable {
     fn hash(this &const self) -> u64;
 }
 

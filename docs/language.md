@@ -17,7 +17,7 @@ A module is spread over up to three kinds of file, each with a fixed job:
 
 | Extension | Role | May contain |
 | :--- | :--- | :--- |
-| `.fo` | interface | declarations only: constants, `class` / `struct` / `enum` / `ruleset` / `blueprint` definitions, function and method signatures. No function bodies. |
+| `.fo` | interface | declarations only: constants, `class` / `struct` / `enum` / `interface` / `ruleset` / `blueprint` definitions, function and method signatures. No function bodies. |
 | `.fl` | implementation | function and method bodies. Declares `module <name>;` and never imports its own `.fo`. |
 | `.fex` | overlay | foreign and platform-specific bindings, gated by `@target(...)`. |
 
@@ -41,7 +41,7 @@ the stem suffix: `memory_posix.fex`, `mutex_linux.fex`, `file_windows.fl`, `..._
 - **Characters:** `'a'`, `'é'`, `'\u{1F600}'`, `'\n'` is one Unicode scalar value, a `char`. An ASCII literal also fits a `char8` (one UTF-8
   code unit) when its context asks for one (`var unit: char8 = 'z'`). A character literal is never an integer (`var n: u32 = 'a'` is an error:
   write `'a' as u32`). The escapes are the ones of strings; exactly one character is allowed.
-- **Keywords:** `import module pub namespace class struct enum ruleset blueprint impl fn async await this var const constx ref
+- **Keywords:** `import module pub namespace class struct enum interface ruleset blueprint impl fn async await this var const constx ref
   return if else for in while break continue true false null as`. `in` and `ref` are reserved and not used by any construct yet.
 - **Marker characters:** `#import` (import directive), `@` (compile-time directive, never an operator),
   `$` (the `$serialize` attribute), `&` (address-of, reference types, and reflection when followed by
@@ -355,7 +355,7 @@ builds; the steps above stay its fallback and need nothing but the system's tool
 
 ### Visibility: `pub`
 
-A function, variable, constant, class, struct, enum, ruleset or blueprint is **private to its file** unless it is
+A function, variable, constant, class, struct, enum, interface, ruleset or blueprint is **private to its file** unless it is
 written `pub`:
 
 ```fool
@@ -372,7 +372,7 @@ pub class Counter { ... }
   makes the `fn make() -> Counter { ... }` in `store.fl` public; you do not repeat it.
 - **Members.** Fields and methods of a class or struct are private to the file unless each is written `pub` *inside* the
   class body (`pub n: i32;`, `pub fn bump(this &self);`). A type being `pub` does not make its members public.
-  Enum variants follow their enum; the functions of a ruleset or blueprint follow it.
+  Enum variants follow their enum; the functions of an interface or blueprint follow it.
 - A use of a private name from another unit is an error that names the file and points at the declaration
   (`function 'helper' is private to 'store.fo'; declare it `pub` to use it from another file`).
 
@@ -433,7 +433,7 @@ integer behind them (`(c as u32) - ('0' as u32)`). A `char` literal that is a su
 and sockets work with `u8` (`Span<u8>`, `Vec<u8>`, `File::read`), and text with `char8` (`String::push(unit: char8)`, `StringView.bytes`,
 `as_c_str() -> *const char8`); `@reinterpret_cast` moves between them where bytes become text.
 
-A type name must name something: a primitive, a class, struct, enum, ruleset or blueprint of this module or an imported one, or
+A type name must name something: a primitive, a class, struct, enum, interface, ruleset or blueprint of this module or an imported one, or
 a type parameter in scope. Anything else is `unknown type 'Name'`. (Checking one file on its own, `foolc file.fl`, cannot see the
 types of its imports and of its same-stem `.fo` file, so this error is reported in project mode: `foolc --project`, `--build`.)
 
@@ -509,7 +509,7 @@ enum Shape {
 - Fields are written `name: Type;` and laid out in declaration order with natural C alignment.
 - A class declares its methods without bodies (in the `.fo`, or at the top of the `.fl`); the definition is outside:
   `fn Counter::bump(this &self, by: i32) -> i32 { ... }`. The two must agree (checked).
-- There is **no inheritance**. Shared behaviour is expressed with rulesets.
+- There is **no inheritance**. Shared behaviour is expressed with interfaces, and conditions on generic types with rulesets.
 - Struct literal: `Vec2 { x: 1.0, y: 2.0 }`; an optional field that the literal leaves out starts as `null`.
 - Duplicate fields, variants and definitions are errors.
 
@@ -581,23 +581,42 @@ type. The type arguments come from the written type (`Option<f64>::None`), else 
 return type, a declared variable, an argument), else from the payload values: `Option::Some(5)` is an `Option<i32>`. A
 variant like `Option::None` with nothing to tell `T` is "not lowerable yet" and asks for the type.
 
-### Rulesets and blueprints
+### Interfaces, rulesets and blueprints
+
+Fool has two ways to put rules on types:
+
+- An **interface** is nominal: a set of functions that a type promises in an `impl Interface for Type` block. It is how a type
+  says what it can do, and (later) what a view `&Interface` dispatches through.
+- A **ruleset** is structural: a compile-time condition on types that every type meeting it satisfies, with nothing written by
+  the type itself (like a C++ concept). It never exists at run time.
 
 ```fool
-ruleset Equatable<T> {                // nominal capability: what a type must offer
+interface Equatable<T> {               // nominal: what a type promises
     fn equals(this &const self, other: &const T) -> bool;
 }
-ruleset Printable<T: Equatable> {     // a bound on a parameter
-    fn to_string(this &const self) -> StringView;
+
+ruleset HasLen<C> {                    // structural: what must compile for C
+    requires (c: &const C, i: usize) {
+        c.len() -> usize;              // must compile and give exactly usize
+        c.get(i);                      // must compile
+        c.first() -> Equatable;        // the result's type must meet a ruleset or implement an interface
+    }
+    requires Movable<C>;               // another ruleset (or interface) applied to types
+    requires C: Shape;                 // C implements the interface Shape (or meets the ruleset)
+    field C::capacity: usize;          // a field of that name and type
 }
+
+ruleset Key<T> = Hashable<T> && Equatable<T> && !Pointer<T>;   // a combination, with && || !
 
 blueprint VectorMath<SIMD: bool = false> {   // a compile-time template of functions
     fn dot_product(a: *const f32, b: *const f32, len: usize) -> f32;
 }
 ```
 
-Rulesets replace inheritance and C++ concepts. A type keeps a ruleset's promise in an `impl Ruleset for Type` block, which may
-be written in any module (the ruleset's, the type's, or a third one that sees both) and also for scalars:
+#### Interfaces
+
+A type keeps an interface's promise in an `impl Interface for Type` block, which may be written in any module (the interface's,
+the type's, or a third one that sees both) and also for scalars:
 
 ```fool
 impl Equatable<Point> for Point {
@@ -609,13 +628,58 @@ impl Hashable for i32 {
 ```
 
 The functions of the block are ordinary public functions of the type (`p.equals(q)`); they write their own receiver. The checker
-requires every function of the ruleset (one with a body is a default and may be left out) with the same receiver, parameters and
-result, the ruleset's type parameters read as the arguments of the `impl`; a function the ruleset does not have belongs in a plain
-`impl Type` block. A bound (`fn f<K: Hashable>`, `class Table<K: Hashable>`) is enforced when the generic is instantiated:
-the type argument must have an `impl` of the ruleset (numbers satisfy `Equatable`, `Comparable` and `Numeric` by themselves). That
-error is reported by `--build` / `--dump-hir` (the stage that instantiates), not by a plain check, because the arguments are
-only known there. A class that is generic over its own `impl` (`impl Hashable for Box<T>`) and default methods of rulesets are not
-done yet.
+requires every function of the interface (one with a body is a default and may be left out) with the same receiver, parameters and
+result, the interface's type parameters read as the arguments of the `impl`; a function the interface does not have belongs in a plain
+`impl Type` block. Numbers implement `Equatable`, `Comparable` and `Numeric` by themselves. A class that is generic over its own
+`impl` (`impl Hashable for Box<T>`) and default methods of interfaces are not done yet.
+
+#### Rulesets
+
+A ruleset's body lists requirements, all of which must hold:
+
+| Requirement | Meaning |
+| :--- | :--- |
+| `requires (x: &const T, n: usize) { expr; }` | each expression compiles, with `x` and `n` made-up values of those types (never evaluated) |
+| `expr -> Type;` | ...and its type is exactly `Type` (a reference to it counts) |
+| `expr -> Ruleset;` / `expr -> Interface;` | ...and its type meets the ruleset or implements the interface |
+| `requires Other<T>;` | another ruleset or interface, applied to types |
+| `requires T: Name;` | `T` implements the interface `Name` (or meets the ruleset `Name`) |
+| `requires (expr);` | a constant `bool` condition (`(N > 0)`); folded from literals and operators |
+| `field T::name: Type;` | `T` has a field `name` of type `Type` |
+
+`ruleset Name<T> = <condition>;` names a combination of conditions. Conditions combine with `&&`, `||` and `!`, and group with
+parentheses.
+
+A ruleset is used where generics are written:
+
+```fool
+fn length_of<C: HasLen>(c: &const C) -> usize { return c.len(); }      // a bound
+fn store<T, U>(a: T, b: U) where Key<T> && (U: Shape || HasLen<U>);     // a where clause
+
+class Vec<T> {
+    data: *T;
+    hash_cache: u64 where Hashable<T>;                  // a field only in the instances that meet it (no bytes otherwise)
+    fn sort(this &self) where Comparable<T>;            // a method only callable where it holds
+}
+
+fn print<T>(x: &const T) {
+    @if Printable<T> { x.print(); }                     // a branch chosen for each instance
+    @else { print_bytes(x); }
+}
+```
+
+Conditions are checked when a generic is instantiated (by `--build` and `--dump-hir`), like C++ concepts: the body of a generic
+is not checked against them beforehand. A failure names the condition and the first requirement that failed:
+
+```
+type 'Socket' does not meet ruleset 'Key', which 'K' of 'Table' requires: 'Hashable<Socket>' is not met: 'x.hash()' does not compile: ...
+```
+
+Calling a method whose `where` fails, or using a field that an instance leaves out, is an error that names the condition. A
+constructor or struct literal need not set a field with `where`; set it inside `@if Condition<T> { ... }`.
+
+Not done yet: associated types (`type C::Item;`), `nothrow` requirements, `@size_of` inside constant conditions, choosing
+between overloads by the more specific condition, and `impl Ruleset` as a parameter type.
 
 ---
 
@@ -641,7 +705,7 @@ A `const` / `constx` binding must have an initializer. A variable needs a type o
 
 As in Rust, **items are order independent and statements are strictly ordered**.
 
-- *Items* are functions, methods, classes, structs, enums, rulesets, blueprints and module-level variables and constants. They
+- *Items* are functions, methods, classes, structs, enums, interfaces, rulesets, blueprints and module-level variables and constants. They
   may be used above the place they are declared, in any file of the module, with no forward declaration.
 - *Statements* run in order, so a local variable (or parameter, `for` variable or `match` binding) can only be used below the
   statement that declares it; using it above is an error: `'b' is used before its declaration`.
@@ -851,7 +915,7 @@ Every owner of the standard library works this way: `Vec`, `String`, `Utf8String
 
 Containers are generic over their allocator, as in C++ and Rust, with the C heap as the default: `Vec<T, A: Allocator = Global>` and
 `String<A: Allocator = Global>`; `Vec<i32>` and `String` mean `Vec<i32, Global>` and `String<Global>`. The container owns one `A`
-(`Global` has no state, so it costs nothing). The `Allocator` ruleset has three functions on bytes: `allocate(bytes, alignment) ->
+(`Global` has no state, so it costs nothing). The `Allocator` interface has three functions on bytes: `allocate(bytes, alignment) ->
 *u8` (null when there is no memory), `reallocate(block, old_bytes, bytes, alignment) -> *u8` and `deallocate(block, bytes, alignment)`.
 
 ```fool
@@ -859,14 +923,14 @@ var plain: Vec<i32> = Vec<i32>::create();                                       
 var arena: Vec<i64, ArenaAllocator> = Vec<i64, ArenaAllocator>::with_allocator(ArenaAllocator::create(4096));
 ```
 
-`create` and `with_capacity` make the allocator with `A::default()` (the `Default` ruleset: `static fn default() -> Self`), so they
+`create` and `with_capacity` make the allocator with `A::default()` (the `Default` interface: `static fn default() -> Self`), so they
 exist for allocators that have one; `with_allocator(alloc)` and `with_capacity_in(capacity, alloc)` take it. A program's own allocator
 is a class with `impl Allocator for MyAlloc { ... }`. `ArenaAllocator` is a bump allocator: it grows its newest block in place, copies
 other blocks, and frees everything at once when it is dropped (the containers that hold it go with it). Not done yet: a container
 that borrows an allocator instead of owning it, `HashMap`'s hasher parameter, and a fallible `try v.push(x)` for out-of-memory.
 
 `A::default()` shows a general rule of generic code: `T::name(...)` calls a function without receiver of the type argument (a class
-function, or one of an `impl Ruleset for i32` block). A ruleset may declare such a function (`static fn default() -> Self;`, where
+function, or one of an `impl Interface for i32` block). An interface may declare such a function (`static fn default() -> Self;`, where
 `Self` is the type that keeps the promise).
 
 ### Defaults and named arguments
@@ -1095,7 +1159,7 @@ holds for ordinary method calls. `this &self` operators need a mutable left oper
 | `@static_cast<T>(x)` | numeric conversions, `*void` ⇄ `*U`, `&T` → `*T`, adding `const`; constants that do not fit are errors |
 | `@reinterpret_cast<T>(x)` | pointer ⇄ pointer, pointer ⇄ pointer-sized integer |
 | `@bit_cast<T>(x)` | reinterpret the bytes of a value of exactly the same size |
-| `@dynamic_cast<*T>(x)` | checked downcast of a ruleset view; `null` when the dynamic type differs (type-checked only) |
+| `@dynamic_cast<*T>(x)` | checked downcast of an interface view; `null` when the dynamic type differs (type-checked only) |
 
 ### Size and alignment
 
@@ -1103,6 +1167,38 @@ holds for ordinary method calls. `this &self` operators need a mutable left oper
 (`T` may be a primitive, pointer, class, enum or a type parameter, which then means the argument of the instance). They are what
 a collection needs to allocate its buffer (`count * @size_of<T>()`). They are computed by the backend, so they cannot be used in a
 `constx` initializer yet.
+
+### Computed types: `@type_of` and type functions
+
+A type can be computed from an expression or from other types, wherever a type is written (variables, parameters, results,
+fields, generic arguments, casts, `@size_of<...>`):
+
+```fool
+var small: i32 = 5;
+var big: @type_of(small) = 7;                          // i32
+var exact: @ref_type_of(small) = &small;               // &i32: a place is a reference
+
+fn add<A, B>(x: A, y: B) -> @type_of(x + y) { return x + y; }   // the parameters are in scope in the result
+fn twice(x: i64, y: @type_of(x)) -> i64 { ... }                  // and in the types of the parameters after them
+
+var r: @type_of(halve(@declval<f64>())) = 1.5;         // @declval<T>(): a value of T, only for its type
+```
+
+| Form | Gives |
+| :--- | :--- |
+| `@type_of(expr)` | the type of `expr`, with a reference removed (`&T` gives `T`; pointers stay). Like C++ `std::remove_cvref_t<decltype(expr)>` |
+| `@ref_type_of(expr)` | the exact type: a variable, field, element or dereference is `&T` (`&const T` when read-only); like C++ `decltype((expr))` |
+| `@declval<T>()` | a value of `T` that does not exist: only inside `@type_of`, `@ref_type_of` and ruleset requirements (an error elsewhere) |
+| `@remove_ref<T>` | `T` without a reference |
+| `@remove_const<T>` | a pointer or reference to a mutable pointee (`*const i32` gives `*i32`) |
+| `@pointee<T>` | what a pointer or reference points to |
+| `@result_of<F, A, B>` | the result of calling the function type `F` with arguments of types `A`, `B` |
+| `@if_type<(cond), A, B>` | `A` when the constant `cond` is true, else `B`; the condition is written in parentheses |
+
+The expression of `@type_of` is checked but never evaluated: nothing runs, moves or drops, and no code is generated
+(`@type_of(count_call())` does not call it). Inside a generic it is worked out for each instance. A type that depends on itself
+(`fn f() -> @type_of(f())`) is an error. The condition of `@if_type` is folded from literals and their operators; `@size_of`
+cannot be part of it yet.
 
 ### Calls
 
@@ -1264,7 +1360,8 @@ missed error is possible but a wrong one should not be.
   keeping its state). The build steps and `[link]` settings above are the base for it.
 - **More pattern matching.** `match` covers enum variants and their payload (see above). There are no nested patterns,
   no matching on integers or strings, and no guards.
-- **Ruleset default methods and bounds on `impl Ruleset for Box<T>`**, and the runtime test behind `@dynamic_cast`.
+- **Interface default methods and bounds on `impl Interface for Box<T>`**, and the runtime test behind `@dynamic_cast`.
+- **More of rulesets:** associated types (`type C::Item;`), `nothrow` requirements, `@size_of` in constant conditions, choosing an overload by the more specific condition, `impl Ruleset` as a parameter type.
 - **Iteration over collections** and any use of `in`; `++` / `--`. Operators declared by a class cannot be overloaded by argument type, and unary operators (`-x`, `!x`) cannot be declared.
 - **`deserialize`**, compile-time evaluation of reflection, serialization code.
 - **Generics:** constant generic arguments, and checking a generic's body once against its bounds (bodies are checked when

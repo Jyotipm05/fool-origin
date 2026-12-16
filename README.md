@@ -15,7 +15,7 @@
   - [2h. Loops](#2h-loops)
   - [3. Explicit Receivers](#3-explicit-receivers)
   - [4. Middle & Trailing Parameter Defaults](#4-middle--trailing-parameter-defaults)
-  - [5. Nominal Capability Rulesets & Blueprints](#5-nominal-capability-rulesets--blueprints)
+  - [5. Interfaces, Rulesets & Blueprints](#5-interfaces-rulesets--blueprints)
   - [6. Directive-Only Attribute System (@)](#6-directive-only-attribute-system-)
 - [Documentation (`docs/`)](#documentation)
 - [Repository Structure](#repository-structure)
@@ -38,7 +38,7 @@ Fool replaces legacy C/C++ header files and monolithic source translation units 
 
 | Extension | Role | Contents | Invariants |
 | :--- | :--- | :--- | :--- |
-| **`.fo`** | **Interface Blueprint** | Declarations, nominal `ruleset` capability bounds, `class` memory layouts, `blueprint` templates, and public function signatures. | **Zero executable bodies**. Cached as Binary Module Interfaces (`.flbmi`, see below). |
+| **`.fo`** | **Interface Blueprint** | Declarations, nominal `interface` contracts, `ruleset` conditions, `class` memory layouts, `blueprint` templates, and public function signatures. | **Zero executable bodies**. Cached as Binary Module Interfaces (`.flbmi`, see below). |
 | **`.fl`** | **Implementation Unit** | Pure Fool algorithmic logic, method bodies, and state machine step transitions. | Declares `module <name>;`. **Never self-imports its companion `.fo`**. External `#import` allowed. |
 | **`.fex`** | **External / Platform Overlay** | Foreign ABI bindings (`@extern("C")`, `@extern("llvm")`), kernel syscalls, and target-specific overrides. | Gated by `@target(os = "...", arch = "...")`. Merged in Pass 0. |
 
@@ -48,12 +48,12 @@ Declarations are private to their file unless written `pub` (files sharing a nam
 
 Pairing every `.fo` with a `.fl` is the preferred layout but not required: a `.fo` on its own is a valid, complete module
 (types, constants and signatures whose implementation lives elsewhere), and importers type-check their calls against it.
-(`tests/project/interface_only`, and `stdlib/core/rulesets.fo` / `stdlib/sys/*.fo` in the standard library.)
+(`tests/project/interface_only`, and `stdlib/core/interfaces.fo` / `stdlib/sys/*.fo` in the standard library.)
 
 ```mermaid
 flowchart TD
     subgraph Fool Source Triad
-        FO[".fo (Interface Blueprint)\n- ruleset definitions\n- class fields & layouts\n- function signatures"]
+        FO[".fo (Interface Blueprint)\n- interface and ruleset definitions\n- class fields & layouts\n- function signatures"]
         FL[".fl (Implementation)\n- algorithmic bodies\n- method implementations"]
         FEX[".fex (Foreign ABI & Overlay)\n- @extern('C') / @extern('llvm')\n- @target(os, arch) overrides"]
     end
@@ -132,7 +132,7 @@ Everything else is spelled as a named cast, `@name<T>(expr)`, and is validated b
 | Cast | Allowed conversions | Rejected with an error |
 | :--- | :--- | :--- |
 | `@static_cast<T>(x)` | integer / float / `bool`-to-integer conversions, `*void` ⇄ `*U`, `&T` → `*T`, adding `const` | pointer ⇄ integer, unrelated pointee types, removing `const`, `*T` → `&T`, anything → `bool` (compare explicitly), a **constant** that does not fit the target |
-| `@dynamic_cast<*T>(x)` | checked downcast of a ruleset view (`&Shape` / `*Shape`) to a class or struct pointer; the result is `null` when the dynamic type is not `T` | non-pointer target, primitive / ruleset / enum target, operand that is not a ruleset view, removing `const` |
+| `@dynamic_cast<*T>(x)` | checked downcast of an interface view (`&Shape` / `*Shape`) to a class or struct pointer; the result is `null` when the dynamic type is not `T` | non-pointer target, primitive / ruleset / enum target, operand that is not a ruleset view, removing `const` |
 | `@reinterpret_cast<T>(x)` | pointer ⇄ pointer, pointer ⇄ **pointer-sized** integer (`usize` / `isize`, width taken from `--target`), `&T`/`*T` → `*U` | removing `const`, producing a reference, any other pair (it points you to `@static_cast` or `@bit_cast`) |
 | `@bit_cast<T>(x)` | reinterpret the bytes of a value as another type of **exactly the same size** (`f32` ⇄ `u32`, a struct ⇄ an integer, ...) | different sizes (both are printed), references, types of unknown size |
 
@@ -151,7 +151,7 @@ var sq    = @dynamic_cast<*Square>(shape);    // null unless `shape` really is a
   `constx ONE_BITS: u32 = @bit_cast<u32>(@static_cast<f32>(1.0));`. Pointer casts are never constant.
 - Type information is inferred conservatively (literals adapt to the type they are cast through; generics and values
   of unknown type skip the check instead of guessing).
-- `@dynamic_cast` is only type-checked today: classes do not declare which rulesets they implement and there is no
+- `@dynamic_cast` is only type-checked today: classes do not declare which interfaces they implement and there is no
   code generator yet, so conformance and the runtime type test are future work.
 
 ### 2d. Optional Types (`T?`)
@@ -351,25 +351,34 @@ Inside a call's argument list `name = value` is always a label, never an assignm
 
 ---
 
-### 5. Nominal Capability Rulesets & Blueprints
+### 5. Interfaces, Rulesets & Blueprints
 
-Fool deliberately rejects class inheritance in favor of pure data structures and nominal capability bounds (`ruleset`):
+Fool deliberately rejects class inheritance in favor of pure data structures, nominal interfaces (`interface`, kept with
+`impl Interface for Type`) and structural conditions on generic types (`ruleset`, like C++ concepts):
 
 ```fool
-// ruleset definition (C++ concept / Rust trait equivalent)
-ruleset Equatable<T> {
+// interface: what a type promises (Rust trait equivalent)
+interface Equatable<T> {
     fn equals(this &const self, other: &const T) -> bool;
 }
 
-ruleset Printable<T: Equatable> {
-    fn to_string(this &const self) -> StringView;
+// ruleset: what must compile for a type (C++ concept equivalent); met by every type that satisfies it
+ruleset HasLen<C> {
+    requires (c: &const C) { c.len() -> usize; }
 }
+ruleset Key<T> = Hashable<T> && !Pointer<T>;
+
+fn length_of<C: HasLen>(c: &const C) -> usize { return c.len(); }
+fn sort<T>(v: &Vec<T>) where Comparable<T>;
 
 // Monomorphized compile-time template
 blueprint VectorMath<SIMD: bool = false> {
     fn dot_product(a: *const f32, b: *const f32, len: usize) -> f32;
 }
 ```
+
+Types can also be computed: `@type_of(expr)` (C++ `decltype`), `@ref_type_of`, `@declval<T>()` and type functions such as
+`@remove_ref<T>` and `@if_type<(cond), A, B>` (see `docs/language.md`, "Computed types").
 
 ---
 
@@ -414,11 +423,12 @@ Dependent modules cleanly supply configuration values down to dependencies witho
 
 ## Documentation
 
-Three documents in [`docs/`](docs/) go deeper than this README:
+Four documents in [`docs/`](docs/) go deeper than this README:
 
 - [`docs/language.md`](docs/language.md): the Fool language itself, from lexical rules to modules, types, statements and directives.
 - [`docs/macros.md`](docs/macros.md): declarative macros (implemented: `macro name(...) -> stmts { ... }`, `$name(...)`, `foolc --expand`) and the design of procedural macros: what C++, Rust and Jai teach, the `$` syntax, hygiene, expansion pipeline and the debugging tools.
 - [`docs/source-structure.md`](docs/source-structure.md): how the `foolc` source tree is organised, which module does what, and how a file travels through the passes.
+- [`docs/roadmap.md`](docs/roadmap.md): what is still to build and improve, how to depend less on other languages while keeping interop, and the plan for compiling `foolc` with itself.
 
 ---
 
@@ -457,7 +467,7 @@ fool-origin/
 │   └── main.cpp               # Driver CLI (file / project / expect-error test modes)
 ├── docs/                      # language.md (the language) and source-structure.md (the compiler's source tree)
 ├── stdlib/                    # Standard Library (64 files across 7 subsystems)
-│   ├── core/                  # memory, span, vec, string, panic, atomic, rulesets
+│   ├── core/                  # memory, span, vec, string, panic, atomic, interfaces
 │   ├── io/                    # file I/O, platform syscall bindings
 │   ├── sync/                  # mutex, channel, platform futex/wait
 │   ├── async/                 # event loops (epoll, kqueue, iocp, wasm), futures
@@ -504,7 +514,7 @@ is used as; the rest is explicit.
 | integer to a wider integer of the same signedness; unsigned to a strictly wider signed integer | narrowing, or changing signedness (`i64`→`i32`, `u32`→`i32`) |
 | `f32` to `f64` | `f64`→`f32`; integer ↔ float; `bool` ↔ number (`x != 0`) |
 | `&T` ↔ `*T`; adding `const` to a view | removing `const`; changing a primitive pointee (`*i32`→`*u8`); integer → pointer |
-| class `A` to class `A` | class `A` to unrelated class `B` (rulesets and enums are not judged: conformance is not modelled) |
+| class `A` to class `A` | class `A` to unrelated class `B` (interfaces and enums are not judged: conformance is not modelled) |
 
 Where it applies: initializers, assignments, `return`, call arguments (non-generic callees), struct-literal fields,
 arithmetic/comparison operands (one side must convert to the other), `&&`/`||` operands, and `if`/`while` conditions,
@@ -712,7 +722,7 @@ is a `clang` (`--clang <path>`, else `$FOOL_CLANG`, else `clang` on the PATH; `-
   `perl Configure` + `make` and link it (`docs/language.md`, "Build steps and linking"). Dynamic linking and hot reloading
   are planned on top of it.
 - **What is not emitted yet.** Globals whose initial value is not a literal, except a `constx` (`constx N: i32 = 2 + 3;` is stored
-  with the folded value); ruleset and blueprint dispatch, and passing a class, an enum with payloads, a value-holding optional or a function value to a C function
+  with the folded value); interface and blueprint dispatch, and passing a class, an enum with payloads, a value-holding optional or a function value to a C function
   (the C layout is not implemented).
   A function that uses one is not dropped silently: the IR lists it as `; not emitted: <function>: <reason>`. A build
   follows the calls from `main` and refuses only what `main` can reach (`cannot build: N function(s) that 'main' reaches
@@ -728,6 +738,8 @@ is a `clang` (`--clang <path>`, else `$FOOL_CLANG`, else `clang` on the PATH; `-
 | Pass 2 checks listed above, named casts | Implemented (name/type resolution is structural, not a full type system) |
 | Expression types and implicit-conversion checks (`--dump-types`) | Implemented (conservative, see above) |
 | Generics instantiation | Implemented in HIR lowering (monomorphization, see "HIR v1"); the checker still treats generic parameters as unknown types |
+| Rulesets (`ruleset`, `requires`, `field`, `&&`/`||`/`!`), bounds, `where` on functions, methods and fields, `@if Ruleset<T>` | Implemented (checked at instantiation; no associated types, `nothrow` or overloading by condition yet) |
+| Computed types: `@type_of`, `@ref_type_of`, `@declval`, `@remove_ref`, `@remove_const`, `@pointee`, `@result_of`, `@if_type` | Implemented |
 | Opt-in borrow checker (`--check-borrow`) | Implemented (intra-procedural, see below) |
 | BMI cache (`.flbmi`): SHA-256 keyed parse-tree cache (`--cache`) | Implemented (see below) |
 | Bound calls: canonical argument slots, defaults filled (`--dump-calls`) | Implemented (`name: v` and `name = v` labels) |
@@ -769,7 +781,7 @@ The `examples/` directory contains verified test cases:
 | [`01_basics`](examples/01_basics.fo) | `constx`, `const` immutable variables, `=` mutable variables, control flow. |
 | [`02_receivers_and_mutability`](examples/02_receivers_and_mutability.fo) | `this &const self`, `this &self`, `this self`, `*T` vs `*const T`. |
 | [`03_middle_defaults`](examples/03_middle_defaults.fo) | Middle and trailing default parameters in functions and `async fn`. |
-| [`04_rulesets_and_blueprints`](examples/04_rulesets_and_blueprints.fo) | Nominal contracts (`ruleset`), monomorphized templates (`blueprint`). |
+| [`04_rulesets_and_blueprints`](examples/04_rulesets_and_blueprints.fo) | Nominal contracts (`interface`), monomorphized templates (`blueprint`). |
 | [`05_target_pruning`](examples/05_target_pruning.fex) | Foreign ABI bindings and Pass 0 `@target(...)` pruning. |
 | [`06_full_program`](examples/06_full_program.fo) | End-to-end sample application with `#import` and state transitions. |
 | [`07_import_templates`](examples/07_import_templates.fo) | Parameterized module imports (`#import mod<A=..., B=...>;`), replacing C++ `#define`. |

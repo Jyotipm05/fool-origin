@@ -1,5 +1,5 @@
 /*
-   A type name that is no primitive, no class, struct, enum, ruleset or blueprint, and no type parameter in scope is an error
+   A type name that is no primitive, no class, struct, enum, interface or blueprint, and no type parameter in scope is an error
    wherever a type is written. Type parameters of the function, the method and the class around are in scope.
 */
 

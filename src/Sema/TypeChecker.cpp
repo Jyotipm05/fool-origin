@@ -52,6 +52,8 @@ namespace fool {
                     return nominal_name(type->m_inner);
                 case TypeNodeKind::Never:
                 case TypeNodeKind::Function:
+                case TypeNodeKind::TypeOf:
+                case TypeNodeKind::Intrinsic:
                     return INVALID_SYMBOL_ID;
             }
             return INVALID_SYMBOL_ID;
@@ -98,7 +100,7 @@ namespace fool {
             if (decl != nullptr && !decl->m_file.empty()) diag.set_current_file(std::string(decl->m_file));
         }
 
-        /// A type as written, with the names of `substitution` replaced: how a ruleset's signature reads for one `impl`.
+        /// A type as written, with the names of `substitution` replaced: how an interface's signature reads for one `impl`.
         std::string render_type(const TypeNode *type, const std::unordered_map<SymbolID, std::string> &substitution) {
             if (type == nullptr) return "()";
             std::string out;
@@ -121,6 +123,8 @@ namespace fool {
                 case TypeNodeKind::Reference: return std::string(type->m_is_const ? "&const " : "&") + render_type(type->m_inner, substitution);
                 case TypeNodeKind::Optional: return render_type(type->m_inner, substitution) + "?";
                 case TypeNodeKind::Never: return "!";
+                case TypeNodeKind::TypeOf:
+                case TypeNodeKind::Intrinsic: return type_to_string(type);
                 case TypeNodeKind::Function: {
                     out = "fn(";
                     for (size_t k = 0; k < type->m_param_types.size(); ++k) out += (k == 0 ? "" : ", ") + render_type(type->m_param_types[k], substitution);
@@ -165,6 +169,7 @@ namespace fool {
                 const SymbolID name = type->m_path.back();
                 const DeclNode *decl = m_pass0.find_class(name);
                 if (decl == nullptr) decl = m_pass0.find_enum(name);
+                if (decl == nullptr) decl = m_pass0.find_interface(name);
                 if (decl == nullptr) decl = m_pass0.find_ruleset(name);
                 if (decl == nullptr) decl = m_pass0.find_blueprint(name);
                 const bool is_parameter = is_generic_parameter(name) ||
@@ -189,8 +194,70 @@ namespace fool {
                 check_type_access(type->m_inner, span, generics_of);
                 return;
             case TypeNodeKind::Never:
+            case TypeNodeKind::TypeOf:   // its expression is checked with the names in scope (check_type_expressions)
+                return;
+            case TypeNodeKind::Intrinsic:
+                for (const GenericArg &arg: type->m_generic_args) check_type_access(arg.m_type, span, generics_of);
                 return;
         }
+    }
+
+    std::optional<bool> TypeCheckerPass2::place_is_const(const ExprNode *expr) {
+        if (const auto *id = dynamic_cast<const IdentifierExpr *>(expr)) {
+            const SymbolBinding *binding = lookup(id->m_identifier);
+            if (binding == nullptr) return std::nullopt;
+            return binding->m_binding_kind != BindingKind::Mutable;
+        }
+        const ExprNode *base = nullptr;
+        if (const auto *member = dynamic_cast<const MemberExpr *>(expr)) base = member->m_object;
+        else if (const auto *index = dynamic_cast<const IndexExpr *>(expr)) base = index->m_base;
+        else if (const auto *unary = dynamic_cast<const UnaryExpr *>(expr); unary != nullptr && unary->m_op == TokenKind::Star) {
+            const StaticType view = infer_type(unary->m_operand);
+            return view.m_const;
+        } else {
+            return std::nullopt;
+        }
+        const StaticType base_type = infer_type(base);
+        if (base_type.m_kind == StaticType::Kind::Pointer || base_type.m_kind == StaticType::Kind::Reference) return base_type.m_const;
+        return place_is_const(base);
+    }
+
+    void TypeCheckerPass2::check_type_expressions(const TypeNode *type) {
+        if (type == nullptr) return;
+        if (type->m_kind == TypeNodeKind::TypeOf) {
+            ++m_unevaluated;
+            check_expression(type->m_expr);
+            StaticType result = infer_type(type->m_expr);
+            const std::optional<bool> place = type->m_keep_ref ? place_is_const(type->m_expr) : std::nullopt;
+            --m_unevaluated;
+            if (result.m_literal || result.m_kind == StaticType::Kind::Unknown) {
+                m_computed_types.erase(type);   // a literal's type is decided by its context; unknown: after instantiation
+                return;
+            }
+            if (!type->m_keep_ref) {
+                if (result.m_kind == StaticType::Kind::Reference && result.m_pointee) result = StaticType(*result.m_pointee);
+            } else if (result.m_kind != StaticType::Kind::Reference && place.has_value()) {
+                StaticType reference;
+                reference.m_kind = StaticType::Kind::Reference;
+                reference.m_const = *place;
+                reference.m_pointee = std::make_shared<StaticType>(result);
+                result = reference;
+            }
+            m_computed_types[type] = result;
+            return;
+        }
+        for (const GenericArg &arg: type->m_generic_args) {
+            check_type_expressions(arg.m_type);
+            if (arg.m_value != nullptr && type->m_kind == TypeNodeKind::Intrinsic) {   // the condition of `@if_type<(cond), A, B>`
+                check_expression(arg.m_value);
+                const StaticType condition = infer_type(arg.m_value);
+                if (condition.m_kind != StaticType::Kind::Unknown && condition.m_kind != StaticType::Kind::Bool) {
+                    m_diag.error(arg.m_value->m_span, "the condition of '@if_type' must be a 'bool' constant, not '" + describe(condition) + "'");
+                }
+            }
+        }
+        check_type_expressions(type->m_inner);
+        for (const TypeNode *param: type->m_param_types) check_type_expressions(param);
     }
 
     void TypeCheckerPass2::check_field_access(const ClassDeclNode *cls, const ParameterDecl &field,
@@ -205,8 +272,8 @@ namespace fool {
 
     void TypeCheckerPass2::check_method_access(const FunctionDeclNode *method, const SymbolID owner,
                                                const SourceSpan span) const {
-        // Methods written in a class body are public only with `pub`; those of a ruleset or blueprint follow it.
-        if (m_pass0.find_ruleset(owner) != nullptr || m_pass0.find_blueprint(owner) != nullptr) return;
+        // Methods written in a class body are public only with `pub`; those of an interface or blueprint follow it.
+        if (m_pass0.find_interface(owner) != nullptr || m_pass0.find_blueprint(owner) != nullptr) return;
         check_access(method, span, "method", name_of(owner) + "::" + name_of(method->m_name));
     }
 
@@ -495,27 +562,27 @@ namespace fool {
         }
     }
 
-    /// `impl Ruleset<A> for Type { ... }` keeps the promise: the ruleset exists, and the block defines every function it declares, with the
-    /// receiver, parameters and result the ruleset spells (its type parameters read as the arguments of the `impl`).
-    void TypeCheckerPass2::check_ruleset_impls() const {
+    /// `impl Interface<A> for Type { ... }` keeps the promise: the interface exists, and the block defines every function it declares, with the
+    /// receiver, parameters and result the interface spells (its type parameters read as the arguments of the `impl`).
+    void TypeCheckerPass2::check_interface_impls() const {
         for (const ImplDeclNode *impl: m_pass0.impls()) {
             use_file(m_diag, impl);
-            const std::string ruleset_name = name_of(impl->m_ruleset);
+            const std::string interface_name = name_of(impl->m_interface);
             const std::string owner_name = name_of(impl->m_owner);
-            const RulesetDeclNode *ruleset = m_pass0.find_ruleset(impl->m_ruleset);
-            if (ruleset == nullptr) {
+            const InterfaceDeclNode *interface = m_pass0.find_interface(impl->m_interface);
+            if (interface == nullptr) {
                 // a file checked alone does not see the other units: an unknown name is only an error once every unit is known
-                if (m_strict_names || m_pass0.find_class(impl->m_ruleset) != nullptr) m_diag.error(impl->m_span, "'" + ruleset_name + "' is not a ruleset");
+                if (m_strict_names || m_pass0.find_class(impl->m_interface) != nullptr) m_diag.error(impl->m_span, "'" + interface_name + "' is not an interface");
                 continue;
             }
-            if (ruleset->m_type_params.size() != impl->m_ruleset_args.size()) {
-                m_diag.error(impl->m_span, "ruleset '" + ruleset_name + "' takes " + std::to_string(ruleset->m_type_params.size()) + " type argument(s), 'impl' gives " +
-                                           std::to_string(impl->m_ruleset_args.size()));
+            if (interface->m_type_params.size() != impl->m_interface_args.size()) {
+                m_diag.error(impl->m_span, "interface '" + interface_name + "' takes " + std::to_string(interface->m_type_params.size()) + " type argument(s), 'impl' gives " +
+                                           std::to_string(impl->m_interface_args.size()));
                 continue;
             }
             std::unordered_map<SymbolID, std::string> substitution;
             {
-                // `Self` in the ruleset is the type that keeps the promise
+                // `Self` in the interface is the type that keeps the promise
                 std::string self_text = owner_name;
                 if (!impl->m_owner_args.empty()) {
                     self_text += "<";
@@ -524,53 +591,53 @@ namespace fool {
                 }
                 substitution[StringInterner::get().intern("Self")] = self_text;
             }
-            for (size_t k = 0; k < ruleset->m_type_params.size(); ++k) {
-                substitution[ruleset->m_type_params[k].m_name] = render_type(impl->m_ruleset_args[k].m_type, {});
+            for (size_t k = 0; k < interface->m_type_params.size(); ++k) {
+                substitution[interface->m_type_params[k].m_name] = render_type(impl->m_interface_args[k].m_type, {});
             }
-            // The functions this block defines: the definitions of the owner that name this ruleset.
+            // The functions this block defines: the definitions of the owner that name this interface.
             std::unordered_map<SymbolID, const FunctionDeclNode *> defined;
             if (const auto methods = m_pass0.methods().find(impl->m_owner); methods != m_pass0.methods().end()) {
                 for (const FunctionDeclNode *fn: methods->second) {
-                    if (fn->m_implements != impl->m_ruleset) continue;
+                    if (fn->m_implements != impl->m_interface) continue;
                     if (std::ranges::find(impl->m_functions, fn->m_name) != impl->m_functions.end()) defined.emplace(fn->m_name, fn);
                 }
             }
-            for (const FunctionDeclNode *required: ruleset->m_methods) {
-                if (required->m_has_body) continue;   // a function with a body is the default of the ruleset
+            for (const FunctionDeclNode *required: interface->m_methods) {
+                if (required->m_has_body) continue;   // a function with a body is the default of the interface
                 const auto found = defined.find(required->m_name);
                 if (found == defined.end()) {
-                    m_diag.error(impl->m_span, "'impl " + ruleset_name + " for " + owner_name + "' is missing the function '" + name_of(required->m_name) + "'");
+                    m_diag.error(impl->m_span, "'impl " + interface_name + " for " + owner_name + "' is missing the function '" + name_of(required->m_name) + "'");
                     continue;
                 }
                 const FunctionDeclNode *given = found->second;
                 use_file(m_diag, given);
-                const std::string where = "'" + name_of(required->m_name) + "' of 'impl " + ruleset_name + " for " + owner_name + "'";
+                const std::string where = "'" + name_of(required->m_name) + "' of 'impl " + interface_name + " for " + owner_name + "'";
                 if (given->m_receiver.m_kind != required->m_receiver.m_kind) {
-                    m_diag.error(given->m_span, where + " has " + receiver_words(given->m_receiver.m_kind) + ", the ruleset declares " + receiver_words(required->m_receiver.m_kind));
+                    m_diag.error(given->m_span, where + " has " + receiver_words(given->m_receiver.m_kind) + ", the interface declares " + receiver_words(required->m_receiver.m_kind));
                     continue;
                 }
                 if (given->m_params.size() != required->m_params.size()) {
-                    m_diag.error(given->m_span, where + " takes " + std::to_string(given->m_params.size()) + " parameter(s), the ruleset declares " + std::to_string(required->m_params.size()));
+                    m_diag.error(given->m_span, where + " takes " + std::to_string(given->m_params.size()) + " parameter(s), the interface declares " + std::to_string(required->m_params.size()));
                     continue;
                 }
                 for (size_t k = 0; k < given->m_params.size(); ++k) {
                     const std::string want = render_type(required->m_params[k].m_type, substitution);
                     const std::string have = render_type(given->m_params[k].m_type, {});
                     if (want != have) {
-                        m_diag.error(given->m_span, where + ": parameter '" + name_of(given->m_params[k].m_name) + "' is '" + have + "', the ruleset declares '" + want + "'");
+                        m_diag.error(given->m_span, where + ": parameter '" + name_of(given->m_params[k].m_name) + "' is '" + have + "', the interface declares '" + want + "'");
                     }
                 }
                 const std::string want_result = render_type(required->m_return_type, substitution);
                 const std::string have_result = render_type(given->m_return_type, {});
                 if (want_result != have_result) {
-                    m_diag.error(given->m_span, where + " returns '" + have_result + "', the ruleset declares '" + want_result + "'");
+                    m_diag.error(given->m_span, where + " returns '" + have_result + "', the interface declares '" + want_result + "'");
                 }
             }
             for (const auto &[name, fn]: defined) {
-                const bool declared = std::ranges::any_of(ruleset->m_methods, [name](const FunctionDeclNode *m) { return m->m_name == name; });
+                const bool declared = std::ranges::any_of(interface->m_methods, [name](const FunctionDeclNode *m) { return m->m_name == name; });
                 if (!declared) {
                     use_file(m_diag, fn);
-                    m_diag.error(fn->m_span, "ruleset '" + ruleset_name + "' has no function '" + name_of(name) + "': move it into a plain 'impl " + owner_name + "' block");
+                    m_diag.error(fn->m_span, "interface '" + interface_name + "' has no function '" + name_of(name) + "': move it into a plain 'impl " + owner_name + "' block");
                 }
             }
         }
@@ -578,7 +645,7 @@ namespace fool {
 
     /// Interface (.fo) versus definition (.fl) agreement, redefinitions and owner checks.
     void TypeCheckerPass2::check_declaration_consistency() const {
-        check_ruleset_impls();
+        check_interface_impls();
         auto check_group = [&](const std::vector<FunctionDeclNode *> &group) {
             std::vector<const FunctionDeclNode *> plain;
             for (const FunctionDeclNode *fn: group) {
@@ -642,7 +709,7 @@ namespace fool {
                                                    name_of(owner) + "::" + name_of(method_name) + "'");
                     }
                     if (cls != nullptr) {
-                        bool declared = impl->m_implements != INVALID_SYMBOL_ID;   // declared by its `impl Ruleset for Type` block
+                        bool declared = impl->m_implements != INVALID_SYMBOL_ID;   // declared by its `impl Interface for Type` block
                         for (const FunctionDeclNode *method: cls->m_methods)
                             declared = declared || method->m_name == method_name;
                         if (!declared) {
@@ -768,6 +835,7 @@ namespace fool {
         }
 
         for (const ParameterDecl &param: fn->m_params) {
+            check_type_expressions(param.m_type);   // `b: @type_of(a)`: the parameters before it are in scope
             if (lookup_in_current_scope(param.m_name) != nullptr) {
                 m_diag.error(param.m_span, "duplicate parameter name '" + name_of(param.m_name) + "'");
                 continue;
@@ -781,6 +849,7 @@ namespace fool {
             }
         }
 
+        check_type_expressions(fn->m_return_type);   // `-> @type_of(a + b)`: every parameter is in scope
         check_statements(fn->m_body);
         if (fn->m_is_ctor && fn->m_has_body) check_constructor_init(fn, owner);
 
@@ -803,6 +872,7 @@ namespace fool {
     const ConditionalBranch *TypeCheckerPass2::select_branch(const ConditionalStmt *stmt, const bool report) const {
         const ConstEvaluator evaluator(m_pass0.definitions(), m_diag, m_pass0.target().m_pointer_width, m_namespace, &m_pass0.const_functions());
         for (const ConditionalBranch &branch: stmt->m_branches) {
+            if (branch.m_constraint != nullptr) return nullptr;   // `@if Hashable<T>`: decided per instance (on_types)
             if (branch.m_condition == nullptr) return &branch; // @else
             const auto value = evaluator.evaluate(branch.m_condition, report);
             if (!value) return nullptr; // not a constant: reported above, do not guess
@@ -814,6 +884,15 @@ namespace fool {
     void TypeCheckerPass2::check_statements(const std::vector<StmtNode *> &stmts) {
         for (const StmtNode *stmt: stmts) {
             if (const auto *conditional = dynamic_cast<const ConditionalStmt *>(stmt)) {
+                if (on_types(conditional)) {
+                    // `@if Hashable<T> { ... } @else { ... }`: chosen for each instance of the generic, so every branch is checked
+                    for (const ConditionalBranch &branch: conditional->m_branches) {
+                        push_scope();
+                        check_statements(branch.m_body);
+                        pop_scope();
+                    }
+                    continue;
+                }
                 // Compile-time @if: only the selected branch exists as far as later passes are concerned.
                 if (const ConditionalBranch *branch = select_branch(conditional, true)) {
                     push_scope(); // a branch body is a block of its own, like `if constexpr` in C++
@@ -933,7 +1012,13 @@ namespace fool {
         } else if (dynamic_cast<const ContinueStmt *>(stmt) != nullptr) {
             if (m_loop_depth == 0) m_diag.error(stmt->m_span, "'continue' outside of a loop");
         } else if (const auto *conditional = dynamic_cast<const ConditionalStmt *>(stmt)) {
-            if (const ConditionalBranch *branch = select_branch(conditional, true)) {
+            if (on_types(conditional)) {
+                for (const ConditionalBranch &branch: conditional->m_branches) {
+                    push_scope();
+                    check_statements(branch.m_body);
+                    pop_scope();
+                }
+            } else if (const ConditionalBranch *branch = select_branch(conditional, true)) {
                 push_scope();
                 check_statements(branch->m_body);
                 pop_scope();
@@ -944,6 +1029,7 @@ namespace fool {
     void TypeCheckerPass2::check_var_decl(const VarDeclNode *var) {
         if (var->m_initializer != nullptr) check_expression(var->m_initializer);
         check_type_access(var->m_type, var->m_span);
+        check_type_expressions(var->m_type);
 
         const size_t errors_before_const_checks = m_diag.error_count();
         const ConstTable constants = visible_constants(); // must outlive the evaluator, which keeps a reference
@@ -1175,6 +1261,14 @@ namespace fool {
             return true;
         }
         if (const auto *conditional = dynamic_cast<const ConditionalStmt *>(stmt)) {
+            if (on_types(conditional)) {
+                // whichever branch an instance takes must return; without an `@else`, none may be taken
+                if (conditional->m_branches.empty() || conditional->m_branches.back().m_condition != nullptr ||
+                    conditional->m_branches.back().m_constraint != nullptr) {
+                    return false;
+                }
+                return std::ranges::all_of(conditional->m_branches, [this](const ConditionalBranch &branch) { return always_returns(branch.m_body); });
+            }
             const ConditionalBranch *branch = select_branch(conditional, /*report=*/false);
             return branch != nullptr && always_returns(branch->m_body);
         }

@@ -123,7 +123,7 @@ fn use_calls() {
     plain(maybe);
 }
 
-ruleset Shape {
+interface Shape {
     fn area(this &const self) -> i32;
 }
 

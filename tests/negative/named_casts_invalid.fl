@@ -4,7 +4,7 @@ class Square {
     side: i32;
 }
 
-ruleset Shape {
+interface Shape {
     fn area(this &const self) -> i32;
 }
 
@@ -33,7 +33,7 @@ fn run(count: i32, ratio: f32, raw: *void, bytes: *u8, view: *const u8, shape: &
     var k = @dynamic_cast<u32>(shape);
     // expect-error: must point to a class or struct
     var l = @dynamic_cast<*u32>(shape);
-    // expect-error: needs a view of a ruleset
+    // expect-error: needs a view of an interface
     var m = @dynamic_cast<*Square>(plain);
     // expect-error: would discard 'const'
     var n = @dynamic_cast<*Square>(@static_cast<&const Shape>(shape));

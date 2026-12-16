@@ -1,0 +1,72 @@
+// Rulesets are checked when a generic is instantiated: each failure names the condition and the requirement that failed.
+
+module tests:hir:ruleset_errors;
+
+interface Shape {
+    fn area(this &const self) -> i64;
+}
+
+ruleset HasLen<C> {
+    requires (c: &const C) {
+        c.len() -> usize;
+    }
+}
+
+ruleset Sized<T> {
+    field T::size: i64;
+}
+
+ruleset Key<T> = HasLen<T> && T: Shape;
+
+class Rope {
+    size: i32;
+    fn len(this &const self) -> i64;
+}
+
+fn Rope::len(this &const self) -> i64 { return self.size as i64; }
+
+class Plain {
+    size: i64;
+}
+
+fn length_of<C: HasLen>(c: &const C) -> usize { return c.len(); }
+
+fn sized<T>(x: &const T) -> i64 where Sized<T> { return x.size; }
+
+fn keyed<T>(x: &const T) -> bool where Key<T> { return true; }
+
+class Holder<T> {
+    value: T;
+    extra: i64 where Sized<T>;
+    fn total(this &const self) -> i64 where Sized<T>;
+}
+
+fn Holder<T>::total(this &const self) -> i64 { return self.value.size + self.extra; }
+
+fn wrong_result(r: &const Rope) -> usize {
+    return length_of(r);                         // Rope::len gives i64, not usize
+}
+
+fn missing_method(p: &const Plain) -> usize {
+    return length_of(p);                         // Plain has no len
+}
+
+fn wrong_field(r: &const Rope) -> i64 {
+    return sized(r);                             // Rope::size is i32
+}
+
+fn not_a_shape(p: &const Plain) -> bool {
+    return keyed(p);
+}
+
+fn absent_method(h: &const Holder<Rope>) -> i64 {
+    return h.total();
+}
+
+fn absent_field(h: &const Holder<Rope>) -> i64 {
+    return h.extra;
+}
+
+fn fine(h: &const Holder<Plain>) -> i64 {
+    return h.total() + sized(&h.value);
+}

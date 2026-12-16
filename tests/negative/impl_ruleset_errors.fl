@@ -1,14 +1,14 @@
 /*
-   Negative test: `impl Ruleset for Type` must keep the whole promise of the ruleset: every function, with its receiver, parameters and result.
+   Negative test: `impl Interface for Type` must keep the whole promise of the interface: every function, with its receiver, parameters and result.
 */
 module tests:negative:impl_ruleset_errors;
 
-ruleset Shape {
+interface Shape {
     fn area(this &const self) -> i64;
     fn grow(this &self, by: i64);
 }
 
-ruleset Convert<T> {
+interface Convert<T> {
     fn convert(this &const self) -> T;
 }
 
@@ -41,22 +41,22 @@ impl Shape for Square {                       // expect-error: is missing the fu
 }
 
 impl Shape for Circle {
-    fn area(this &self) -> i64 { return self.radius; }              // expect-error: has 'this &self', the ruleset declares 'this &const self'
+    fn area(this &self) -> i64 { return self.radius; }              // expect-error: has 'this &self', the interface declares 'this &const self'
     fn grow(this &self, by: i64) { self.radius = self.radius + by; }
 }
 
 impl Shape for Dot {
-    fn area(this &const self) -> i32 { return 0; }                  // expect-error: returns 'i32', the ruleset declares 'i64'
-    fn grow(this &self, by: i32) { }                                // expect-error: parameter 'by' is 'i32', the ruleset declares 'i64'
+    fn area(this &const self) -> i32 { return 0; }                  // expect-error: returns 'i32', the interface declares 'i64'
+    fn grow(this &self, by: i32) { }                                // expect-error: parameter 'by' is 'i32', the interface declares 'i64'
 }
 
 impl Shape for Line {
     fn area(this &const self) -> i64 { return self.len; }
-    fn grow(this &self, by: i64, extra: i64) { }                    // expect-error: takes 2 parameter(s), the ruleset declares 1
-    fn shrink(this &self) { }                                       // expect-error: ruleset 'Shape' has no function 'shrink'
+    fn grow(this &self, by: i64, extra: i64) { }                    // expect-error: takes 2 parameter(s), the interface declares 1
+    fn shrink(this &self) { }                                       // expect-error: interface 'Shape' has no function 'shrink'
 }
 
-impl Dot for Ray {                            // expect-error: 'Dot' is not a ruleset
+impl Dot for Ray {                            // expect-error: 'Dot' is not an interface
     fn area(this &const self) -> i64 { return 0; }
 }
 
@@ -65,5 +65,5 @@ impl Convert for Arc {                        // expect-error: takes 1 type argu
 }
 
 impl Convert<i64> for Square {
-    fn convert(this &const self) -> i32 { return 0; }               // expect-error: returns 'i32', the ruleset declares 'i64'
+    fn convert(this &const self) -> i32 { return 0; }               // expect-error: returns 'i32', the interface declares 'i64'
 }

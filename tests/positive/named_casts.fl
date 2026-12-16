@@ -14,7 +14,7 @@ class Square {
     side: i32;
 }
 
-ruleset Shape {
+interface Shape {
     fn area(this &const self) -> i32;
 }
 
@@ -41,7 +41,7 @@ fn run(count: i32, ratio: f32, raw: *void, view: *const u8, shape: &Shape, wide:
     var typed = @reinterpret_cast<*i32>(address);
     var words = @reinterpret_cast<*const u32>(view);
 
-    // @dynamic_cast: checked downcast of a ruleset view, null when the type does not match
+    // @dynamic_cast: checked downcast of an interface view, null when the type does not match
     var square = @dynamic_cast<*Square>(shape);
     var read_only = @dynamic_cast<*const Square>(shape);
     return count;
