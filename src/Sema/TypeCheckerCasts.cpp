@@ -523,13 +523,30 @@ std::string TypeCheckerPass2::conversion_error(const StaticType& to, const Stati
             // Pointees are only compared when both are primitive: a named pointee may be an interface the other implements.
             const auto primitive = [](const StaticType* t) { return t != nullptr && t->known() && t->m_kind != Kind::Named && t->m_kind != Kind::Void; };
             if (primitive(a) && primitive(b) && !same_type(*a, *b)) return base + "; use @reinterpret_cast to change the pointee type";
+            if (a != nullptr && b != nullptr && a->m_kind == Kind::Named && b->m_kind == Kind::Named && a->m_name != b->m_name) {
+                // a view of a base object is not a view of a derived one: the object may be a plain base
+                int depth = 0;
+                for (const ClassDeclNode* cls = m_pass0.find_class(a->m_name); cls != nullptr && depth < 64; cls = m_pass0.base_class(cls), ++depth) {
+                    if (cls->m_name == b->m_name) return base + "; '" + describe(*b) + "' is a base of '" + describe(*a) + "', and only the other way round converts";
+                }
+            }
             return {};
         }
         case Kind::Named: {
             if (from.m_kind != Kind::Named) return base;
             if (from.m_name == to.m_name) return {};
             // Distinct classes never convert; interfaces and enums may relate through conformance, so they are not judged.
-            if (m_pass0.find_class(to.m_name) != nullptr && m_pass0.find_class(from.m_name) != nullptr) return base;
+            if (m_pass0.find_class(to.m_name) != nullptr && m_pass0.find_class(from.m_name) != nullptr) {
+                // a derived object is not copied into a base one (that would cut the derived part off): a reference converts, a copy is `@slice`
+                int depth = 0;
+                for (const ClassDeclNode* cls = m_pass0.find_class(from.m_name); cls != nullptr && depth < 64; cls = m_pass0.base_class(cls), ++depth) {
+                    if (cls->m_name == to.m_name) {
+                        return base + "; pass a reference ('&" + describe(from) + "' converts to '&" + describe(to) + "') or write @slice<" + describe(to) +
+                               ">(x) to copy just the base part";
+                    }
+                }
+                return base;
+            }
             return {};
         }
         default: return {};

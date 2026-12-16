@@ -1,0 +1,29 @@
+module tests:programs:inheritance:lib;
+
+pub class Account {
+    balance: i64;
+    pub owner: i32;
+
+    pub ctor open(this &out self, owner: i32, balance: i64);
+    pub fn deposit(this &self, amount: i64);
+    pub fn balance_of(this &const self) -> i64;
+}
+
+impl Account {
+    ctor open(owner: i32, balance: i64) {
+        self.owner = owner;
+        self.balance = balance;
+    }
+
+    fn deposit(amount: i64) {
+        self.balance = self.balance + amount;
+    }
+
+    fn balance_of() -> i64 {
+        return self.balance;
+    }
+}
+
+pub fn total(accounts: &const Account) -> i64 {
+    return accounts.balance_of();
+}

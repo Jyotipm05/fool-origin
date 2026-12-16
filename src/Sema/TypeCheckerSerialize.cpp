@@ -210,6 +210,7 @@ StaticType TypeCheckerPass2::reflection_result_type(const IntrinsicCallExpr* int
         result.m_kind = Kind::Bool;
         return result;
     }
+    if (intrinsic->m_type != nullptr && name == "slice") return static_type_of(intrinsic->m_type);   // @slice<T>(x) is a T
     if (intrinsic->m_type != nullptr) {   // @size_of<T>() and @align_of<T>() are usize
         result.m_kind = Kind::Int;
         result.m_name = StringInterner::get().intern("usize");

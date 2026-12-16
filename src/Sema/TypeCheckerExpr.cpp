@@ -240,6 +240,27 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
             check_expression(arg);
         }
         check_reflection_intrinsic(intrinsic);
+        if (intrinsic->m_type != nullptr && text_of(intrinsic->m_name) == "slice") check_slice(intrinsic);
+    }
+}
+
+void TypeCheckerPass2::check_slice(const IntrinsicCallExpr* intrinsic) {
+    if (intrinsic->m_args.size() != 1) {
+        m_diag.error(intrinsic->m_span, "'@slice' takes one argument: the derived object, e.g. @slice<Animal>(dog)");
+        return;
+    }
+    const StaticType target = static_type_of(intrinsic->m_type);
+    StaticType given = infer_type(intrinsic->m_args.front());
+    if (!given.known() || target.m_kind != StaticType::Kind::Named) return;
+    if (given.is_view() && given.m_pointee) given = *given.m_pointee;   // a reference to a derived object is read through
+    if (given.m_kind != StaticType::Kind::Named) return;
+    if (given.m_name == target.m_name) return;
+    int depth = 0;
+    for (const ClassDeclNode* cls = m_pass0.find_class(given.m_name); cls != nullptr && depth < 64; cls = m_pass0.base_class(cls), ++depth) {
+        if (cls->m_name == target.m_name) return;
+    }
+    if (m_pass0.find_class(given.m_name) != nullptr) {
+        m_diag.error(intrinsic->m_span, "'" + name_of(given.m_name) + "' does not derive from '" + name_of(target.m_name) + "'");
     }
 }
 
@@ -252,11 +273,14 @@ void TypeCheckerPass2::check_member_access(const MemberExpr* member) {
     if (binding == nullptr) return;
     const ClassDeclNode* cls = class_of_binding(*binding);
     if (cls == nullptr || cls->m_fields.empty()) return;
-    for (const ParameterDecl& field : cls->m_fields) {
-        if (field.m_name == member->m_member) {
-            check_field_access(cls, field, member->m_span);
-            return;
+    for (const ClassDeclNode* holder = cls; holder != nullptr && holder->m_fields.size() > 0; holder = m_pass0.base_class(holder)) {
+        for (const ParameterDecl& field : holder->m_fields) {
+            if (field.m_name == member->m_member) {
+                check_field_access(holder, field, member->m_span);
+                return;
+            }
         }
+        if (holder->m_base == nullptr || m_pass0.base_class(holder) == holder) break;
     }
     m_diag.error(member->m_span, "'" + name_of(cls->m_name) + "' has no field '" + name_of(member->m_member) + "'");
 }
@@ -683,16 +707,20 @@ void TypeCheckerPass2::check_call(const CallExpr* call) {
         const SymbolBinding* binding = object != nullptr ? lookup(object->m_identifier) : nullptr;
         const ClassDeclNode* cls = binding != nullptr ? class_of_binding(*binding) : nullptr;
         if (cls != nullptr) {
-            const FunctionDeclNode* method = m_pass0.find_method(cls->m_name, member->m_member);
+            SymbolID declared_in = cls->m_name;
+            const FunctionDeclNode* method = m_pass0.find_method_inherited(cls->m_name, member->m_member, &declared_in);
             bool is_field = false;
-            for (const ParameterDecl& field : cls->m_fields) is_field = is_field || field.m_name == member->m_member;
+            for (const ClassDeclNode* holder = cls; holder != nullptr && !is_field; holder = m_pass0.base_class(holder)) {
+                for (const ParameterDecl& field : holder->m_fields) is_field = is_field || field.m_name == member->m_member;
+                if (holder->m_base == nullptr || m_pass0.base_class(holder) == holder) break;
+            }
             if (method == nullptr && !is_field) {
                 m_diag.error(member->m_span, "'" + name_of(cls->m_name) + "' has no method '" + display + "'");
             } else if (method != nullptr) {
                 target = method;
-                check_method_access(method, cls->m_name, member->m_span);
+                check_method_access(method, declared_in, member->m_span);
                 receiver_object = member->m_object;
-                display = name_of(cls->m_name) + "::" + display;
+                display = name_of(declared_in) + "::" + display;
                 std::string binding_name = name_of(binding->m_name);
                 ReceiverKind kind = method->m_receiver.m_kind;
                 if (method->m_is_dtor) {
@@ -720,12 +748,13 @@ void TypeCheckerPass2::check_call(const CallExpr* call) {
             // A receiver that is not a plain variable (a field, a call's result, an element, ...): its class comes from the declared
             // types it is made of. The mutability of a `this &self` receiver is checked along a chain of fields of a variable.
             const ClassDeclNode* object_class = receiver_class(member->m_object);
-            const FunctionDeclNode* method = object_class != nullptr ? m_pass0.find_method(object_class->m_name, member->m_member) : nullptr;
+            SymbolID declared_in = object_class != nullptr ? object_class->m_name : INVALID_SYMBOL_ID;
+            const FunctionDeclNode* method = object_class != nullptr ? m_pass0.find_method_inherited(object_class->m_name, member->m_member, &declared_in) : nullptr;
             if (method != nullptr && method->m_receiver.m_kind != ReceiverKind::None && method->m_receiver.m_kind != ReceiverKind::ByValue) {
                 target = method;
-                check_method_access(method, object_class->m_name, member->m_span);
+                check_method_access(method, declared_in, member->m_span);
                 receiver_object = member->m_object;
-                display = name_of(object_class->m_name) + "::" + display;
+                display = name_of(declared_in) + "::" + display;
                 if (method->m_is_dtor) m_diag.error(member->m_span, "a destructor is not called: the value is dropped when it goes out of scope");
                 if (method->m_receiver.m_kind == ReceiverKind::ByMutRef) check_mutable_receiver_chain(member, display);
             }

@@ -1369,7 +1369,7 @@ private:
         if (f.m_kind == TypeKind::Float && t.m_kind == TypeKind::Float) return f.m_bits <= t.m_bits;
         if ((f.m_kind == TypeKind::Pointer || f.m_kind == TypeKind::Reference) &&
             (t.m_kind == TypeKind::Pointer || t.m_kind == TypeKind::Reference)) {
-            return f.m_inner == t.m_inner && (t.m_const || !f.m_const);
+            return (f.m_inner == t.m_inner || const_cast<Lowerer*>(this)->derives_from(f.m_inner, t.m_inner)) && (t.m_const || !f.m_const);   // `&Dog` where `&Animal` is expected
         }
         if (t.m_kind == TypeKind::Optional && f.m_kind != TypeKind::Optional) return convertible(from, t.m_inner);
         if (f.m_kind == TypeKind::Optional && t.m_kind != TypeKind::Optional) return convertible(f.m_inner, to);
@@ -2011,6 +2011,24 @@ private:
             out->m_local = local;
             return out;
         }
+        if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(e); intrinsic != nullptr && intrinsic->m_type != nullptr && name_of(intrinsic->m_name) == "slice") {
+            // `@slice<Animal>(dog)`: the base part of a derived value, by value (what is left of the derived part is not copied)
+            if (intrinsic->m_args.size() != 1) fail("'@slice' takes one argument", e->m_span);
+            const TypeId target = lower_type(intrinsic->m_type);
+            if (m_drops.kind_of(target) != DropKind::None) {
+                fail("'@slice<" + m_module.m_types.text(target) + ">' would copy a value that has a destructor: one owner drops it. Borrow the base instead ('&" +
+                     m_module.m_types.text(target) + "' accepts a derived object)", e->m_span);
+            }
+            ExprPtr value = to_value(lower_expr(intrinsic->m_args[0], NO_TYPE));
+            if (value->m_type != target && !derives_from(value->m_type, target)) {
+                fail("'" + m_module.m_types.text(value->m_type) + "' does not derive from '" + m_module.m_types.text(target) + "'", e->m_span);
+            }
+            while (value->m_type != target) {
+                const ClassView view = class_view(value->m_type, e->m_span);
+                value = project_base(std::move(value), view, e->m_span);
+            }
+            return value;
+        }
         if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(e); intrinsic != nullptr && intrinsic->m_type != nullptr && name_of(intrinsic->m_name) == "needs_drop") {
             ExprPtr out = node(ExprKind::BoolLit, bool_type(), e->m_span);
             out->m_int = m_drops.kind_of(lower_type(intrinsic->m_type)) != DropKind::None ? 1 : 0;
@@ -2466,19 +2484,53 @@ private:
         fail("field '" + name_of(field.m_name) + "' of '" + instance + "' exists only 'where " + constraint_text(field.m_where) + "': " + why, span);
     }
 
+    /// `value.super` of a class that has a base: the base subobject, which is the first field (so it starts where the derived object does).
+    [[nodiscard]] ExprPtr project_base(ExprPtr value, const ClassView& cls, SourceSpan span) {
+        const ParameterDecl& field = cls.m_decl->m_fields.front();
+        ExprPtr out = node(ExprKind::Field, field_type(cls, field), span);
+        out->m_index = 0;
+        out->m_name = field.m_name;
+        out->m_operands.push_back(std::move(value));
+        return out;
+    }
+
+    /// Whether the class `derived` has `base` among its bases (nearest first).
+    [[nodiscard]] bool derives_from(TypeId derived, TypeId base) {
+        for (std::optional<ClassView> view = lookup_class(derived); view.has_value() && view->m_decl->m_base != nullptr;) {
+            const TypeId next = field_type(*view, view->m_decl->m_fields.front());
+            if (next == base) return true;
+            view = lookup_class(next);
+        }
+        return false;
+    }
+
+    /// `value` (a class value) viewed as the class `owner`: its base subobject, however many levels up.
+    [[nodiscard]] ExprPtr upcast_to(ExprPtr value, const ClassDeclNode* owner, SourceSpan span) {
+        while (true) {
+            const std::optional<ClassView> view = lookup_class(value->m_type);
+            if (!view.has_value() || view->m_decl == owner || view->m_decl->m_base == nullptr) return value;
+            value = project_base(std::move(value), *view, span);
+        }
+    }
+
     [[nodiscard]] ExprPtr lower_member(const MemberExpr* member) {
         ExprPtr object = to_value(lower_expr(member->m_object, NO_TYPE));
-        const ClassView cls = class_view(object->m_type, member->m_span);
-        for (size_t i = 0; i < cls.m_decl->m_fields.size(); ++i) {
-            if (cls.m_decl->m_fields[i].m_name != member->m_member) continue;
-            require_present(cls, cls.m_decl->m_fields[i], member->m_span);
-            ExprPtr out = node(ExprKind::Field, field_type(cls, cls.m_decl->m_fields[i]), member->m_span);
-            out->m_index = i;
-            out->m_name = member->m_member;
-            out->m_operands.push_back(std::move(object));
-            return out;
+        while (true) {
+            const ClassView cls = class_view(object->m_type, member->m_span);
+            for (size_t i = 0; i < cls.m_decl->m_fields.size(); ++i) {
+                if (cls.m_decl->m_fields[i].m_name != member->m_member) continue;
+                require_present(cls, cls.m_decl->m_fields[i], member->m_span);
+                ExprPtr out = node(ExprKind::Field, field_type(cls, cls.m_decl->m_fields[i]), member->m_span);
+                out->m_index = i;
+                out->m_name = member->m_member;
+                out->m_operands.push_back(std::move(object));
+                return out;
+            }
+            if (cls.m_decl->m_base == nullptr) {
+                fail("'" + name_of(cls.m_decl->m_name) + "' has no field '" + name_of(member->m_member) + "' (methods are only lowerable when called)", member->m_span);
+            }
+            object = project_base(std::move(object), cls, member->m_span);   // not its own field: look in the base
         }
-        fail("'" + name_of(cls.m_decl->m_name) + "' has no field '" + name_of(member->m_member) + "' (methods are only lowerable when called)", member->m_span);
     }
 
     [[nodiscard]] ExprPtr lower_index(const IndexExpr* index) {
@@ -2619,6 +2671,12 @@ private:
             if (ty(receiver->m_type).m_kind == TypeKind::Optional) {
                 const TypeId inner = ty(receiver->m_type).m_inner;
                 receiver = wrap_one(ExprKind::Unwrap, inner, std::move(receiver));
+            }
+            // a method of the base class called on a derived object: it works on the base subobject
+            if (const ClassDeclNode* declared_in = owner_of(declaration); declared_in != nullptr) {
+                if (const auto holder = lookup_class(value_type(receiver->m_type)); holder.has_value() && holder->m_decl != declared_in && holder->m_decl->m_base != nullptr) {
+                    receiver = upcast_to(to_value(std::move(receiver)), declared_in, call->m_span);
+                }
             }
         } else if (kind != ReceiverKind::None) {
             fail("call of method '" + resolved->m_display + "' without a receiver", call->m_span);

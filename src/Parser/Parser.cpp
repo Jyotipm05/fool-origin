@@ -500,6 +500,28 @@ ExprNode* Parser::parse_intrinsic_call() {
 
     auto* call = m_arena.create<IntrinsicCallExpr>();
     call->m_name = name.m_symbol_id;
+    if (!reflection && intrinsic_name == "slice") {
+        // `@slice<Base>(derived)`: the base part of a derived value
+        if (!check(TokenKind::Less)) {
+            error_here("Expected '<' and a base class after '@slice', e.g. @slice<Animal>(dog)");
+            return nullptr;
+        }
+        advance();   // '<'
+        const bool saved_angle_list = m_in_angle_list;
+        m_in_angle_list = true;
+        call->m_type = parse_type();
+        m_in_angle_list = saved_angle_list;
+        if (call->m_type == nullptr) return nullptr;
+        consume(TokenKind::Greater, "Expected '>' after the type of '@slice'");
+        consume(TokenKind::OpenParen, "Expected '(' after '@slice<...>'");
+        const bool saved_no_struct = m_no_struct_literal;
+        m_no_struct_literal = false;
+        if (ExprNode* arg = parse_expression()) call->m_args.push_back(arg);
+        m_no_struct_literal = saved_no_struct;
+        consume(TokenKind::CloseParen, "Expected ')' after the argument of '@slice'");
+        call->m_span = span_from(start);
+        return call;
+    }
     if (!reflection && (intrinsic_name == "size_of" || intrinsic_name == "align_of" || intrinsic_name == "needs_drop" || intrinsic_name == "declval")) {
         // `@size_of<T>()` and `@align_of<T>()`: the type is written like the target of a cast.
         const std::string spelling = "@" + std::string(intrinsic_name);

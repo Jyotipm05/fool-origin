@@ -319,6 +319,10 @@ public:
     [[nodiscard]] FunctionDeclNode* find_method(SymbolID owner, SymbolID name) const;
     [[nodiscard]] ClassDeclNode* find_class(SymbolID name) const;
     [[nodiscard]] InterfaceDeclNode* find_interface(SymbolID name) const;
+    /// The class named by `cls`'s base (`class Dog: Animal`), or nullptr when it has none or the base is not a visible class.
+    [[nodiscard]] ClassDeclNode* base_class(const ClassDeclNode* cls) const;
+    /// `find_method` that also looks through the base classes; `declared_in` receives the class the method is declared in.
+    [[nodiscard]] FunctionDeclNode* find_method_inherited(SymbolID owner, SymbolID name, SymbolID* declared_in = nullptr) const;
     [[nodiscard]] RulesetDeclNode* find_ruleset(SymbolID name) const;
     [[nodiscard]] const std::vector<ImplDeclNode*>& impls() const { return m_impls; }
     [[nodiscard]] BlueprintDeclNode* find_blueprint(SymbolID name) const;
@@ -695,6 +699,7 @@ private:
     void check_declaration_consistency() const;
     void check_interface_impls() const;
     void check_type_declarations() const;
+    void check_base_class(const ClassDeclNode* cls) const;
     void check_global_variable(const VarDeclNode* var);
     void check_extern_rules(const FunctionDeclNode* fn) const;
 
@@ -783,6 +788,7 @@ private:
     [[nodiscard]] bool is_builtin_serialize(SymbolID name);          ///< `serialize` that no user function or variable replaces
     void check_serialize_call(const CallExpr* call);
     void check_reflection_intrinsic(const IntrinsicCallExpr* intrinsic);
+    void check_slice(const IntrinsicCallExpr* intrinsic);   ///< `@slice<Base>(derived)`: the argument must derive from the type
     /// The type an intrinsic argument stands for: a type name (`Player`, `i32`) or the type of a value.
     [[nodiscard]] StaticType intrinsic_subject(const ExprNode* arg);
     [[nodiscard]] StaticType reflection_result_type(const IntrinsicCallExpr* intrinsic);

@@ -520,14 +520,41 @@ namespace fool {
         return m_diag.error_count() == errors_before;
     }
 
+    void TypeCheckerPass2::check_base_class(const ClassDeclNode *cls) const {
+        const TypeNode *base = cls->m_base;
+        const ClassDeclNode *base_cls = m_pass0.base_class(cls);
+        if (base->m_kind != TypeNodeKind::Path || (base_cls == nullptr && base->m_path.size() == 1 && is_generic_parameter(base->m_path[0]))) {
+            m_diag.error(base->m_span, "the base of '" + name_of(cls->m_name) + "' must be a class");
+            return;
+        }
+        if (base_cls == nullptr) {
+            if (m_pass0.find_enum(base->m_path.back()) != nullptr) m_diag.error(base->m_span, "the base of '" + name_of(cls->m_name) + "' must be a class, not an enum");
+            else if (m_strict_names) m_diag.error(base->m_span, "unknown base class '" + name_of(base->m_path.back()) + "' of '" + name_of(cls->m_name) + "'");
+            return;
+        }
+        // a chain of bases that comes back to this class never ends
+        const ClassDeclNode *walk = base_cls;
+        for (int depth = 0; walk != nullptr && depth < 64; ++depth) {
+            if (walk == cls) {
+                m_diag.error(base->m_span, "'" + name_of(cls->m_name) + "' is its own base: the chain of base classes is a cycle");
+                return;
+            }
+            walk = m_pass0.base_class(walk);
+        }
+    }
+
     void TypeCheckerPass2::check_type_declarations() const {
         for (DeclNode *decl: m_pass0.active_declarations()) {
             use_file(m_diag, decl);
             if (const auto *cls = dynamic_cast<ClassDeclNode *>(decl)) {
                 std::set<SymbolID> fields;
+                if (cls->m_base != nullptr) check_base_class(cls);
                 for (const ParameterDecl &field: cls->m_fields) {
                     check_type_access(field.m_type, field.m_span, cls);
-                    if (!fields.insert(field.m_name).second) {
+                    if (field.m_name == StringInterner::get().intern("super") && (cls->m_base == nullptr || &field != &cls->m_fields.front())) {
+                        m_diag.error(field.m_span, "'super' names the base class of '" + name_of(cls->m_name) + "' and cannot be declared as a field");
+                    }
+                    if (!fields.insert(field.m_name).second && field.m_name != StringInterner::get().intern("super")) {
                         m_diag.error(field.m_span,
                                      "duplicate field '" + name_of(field.m_name) + "' in '" + name_of(cls->m_name) +
                                      "'");
@@ -1066,6 +1093,9 @@ namespace fool {
         if (var->m_type == nullptr && var->m_initializer != nullptr) {
             if (const auto *lit = dynamic_cast<const StructLiteralExpr *>(var->m_initializer)) {
                 binding.m_type_name = nominal_name(lit->m_type);
+            } else if (const auto *slice = dynamic_cast<const IntrinsicCallExpr *>(var->m_initializer);
+                       slice != nullptr && slice->m_type != nullptr && text_of(slice->m_name) == "slice") {
+                binding.m_type_name = nominal_name(slice->m_type);   // `var a = @slice<Animal>(dog);` is an Animal
             } else if (const auto *cast = dynamic_cast<const CastExpr *>(var->m_initializer)) {
                 binding.m_type_name = nominal_name(cast->m_target);
                 binding.m_is_const_view = cast->m_target != nullptr && cast->m_target->is_const_view();

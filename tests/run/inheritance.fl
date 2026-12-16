@@ -1,0 +1,227 @@
+/*
+   Run test: single inheritance. `class Dog: Animal` puts the base object first in the derived one, so a `Dog` has the fields and the methods
+   of an `Animal` as well as its own. The base is reachable as the private field `super` of the derived class: a constructor builds it
+   (`self.super = Animal::named(...)`), and a method that shadows a base method can still call the base version through it.
+   Calls are static: the method of the type the compiler sees is the one that runs. `&Dog` converts to `&Animal` (the base sits at
+   offset 0); a derived object is never copied into a base one by accident, `@slice<Base>(x)` does it on purpose (only for a base that
+   has no destructor: such a base has one owner, so it is borrowed instead). The base destructor runs after the derived one.
+*/
+// expect-exit: 0
+
+module tests:run:inheritance;
+
+var live: i32 = 0;
+var trail: i32 = 0;
+
+class Animal {
+    legs: i32;
+    id: i32;
+
+    pub ctor make(this &out self, legs: i32, id: i32);
+    pub fn legs_count(this &const self) -> i32;
+    pub fn grow(this &self, by: i32);
+    pub fn describe(this &const self) -> i32;
+    dtor(this &self);
+}
+
+impl Animal {
+    ctor make(legs: i32, id: i32) {
+        self.legs = legs;
+        self.id = id;
+        live = live + 1;
+    }
+
+    fn legs_count() -> i32 {
+        return self.legs;
+    }
+
+    fn grow(by: i32) {
+        self.legs = self.legs + by;
+    }
+
+    fn describe() -> i32 {
+        return 1;
+    }
+
+    dtor() {
+        live = live - 1;
+        trail = trail * 10 + 1;
+    }
+}
+
+class Dog: Animal {
+    tail: i32;
+
+    pub ctor puppy(this &out self, id: i32);
+    pub fn tails(this &const self) -> i32;
+    pub fn describe(this &const self) -> i32;      /* shadows Animal::describe */
+    pub fn base_describe(this &const self) -> i32;
+    dtor(this &self);
+}
+
+impl Dog {
+    ctor puppy(id: i32) {
+        self.super = Animal::make(4, id);
+        self.tail = 1;
+    }
+
+    fn tails() -> i32 {
+        return self.tail;
+    }
+
+    fn describe() -> i32 {
+        return 2;
+    }
+
+    fn base_describe() -> i32 {
+        return self.super.describe();
+    }
+
+    dtor() {
+        trail = trail * 10 + 2;
+    }
+}
+
+/* two levels: Puppy -> Dog -> Animal */
+class Puppy: Dog {
+    toys: i32;
+
+    pub ctor new(this &out self, id: i32, toys: i32);
+    dtor(this &self);
+}
+
+impl Puppy {
+    ctor new(id: i32, toys: i32) {
+        self.super = Dog::puppy(id);
+        self.toys = toys;
+    }
+
+    dtor() {
+        trail = trail * 10 + 3;
+    }
+}
+
+fn legs_of(a: &const Animal) -> i32 {
+    return a.legs_count();
+}
+
+fn feed(a: &Animal) {
+    a.grow(1);
+}
+
+/* generic base and derived */
+class Crate<T> {
+    item: T;
+    pub fn get(this &const self) -> T;
+}
+
+impl Crate<T> {
+    fn get() -> T {
+        return self.item;
+    }
+}
+
+class Labeled<T>: Crate<T> {
+    label: i32;
+    pub fn tag(this &const self) -> i32;
+}
+
+impl Labeled<T> {
+    fn tag() -> i32 {
+        return self.label;
+    }
+}
+
+/* a base without a destructor can be copied out of a derived object */
+class Shape {
+    sides: i32;
+    pub fn corners(this &const self) -> i32;
+    pub fn add(this &self, more: i32);
+}
+
+impl Shape {
+    fn corners() -> i32 {
+        return self.sides;
+    }
+
+    fn add(more: i32) {
+        self.sides = self.sides + more;
+    }
+}
+
+class Square: Shape {
+    size: i32;
+}
+
+fn check(condition: bool, code: i32) -> i32 {
+    if (!condition) {
+        return code;
+    }
+    return 0;
+}
+
+fn main() -> i32 {
+    var failures: i32 = 0;
+
+    /* fields and methods of the base, through the derived object */
+    {
+        var d = Dog::puppy(7);
+        failures = failures + check(d.legs == 4, 1);
+        failures = failures + check(d.id == 7, 2);
+        failures = failures + check(d.legs_count() == 4, 3);
+        d.grow(2);
+        failures = failures + check(d.legs == 6, 4);
+        failures = failures + check(d.tails() == 1, 5);
+        failures = failures + check(live == 1, 6);
+
+        /* static dispatch: Dog's own method wins on a Dog, the base's on a view as Animal */
+        failures = failures + check(d.describe() == 2, 7);
+        failures = failures + check(d.base_describe() == 1, 8);
+        failures = failures + check(legs_of(&d) == 6, 9);
+
+        /* &Dog is accepted where &Animal is expected, and the callee changes the very same object */
+        failures = failures + check(legs_of(&d) == 6, 10);
+        feed(&d);
+        failures = failures + check(d.legs == 7, 11);
+
+        failures = failures + check(d.id == 7, 12);
+        failures = failures + check(d.tails() == 1, 13);
+    }
+
+    failures = failures + check(live == 0, 14);
+
+    /* destructors: derived first, then the base */
+    trail = 0;
+    {
+        var d = Dog::puppy(1);
+    }
+    failures = failures + check(trail == 21, 15);
+
+    trail = 0;
+    {
+        var p = Puppy::new(2, 5);
+        failures = failures + check(p.toys == 5, 16);
+        failures = failures + check(p.tail == 1, 17);
+        failures = failures + check(p.legs == 4, 18);
+        failures = failures + check(p.tails() == 1, 19);
+        failures = failures + check(legs_of(&p) == 4, 20);
+        failures = failures + check(p.describe() == 2, 21);
+    }
+    failures = failures + check(trail == 321, 22);
+
+    /* generics */
+    var l = Labeled<i32> { super: Crate<i32> { item: 40 }, label: 2 };
+    failures = failures + check(l.get() == 40, 23);
+    failures = failures + check(l.item + l.tag() == 42, 24);
+
+    /* @slice copies the base part only */
+    var sq = Square { super: Shape { sides: 4 }, size: 9 };
+    var part = @slice<Shape>(sq);
+    part.add(10);
+    failures = failures + check(part.corners() == 14, 25);
+    failures = failures + check(sq.corners() == 4, 26);
+    failures = failures + check(sq.size == 9, 27);
+    failures = failures + check(@slice<Shape>(sq).corners() == 4, 28);
+
+    return failures;
+}
