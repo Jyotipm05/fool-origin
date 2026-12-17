@@ -170,7 +170,7 @@
         },
         {
           "name": "keyword.declaration.function.fool",
-          "match": "\\b(fn|async|await|pub|static|ctor|dtor)\\b"
+          "match": "\\b(fn|async|await|pub|priv|static|ctor|dtor)\\b"
         },
         {
           "name": "keyword.control.flow.fool",

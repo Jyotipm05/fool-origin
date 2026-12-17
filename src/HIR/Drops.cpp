@@ -128,7 +128,9 @@ struct DropPass::Impl {
                 const std::vector<EnumVariantInfo> variants = en->m_variants;
                 for (const EnumVariantInfo& variant : variants) {
                     for (const TypeId payload : variant.m_payload) {
-                        if (kind_of(payload) != DropKind::None) result = DropKind::Unsupported;
+                        const DropKind inner = kind_of(payload);
+                        if (inner == DropKind::Unsupported) result = DropKind::Unsupported;
+                        else if (inner == DropKind::Needs && result == DropKind::None) result = DropKind::Needs;   // dropped by tag: the live payload only
                     }
                 }
             }
@@ -415,6 +417,9 @@ private:
                 }
                 break;
             case ExprKind::Match:
+                if (kind(e.m_operands[0]->m_type) == DropKind::Needs) {
+                    error(e.m_span, "a match that is a value cannot take apart an enum that owns a value needing a drop yet: use a match statement");
+                }
                 eval(*e.m_operands[0], true);
                 ++m_conditional;
                 for (MatchCase& arm : e.m_arms) {
@@ -435,7 +440,44 @@ private:
     // ---- dropping ---------------------------------------------------------------------------------
 
     /// The destructor of the value at `place` (called with a fresh place expression each time), then the drops of its fields.
+    /// An enum whose payload needs dropping: a match on the tag that drops the payload of the variant that is live.
+    void enum_glue(std::vector<Stmt>& out, const std::function<ExprPtr()>& place, const EnumInfo& info, SourceSpan span) {
+        const std::vector<EnumVariantInfo> variants = info.m_variants;
+        Stmt match = make_stmt(StmtKind::Match, span);
+        match.m_expr = place();
+        for (size_t i = 0; i < variants.size(); ++i) {
+            const std::vector<TypeId>& payload = variants[i].m_payload;
+            if (std::ranges::none_of(payload, [&](TypeId type) { return kind(type) == DropKind::Needs; })) continue;
+            MatchCase arm;
+            arm.m_variant = i;
+            arm.m_span = span;
+            std::vector<LocalId> bound;
+            for (const TypeId type : payload) {
+                const LocalId local = kind(type) == DropKind::Needs ? new_temp(type) : NO_LOCAL;
+                arm.m_bindings.push_back(local);
+                bound.push_back(local);
+            }
+            for (size_t j = 0; j < payload.size(); ++j) {
+                if (bound[j] == NO_LOCAL) continue;
+                const LocalId local = bound[j];
+                glue(arm.m_body, [&, local]() { return local_expr(local, span); }, payload[j], span);
+            }
+            match.m_arms.push_back(std::move(arm));
+        }
+        MatchCase rest;
+        rest.m_wildcard = true;
+        rest.m_span = span;
+        match.m_arms.push_back(std::move(rest));
+        out.push_back(std::move(match));
+    }
+
     void glue(std::vector<Stmt>& out, const std::function<ExprPtr()>& place, TypeId type, SourceSpan span) {
+        if (const Type shape = m_module.m_types.get(type); shape.m_kind == TypeKind::Named) {
+            if (const EnumInfo* en = m_module.find_enum(shape.m_name)) {
+                if (kind(type) == DropKind::Needs) enum_glue(out, place, *en, span);
+                return;
+            }
+        }
         const ClassInfo* info = m_pass.m_host.class_of(type);
         if (info == nullptr) return;
         const ClassDeclNode* decl = info->m_decl;
@@ -533,6 +575,36 @@ private:
         if (m_dry == 0) stmts = std::move(out);
     }
 
+    /// An arm of a match on an enum that owns a value needing a drop: the payloads the arm names are its variables (dropped at its end
+    /// unless moved), the ones it does not name are dropped at its start, and a `_` arm drops the whole value.
+    void walk_owned_arm(MatchCase& arm, LocalId held, TypeId enum_type, SourceSpan span) {
+        std::vector<Stmt> out;
+        m_scopes.emplace_back();
+        const EnumInfo* en = m_module.find_enum(m_module.m_types.get(enum_type).m_name);
+        if (arm.m_wildcard) {
+            if (m_dry == 0) glue(out, [&]() { return local_expr(held, span); }, enum_type, span);
+        } else if (en != nullptr && arm.m_variant < en->m_variants.size()) {
+            const std::vector<TypeId> payload = en->m_variants[arm.m_variant].m_payload;
+            arm.m_bindings.resize(payload.size(), NO_LOCAL);
+            for (size_t j = 0; j < payload.size(); ++j) {
+                if (kind(payload[j]) != DropKind::Needs) continue;
+                if (arm.m_bindings[j] == NO_LOCAL) {
+                    Local local;   // `_` or no name: the payload is still there to drop
+                    local.m_name = StringInterner::get().intern("payload");
+                    local.m_type = payload[j];
+                    local.m_mutable = true;
+                    m_fn.m_locals.push_back(local);
+                    arm.m_bindings[j] = static_cast<LocalId>(m_fn.m_locals.size() - 1);
+                }
+                declare_local(arm.m_bindings[j], State::Init, span, out);
+            }
+        }
+        walk_statements(arm.m_body, out);
+        if (!m_flow.m_dead) drop_locals(out, m_scopes.back(), arm.m_body.empty() ? span : arm.m_body.back().m_span);
+        m_scopes.pop_back();
+        if (m_dry == 0) arm.m_body = std::move(out);
+    }
+
     /// A header expression (a condition, a match subject) that moved something: its value is kept in a temporary so the flags can be
     /// cleared before the bodies run.
     void spill(std::vector<Stmt>& out, ExprPtr& header, SourceSpan span) {
@@ -596,12 +668,23 @@ private:
                 return;
             case StmtKind::Match: {
                 eval(*stmt.m_expr, true);
-                spill(out, stmt.m_expr, stmt.m_span);
+                const bool owned = kind(stmt.m_expr->m_type) == DropKind::Needs;
+                LocalId held = NO_LOCAL;
+                if (owned && m_dry == 0) {
+                    // the matched value is owned by the match: it moves into a temporary the arms take apart (or drop whole)
+                    held = new_temp(stmt.m_expr->m_type);
+                    out.push_back(let_stmt(held, std::move(stmt.m_expr), stmt.m_span));
+                    flush(out, stmt.m_span);
+                    stmt.m_expr = local_expr(held, stmt.m_span);
+                } else {
+                    spill(out, stmt.m_expr, stmt.m_span);
+                }
                 const Flow entry = m_flow;
                 Flow result = dead_flow();
                 for (MatchCase& arm : stmt.m_arms) {
                     m_flow = entry;
-                    walk_scoped(arm.m_body, arm.m_span);
+                    if (owned) walk_owned_arm(arm, held, stmt.m_expr->m_type, stmt.m_span);
+                    else walk_scoped(arm.m_body, arm.m_span);
                     result = join(result, m_flow);
                 }
                 m_flow = stmt.m_arms.empty() ? entry : result;

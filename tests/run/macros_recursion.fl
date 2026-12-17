@@ -58,7 +58,7 @@ macro zero_of(target: item, name: ident) -> items {
 }
 
 macro calls_field(target: item) -> members {
-    $ident($name_of(target), "_calls"): i32;
+    pub $ident($name_of(target), "_calls"): i32;
 }
 
 $[twin]
@@ -73,7 +73,7 @@ fn three() -> i32 {
 }
 
 class Gauge {
-    level: i32;
+    pub level: i32;
 
     $[calls_field]
     pub fn read(this &const self) -> i32;

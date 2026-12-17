@@ -4,9 +4,9 @@
 module tests:calls:equals_labels;
 
 class Squad {
-    size: i32;
+    pub size: i32;
 
-    fn grow(this &self, by: i32 = 1, times: i32) -> i32;
+    pub fn grow(this &self, by: i32 = 1, times: i32) -> i32;
 }
 
 fn Squad::grow(this &self, by: i32 = 1, times: i32) -> i32 {

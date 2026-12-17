@@ -10,7 +10,7 @@ module tests:run:vec_allocators;
 
 /* An allocator of the program's own: the C heap, plus a count of the requests (the count lives behind a pointer so copies agree). */
 class Counting {
-    requests: *i64;
+    pub requests: *i64;
 }
 
 impl Allocator for Counting {

@@ -6,6 +6,7 @@ pub class Acc {
 
     pub fn add(this &self, n: i32);
     pub fn get(this &const self) -> i32;
+    pub static fn starting(start: i32) -> Acc;   /* `total` is private: built here, not by `fresh` */
 }
 
 pub var created: i32 = 0;
@@ -18,7 +19,11 @@ fn Acc::get(this &const self) -> i32 {
     return self.total;
 }
 
+fn Acc::starting(start: i32) -> Acc {
+    return Acc { total: start };
+}
+
 pub fn fresh(start: i32) -> Acc {
     created = created + 1;
-    return Acc { total: start };
+    return Acc::starting(start);
 }

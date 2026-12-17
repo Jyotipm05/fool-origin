@@ -10,7 +10,7 @@ module tests:programs:interfaces:main;
 #import lib;
 
 class Id {
-    value: u64;
+    pub value: u64;
 }
 
 impl Fingerprint for Id {

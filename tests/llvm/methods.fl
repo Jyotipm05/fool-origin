@@ -7,11 +7,11 @@
 module tests:llvm:methods;
 
 class Acc {
-    total: i32;
+    pub total: i32;
 
-    fn add(this &self, n: i32);
+    pub fn add(this &self, n: i32);
     fn get(this &const self) -> i32;
-    fn doubled(this &const self) -> i32;
+    pub fn doubled(this &const self) -> i32;
 }
 
 fn Acc::add(this &self, n: i32) {

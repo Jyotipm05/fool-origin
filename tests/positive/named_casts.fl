@@ -2,8 +2,8 @@
 module tests:named_casts;
 
 class Pair {
-    left: u32;
-    right: u32;
+    pub left: u32;
+    pub right: u32;
 }
 
 class Wide {

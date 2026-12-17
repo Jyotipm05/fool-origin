@@ -1562,7 +1562,15 @@ ClassDeclNode* Parser::parse_class(bool is_struct) {
         }
 
         const SourceLocation member_start = current().m_span.m_start;
-        const bool is_pub = match(TokenKind::KwPub);   // members are private to the file unit unless written `pub`
+        // Visibility of a member: a class's members are private to the class unless written `pub`; a struct's are public unless
+        // written `priv`. The keyword that restates the default is accepted and changes nothing.
+        const bool wrote_pub = match(TokenKind::KwPub);
+        const bool wrote_priv = !wrote_pub && match(TokenKind::KwPriv);
+        if ((wrote_pub && check(TokenKind::KwPriv)) || (wrote_priv && check(TokenKind::KwPub))) {
+            error_here("a member is either 'pub' or 'priv', not both");
+            advance();
+        }
+        const bool is_pub = wrote_pub || (is_struct && !wrote_priv);
         const bool is_static = match(TokenKind::KwStatic);
         bool is_async = check(TokenKind::KwAsync);
         if (is_async) advance();

@@ -14,13 +14,13 @@ struct Point {
 
 class Line {
     from: Point;
-    to: Point;
+    pub to: Point;
     width: f32;
 }
 
 class Box<T> {
-    value: T;
-    tag: u8;
+    pub value: T;
+    pub tag: u8;
 }
 
 fn make(x: i32, y: i32) -> Point {

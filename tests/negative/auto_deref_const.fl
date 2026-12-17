@@ -3,10 +3,10 @@
 module tests:negative:auto_deref_const;
 
 class Vec2 {
-    x: i32;
-    y: i32;
+    pub x: i32;
+    pub y: i32;
 
-    fn scale(this &self, k: i32);
+    pub fn scale(this &self, k: i32);
 }
 
 fn Vec2::scale(this &self, k: i32) {

@@ -18,8 +18,8 @@ interface Scaled<T> {
 }
 
 class Point {
-    x: i32;
-    y: i32;
+    pub x: i32;
+    pub y: i32;
 }
 
 impl Hashable for Point {
@@ -56,12 +56,12 @@ fn Slot::code(this &const self) -> u64 {
 }
 
 class Plain {
-    marker: i32;
+    pub marker: i32;
 }
 
 class Holder<T, A = Plain> {
-    value: T;
-    extra: A;
+    pub value: T;
+    pub extra: A;
 }
 
 fn zero<T>() -> T {

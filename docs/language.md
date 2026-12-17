@@ -41,7 +41,7 @@ the stem suffix: `memory_posix.fex`, `mutex_linux.fex`, `file_windows.fl`, `..._
 - **Characters:** `'a'`, `'é'`, `'\u{1F600}'`, `'\n'` is one Unicode scalar value, a `char`. An ASCII literal also fits a `char8` (one UTF-8
   code unit) when its context asks for one (`var unit: char8 = 'z'`). A character literal is never an integer (`var n: u32 = 'a'` is an error:
   write `'a' as u32`). The escapes are the ones of strings; exactly one character is allowed.
-- **Keywords:** `import module pub namespace class struct enum interface ruleset blueprint impl fn async await this var const constx ref
+- **Keywords:** `import module pub priv namespace class struct enum interface ruleset blueprint impl fn async await this var const constx ref
   return if else for in while break continue try catch true false null as`. `in` and `ref` are reserved and not used by any construct yet.
 - **Marker characters:** `#import` (import directive), `@` (compile-time directive, never an operator),
   `$` (the `$serialize` attribute), `&` (address-of, reference types, and reflection when followed by
@@ -370,8 +370,20 @@ pub class Counter { ... }
   different file, even inside the same module.
 - **Interface and definition.** `pub` on a declaration covers its definition: `pub fn make() -> Counter;` in `store.fo`
   makes the `fn make() -> Counter { ... }` in `store.fl` public; you do not repeat it.
-- **Members.** Fields and methods of a class or struct are private to the file unless each is written `pub` *inside* the
-  class body (`pub n: i32;`, `pub fn bump(this &self);`). A type being `pub` does not make its members public.
+- **Members.** This is the difference between a class and a struct:
+  - the fields and methods of a **class** are private unless each is written `pub` inside the body (`pub n: i32;`,
+    `pub fn bump(this &self);`);
+  - those of a **struct** are public unless each is written `priv` (`priv len: usize;`, `priv fn grow(this &self);`).
+
+  The keyword that restates the default (`priv` in a class, `pub` in a struct) is accepted and changes nothing; writing both is
+  an error. Privacy belongs to **the type**, not to the file: a private member is usable only in the type's own code, that is its
+  methods, constructors and destructor (in the body or any `impl` of it, `impl Interface for T` included), the lambdas written
+  inside them and the initializers of its statics. A free function in the same file is outside the type
+  (`fn value_of(t: &const Token) -> i32 { return t.id; }` is an error when `id` is a private field of `Token`), and so is a derived
+  type: it reaches its base's private members only through the base's public methods. The check follows any path to the member
+  (`a.b.id`, `make().id`, `(*p).id`). The base field `super` is always private.
+- `pub` on the type (`pub class`, `pub struct`) only lets other files name it; it does not change its members' visibility. This
+  is unlike `pub namespace`, which makes every member public (next section).
   Enum variants follow their enum; the functions of an interface or blueprint follow it.
 - A use of a private name from another unit is an error that names the file and points at the declaration
   (`function 'helper' is private to 'store.fo'; declare it `pub` to use it from another file`).
@@ -519,10 +531,11 @@ A class can have one base class: `class Dog: Animal { tail: i32; }`, and a gener
 (`class Labeled<T>: Crate<T>`). The base object is the first part of the derived one (at offset 0), so:
 
 - A `Dog` has the fields and the methods of an `Animal` as well as its own (`d.legs`, `d.legs_count()`), through any number of levels.
+  Member privacy applies as usual: `d.legs` needs `pub legs` in `Animal`, even inside `Dog`'s methods.
 - The base is the private field `super` of the derived class (it is declared by `: Animal` and cannot be declared by hand). A constructor
   builds it, `self.super = Animal::make(4, id);`, and the usual rule applies that every field is set. A method that has the same name as a
-  base method *shadows* it, and `self.super.describe()` still reaches the base version. Outside the derived class's file the base is not
-  reachable by name, only through the conversions below.
+  base method *shadows* it, and `self.super.describe()` still reaches the base version. Outside the derived class's own code the base is
+  not reachable by name, only through the conversions below.
 - Calls are **static**: the method of the type the compiler sees runs. A `&Animal` that refers to a `Dog` calls `Animal::describe`, not
   `Dog::describe` (there is no virtual dispatch yet; an interface is how a function picks the implementation of a type at its call site).
 - `&Dog` and `&const Dog` convert to `&Animal` and `&const Animal` (pointers too), so a function taking the base accepts any derived
@@ -903,8 +916,9 @@ different ways to build a value have different names. The checker proves, per pa
 **Braces never call a constructor.** `Type { field: value }` always means "these named fields" (there are no positional braces and
 no list-initializer behaviour, so `{}` can never silently pick another meaning). A type that declares a constructor or a
 destructor can only be written as a literal inside its own methods and constructors; everyone else goes through a constructor, so
-the invariants of its private fields hold. A type without them (a plain `struct Point { x: i32; y: i32; }`) is built with a
-literal as before.
+the invariants of its private fields hold. A type without them is built with a literal as before, by any code that may use
+the fields it names: outside its own code every field it names must be public (`struct Point { x: i32; y: i32; }` can be
+written anywhere; a class needs `pub` on the fields, and a `priv` field of a struct keeps the literal inside the struct's code).
 
 The destructor is `dtor(this &self)`: no name, no parameters, no result. It is never called by hand (`value.dtor()` is a syntax
 error); the compiler calls it when the value goes away (next section).
@@ -946,7 +960,10 @@ Loops are checked until the state settles, so moving a variable inside a loop th
 | `cannot move 'a' where the expression may not run` (`ok && f(a)`) | an `if` statement |
 
 Values that do not need dropping (numbers, pointers, references, views, plain structs of them) are copied as before. An optional of
-a droppable type (`Token?`) and an enum payload that needs dropping are not supported yet and are errors.
+a droppable type (`Token?`) is not supported yet and is an error. An enum payload that needs dropping is fine (`String!E`): the enum
+is dropped with its variable, a `match` statement that names the payload owns it and drops it at the end of the arm unless it is moved,
+and a payload left unnamed (`_`, or a `_` arm) is dropped by the `match`. A `match` that is a value cannot take such an enum apart yet
+(use the statement form).
 
 For a type that owns raw memory, three operations work on one element at a time without the rules above: `@ptr_write(p, value)`
 initializes the memory at `p` without dropping what was there; `@ptr_read(p)` moves the value out and leaves the memory as it
@@ -1134,8 +1151,7 @@ fn limited(n: i32) -> i32!AppError {
   alone as a statement (`try f();`). It does **not** stand in an `if` / `while` condition, a `match` arm or the right side of `&&` / `||`,
   where it would not run exactly once: write `var r = try f();` before. The `try`s of a statement run before the rest of the statement,
   from left to right.
-- Not yet: `try { ... } catch (e: E) { ... }` blocks, a `Result` with no value (`void!E`), an error or value that needs dropping inside a
-  `Result` (enum payloads that need dropping are not supported yet), panics caught at task boundaries, and fallible allocation
+- Not yet: `try { ... } catch (e: E) { ... }` blocks, a `Result` with no value (`void!E`), panics caught at task boundaries, and fallible allocation
   (`try v.push(x)`).
 
 ### `match`
@@ -1460,7 +1476,7 @@ missed error is possible but a wrong one should not be.
   structs, enums with `match`, optionals, string literals, control flow and calls through LLVM IR and clang (README, "LLVM backend").
   Globals with literal values, `constx` constants (stored with the value the compiler folded) and calls between modules work (a
   program of several modules builds from its entry file); other computed global values are not emitted yet. Lambdas and function values are (see "Lambdas and captures").
-- **More of ownership.** A droppable value cannot be held in an optional (`Token?`) or in an enum payload yet, cannot be moved out of
+- **More of ownership.** A droppable value cannot be held in an optional (`Token?`) yet, cannot be moved out of
   a field (no partial moves), cannot be a temporary that is borrowed (`make().peek()`), and a lambda cannot capture it by move; a
   closure borrows what it captures. Loop conditions and `&&` / `||` operands cannot move a droppable variable. `Vec<T>::get` of a
   droppable `T` is an error (use `v[i]` to borrow or `pop`).

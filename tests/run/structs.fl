@@ -16,14 +16,14 @@ struct Point {
 }
 
 struct Segment {
-    from: Point;
+    pub from: Point;
     to: Point;
     weight: u8;
 }
 
 class Counter {
-    count: i64;
-    step: i64;
+    pub count: i64;
+    pub step: i64;
 }
 
 fn make(x: i32, y: i32) -> Point {

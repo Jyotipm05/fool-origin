@@ -17,7 +17,7 @@ struct Counter {
 }
 
 struct Holder {
-    counter: Counter;
+    pub counter: Counter;
 }
 
 fn main() -> i32 {

@@ -36,7 +36,7 @@ ruleset Big<T> {
 ruleset Drawable<T> = T: Shape && Measured<T>;
 
 class Square {
-    size: i64;
+    pub size: i64;
 }
 
 impl Shape for Square {
@@ -44,7 +44,7 @@ impl Shape for Square {
 }
 
 class Rope {
-    size: i64;
+    pub size: i64;
     fn len(this &const self) -> usize;
     fn weight(this &const self) -> i64;
 }
@@ -74,10 +74,10 @@ fn weigh<T>(x: &const T) -> i64 {
 }
 
 class Holder<T> {
-    value: T;
-    cached: i64 where Big<T>;
-    fn heavy(this &const self) -> i64 where Big<T>;
-    fn get(this &const self) -> T;
+    pub value: T;
+    pub cached: i64 where Big<T>;
+    pub fn heavy(this &const self) -> i64 where Big<T>;
+    pub fn get(this &const self) -> T;
 }
 
 fn Holder<T>::heavy(this &const self) -> i64 { return self.value.weight() + self.cached; }

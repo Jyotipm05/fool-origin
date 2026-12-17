@@ -1,0 +1,77 @@
+/*
+   Member privacy belongs to the type, not to the file. A class's members are private unless written `pub`; a struct's are public
+   unless written `priv`. Private members are usable only in the type's own code (its methods, constructors, destructor, the
+   lambdas inside them). `pub` on the type does not change that.
+*/
+
+module tests:negative:member_privacy;
+
+pub class Token {
+    id: i32;
+    pub tag: i32;
+    pub ctor make(this &out self, id: i32);
+    pub fn value(this &const self) -> i32;
+    fn secret(this &const self) -> i32;
+}
+
+impl Token {
+    ctor make(id: i32) { self.id = id; self.tag = 0; }
+    fn value() -> i32 {
+        var peek = () -> i32 { return 1; };
+        return self.secret() + peek();            // a private method, from the class's own code
+    }
+    fn secret() -> i32 { return self.id; }        // a private field, from the class's own code
+}
+
+struct Pair {
+    priv left: i32;                               // hidden: only Pair's own code
+    right: i32;                                   // public by default in a struct
+    pub fn sum(this &const self) -> i32;          // `pub` restates the default
+    priv fn twice(this &const self) -> i32;
+}
+
+impl Pair {
+    fn sum() -> i32 { return self.left + self.right + self.twice() - self.twice(); }
+    fn twice() -> i32 { return self.left * 2; }
+}
+
+struct Holder { pub token: Token; }
+
+fn value_of(t: &const Token) -> i32 {
+    return t.id;                                  // expect-error: field 'id' of 'Token' is private to class 'Token'
+}
+
+fn tag_of(t: &const Token) -> i32 {
+    return t.tag + t.value();                     // `pub` members are fine anywhere
+}
+
+fn secret_of(t: &const Token) -> i32 {
+    return t.secret();                            // expect-error: method 'Token::secret' is private to class 'Token'
+}
+
+fn through_field(h: &const Holder) -> i32 {
+    return h.token.id;                            // expect-error: field 'id' of 'Token' is private to class 'Token'
+}
+
+fn pair_left(p: Pair) -> i32 {
+    return p.left + p.right;                      // expect-error: field 'left' of 'Pair' is private to struct 'Pair'; remove `priv`
+}
+
+fn pair_twice(p: Pair) -> i32 {
+    return p.sum() + p.twice();                   // expect-error: method 'Pair::twice' is private to struct 'Pair'
+}
+
+fn make_pair() -> Pair {
+    return Pair { left: 1, right: 2 };            // expect-error: field 'left' of 'Pair' is private to struct 'Pair'
+}
+
+struct Open { x: i32; y: i32; }
+
+fn open_sum() -> i32 {
+    var o: Open = Open { x: 1, y: 2 };            // a struct without `priv` is open to any code
+    return o.x + o.y;
+}
+
+fn main() -> i32 {
+    return 0;
+}

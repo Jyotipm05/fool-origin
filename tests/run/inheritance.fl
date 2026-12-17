@@ -14,8 +14,8 @@ var live: i32 = 0;
 var trail: i32 = 0;
 
 class Animal {
-    legs: i32;
-    id: i32;
+    pub legs: i32;
+    pub id: i32;
 
     pub ctor make(this &out self, legs: i32, id: i32);
     pub fn legs_count(this &const self) -> i32;
@@ -50,7 +50,7 @@ impl Animal {
 }
 
 class Dog: Animal {
-    tail: i32;
+    pub tail: i32;
 
     pub ctor puppy(this &out self, id: i32);
     pub fn tails(this &const self) -> i32;
@@ -84,7 +84,7 @@ impl Dog {
 
 /* two levels: Puppy -> Dog -> Animal */
 class Puppy: Dog {
-    toys: i32;
+    pub toys: i32;
 
     pub ctor new(this &out self, id: i32, toys: i32);
     dtor(this &self);
@@ -111,7 +111,7 @@ fn feed(a: &Animal) {
 
 /* generic base and derived */
 class Crate<T> {
-    item: T;
+    pub item: T;
     pub fn get(this &const self) -> T;
 }
 
@@ -122,11 +122,16 @@ impl Crate<T> {
 }
 
 class Labeled<T>: Crate<T> {
-    label: i32;
+    pub label: i32;
     pub fn tag(this &const self) -> i32;
+    pub static fn of(item: T, label: i32) -> Labeled<T>;   /* `super` is private: outside code builds it here */
 }
 
 impl Labeled<T> {
+    fn of(item: T, label: i32) -> Labeled<T> {
+        return Labeled<T> { super: Crate<T> { item: item }, label: label };
+    }
+
     fn tag() -> i32 {
         return self.label;
     }
@@ -134,7 +139,7 @@ impl Labeled<T> {
 
 /* a base without a destructor can be copied out of a derived object */
 class Shape {
-    sides: i32;
+    pub sides: i32;
     pub fn corners(this &const self) -> i32;
     pub fn add(this &self, more: i32);
 }
@@ -150,7 +155,14 @@ impl Shape {
 }
 
 class Square: Shape {
-    size: i32;
+    pub size: i32;
+    pub static fn of(sides: i32, size: i32) -> Square;
+}
+
+impl Square {
+    fn of(sides: i32, size: i32) -> Square {
+        return Square { super: Shape { sides: sides }, size: size };
+    }
 }
 
 fn check(condition: bool, code: i32) -> i32 {
@@ -210,12 +222,12 @@ fn main() -> i32 {
     failures = failures + check(trail == 321, 22);
 
     /* generics */
-    var l = Labeled<i32> { super: Crate<i32> { item: 40 }, label: 2 };
+    var l = Labeled<i32>::of(40, 2);
     failures = failures + check(l.get() == 40, 23);
     failures = failures + check(l.item + l.tag() == 42, 24);
 
     /* @slice copies the base part only */
-    var sq = Square { super: Shape { sides: 4 }, size: 9 };
+    var sq = Square::of(4, 9);
     var part = @slice<Shape>(sq);
     part.add(10);
     failures = failures + check(part.corners() == 14, 25);

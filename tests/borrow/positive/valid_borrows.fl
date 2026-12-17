@@ -2,10 +2,10 @@
 module tests:borrow_valid;
 
 class Pair {
-    left: i32;
-    right: i32;
+    pub left: i32;
+    pub right: i32;
 
-    fn bump(this &self);
+    pub fn bump(this &self);
 }
 
 fn Pair::bump(this &self) {

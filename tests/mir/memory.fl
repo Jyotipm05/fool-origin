@@ -10,10 +10,10 @@ struct Point {
 
 class Counter {
     count: i32;
-    last: Point?;
+    pub last: Point?;
 
-    fn bump(this &self, by: i32) -> i32;
-    fn peek(this &const self) -> i32;
+    pub fn bump(this &self, by: i32) -> i32;
+    pub fn peek(this &const self) -> i32;
 }
 
 enum Mode {

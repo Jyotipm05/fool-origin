@@ -3,8 +3,8 @@
 module tests:negative:optionals_invalid;
 
 class Entity {
-    id: i32;
-    next: Entity?;
+    pub id: i32;
+    pub next: Entity?;
 }
 
 fn find() -> Entity? {

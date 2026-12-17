@@ -40,8 +40,8 @@ impl Token {
 
 /* A key of the program: two numbers. */
 class Point {
-    x: i32;
-    y: i32;
+    pub x: i32;
+    pub y: i32;
 }
 
 impl Hashable for Point {
@@ -102,7 +102,7 @@ impl Hasher for Counted {
 
 /* An allocator of the program: counts the requests (behind a pointer, so that copies agree). */
 class Counting {
-    requests: *i64;
+    pub requests: *i64;
 }
 
 impl Allocator for Counting {

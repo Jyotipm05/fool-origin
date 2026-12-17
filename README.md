@@ -43,7 +43,9 @@ Fool replaces legacy C/C++ header files and monolithic source translation units 
 | **`.fex`** | **External / Platform Overlay** | Foreign ABI bindings (`@extern("C")`, `@extern("llvm")`), kernel syscalls, and target-specific overrides. | Gated by `@target(os = "...", arch = "...")`. Merged in Pass 0. |
 
 Declarations are private to their file unless written `pub` (files sharing a name stem, such as `store.fo`, `store.fl` and
-`store_linux.fex`, count as one file); members of a class are public only when marked `pub` inside the class, and
+`store_linux.fex`, count as one file). Members of a class are private unless marked `pub`; members of a struct are public
+unless marked `priv`. A private member belongs to the type itself: it is usable only in the type's own methods, constructors
+and destructor, not by other functions of the same file. `pub class` / `pub struct` do not change member visibility, while
 `pub namespace n { ... }` makes everything in it public. See [`docs/language.md`](docs/language.md).
 
 Pairing every `.fo` with a `.fl` is the preferred layout but not required: a `.fo` on its own is a valid, complete module

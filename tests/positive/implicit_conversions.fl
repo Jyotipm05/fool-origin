@@ -3,8 +3,8 @@
 module tests:positive:implicit_conversions;
 
 class Point {
-    x: i32;
-    y: i32;
+    pub x: i32;
+    pub y: i32;
 }
 
 fn takes_i64(v: i64) {

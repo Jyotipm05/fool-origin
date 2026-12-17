@@ -8,5 +8,5 @@ module std:core;
    The integers, `bool`, `char8` and `String` are `Hashable`.
 */
 pub struct DefaultHasher {
-    state: u64;
+    priv state: u64;   // the running hash: only `impl Hasher for DefaultHasher` touches it
 }

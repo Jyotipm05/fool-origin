@@ -6,7 +6,7 @@
 module tests:negative:inheritance_errors;
 
 class Animal {
-    legs: i32;
+    pub legs: i32;
     secret: i32;
     pub open: i32;
 }

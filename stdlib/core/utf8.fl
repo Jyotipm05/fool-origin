@@ -227,8 +227,11 @@ impl Utf8String {
     }
 
     fn as_view() -> Utf8View {
-        var bytes: StringView = self.text.as_view();
-        return Utf8View { bytes: bytes.bytes, length: bytes.length };
+        // `Utf8View`'s fields are private to it, so the view is built through its checked constructor. The text of a `Utf8String`
+        // is always well-formed, so the check always succeeds (it costs one pass over the bytes).
+        var view: Utf8View = Utf8View::empty();
+        Utf8View::from_bytes(self.text.as_view(), &view);
+        return view;
     }
 
     fn as_bytes() -> StringView {

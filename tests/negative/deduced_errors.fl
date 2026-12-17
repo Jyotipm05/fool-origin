@@ -5,8 +5,8 @@
 module tests:negative:deduced_errors;
 
 class Cell {
-    value: i32;
-    cells: *i32;
+    pub value: i32;
+    pub cells: *i32;
 
     pub fn at(this &auto self, index: usize) -> &auto i32;
     pub fn poke(this &auto self);

@@ -7,7 +7,7 @@ const LIMIT: i32 = 10;
 constx SCALE: i32 = 3;
 
 class Counter {
-    value: i32;
+    pub value: i32;
 }
 
 fn apply(f: fn(i32) -> i32, v: i32) -> i32 {

@@ -1,0 +1,37 @@
+/*
+   Run test: `String!E`. The String payload is built, moved through `try` and dropped; the program exits with 0.
+*/
+module tests:run:enum_drops_string;
+
+#import @std:core;
+
+enum Fail { Empty, Bad }
+
+fn greet(name: StringView) -> String!Fail {
+    if (name.len() == 0) { return Result::Err(Fail::Empty); }
+    var s = String::from_view("hello ");
+    s.append(name);
+    return Result::Ok(s);
+}
+
+fn twice(name: StringView) -> String!Fail {
+    var a = try greet(name);
+    a.append("!");
+    return Result::Ok(a);
+}
+
+fn text_is(s: &const String, v: StringView) -> bool { return s.equals(v); }
+
+fn main() -> i32 {
+    var r = twice("bob");
+    match r {
+        Result::Ok(s) => { if (!text_is(&s, "hello bob!")) { return 1; } }
+        Result::Err(e) => { return 2; }
+    }
+    var e = twice("");
+    match e {
+        Result::Ok(s) => { return 3; }
+        Result::Err(f) => { }
+    }
+    return 0;
+}

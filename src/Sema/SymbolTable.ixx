@@ -620,6 +620,8 @@ class TypeCheckerPass2 {
     const FunctionDeclNode* m_current_fn{nullptr};
     std::vector<std::vector<std::vector<SymbolBinding>>> m_enclosing_scopes; ///< scope stacks of the code around the lambda being checked
     const ClassDeclNode* m_current_owner{nullptr};
+    const FunctionDeclNode* m_member_fn{nullptr};   ///< the named function being checked; a lambda inside it keeps it (member privacy)
+    const ClassDeclNode* m_member_owner{nullptr};   ///< the class whose own code is being checked (its methods, or a static's initializer)
     SymbolID m_namespace{INVALID_SYMBOL_ID};   ///< qualified namespace of the function or global being checked
     int m_loop_depth{0};
     int m_unevaluated{0};   ///< inside `@type_of(...)` / a ruleset requirement: nothing runs, `@declval` is allowed
@@ -689,9 +691,12 @@ private:
     void check_access(const DeclNode* decl, SourceSpan span, std::string_view what, const std::string& name) const;
     /// `generics_of`: the class whose type parameters are in scope where the type is written (its field types), if no function is.
     void check_type_access(const TypeNode* type, SourceSpan span, const ClassDeclNode* generics_of = nullptr) const;
-    void note_declared_here(std::string_view file, SourceSpan span, const std::string& name) const;
+    void note_declared_here(std::string_view file, SourceSpan span, const std::string& name, std::string_view how = "without `pub`") const;
     void check_field_access(const ClassDeclNode* cls, const ParameterDecl& field, SourceSpan span) const;
     void check_method_access(const FunctionDeclNode* method, SymbolID owner, SourceSpan span) const;
+    /// The own code of `cls`: its methods, constructors and destructor (in the class body or any `impl` of it), the lambdas inside
+    /// them and the initializers of its statics. Only there are its members without `pub` usable.
+    [[nodiscard]] bool is_own_code(const ClassDeclNode* cls) const;
     [[nodiscard]] bool is_known_name(SymbolID name) const;
     [[nodiscard]] std::vector<SymbolID> path_segments(const PathExpr* path) const;
 

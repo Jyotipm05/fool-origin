@@ -3,12 +3,12 @@
 module tests:negative:type_mismatches;
 
 class Point {
-    x: i32;
-    y: i32;
+    pub x: i32;
+    pub y: i32;
 }
 
 class Other {
-    z: i32;
+    pub z: i32;
 }
 
 fn takes_u8(v: u8) {

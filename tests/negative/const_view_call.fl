@@ -4,7 +4,7 @@ module tests:const_view_call;
 class Counter {
     value: i32;
 
-    fn bump(this &self);
+    pub fn bump(this &self);
 }
 
 fn Counter::bump(this &self) {
