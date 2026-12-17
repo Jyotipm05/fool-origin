@@ -1,0 +1,58 @@
+enum Big { B }
+enum Small { A }
+enum Result<i32, Small> { Ok(i32), Err(Small) }
+enum Result<i32, Big> { Ok(i32), Err(Big) }
+enum Other { C }
+enum Result<i32, Other> { Ok(i32), Err(Other) }
+enum Result<bool, Small> { Ok(bool), Err(Small) }
+
+fn Big::from(error: Small) -> Big {
+  return (variant Big::B);
+}
+
+fn source() -> Result<i32, Small> {
+  return (variant Result<i32, Small>::Ok 1:i32);
+}
+
+fn passes_on() -> Result<i32, Small> {
+  const __try0#0: Result<i32, Small> = (call source);
+  let __try0_value#1: i32;
+  match __try0#0 {
+    Result<i32, Small>::Ok(__try0_ok#2) => {
+      (= __try0_value#1 __try0_ok#2);
+    }
+    Result<i32, Small>::Err(__try0_err#3) => {
+      return (variant Result<i32, Small>::Err __try0_err#3);
+    }
+  }
+  let v#4: i32 = __try0_value#1;
+  return (variant Result<i32, Small>::Ok (+ v#4 1:i32));
+}
+
+fn converts() -> Result<i32, Big> {
+  const __try1#0: Result<i32, Small> = (call source);
+  let __try1_value#1: i32;
+  match __try1#0 {
+    Result<i32, Small>::Ok(__try1_ok#2) => {
+      (= __try1_value#1 __try1_ok#2);
+    }
+    Result<i32, Small>::Err(__try1_err#3) => {
+      return (variant Result<i32, Big>::Err (call Big::from __try1_err#3));
+    }
+  }
+  let v#4: i32 = __try1_value#1;
+  return (variant Result<i32, Big>::Ok v#4);
+}
+
+fn no_conversion: not lowerable yet: 'try' cannot turn an error of type 'Small' into the function's 'Other': write 'impl From<Small> for Other { static fn from(error: Small) -> Other { ... } }' (line 45)
+
+fn returns_plain: not lowerable yet: 'try' returns the error to the caller, so the function must return a Result<T, E> (written T!E), not 'i32' (line 50)
+
+fn not_a_result: not lowerable yet: 'try' needs a value of type Result<T, E> (written T!E), found 'i32' (line 55)
+
+fn in_condition: not lowerable yet: 'try' can only be used in a statement that is an expression, a declaration or a return, and not in a condition, a loop head, a match arm or the right side of '&&' / '||' (there it would not run exactly once): write 'var r = try f();' first (line 60)
+
+fn in_loop_head: not lowerable yet: 'try' can only be used in a statement that is an expression, a declaration or a return, and not in a condition, a loop head, a match arm or the right side of '&&' / '||' (there it would not run exactly once): write 'var r = try f();' first (line 67)
+
+fn after_and: not lowerable yet: 'try' can only be used in a statement that is an expression, a declaration or a return, and not in a condition, a loop head, a match arm or the right side of '&&' / '||' (there it would not run exactly once): write 'var r = try f();' first (line 74)
+// 4 of 10 function(s) lowered

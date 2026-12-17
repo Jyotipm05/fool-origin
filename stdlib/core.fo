@@ -9,6 +9,7 @@ module std:all:core;
 pub #import core:allocator;
 pub #import core:atomic;
 pub #import core:hash;
+pub #import core:result;
 pub #import core:hashmap;
 pub #import core:heap;
 pub #import core:memory;

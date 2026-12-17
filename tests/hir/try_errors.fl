@@ -1,0 +1,75 @@
+/*
+   `try expr` lowers into a temporary, a match and an early return of the error; the cases below that cannot be lowered say why.
+*/
+
+module tests:hir:try_errors;
+
+enum Result<T, E> {
+    Ok(T),
+    Err(E),
+}
+
+enum Small {
+    A,
+}
+
+enum Big {
+    B,
+}
+
+enum Other {
+    C,
+}
+
+impl From<Small> for Big {
+    static fn from(error: Small) -> Big {
+        return Big::B;
+    }
+}
+
+fn source() -> Result<i32, Small> {
+    return Result::Ok(1);
+}
+
+fn passes_on() -> Result<i32, Small> {
+    var v = try source();
+    return Result::Ok(v + 1);
+}
+
+fn converts() -> Result<i32, Big> {
+    var v = try source();
+    return Result::Ok(v);
+}
+
+fn no_conversion() -> Result<i32, Other> {
+    var v = try source();
+    return Result::Ok(v);
+}
+
+fn returns_plain() -> i32 {
+    var v = try source();
+    return v;
+}
+
+fn not_a_result() -> Result<i32, Small> {
+    var v = try 5;
+    return Result::Ok(v);
+}
+
+fn in_condition() -> Result<i32, Small> {
+    if (try source() > 0) {
+        return Result::Ok(1);
+    }
+    return Result::Ok(0);
+}
+
+fn in_loop_head() -> Result<i32, Small> {
+    while (try source() > 0) {
+        return Result::Ok(1);
+    }
+    return Result::Ok(0);
+}
+
+fn after_and(flag: bool) -> Result<bool, Small> {
+    return Result::Ok(flag && try source() > 0);
+}

@@ -1,0 +1,21 @@
+/*
+   Syntax test: `T!E` is a type and `try` takes an expression.
+*/
+module tests:negative:try_syntax;
+
+enum Result<T, E> {
+    Ok(T),
+    Err(E),
+}
+
+fn fine() -> i32!bool {
+    return Result::Ok(1);
+}
+
+fn missing_error() -> i32! {          // expect-error: Expected
+    return 0;
+}
+
+fn nothing() {
+    try;                              // expect-error: Expected
+}

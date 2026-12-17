@@ -173,6 +173,9 @@ class Lowerer final : public DropHost {
     Bindings m_subst;                                ///< type arguments of the function being lowered
     std::vector<Instantiation> m_queue;              ///< instantiations requested so far; lowered after the non-generic functions
     std::vector<ModuleContext> m_contexts;           ///< this module and the imported ones: where `impl Interface for Type` blocks are looked for
+    std::vector<Stmt>* m_prelude{nullptr};           ///< where `try` puts the statements it needs before the statement being lowered (null: `try` is not allowed here)
+    size_t m_try_count{0};                           ///< `try`s met in the function being lowered (their temporaries are numbered)
+    std::vector<std::unique_ptr<ExprNode>> m_synthetic;   ///< nodes the lowering builds itself (the call of `From::from` in a `try`)
     std::deque<ResolvedCall> m_late_calls;           ///< method calls bound while lowering an instance (their receiver's class was a type parameter)
     std::vector<PendingLambda> m_pending;            ///< lambdas met in the function being lowered; their bodies are lowered when it is done
     size_t m_lambda_count{0};                        ///< lambdas met so far in the function being lowered (they are numbered)
@@ -1713,7 +1716,20 @@ private:
         return stmt;
     }
 
+    /// A `try` may appear in the plain statements (an expression, a declaration, a return): its statements go in front of the statement,
+    /// where it runs once. A condition, a loop or the right side of `&&` / `||` do not run once and in order, so `try` is refused there.
+    struct PreludeScope {
+        Lowerer& m_lowerer;
+        std::vector<Stmt>* m_saved;
+        PreludeScope(Lowerer& lowerer, std::vector<Stmt>* target) : m_lowerer(lowerer), m_saved(lowerer.m_prelude) { lowerer.m_prelude = target; }
+        ~PreludeScope() { m_lowerer.m_prelude = m_saved; }
+        PreludeScope(const PreludeScope&) = delete;
+        PreludeScope& operator=(const PreludeScope&) = delete;
+    };
+
     void lower_statement(const StmtNode* stmt, std::vector<Stmt>& out) {
+        const bool plain = dynamic_cast<const ReturnStmt*>(stmt) != nullptr || dynamic_cast<const ExprStmt*>(stmt) != nullptr || dynamic_cast<const DeclStmt*>(stmt) != nullptr;
+        const PreludeScope prelude(*this, plain ? &out : nullptr);
         if (const auto* ret = dynamic_cast<const ReturnStmt*>(stmt)) {
             if (m_ctor_self != NO_LOCAL && m_ctor_fn == m_fn) {   // `return;` in a constructor hands back the finished object
                 out.push_back(return_self(stmt->m_span));
@@ -1870,6 +1886,153 @@ private:
         return lowered;
     }
 
+    /// The variants `Ok(T)` and `Err(E)` of a `Result`-shaped enum (any enum named like one: two variants, each with one payload value).
+    struct ResultShape {
+        size_t m_ok{0};
+        size_t m_err{0};
+        TypeId m_ok_type{NO_TYPE};
+        TypeId m_err_type{NO_TYPE};
+    };
+
+    [[nodiscard]] std::optional<ResultShape> result_shape(TypeId type) {
+        const Type& named = ty(type);
+        const EnumInfo* info = named.m_kind == TypeKind::Named ? m_module.find_enum(named.m_name) : nullptr;
+        if (info == nullptr || info->m_variants.size() != 2) return std::nullopt;
+        ResultShape shape;
+        bool ok = false;
+        bool err = false;
+        for (size_t i = 0; i < 2; ++i) {
+            const EnumVariantInfo& variant = info->m_variants[i];
+            if (variant.m_payload.size() != 1) return std::nullopt;
+            if (name_of(variant.m_name) == "Ok") {
+                shape.m_ok = i;
+                shape.m_ok_type = variant.m_payload[0];
+                ok = true;
+            } else if (name_of(variant.m_name) == "Err") {
+                shape.m_err = i;
+                shape.m_err_type = variant.m_payload[0];
+                err = true;
+            }
+        }
+        if (!ok || !err) return std::nullopt;
+        return shape;
+    }
+
+    [[nodiscard]] ExprPtr local_read(LocalId local, SourceSpan span) {
+        ExprPtr out = node(ExprKind::Local, m_fn->m_locals[local].m_type, span);
+        out->m_local = local;
+        return out;
+    }
+
+    /// `try expr`: `expr` is a `Result<T, E>`. When it holds a value, that is the result; when it holds an error, the function returns that
+    /// error as its own (`Result<_, E2>`; `E2::from(error)` when `E2` is not `E`). Lowered into statements before the one it is in:
+    ///     let r = expr;  let value: T;  match r { Ok(v) => value = v, Err(e) => return Err(convert(e)) }
+    [[nodiscard]] ExprPtr lower_try(const IntrinsicCallExpr* intrinsic) {
+        const SourceSpan span = intrinsic->m_span;
+        if (intrinsic->m_args.size() != 1) fail("'try' takes the value to unwrap: try f(x)", span);
+        if (m_prelude == nullptr) {
+            fail("'try' can only be used in a statement that is an expression, a declaration or a return, and not in a condition, a loop head, a match arm or the "
+                 "right side of '&&' / '||' (there it would not run exactly once): write 'var r = try f();' first", span);
+        }
+        std::vector<Stmt>& out = *m_prelude;
+        ExprPtr inner = to_value(lower_expr(intrinsic->m_args[0], NO_TYPE));
+        const std::optional<ResultShape> source = result_shape(inner->m_type);
+        if (!source.has_value()) fail("'try' needs a value of type Result<T, E> (written T!E), found '" + m_module.m_types.text(inner->m_type) + "'", span);
+        const std::optional<ResultShape> target = result_shape(m_fn->m_return);
+        if (!target.has_value()) {
+            fail("'try' returns the error to the caller, so the function must return a Result<T, E> (written T!E), not '" + m_module.m_types.text(m_fn->m_return) + "'", span);
+        }
+        const ResultShape from = *source;
+        const ResultShape to = *target;
+        const size_t number = m_try_count++;
+        const TypeId result_type = inner->m_type;
+        const LocalId holder = declare(StringInterner::get().intern("__try" + std::to_string(number)), result_type, false, false);
+        {
+            Stmt let = make_stmt(StmtKind::Let, span);
+            let.m_local = holder;
+            let.m_expr = std::move(inner);
+            out.push_back(std::move(let));
+        }
+        const LocalId value = declare(StringInterner::get().intern("__try" + std::to_string(number) + "_value"), from.m_ok_type, true, false);
+        {
+            Stmt let = make_stmt(StmtKind::Let, span);
+            let.m_local = value;
+            out.push_back(std::move(let));
+        }
+        Stmt match = make_stmt(StmtKind::Match, span);
+        match.m_expr = local_read(holder, span);
+        {   // Ok(v) => value = v
+            MatchCase arm;
+            arm.m_span = span;
+            arm.m_variant = from.m_ok;
+            push_scope();
+            const LocalId payload = declare(StringInterner::get().intern("__try" + std::to_string(number) + "_ok"), from.m_ok_type, false, false);
+            arm.m_bindings.push_back(payload);
+            Stmt assign = make_stmt(StmtKind::Expr, span);
+            assign.m_expr = node(ExprKind::Assign, void_type(), span);
+            assign.m_expr->m_operands.push_back(local_read(value, span));
+            assign.m_expr->m_operands.push_back(local_read(payload, span));
+            arm.m_body.push_back(std::move(assign));
+            pop_scope();
+            match.m_arms.push_back(std::move(arm));
+        }
+        {   // Err(e) => return Err(e converted)
+            MatchCase arm;
+            arm.m_span = span;
+            arm.m_variant = from.m_err;
+            push_scope();
+            const SymbolID error_name = StringInterner::get().intern("__try" + std::to_string(number) + "_err");
+            const LocalId payload = declare(error_name, from.m_err_type, false, false);
+            arm.m_bindings.push_back(payload);
+            ExprPtr error = local_read(payload, span);
+            if (from.m_err_type != to.m_err_type) error = convert_error(std::move(error), error_name, to.m_err_type, span);
+            ExprPtr failure = node(ExprKind::EnumLit, m_fn->m_return, span);
+            failure->m_index = to.m_err;
+            failure->m_text = name_of(ty(m_fn->m_return).m_name) + "::Err";
+            failure->m_operands.push_back(std::move(error));
+            Stmt ret = make_stmt(StmtKind::Return, span);
+            ret.m_expr = std::move(failure);
+            arm.m_body.push_back(std::move(ret));
+            pop_scope();
+            match.m_arms.push_back(std::move(arm));
+        }
+        out.push_back(std::move(match));
+        return local_read(value, span);
+    }
+
+    /// The error `error` (a read of the local `name`) as a `target`: `Target::from(error)`, the function of the `impl From<E> for Target`.
+    [[nodiscard]] ExprPtr convert_error(ExprPtr error, SymbolID name, TypeId target, SourceSpan span) {
+        const SymbolID from = StringInterner::get().intern("from");
+        const FunctionDeclNode* function = bound_function(target, from);
+        if (function == nullptr || function->m_receiver.m_kind != ReceiverKind::None || function->m_params.size() != 1) {
+            fail("'try' cannot turn an error of type '" + m_module.m_types.text(error->m_type) + "' into the function's '" + m_module.m_types.text(target) +
+                     "': write 'impl From<" + m_module.m_types.text(error->m_type) + "> for " + m_module.m_types.text(target) + " { static fn from(error: " +
+                     m_module.m_types.text(error->m_type) + ") -> " + m_module.m_types.text(target) + " { ... } }'",
+                 span);
+        }
+        const SymbolID alias = StringInterner::get().intern("__target" + std::to_string(m_try_count));
+        auto path = std::make_unique<PathExpr>();
+        path->m_segments = {alias, from};
+        path->m_span = span;
+        auto argument = std::make_unique<IdentifierExpr>(name);
+        argument->m_span = span;
+        auto call = std::make_unique<CallExpr>();
+        call->m_callee = path.get();
+        call->m_args.emplace_back(INVALID_SYMBOL_ID, argument.get());
+        call->m_span = span;
+        const CallExpr* call_ptr = call.get();
+        m_synthetic.push_back(std::move(path));
+        m_synthetic.push_back(std::move(argument));
+        m_synthetic.push_back(std::move(call));
+        m_subst[alias] = target;
+        ExprPtr converted = lower_call(call_ptr, target);
+        m_subst.erase(alias);
+        if (converted->m_type != target) {
+            fail("'" + m_module.m_types.text(target) + "::from' returns '" + m_module.m_types.text(converted->m_type) + "', not '" + m_module.m_types.text(target) + "'", span);
+        }
+        return converted;
+    }
+
     /// `match value { Enum::A(x) => expr, _ => expr }` as a value: every arm is converted to one type, the expected
     /// type when the context gives one, otherwise the type of the first arm.
     [[nodiscard]] ExprPtr lower_match_expr(const MatchExpr* match, TypeId expected) {
@@ -1880,6 +2043,7 @@ private:
         const EnumInfo info = *found;   // a copy: lowering an arm may register more enums
         TypeId result = expected;
         std::vector<MatchCase> arms;
+        const PreludeScope no_try(*this, nullptr);   // only one arm runs: no `try` inside
         for (const MatchArm& arm : match->m_arms) {
             MatchCase lowered = lower_match_pattern(arm, info);
             ExprPtr value = lower_expr(arm.m_value, result);
@@ -2010,6 +2174,9 @@ private:
             ExprPtr out = node(ExprKind::Local, m_fn->m_locals[local].m_type, e->m_span);
             out->m_local = local;
             return out;
+        }
+        if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(e); intrinsic != nullptr && intrinsic->m_type == nullptr && name_of(intrinsic->m_name) == "try") {
+            return lower_try(intrinsic);
         }
         if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(e); intrinsic != nullptr && intrinsic->m_type != nullptr && name_of(intrinsic->m_name) == "slice") {
             // `@slice<Animal>(dog)`: the base part of a derived value, by value (what is left of the derived part is not copied)
@@ -2345,6 +2512,7 @@ private:
         if (is_assignment_token(binary->m_op)) return lower_compound_assignment(binary);
         if (binary->m_op == TokenKind::AmpAmp || binary->m_op == TokenKind::PipePipe) {
             ExprPtr lhs = as_condition(lower_expr(binary->m_lhs, bool_type()), binary->m_lhs->m_span);
+            const PreludeScope no_try(*this, nullptr);   // the right side may not run: no `try` there
             ExprPtr rhs = as_condition(lower_expr(binary->m_rhs, bool_type()), binary->m_rhs->m_span);
             ExprPtr out = node(ExprKind::Binary, bool_type(), span);
             out->m_op = binary->m_op;
@@ -2568,6 +2736,11 @@ private:
         if (const std::optional<ClassView> holder = lookup_class(type); holder.has_value()) {
             const ContextScope context(*this, holder->m_decl);
             return m_pass0->find_method(holder->m_decl->m_name, name);
+        }
+        if (ty(type).m_kind == TypeKind::Named && m_module.find_enum(ty(type).m_name) != nullptr) {
+            for (const ModuleContext& context : m_contexts) {   // `impl From<E> for MyEnum { static fn from(...) }`
+                if (const FunctionDeclNode* method = context.m_pass0->find_method(ty(type).m_name, name)) return method;
+            }
         }
         if (const TypeKind kind = ty(type).m_kind; kind != TypeKind::Named && kind != TypeKind::Optional) {
             const SymbolID scalar = impl_owner_name(type);

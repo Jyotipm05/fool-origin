@@ -57,6 +57,8 @@ const char* token_kind_to_str(TokenKind kind) {
         case TokenKind::KwStruct: return "struct";
         case TokenKind::KwBreak: return "break";
         case TokenKind::KwContinue: return "continue";
+        case TokenKind::KwTry: return "try";
+        case TokenKind::KwCatch: return "catch";
         case TokenKind::Hash: return "#";
         case TokenKind::HashImport: return "#import";
         case TokenKind::At: return "@";
@@ -234,6 +236,8 @@ TokenKind Lexer::classify_keyword(std::string_view text) {
     if (text == "struct")    return TokenKind::KwStruct;
     if (text == "break")     return TokenKind::KwBreak;
     if (text == "continue")  return TokenKind::KwContinue;
+    if (text == "try")       return TokenKind::KwTry;
+    if (text == "catch")     return TokenKind::KwCatch;
     if (text == "impl")      return TokenKind::KwImpl;
     if (text == "static")    return TokenKind::KwStatic;
     if (text == "ctor")      return TokenKind::KwCtor;

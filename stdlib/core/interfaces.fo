@@ -65,3 +65,12 @@ pub interface Hashable {
     fn hash_into<H: Hasher>(this &const self, state: &H);
     fn same_key(this &const self, other: &const Self) -> bool;
 }
+
+/*
+   `From<T>` says that a value of type `T` can become a value of the implementing type: `impl From<IoError> for AppError { static fn
+   from(error: IoError) -> AppError { ... } }`. `try` uses it to pass an error of one type on as another (`i32!IoError` -> `i32!AppError`).
+   A type has one `From` for now (functions are not overloaded by argument type yet).
+*/
+pub interface From<T> {
+    static fn from(value: T) -> Self;
+}
