@@ -10,3 +10,19 @@ module std:core;
 pub struct DefaultHasher {
     priv state: u64;   // the running hash: only `impl Hasher for DefaultHasher` touches it
 }
+
+// The promises this unit keeps (the blocks are in hash.fl).
+impl Hasher for DefaultHasher;
+impl Hashable for u64;
+impl Hashable for u32;
+impl Hashable for u16;
+impl Hashable for u8;
+impl Hashable for usize;
+impl Hashable for i64;
+impl Hashable for i32;
+impl Hashable for i16;
+impl Hashable for i8;
+impl Hashable for isize;
+impl Hashable for bool;
+impl Hashable for char8;
+impl Hashable for char;

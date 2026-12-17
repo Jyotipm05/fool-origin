@@ -134,6 +134,54 @@ namespace fool {
             return out;
         }
 
+        /// `Interface<Args> for Owner<Args>`: the pair an `impl` promises, as written; two `impl`s with the same text are the same promise.
+        std::string impl_pair_text(const ImplDeclNode &impl) {
+            auto with_args = [](const SymbolID name, const std::vector<GenericArg> &args) {
+                std::string out = name_of(name);
+                if (args.empty()) return out;
+                out += "<";
+                for (size_t k = 0; k < args.size(); ++k) out += (k == 0 ? "" : ", ") + render_type(args[k].m_type, {});
+                return out + ">";
+            };
+            return with_args(impl.m_interface, impl.m_interface_args) + " for " + with_args(impl.m_owner, impl.m_owner_args);
+        }
+
+        std::string file_and_line(const DeclNode &decl) {
+            const std::string file = decl.m_file.empty() ? std::string("<input>") : std::filesystem::path(decl.m_file).filename().string();
+            return file + ":" + std::to_string(decl.m_span.m_start.m_line);
+        }
+
+        bool has_extension(const DeclNode &decl, const std::string_view extension) {
+            return !decl.m_file.empty() && std::filesystem::path(decl.m_file).extension() == std::filesystem::path(extension);
+        }
+
+        /// The package a declaration belongs to, for the orphan rule: the standard library (a module named `std` or `std:...`, which also
+        /// owns the scalar types) is one package; any other file belongs to the folder of the nearest `fool.toml` above it, and files
+        /// with no `fool.toml` above them all belong to the one program being built (the empty key).
+        std::string package_of(const DeclNode &decl) {
+            const std::string_view module = text_of(decl.m_module);
+            if (module == "std" || module.starts_with("std:")) return "@std";
+            if (decl.m_file.empty()) return {};
+            static std::unordered_map<std::string, std::string> cache;   // folder -> its package
+            std::error_code ec;
+            const std::filesystem::path start = std::filesystem::absolute(std::filesystem::path(decl.m_file), ec).parent_path();
+            const std::string start_key = start.string();
+            if (const auto found = cache.find(start_key); found != cache.end()) return found->second;
+            std::string package;
+            for (std::filesystem::path dir = start; !dir.empty(); dir = dir.parent_path()) {
+                if (std::filesystem::exists(dir / "fool.toml", ec)) { package = dir.lexically_normal().string(); break; }
+                if (dir == dir.parent_path()) break;
+            }
+            cache.emplace(start_key, package);
+            return package;
+        }
+
+        std::string describe_package(const std::string &package) {
+            if (package == "@std") return "the standard library";
+            if (package.empty()) return "this program";
+            return "the package in '" + package + "'";
+        }
+
         std::string receiver_words(const ReceiverKind kind) {
             const std::string text = receiver_text(kind);
             return text.empty() ? "no receiver" : "'" + text + "'";
@@ -645,6 +693,7 @@ namespace fool {
     /// `impl Interface<A> for Type { ... }` keeps the promise: the interface exists, and the block defines every function it declares, with the
     /// receiver, parameters and result the interface spells (its type parameters read as the arguments of the `impl`).
     void TypeCheckerPass2::check_interface_impls() const {
+        check_impl_coherence();
         for (const ImplDeclNode *impl: m_pass0.impls()) {
             use_file(m_diag, impl);
             const std::string interface_name = name_of(impl->m_interface);
@@ -660,6 +709,7 @@ namespace fool {
                                            std::to_string(impl->m_interface_args.size()));
                 continue;
             }
+            if (impl->m_is_declaration) continue;   // `impl I for T;` promises; its block (checked below) keeps the promise
             std::unordered_map<SymbolID, std::string> substitution;
             {
                 // `Self` in the interface is the type that keeps the promise
@@ -720,6 +770,55 @@ namespace fool {
                     m_diag.error(fn->m_span, "interface '" + interface_name + "' has no function '" + name_of(name) + "': move it into a plain 'impl " + owner_name + "' block");
                 }
             }
+        }
+    }
+
+    /// Coherence of `impl Interface for Type` (roadmap section 1b, phase A1):
+    /// - `impl I for T;` (the promise) is written in a `.fo` and an `impl I for T { ... }` block (the functions) in a `.fl`;
+    /// - every declaration has its block in the module, and a module writes each block and each declaration once;
+    /// - orphan rule: the `impl` is in the package that declares the interface or the type (the standard library owns the scalars),
+    ///   so two packages can never give the same type two different promises of one interface.
+    void TypeCheckerPass2::check_impl_coherence() const {
+        std::unordered_map<std::string, const ImplDeclNode *> blocks;
+        std::unordered_map<std::string, const ImplDeclNode *> declarations;
+        for (const ImplDeclNode *impl: m_pass0.impls()) {
+            use_file(m_diag, impl);
+            const std::string pair = impl_pair_text(*impl);
+
+            if (impl->m_is_declaration && !impl->m_file.empty() && !has_extension(*impl, ".fo")) {
+                m_diag.error(impl->m_span, "'impl " + pair + ";' declares the promise in a .fo; in a .fl write the block 'impl " + pair + " { ... }'");
+            } else if (!impl->m_is_declaration && has_extension(*impl, ".fo")) {
+                m_diag.error(impl->m_span, "the block of 'impl " + pair + "' has function bodies, which belong in the .fl; the .fo declares it as 'impl " + pair + ";'");
+            }
+
+            auto &seen = impl->m_is_declaration ? declarations : blocks;
+            if (const auto [first, fresh] = seen.emplace(pair, impl); !fresh) {
+                m_diag.error(impl->m_span, std::string(impl->m_is_declaration ? "'impl " + pair + ";' is declared" : "'impl " + pair + "' is written") +
+                                           " twice in this module (first at " + file_and_line(*first->second) + ")");
+            }
+
+            // Orphan rule. A name that cannot be found is left alone (it is reported elsewhere, or the file is checked alone).
+            const InterfaceDeclNode *interface = m_pass0.find_interface(impl->m_interface);
+            if (interface == nullptr) continue;
+            const std::string here = package_of(*impl);
+            const std::string interface_package = package_of(*interface);
+            if (here == interface_package) continue;
+            std::optional<std::string> owner_package;
+            if (const ClassDeclNode *cls = m_pass0.find_class(impl->m_owner)) owner_package = package_of(*cls);
+            else if (const EnumDeclNode *en = m_pass0.find_enum(impl->m_owner)) owner_package = package_of(*en);
+            else if (is_primitive_type_name(text_of(impl->m_owner))) owner_package = std::string("@std");
+            if (!owner_package.has_value() || here == *owner_package) continue;
+            m_diag.error(impl->m_span, "'impl " + pair + "' must be written in the package of the interface '" + name_of(impl->m_interface) + "' (" +
+                                       describe_package(interface_package) + ") or of the type '" + name_of(impl->m_owner) + "' (" +
+                                       describe_package(*owner_package) + "), not in " + describe_package(here) +
+                                       "; wrap the type in one of your own to give it the interface");
+        }
+        // A promise declared in the .fo must be kept by a block somewhere in the module. A file checked alone may not see the .fl.
+        if (!m_strict_names) return;
+        for (const auto &[pair, declaration]: declarations) {
+            if (blocks.contains(pair)) continue;
+            use_file(m_diag, declaration);
+            m_diag.error(declaration->m_span, "'impl " + pair + ";' is declared, but no 'impl " + pair + " { ... }' block in the module defines it");
         }
     }
 

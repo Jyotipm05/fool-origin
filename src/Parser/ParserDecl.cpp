@@ -1275,6 +1275,17 @@ void Parser::parse_impl(ModuleAST* module_ast) {
         promise->m_owner_args = args;
         promise->m_namespace = m_current_namespace;
         promise->m_module = m_current_section;
+        // `impl Interface for Owner;`: the declaration of the promise (in a `.fo`); the block with the functions is in the `.fl`.
+        if (match(TokenKind::Semicolon)) {
+            promise->m_is_declaration = true;
+            promise->m_span = span_from(impl_start);
+            module_ast->m_declarations.push_back(promise);
+            return;
+        }
+    } else if (check(TokenKind::Semicolon)) {
+        error_here("only 'impl Interface for Type;' can be declared without a block; methods are declared in the class");
+        advance();
+        return;
     }
     consume(TokenKind::OpenBrace, "Expected '{' after the type of an 'impl'");
     while (!check(TokenKind::CloseBrace) && !is_at_end()) {
