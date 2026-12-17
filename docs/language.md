@@ -1266,7 +1266,49 @@ match shape {
   errors. The value must be the enum the arms name.
 - A `match` that starts a statement is the statement form above: it has no value, and a function whose every arm returns
   counts as returning on all paths. Anywhere an expression is expected, `match` is an expression (next section).
-- Not yet: nested patterns, matching on integers or strings, and guards (`if`). Generic enums match like any other.
+- Not yet: nested patterns (`Some(Shape::Circle(r))`). Generic enums match like any other.
+
+#### Matching on values, and guards
+
+A `match` also takes numbers, characters, booleans and strings apart, and any arm may have a guard:
+
+```fool
+fn kind(n: i32) -> i32 {
+    return match n {
+        0 => 100,
+        1 | 2 | 3 => 200,            // alternatives with `|`
+        10..=19 => 300,              // a range: `a..=b` includes b, `a..b` stops before it
+        -1 => 400,
+        k if k > 1000 => 500,        // a lowercase name takes the whole value; the guard decides
+        _ => 0,
+    };
+}
+
+match shape {
+    Shape::Circle(r) if r > 10.0 => { big(r); }     // a guard sees the payload names
+    Shape::Circle(r) => { small(r); }               // tried when the guard was false
+    _ => { }
+}
+
+match command {          // a `StringView` or `String`
+    "start" => { ... }
+    "stop" | "halt" => { ... }
+    _ => { ... }
+}
+```
+
+- A pattern is a literal (`1`, `-1`, `'a'`, `true`, `"text"`, `1..=5`), alternatives joined with `|`, a lowercase name, or
+  `_`. A name starting with a capital letter is read as a forgotten `Enum::` and is an error.
+- A match on values must be exhaustive: end with `_` or a name without a guard (`match is not exhaustive: values are not
+  all listed`); `true` and `false` both listed are enough for a `bool`. A guarded arm never counts as covering its value, or
+  its variant.
+- Arms are tried in order and only the first whose pattern and guard hold runs. Both forms work (statement with blocks,
+  value with expressions).
+- Strings are compared with `equals`, so the value must be a `String` or `StringView`.
+- A match on values or with guards is written out as a sequence of tests, so as a value it follows the same rule as `try`: it
+  must be in an expression statement, a declaration or a `return`, not in a condition, a loop head, an arm or the right side
+  of `&&` / `||`. An enum whose payload needs a drop (a `String`) cannot have guards yet: it would take the payload apart
+  once per guard; test it in the arm instead.
 
 #### `match` as an expression
 

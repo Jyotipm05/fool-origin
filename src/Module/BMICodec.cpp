@@ -207,6 +207,8 @@ private:
         count(arms.size());
         for (const MatchArm& arm : arms) {
             syms(arm.m_path); boolean(arm.m_wildcard); boolean(arm.m_has_bindings);
+            sym(arm.m_binding); expr(arm.m_guard); count(arm.m_alternatives.size());
+            for (const MatchAlternative& alternative : arm.m_alternatives) { expr(alternative.m_low); expr(alternative.m_high); boolean(alternative.m_inclusive); }
             count(arm.m_bindings.size());
             for (const MatchBinding& binding : arm.m_bindings) { sym(binding.m_name); boolean(binding.m_ignored); span(binding.m_span); }
             stmt(arm.m_body); expr(arm.m_value); span(arm.m_span);
@@ -839,6 +841,16 @@ private:
             arm.m_path = syms();
             arm.m_wildcard = boolean();
             arm.m_has_bindings = boolean();
+            arm.m_binding = sym();
+            arm.m_guard = expr();
+            uint32_t alternatives = count(3);
+            for (uint32_t j = 0; j < alternatives && m_ok; ++j) {
+                MatchAlternative alternative;
+                alternative.m_low = expr();
+                alternative.m_high = expr();
+                alternative.m_inclusive = boolean();
+                arm.m_alternatives.push_back(alternative);
+            }
             uint32_t bindings = count(8);
             for (uint32_t j = 0; j < bindings && m_ok; ++j) {
                 MatchBinding binding;
