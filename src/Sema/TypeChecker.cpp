@@ -1052,6 +1052,7 @@ namespace fool {
             kill_assigned_in(for_stmt->m_step);
             kill_assigned_in(for_stmt->m_condition);
             push_scope(); // the initializer's variable lives in a scope around the condition, the step and the body
+            if (for_stmt->m_each != ForEachForm::None) choose_for_each_iterator(for_stmt);
             check_statement(for_stmt->m_init);
             std::vector<SymbolID> holds_value;
             if (for_stmt->m_condition != nullptr) {
@@ -1143,12 +1144,43 @@ namespace fool {
                 if (const FunctionDeclNode *callee = resolve_callee(call); callee != nullptr && callee->m_return_type != nullptr &&
                                                                          callee->m_return_type->m_kind == TypeNodeKind::Path) {
                     if (const SymbolID returned = nominal_name(callee->m_return_type); m_pass0.find_class(returned) != nullptr) binding.m_type_name = returned;
+                } else if (const ResolvedCall *method = find_resolved_call(call); method != nullptr && method->m_callee->m_return_type != nullptr &&
+                                                                              method->m_callee->m_return_type->m_kind == TypeNodeKind::Path) {
+                    // `var walk = values.iter();`: a method that returns a class (`Iter<T>`) builds a value of that class
+                    if (const SymbolID returned = nominal_name(method->m_callee->m_return_type); m_pass0.find_class(returned) != nullptr) binding.m_type_name = returned;
                 }
             }
         }
         binding.m_constant = constant;
         binding.m_lambda = dynamic_cast<const LambdaExpr*>(var->m_initializer);
         if (var->m_type == nullptr && var->m_initializer != nullptr) binding.m_static_type = infer_type(var->m_initializer);
+        // `var r = it.next();`: a reference or pointer whose type is inferred is a view like a declared one, so writing through a
+        // `&const T` / `*const T` it holds is an error, and the class it points to is known.
+        if (var->m_type == nullptr && binding.m_static_type.is_view() && !binding.m_is_view) {
+            binding.m_is_view = true;
+            binding.m_is_const_view = binding.m_static_type.m_const;
+            binding.m_is_pointer = binding.m_static_type.m_kind == StaticType::Kind::Pointer;
+            if (const StaticType *target = binding.m_static_type.m_pointee.get(); binding.m_type_name == INVALID_SYMBOL_ID && target != nullptr &&
+                target->m_kind == StaticType::Kind::Named && m_pass0.find_class(target->m_name) != nullptr) {
+                binding.m_type_name = target->m_name;
+            }
+        }
+        // A method of a generic class (`var r = walk.next();` on a `ConstIter<T>`) has no inferred type here, but its declared
+        // result still says whether it is a reference and whether that is `&const` (`&auto T` depends on the receiver: left out).
+        if (const auto *call = dynamic_cast<const CallExpr *>(var->m_initializer); var->m_type == nullptr && call != nullptr && !binding.m_is_view) {
+            if (const ResolvedCall *resolved = find_resolved_call(call); resolved != nullptr && resolved->m_callee->m_return_type != nullptr) {
+                const TypeNode *result = resolved->m_callee->m_return_type;
+                if (result->is_view() && !result->m_is_auto) {
+                    binding.m_is_view = true;
+                    binding.m_is_const_view = result->is_const_view();
+                    binding.m_is_pointer = result->m_kind == TypeNodeKind::Pointer;   // the pointee may be a type parameter: no class named
+                }
+            }
+        }
+        if (var->m_read_only_view) {   // `for (&const x in v)`: read-only even over the mutable `iter()`
+            binding.m_is_view = true;
+            binding.m_is_const_view = true;
+        }
         // A `T?` initialized with a plain `T` starts out holding a value.
         if (var->m_type != nullptr && var->m_initializer != nullptr && binding.m_static_type.is_optional()) {
             const StaticType initial = infer_type(var->m_initializer);
@@ -1156,6 +1188,65 @@ namespace fool {
         }
         SymbolBinding *declared = declare(binding);
         if (declared->m_narrowed) { declared->m_narrowed = false; narrow({var->m_name}); }
+    }
+
+    void TypeCheckerPass2::choose_for_each_iterator(const ForStmt *loop) {
+        // The loop is `for (var it = v.iter(); it.hasNext(); ) { var x = it.next(); ... }` (see Parser::parse_for_in).
+        const auto *cursor_decl = dynamic_cast<const DeclStmt *>(loop->m_init);
+        const auto *cursor = cursor_decl != nullptr ? dynamic_cast<const VarDeclNode *>(cursor_decl->m_decl) : nullptr;
+        const auto *start = cursor != nullptr ? dynamic_cast<const CallExpr *>(cursor->m_initializer) : nullptr;
+        const auto *member = start != nullptr ? dynamic_cast<const MemberExpr *>(start->m_callee) : nullptr;
+        if (member == nullptr) return;
+        const ClassDeclNode *cls = receiver_class(member->m_object);
+        if (cls == nullptr) return;   // not a class known here: `iter()` is looked up as written and its errors say what is missing
+
+        auto &interner = StringInterner::get();
+        const SymbolID iter_name = interner.intern("iter");
+        const SymbolID const_name = interner.intern("constIter");
+        const FunctionDeclNode *iter = m_pass0.find_method_inherited(cls->m_name, iter_name);
+        const FunctionDeclNode *const_iter = m_pass0.find_method_inherited(cls->m_name, const_name);
+        // The walk the loop takes is chosen here, before the call is checked; the tree is the one later passes lower.
+        auto *start_member = const_cast<MemberExpr *>(member);
+
+        // `iter()` is the one walk every loopable type has: a read-only collection makes its `iter()` give `&const T`.
+        // `constIter()` is only the extra read-only walk of a collection whose `iter()` can change the elements.
+        if (iter == nullptr) {
+            if (const_iter != nullptr) {
+                m_diag.error(loop->m_span, "cannot loop over '" + name_of(cls->m_name) +
+                                           "': it has 'constIter()' but no 'iter()'; a read-only collection names its walk 'iter()' "
+                                           "and has its 'next()' give '&const T'");
+                start_member->m_member = const_name;   // checked as the read-only walk, so the error is not repeated
+            }
+            return;   // neither: the call of `iter()` says it is missing
+        }
+
+        if (loop->m_each != ForEachForm::Ref) {
+            // `x`, `const x`, `&const x`: nothing is changed through the iterator, so the read-only walk is enough when there is one
+            // (it also works on a `&const` view); otherwise `iter()` is used and the loop variable stays read-only.
+            if (const_iter != nullptr) start_member->m_member = const_name;
+            return;
+        }
+
+        // `&x` changes the elements: it needs the mutable `iter()`, on a collection that may be changed, giving `&T`.
+        std::string element = "x";
+        if (loop->m_body != nullptr && !loop->m_body->m_statements.empty()) {
+            if (const auto *decl = dynamic_cast<const DeclStmt *>(loop->m_body->m_statements.front())) {
+                if (const auto *var = dynamic_cast<const VarDeclNode *>(decl->m_decl)) element = name_of(var->m_name);
+            }
+        }
+        const std::string head = "cannot loop with '&" + element + "' over '" + name_of(cls->m_name) + "'";
+        const std::string fix = "; write '&const " + element + "' to read the elements";
+        if (iter->m_receiver.m_kind == ReceiverKind::ByMutRef && !receiver_is_mutable(member->m_object)) {
+            m_diag.error(loop->m_span, head + ": it is read-only here, and changing its elements needs the mutable 'iter()'" + fix);
+            if (const_iter != nullptr) start_member->m_member = const_name;
+            return;
+        }
+        const ClassDeclNode *walker = class_named(iter->m_return_type);
+        const FunctionDeclNode *next = walker != nullptr ? m_pass0.find_method_inherited(walker->m_name, interner.intern("next")) : nullptr;
+        if (next != nullptr && next->m_return_type != nullptr && next->m_return_type->is_const_view()) {
+            m_diag.error(loop->m_span, head + ": its 'iter()' gives read-only elements ('" + name_of(walker->m_name) +
+                                       "::next' returns a const reference)" + fix);
+        }
     }
 
     void TypeCheckerPass2::check_match(const MatchStmt *match) {

@@ -3,6 +3,6 @@ module std:sys;
 
 pub class Process {
     pub static fn exit(code: i32) -> !;
-    pub static fn args_count() -> usize;
-    pub static fn get_arg(index: usize) -> StringView;
+    pub static fn argsCount() -> usize;
+    pub static fn getArg(index: usize) -> StringView;
 }

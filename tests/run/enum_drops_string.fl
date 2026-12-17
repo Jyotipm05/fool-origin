@@ -9,7 +9,7 @@ enum Fail { Empty, Bad }
 
 fn greet(name: StringView) -> String!Fail {
     if (name.len() == 0) { return Result::Err(Fail::Empty); }
-    var s = String::from_view("hello ");
+    var s = String::fromView("hello ");
     s.append(name);
     return Result::Ok(s);
 }

@@ -1,0 +1,80 @@
+/*
+   `for (x in v)` and its walks. Every loopable type has `iter()`: its `next()` gives `&T` (the elements can change) or, for a
+   read-only collection, `&const T`. `constIter()` is only an extra read-only walk beside a mutable `iter()`; a type with only
+   `constIter()` cannot be looped over. The read-only forms (`x`, `const x`, `&const x`, `x: &const auto`) never change an element;
+   `&x` needs an `iter()` giving `&T`, on a collection that may be changed.
+*/
+
+module tests:negative:for_in_rules;
+
+/* The walks: a struct, so its fields are public and the collections below can build it. */
+struct Walk {
+    left: i32;
+    slot: i32;
+    fn hasNext(this &const self) -> bool { return self.left > 0; }
+    fn next(this &self) -> &i32 { self.left = self.left - 1; return &self.slot; }
+}
+
+struct ReadWalk {
+    left: i32;
+    slot: i32;
+    fn hasNext(this &const self) -> bool { return self.left > 0; }
+    fn next(this &self) -> &const i32 { self.left = self.left - 1; return &self.slot; }
+}
+
+class Cells {      /* only the default walk */
+    pub fn iter(this &self) -> Walk { return Walk { left: 2, slot: 0 }; }
+}
+
+class Sealed {     /* only `constIter()`: not loopable, its walk should be `iter()` */
+    pub fn constIter(this &const self) -> ReadWalk { return ReadWalk { left: 2, slot: 0 }; }
+}
+
+class Odd {        /* a read-only collection: its one `iter()` gives `&const` */
+    pub fn iter(this &const self) -> ReadWalk { return ReadWalk { left: 2, slot: 0 }; }
+}
+
+class Both {
+    pub fn iter(this &self) -> Walk { return Walk { left: 2, slot: 0 }; }
+    pub fn constIter(this &const self) -> ReadWalk { return ReadWalk { left: 2, slot: 0 }; }
+}
+
+fn over_cells(cells: Cells) {
+    for (&x in cells) { *x = 1; }
+    for (x in cells) { x = 1; }                    // a copy: changing it is fine
+    for (&const x in cells) { *x = 1; }            // expect-error: cannot assign through 'x': it is a const reference
+    for (x: &const auto in cells) { *x = 1; }      // expect-error: cannot assign through 'x': it is a const reference
+    for (const x in cells) { x = 1; }              // expect-error: cannot assign twice to immutable binding 'x'
+}
+
+fn over_sealed(sealed: Sealed) {
+    for (&const x in sealed) { }                   // expect-error: cannot loop over 'Sealed': it has 'constIter()' but no 'iter()'
+    for (x in sealed) { }                          // expect-error: cannot loop over 'Sealed': it has 'constIter()' but no 'iter()'
+    for (&x in sealed) { }                         // expect-error: cannot loop over 'Sealed': it has 'constIter()' but no 'iter()'
+}
+
+fn over_odd(odd: Odd) {
+    for (&const x in odd) { }
+    for (x in odd) { }
+    for (&x in odd) { }                            // expect-error: cannot loop with '&x' over 'Odd': its 'iter()' gives read-only elements
+}
+
+fn over_view(view: &const Both, mine: Both) {
+    for (&const x in view) { }
+    for (x in view) { }
+    for (&x in view) { }                           // expect-error: cannot loop with '&x' over 'Both': it is read-only here
+    for (&x in mine) { *x = 2; }
+}
+
+fn inferred(sealed: Sealed, cells: Cells) {
+    var read = sealed.constIter();
+    var r = read.next();
+    *r = 1;                                        // expect-error: cannot assign through 'r': it is a const reference
+    var walk = cells.iter();
+    var w = walk.next();
+    *w = 1;
+}
+
+fn main() -> i32 {
+    return 0;
+}

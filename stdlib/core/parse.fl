@@ -1,7 +1,7 @@
 module std:core;
 
 impl Parse {
-    fn to_u64(text: StringView, out: &u64) -> bool {
+    fn toU64(text: StringView, out: &u64) -> bool {
         if text.length == 0 {
             return false;
         }
@@ -23,7 +23,7 @@ impl Parse {
         return true;
     }
 
-    fn to_i64(text: StringView, out: &i64) -> bool {
+    fn toI64(text: StringView, out: &i64) -> bool {
         if text.length == 0 {
             return false;
         }
@@ -36,8 +36,8 @@ impl Parse {
             start = 1;
         }
         var magnitude: u64 = 0;
-        var digits: StringView = StringView::from_raw(@reinterpret_cast<*const char8>(@reinterpret_cast<usize>(text.bytes) + start), text.length - start);
-        if !Parse::to_u64(digits, &magnitude) {
+        var digits: StringView = StringView::fromRaw(@reinterpret_cast<*const char8>(@reinterpret_cast<usize>(text.bytes) + start), text.length - start);
+        if !Parse::toU64(digits, &magnitude) {
             return false;
         }
         if negative {
@@ -58,7 +58,7 @@ impl Parse {
         return true;
     }
 
-    fn to_f64(text: StringView, out: &f64) -> bool {
+    fn toF64(text: StringView, out: &f64) -> bool {
         var index: usize = 0;
         var negative: bool = false;
         if index < text.length && (text.bytes[index] == '-' || text.bytes[index] == '+') {

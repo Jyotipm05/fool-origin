@@ -396,6 +396,16 @@ if (BUILD_TESTING)
               @FOOLC@ --build "${CMAKE_SOURCE_DIR}/tests/build_fail/hashmap_key.fl"
               -o "${CMAKE_BINARY_DIR}/tests_llvm/hashmap_key${CMAKE_EXECUTABLE_SUFFIX}"
               EXTRA "type 'Plain' does not implement interface 'Hashable', which 'K' of")
+    # `for (x in v)` over a `Vec`: `&x` needs a mutable `Vec`, and the read-only forms (and `constIter()`'s `next()`) never change an element.
+    foreach(FOR_IN_ERROR "for_in_vec.fl:10:[0-9]+: error: cannot loop with '&x' over 'Vec': it is read-only here"
+                         "for_in_vec.fl:18:[0-9]+: error: cannot assign through 'x': it is a const reference"
+                         "for_in_vec.fl:21:[0-9]+: error: cannot assign through 'first': it is a const reference")
+        string(REGEX MATCH "^for_in_vec.fl:[0-9]+" FOR_IN_LINE "${FOR_IN_ERROR}")
+        fool_case(llvm fail "for-in rules over Vec (${FOR_IN_LINE})"
+                  @FOOLC@ -q --build "${CMAKE_SOURCE_DIR}/tests/build_fail/for_in_vec.fl"
+                  -o "${CMAKE_BINARY_DIR}/tests_llvm/for_in_vec${CMAKE_EXECUTABLE_SUFFIX}"
+                  EXTRA "${FOR_IN_ERROR}")
+    endforeach()
     fool_group_test(llvm llvm bmi)
 
     # 16. Programs that are built with clang, run, and checked for their exit status and output (tests/run_program.cmake).

@@ -2,22 +2,22 @@ module std:core;
 
 impl Vec<T, A> {
     ctor create() {
-        self = Vec<T, A>::with_allocator(A::default());
+        self = Vec<T, A>::withAllocator(A::default());
     }
 
-    ctor with_capacity(capacity: usize) {
-        self = Vec<T, A>::with_capacity_in(capacity, A::default());
+    ctor withCapacity(capacity: usize) {
+        self = Vec<T, A>::withCapacityIn(capacity, A::default());
     }
 
-    ctor with_allocator(alloc: A) {
+    ctor withAllocator(alloc: A) {
         self.data = Heap<T>::dangling();   /* owns no memory while the capacity is 0 */
         self.length = 0;
         self.capacity = 0;
         self.alloc = alloc;
     }
 
-    ctor with_capacity_in(capacity: usize, alloc: A) {
-        self = Vec<T, A>::with_allocator(alloc);     /* the whole object, then it can be used */
+    ctor withCapacityIn(capacity: usize, alloc: A) {
+        self = Vec<T, A>::withAllocator(alloc);     /* the whole object, then it can be used */
         self.reserve(capacity);
     }
 
@@ -25,7 +25,7 @@ impl Vec<T, A> {
         return self.length;
     }
 
-    fn is_empty() -> bool {
+    fn isEmpty() -> bool {
         return self.length == 0;
     }
 
@@ -109,7 +109,15 @@ impl Vec<T, A> {
         return &self.data[index];
     }
 
-    fn as_ptr() -> *T {
+    fn iter() -> Iter<T> {
+        return Iter<T>::over(self.data, self.length);
+    }
+
+    fn constIter() -> ConstIter<T> {
+        return ConstIter<T>::over(self.data, self.length);
+    }
+
+    fn asPtr() -> *T {
         return self.data;
     }
 

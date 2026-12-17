@@ -13,11 +13,11 @@ fn Atomic<T>::store(this &self, val: T, order: MemoryOrder) {
     intrinsics::atomic_store(&self.value, val, order as i32);
 }
 
-fn Atomic<T>::compare_exchange(this &self, expected: T, desired: T, order: MemoryOrder) -> bool {
+fn Atomic<T>::compareExchange(this &self, expected: T, desired: T, order: MemoryOrder) -> bool {
     return intrinsics::atomic_cas(&self.value, expected, desired, order as i32);
 }
 
-fn Atomic<T>::fetch_add(this &self, val: T, order: MemoryOrder) -> T {
+fn Atomic<T>::fetchAdd(this &self, val: T, order: MemoryOrder) -> T {
     return intrinsics::atomic_fetch_add(&self.value, val, order as i32);
 }
 

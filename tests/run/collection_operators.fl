@@ -30,7 +30,7 @@ fn main() -> i32 {
     text << "one" << ", " << "two";
     text += "!";
     if (text != "one, two!" || !(text == "one, two!")) { failures = failures + 1; }
-    text.append("\n").append_i64(-42).append(" ").append_u64(7).push('.');
+    text.append("\n").appendI64(-42).append(" ").appendU64(7).push('.');
     if (text != "one, two!\n-42 7.") { failures = failures + 1; }
     text[0] = 'O';
     if (text[0] != 'O' || text.len() != 16) { failures = failures + 1; }

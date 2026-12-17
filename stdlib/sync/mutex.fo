@@ -19,6 +19,6 @@ pub class MutexGuard<T> {
     pub lock_ref: &Mutex<T>;
 
     pub fn get(this &const self) -> &const T;
-    pub fn get_mut(this &self) -> &T;
+    pub fn getMut(this &self) -> &T;
     pub fn release(this self);
 }

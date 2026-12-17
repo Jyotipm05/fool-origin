@@ -1,7 +1,15 @@
 module std:core;
 
 impl Span<T> {
-    fn from_parts(data: *T, count: usize) -> Span<T> {
+    fn iter() -> Iter<T> {
+        return Iter<T>::over(self.ptr, self.length);
+    }
+
+    fn constIter() -> ConstIter<T> {
+        return ConstIter<T>::over(self.ptr, self.length);
+    }
+
+    fn fromParts(data: *T, count: usize) -> Span<T> {
         return Span<T> { ptr: data, length: count };
     }
 
@@ -9,7 +17,7 @@ impl Span<T> {
         return self.length;
     }
 
-    fn is_empty() -> bool {
+    fn isEmpty() -> bool {
         return self.length == 0;
     }
 
@@ -21,7 +29,7 @@ impl Span<T> {
         return self.ptr[index];
     }
 
-    fn get_mut(index: usize) -> &T {
+    fn getMut(index: usize) -> &T {
         if index >= self.length {
             return self.ptr[0];
         }
@@ -30,9 +38,9 @@ impl Span<T> {
 
     fn slice(start: usize, end: usize) -> Span<T> {
         if start > end || end > self.length {
-            return Span<T>::from_parts(0 as *T, 0);
+            return Span<T>::fromParts(0 as *T, 0);
         }
         var sub_ptr = (self.ptr as usize + start * @size_of<T>()) as *T;
-        return Span<T>::from_parts(sub_ptr, end - start);
+        return Span<T>::fromParts(sub_ptr, end - start);
     }
 }

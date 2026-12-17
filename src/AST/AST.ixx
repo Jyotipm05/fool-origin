@@ -428,6 +428,16 @@ public:
 
 /// `for (init; condition; step) { body }`, all three header parts optional. The type, the starting value and the
 /// step are written out by the programmer: `for (var i: usize = 0; i < n; i = i + 1)`.
+/// The form of a `for (x in v)` loop. The parser writes such a loop as a walk with an iterator (`var it = v.iter();`); the form
+/// tells the checker which iterator the walk may use and what it may do with the elements.
+enum class ForEachForm : uint8_t {
+    None,        ///< an ordinary `for (init; condition; step)`
+    Copy,        ///< `for (x in v)`: a mutable copy of each element
+    ConstCopy,   ///< `for (const x in v)`: an immutable copy
+    Ref,         ///< `for (&x in v)` / `for (x: &auto in v)`: changes the elements, needs the mutable `iter()`
+    ConstRef,    ///< `for (&const x in v)` / `for (x: &const auto in v)`: a read-only reference
+};
+
 class ForStmt : public StmtNode {
 public:
     // 1. Member variables
@@ -435,6 +445,7 @@ public:
     ExprNode* m_condition{nullptr};   ///< nullptr: loop until `break` / `return`
     ExprNode* m_step{nullptr};        ///< runs after every iteration, also after `continue`
     BlockStmt* m_body{nullptr};
+    ForEachForm m_each{ForEachForm::None};   ///< a `for (x in v)` loop written as a walk: `m_init` is `var it = v.iter();`
 
     // 2. Constructors
     ForStmt() = default;
@@ -662,6 +673,7 @@ public:
     TypeNode* m_type{nullptr};
     ExprNode* m_initializer{nullptr};
     BindingKind m_kind{BindingKind::Mutable};
+    bool m_read_only_view{false};   ///< the reference it holds is read-only whatever the initializer gives (`for (&const x in v)`)
 
     // 2. Constructors
     VarDeclNode() = default;

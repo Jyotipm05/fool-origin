@@ -29,7 +29,7 @@ Priorities: **P1** blocks real programs or self-hosting, **P2** is needed for a 
 - **P3** Overloading operators by argument type; declaring unary operators (`-x`, `!x`).
 
 ### Control flow and patterns
-- **P1** Iteration over collections (`for x in v`), with a ruleset such as `Iterable` / `Iterator`.
+- **P1** Iteration over collections: `for (x in v)` done for `Vec` and `Span` (four forms; `iter()` is the one required walk, mutable or read-only; `constIter()` is the extra read-only walk beside a mutable `iter()`). Left: `HashMap` iteration, ranges (`a..b`), a ruleset (`Iterable`) naming the protocol, adaptors (`map`, `filter`, `enumerate`).
 - **P1** Matching on integers and strings, nested patterns, and guards.
 - **P2** `++` / `--`.
 - **P2** Error handling, done: `T!E`, `Result`, `try expr` with `From` conversion. Left: `try { } catch (e: E) { }` blocks, `void!E`, a panic that can be caught at a task boundary, fallible allocation (`try v.push(x)`), more than one `From` per type.
@@ -63,6 +63,8 @@ Priorities: **P1** blocks real programs or self-hosting, **P2** is needed for a 
 - **P1** Sanitizer presets (ASan, UBSan) in `CMakePresets.json`, run in CI.
 - **P2** Fuzzing the lexer, parser, TOML reader and `.flbmi` decoder (libFuzzer); the nesting limit and BOM fixes came from
   malformed-input testing.
+- **P1** Single-file checking (`foolc file.fl`) does not see the classes of imported modules: calls on a `Vec` or `String`
+  (`s.nosuch()`, a `this &self` method on a `&const` view, `&x` over a read-only `Vec`) are only reported by `--build` / `--project`.
 - **P2** A test for the BMI codec depth limit (`MAX_DEPTH` 1000): files nested deeper are simply not cached.
 
 ### Code health
@@ -144,7 +146,7 @@ Steps 1–2 first (they make "hello world" independent of the C runtime), then 8
 ## 4. Self-hosting: writing `foolc` in Fool
 
 ### What the language needs first
-- **Collections:** `HashMap` exists (generic over hasher and allocator); `HashSet`, sorting, iteration (`for x in`) remain. The C++ compiler leans on `std::unordered_map`
+- **Collections:** `HashMap` exists (generic over hasher and allocator); `HashSet`, sorting and `HashMap` iteration remain. The C++ compiler leans on `std::unordered_map`
   everywhere.
 - **Enums with droppable payloads and full pattern matching** (nested patterns, integers, strings, guards). AST, HIR and MIR
   nodes are naturally enums with payloads.

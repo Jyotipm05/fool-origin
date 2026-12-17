@@ -17,7 +17,7 @@ fn main() -> i32 {
     var failures: i32 = 0;
 
     var numbers: Vec<i32> = Vec<i32>::create();
-    if (!numbers.is_empty()) { failures = failures + 1; }
+    if (!numbers.isEmpty()) { failures = failures + 1; }
     var i: i32 = 0;
     while (i < 100) {
         numbers.push(i * 2);
@@ -29,9 +29,9 @@ fn main() -> i32 {
     if (numbers.get(1) != 7) { failures = failures + 1; }
     if (numbers.pop() != 198 || numbers.len() != 99) { failures = failures + 1; }
     numbers.clear();
-    if (!numbers.is_empty()) { failures = failures + 1; }
+    if (!numbers.isEmpty()) { failures = failures + 1; }
 
-    var wide: Vec<i64> = Vec<i64>::with_capacity(2);
+    var wide: Vec<i64> = Vec<i64>::withCapacity(2);
     wide.push(5000000000);
     wide.push(1);
     wide.push(2);

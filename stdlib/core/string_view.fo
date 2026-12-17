@@ -4,9 +4,9 @@ pub class StringView {
     pub bytes: *const char8;   /* the UTF-8 code units (any sequence of them: a plain "..." literal is not checked) */
     pub length: usize;
 
-    pub static fn from_raw(raw: *const char8, len: usize) -> StringView;
+    pub static fn fromRaw(raw: *const char8, len: usize) -> StringView;
     pub fn len(this &const self) -> usize;
     pub fn equals(this &const self, other: StringView) -> bool;
-    pub fn starts_with(this &const self, prefix: StringView) -> bool;
+    pub fn startsWith(this &const self, prefix: StringView) -> bool;
     pub fn subview(this &const self, offset: usize, count: usize) -> StringView;
 }

@@ -10,8 +10,8 @@ impl File {
         if mode == FileMode::Append { flags = 1089; } // O_WRONLY | O_CREAT | O_APPEND
 
         /* The system wants a path that ends in a zero; a view of a longer text does not. */
-        var native: String = String::from_view(path);
-        var fd = posix_ffi::c_open(native.as_c_str(), flags, 438 /* 0666 */);
+        var native: String = String::fromView(path);
+        var fd = posix_ffi::c_open(native.asCStr(), flags, 438 /* 0666 */);
         return File { handle: fd as i64, opened: (fd >= 0) };
     }
 
@@ -33,8 +33,8 @@ impl File {
     }
 
     fn remove(path: StringView) -> bool {
-        var native: String = String::from_view(path);
-        var status: i32 = posix_ffi::c_unlink(native.as_c_str());
+        var native: String = String::fromView(path);
+        var status: i32 = posix_ffi::c_unlink(native.asCStr());
         return status == 0;
     }
 }

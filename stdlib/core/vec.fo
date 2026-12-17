@@ -4,7 +4,7 @@ module std:core;
    A growable array. `data` points at `capacity` slots of which the first `length` hold values; a vector that never held a value owns
    no memory (`capacity` is 0). The memory comes from the vector's allocator `A` (the C heap, `Global`, unless another is named:
    `Vec<i32, ArenaAllocator>`), which the vector owns; it gives the memory back (after dropping the elements) when it is dropped.
-   `create` and `with_capacity` need an `A` that has `default()`; `with_allocator` takes the allocator to use.
+   `create` and `withCapacity` need an `A` that has `default()`; `withAllocator` takes the allocator to use.
 */
 pub class Vec<T, A: Allocator = Global> {
     data: *T;           /* private: only the methods below touch the buffer, its length and its capacity */
@@ -13,23 +13,27 @@ pub class Vec<T, A: Allocator = Global> {
     alloc: A;
 
     pub ctor create(this &out self);
-    pub ctor with_capacity(this &out self, capacity: usize);
-    pub ctor with_allocator(this &out self, alloc: A);
-    pub ctor with_capacity_in(this &out self, capacity: usize, alloc: A);
+    pub ctor withCapacity(this &out self, capacity: usize);
+    pub ctor withAllocator(this &out self, alloc: A);
+    pub ctor withCapacityIn(this &out self, capacity: usize, alloc: A);
     pub fn len(this &const self) -> usize;
-    pub fn is_empty(this &const self) -> bool;
+    pub fn isEmpty(this &const self) -> bool;
     pub fn reserve(this &self, capacity: usize);
     pub fn push(this &self, value: T) -> &Vec<T, A>;
     pub fn pop(this &self) -> T;
     pub fn get(this &const self, index: usize) -> T;
     pub fn set(this &self, index: usize, value: T);
-    pub fn as_ptr(this &const self) -> *T;
+    pub fn asPtr(this &const self) -> *T;
     pub fn truncate(this &self, length: usize);
     pub fn clear(this &self);
     dtor(this &self);
 
     /* Operators: `v << a << b` pushes both (it returns the vector), `v += a` pushes one, `v[i]` is the element (checked, and a
        place: `v[i] = x`, `v[i] += 1`). */
+    /* `for (x in v)`: a walk over the elements, able to change them (`iter`, the default) or read-only (`constIter`). */
+    pub fn iter(this &self) -> Iter<T>;
+    pub fn constIter(this &const self) -> ConstIter<T>;
+
     pub fn operator<<(this &self, value: T) -> &Vec<T, A>;
     pub fn operator+=(this &self, value: T);
     pub fn operator[](this &auto self, index: usize) -> &auto T;

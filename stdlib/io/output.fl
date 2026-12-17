@@ -14,13 +14,13 @@ impl Output {
         return Output { target: OutputTarget::Stderr, mode: mode, file: File::none(), buffer: String::create() };
     }
 
-    fn to_file(path: StringView, mode: OutputMode, file_mode: FileMode) -> Output {
+    fn toFile(path: StringView, mode: OutputMode, file_mode: FileMode) -> Output {
         return Output { target: OutputTarget::Destination, mode: mode, file: File::open(path, file_mode), buffer: String::create() };
     }
 
-    fn is_open() -> bool {
+    fn isOpen() -> bool {
         if self.target == OutputTarget::Destination {
-            return self.file.is_open();
+            return self.file.isOpen();
         }
         return true;
     }
@@ -29,7 +29,7 @@ impl Output {
         return self.mode;
     }
 
-    fn set_mode(mode: OutputMode) {
+    fn setMode(mode: OutputMode) {
         self.flush();
         self.mode = mode;
     }
@@ -56,26 +56,26 @@ impl Output {
         return self;
     }
 
-    fn write_utf8(text: Utf8View) -> &Output {
-        return self.write(text.as_bytes());
+    fn writeUtf8(text: Utf8View) -> &Output {
+        return self.write(text.asBytes());
     }
 
-    fn write_line(text: StringView) -> &Output {
+    fn writeLine(text: StringView) -> &Output {
         self.write(text);
         return self.write("\n");
     }
 
-    fn write_i64(value: i64) -> &Output {
+    fn writeI64(value: i64) -> &Output {
         var text: String = String::create();
-        text.append_i64(value);
-        self.write(text.as_view());
+        text.appendI64(value);
+        self.write(text.asView());
         return self;
     }
 
-    fn write_u64(value: u64) -> &Output {
+    fn writeU64(value: u64) -> &Output {
         var text: String = String::create();
-        text.append_u64(value);
-        self.write(text.as_view());
+        text.appendU64(value);
+        self.write(text.asView());
         return self;
     }
 
@@ -91,7 +91,7 @@ impl Output {
         if self.buffer.len() == 0 {
             return;
         }
-        var pending: StringView = self.buffer.as_view();   /* a local: `emit` borrows `self` mutably */
+        var pending: StringView = self.buffer.asView();   /* a local: `emit` borrows `self` mutably */
         self.emit(pending);
         self.buffer.clear();
     }
@@ -113,7 +113,7 @@ impl Output {
         } else if self.target == OutputTarget::Stderr {
             sys_file::stderr_write(text.bytes, text.length);
         } else {
-            self.file.write_text(text);
+            self.file.writeText(text);
         }
     }
 }

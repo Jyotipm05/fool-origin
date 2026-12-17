@@ -12,24 +12,24 @@ fn main() -> i32 {
     var failures: i32 = 0;
 
     var text: String = String::create();
-    if (!text.is_empty() || text.len() != 0) { failures = failures + 1; }
+    if (!text.isEmpty() || text.len() != 0) { failures = failures + 1; }
     text.append("hello");
     text.push(' ');
     text.append("world");
     if (text.len() != 11 || !text.equals("hello world")) { failures = failures + 1; }
 
-    var copy: String = String::from_view(text.as_view());
+    var copy: String = String::fromView(text.asView());
     text.clear();
-    if (!text.is_empty() || !copy.equals("hello world")) { failures = failures + 1; }
+    if (!text.isEmpty() || !copy.equals("hello world")) { failures = failures + 1; }
 
     var i: i32 = 0;
     while (i < 1000) {
         text.push((97 + (i % 26)) as char8);
         i = i + 1;
     }
-    var view: StringView = text.as_view();
+    var view: StringView = text.asView();
     if (text.len() != 1000 || view.bytes[27] != 98) { failures = failures + 1; }
-    if (!view.starts_with("abcdef")) { failures = failures + 1; }
+    if (!view.startsWith("abcdef")) { failures = failures + 1; }
 
     return failures;
 }

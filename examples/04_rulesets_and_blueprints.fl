@@ -23,7 +23,7 @@ fn Point2D::translate(this &self, dx: f32, dy: f32) {
 }
 
 // Blueprint specialization for scalar math (SIMD = false)
-fn VectorMath<SIMD = false>::dot_product(a: *const f32, b: *const f32, len: usize) -> f32 {
+fn VectorMath<SIMD = false>::dotProduct(a: *const f32, b: *const f32, len: usize) -> f32 {
     var sum = 0;
     return sum;
 }

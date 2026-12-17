@@ -1,8 +1,8 @@
 module std:sys;
 
 pub class Target {
-    pub static fn is_linux() -> bool;
-    pub static fn is_windows() -> bool;
-    pub static fn is_wasm() -> bool;
-    pub static fn pointer_width() -> u8;
+    pub static fn isLinux() -> bool;
+    pub static fn isWindows() -> bool;
+    pub static fn isWasm() -> bool;
+    pub static fn pointerWidth() -> u8;
 }

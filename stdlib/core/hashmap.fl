@@ -2,14 +2,14 @@ module std:core;
 
 impl HashMap<K, V, H, A> {
     ctor create() {
-        self = HashMap<K, V, H, A>::with_allocator(A::default());
+        self = HashMap<K, V, H, A>::withAllocator(A::default());
     }
 
-    ctor with_capacity(capacity: usize) {
-        self = HashMap<K, V, H, A>::with_capacity_in(capacity, A::default());
+    ctor withCapacity(capacity: usize) {
+        self = HashMap<K, V, H, A>::withCapacityIn(capacity, A::default());
     }
 
-    ctor with_allocator(alloc: A) {
+    ctor withAllocator(alloc: A) {
         self.control = Heap<u8>::dangling();   /* owns no memory while there are no slots */
         self.keys = Heap<K>::dangling();
         self.values = Heap<V>::dangling();
@@ -19,8 +19,8 @@ impl HashMap<K, V, H, A> {
         self.alloc = alloc;
     }
 
-    ctor with_capacity_in(capacity: usize, alloc: A) {
-        self = HashMap<K, V, H, A>::with_allocator(alloc);
+    ctor withCapacityIn(capacity: usize, alloc: A) {
+        self = HashMap<K, V, H, A>::withAllocator(alloc);
         self.reserve(capacity);
     }
 
@@ -28,30 +28,30 @@ impl HashMap<K, V, H, A> {
         return self.count;
     }
 
-    fn is_empty() -> bool {
+    fn isEmpty() -> bool {
         return self.count == 0;
     }
 
-    fn hash_key(key: &const K) -> u64 {
+    fn hashKey(key: &const K) -> u64 {
         var state = H::start();
-        key.hash_into(&state);
+        key.hashInto(&state);
         return state.finish();
     }
 
-    /* The slot that holds `key`, or `slot_count()` when it is not in the map. */
+    /* The slot that holds `key`, or `slotCount()` when it is not in the map. */
     fn locate(key: &const K) -> usize {
         if (self.slots == 0) {
             return self.slots;
         }
         var mask: usize = self.slots - 1;
-        var index: usize = (self.hash_key(key) as usize) & mask;
+        var index: usize = (self.hashKey(key) as usize) & mask;
         var probed: usize = 0;
         while (probed < self.slots) {
             var state: u8 = self.control[index];
             if (state == 0) {
                 return self.slots;
             }
-            if (state == 1 && self.keys[index].same_key(key)) {
+            if (state == 1 && self.keys[index].sameKey(key)) {
                 return index;
             }
             index = (index + 1) & mask;
@@ -89,7 +89,7 @@ impl HashMap<K, V, H, A> {
         var from: usize = 0;
         while (from < self.slots) {
             if (self.control[from] == 1) {
-                var index: usize = (self.hash_key(&self.keys[from]) as usize) & mask;
+                var index: usize = (self.hashKey(&self.keys[from]) as usize) & mask;
                 while (new_control[index] != 0) {
                     index = (index + 1) & mask;
                 }
@@ -147,7 +147,7 @@ impl HashMap<K, V, H, A> {
             self.rebuild(target);
         }
         var mask: usize = self.slots - 1;
-        var index: usize = (self.hash_key(&key) as usize) & mask;
+        var index: usize = (self.hashKey(&key) as usize) & mask;
         while (self.control[index] == 1) {
             index = (index + 1) & mask;
         }
@@ -161,7 +161,7 @@ impl HashMap<K, V, H, A> {
         return true;
     }
 
-    fn contains_key(key: &const K) -> bool {
+    fn containsKey(key: &const K) -> bool {
         return self.locate(key) != self.slots;
     }
 
@@ -174,7 +174,7 @@ impl HashMap<K, V, H, A> {
         return &self.values[slot];
     }
 
-    fn get_or(key: &const K, fallback: V) -> V {
+    fn getOr(key: &const K, fallback: V) -> V {
         var slot: usize = self.locate(key);
         if (slot == self.slots) {
             return fallback;
@@ -217,12 +217,12 @@ impl HashMap<K, V, H, A> {
         self.used = 0;
     }
 
-    fn slot_count() -> usize {
+    fn slotCount() -> usize {
         return self.slots;
     }
 
-    /* The first full slot at or after `from`, or `slot_count()` when there is none. */
-    fn next_slot(from: usize) -> usize {
+    /* The first full slot at or after `from`, or `slotCount()` when there is none. */
+    fn nextSlot(from: usize) -> usize {
         var slot: usize = from;
         while (slot < self.slots && self.control[slot] != 1) {
             slot = slot + 1;
@@ -233,16 +233,16 @@ impl HashMap<K, V, H, A> {
         return slot;
     }
 
-    fn key_at(slot: usize) -> &const K {
+    fn keyAt(slot: usize) -> &const K {
         if (slot >= self.slots || self.control[slot] != 1) {
-            Panic::abort("HashMap::key_at: the slot holds no entry");
+            Panic::abort("HashMap::keyAt: the slot holds no entry");
         }
         return &self.keys[slot];
     }
 
-    fn value_at(slot: usize) -> &auto V {
+    fn valueAt(slot: usize) -> &auto V {
         if (slot >= self.slots || self.control[slot] != 1) {
-            Panic::abort("HashMap::value_at: the slot holds no entry");
+            Panic::abort("HashMap::valueAt: the slot holds no entry");
         }
         return &self.values[slot];
     }
