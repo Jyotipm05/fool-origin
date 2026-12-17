@@ -1058,7 +1058,7 @@ static size_t declaration_end(const std::vector<Token>& t, size_t from, size_t e
     while (i + 1 < end && t[i].m_kind == TokenKind::Dollar && t[i + 1].m_kind == TokenKind::OpenBracket) i = std::min(matching(t, i + 1, end) + 1, end);
     bool value_decl = false;
     for (size_t k = i; k < end; ++k) {
-        if (t[k].m_kind == TokenKind::KwPub || t[k].m_kind == TokenKind::KwStatic) continue;
+        if (t[k].m_kind == TokenKind::KwPub || t[k].m_kind == TokenKind::KwPriv || t[k].m_kind == TokenKind::KwStatic) continue;
         value_decl = t[k].m_kind == TokenKind::KwVar || t[k].m_kind == TokenKind::KwConst || t[k].m_kind == TokenKind::KwConstx;
         break;
     }

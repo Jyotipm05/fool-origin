@@ -36,9 +36,9 @@ fn sized<T>(x: &const T) -> i64 where Sized<T> { return x.size; }
 fn keyed<T>(x: &const T) -> bool where Key<T> { return true; }
 
 class Holder<T> {
-    value: T;
-    extra: i64 where Sized<T>;
-    fn total(this &const self) -> i64 where Sized<T>;
+    pub value: T;
+    pub extra: i64 where Sized<T>;
+    pub fn total(this &const self) -> i64 where Sized<T>;
 }
 
 fn Holder<T>::total(this &const self) -> i64 { return self.value.size + self.extra; }

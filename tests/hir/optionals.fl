@@ -4,8 +4,8 @@
 module tests:hir:optionals;
 
 class Node {
-    id: i32;
-    next: Node?;
+    pub id: i32;
+    pub next: Node?;
 }
 
 fn first(n: Node?) -> i32 {

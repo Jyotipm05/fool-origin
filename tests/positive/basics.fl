@@ -5,11 +5,11 @@ constx LIMIT: u8 = 200 + 55;
 constx FLAG: bool = LIMIT == 255 && !(1 > 2);
 
 class Counter {
-    value: i32;
+    pub value: i32;
 
-    fn peek(this &const self) -> i32;
-    fn bump(this &self);
-    fn finish(this self);
+    pub fn peek(this &const self) -> i32;
+    pub fn bump(this &self);
+    pub fn finish(this self);
 }
 
 fn Counter::peek(this &const self) -> i32 {

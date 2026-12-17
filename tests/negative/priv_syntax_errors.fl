@@ -1,0 +1,18 @@
+/*
+   A member says its visibility once: `pub` or `priv` (struct members are public unless `priv`, class members private unless `pub`).
+*/
+
+module tests:negative:priv_syntax_errors;
+
+struct Both {
+    pub priv x: i32;   // expect-error: a member is either 'pub' or 'priv', not both
+    priv y: i32;
+}
+
+class Plain {
+    priv z: i32;       // `priv` in a class restates the default
+}
+
+fn main() -> i32 {
+    return 0;
+}

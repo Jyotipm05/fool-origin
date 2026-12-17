@@ -4,11 +4,11 @@
 module tests:positive:auto_deref;
 
 class Vec2 {
-    x: i32;
-    y: i32;
+    pub x: i32;
+    pub y: i32;
 
-    fn length_sq(this &const self) -> i32;
-    fn scale(this &self, k: i32);
+    pub fn length_sq(this &const self) -> i32;
+    pub fn scale(this &self, k: i32);
 }
 
 fn Vec2::length_sq(this &const self) -> i32 {

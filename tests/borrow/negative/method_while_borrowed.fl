@@ -2,9 +2,9 @@
 module tests:borrow_method_while_borrowed;
 
 class Counter {
-    value: i32;
+    pub value: i32;
 
-    fn bump(this &self);
+    pub fn bump(this &self);
 }
 
 fn Counter::bump(this &self) {

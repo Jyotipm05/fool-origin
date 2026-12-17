@@ -35,7 +35,7 @@ struct Money {
 
 struct Ring {
     items: *i32;
-    size: usize;
+    pub size: usize;
     total: i32;
 
     fn operator[](this &self, index: usize) -> &i32 {

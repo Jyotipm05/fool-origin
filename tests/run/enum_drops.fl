@@ -1,0 +1,72 @@
+/*
+   Run test: an enum payload that needs a drop (a class with a destructor inside `Result`) is dropped exactly once: at the end of the
+   `match` arm that names it, by the `match` when unnamed, with the variable when never matched, and is moved by `try`. Returns the number of
+   mistakes found.
+*/
+module tests:run:enum_drops;
+
+#import @std:core;
+
+var live: i32 = 0;
+
+class Token {
+    id: i32;
+    pub ctor make(this &out self, id: i32);
+    pub fn value(this &const self) -> i32;
+    dtor(this &self);
+}
+
+impl Token {
+    ctor make(id: i32) { self.id = id; live = live + 1; }
+    fn value() -> i32 { return self.id; }
+    dtor() { live = live - 1; }
+}
+
+enum Fail { Bad, Worse }
+
+fn value_of(t: &const Token) -> i32 { return t.value(); }   // `id` is private to `Token`
+
+fn make(n: i32) -> Token!Fail {
+    if (n < 0) { return Result::Err(Fail::Bad); }
+    return Result::Ok(Token::make(n));
+}
+
+fn pass(n: i32) -> Token!Fail {
+    var t = try make(n);
+    return Result::Ok(t);
+}
+
+fn main() -> i32 {
+    var bad: i32 = 0;
+    {
+        var r = make(5);
+        if (live != 1) { bad = bad + 1; }
+        match r {
+            Result::Ok(t) => { if (value_of(&t) != 5) { bad = bad + 10; } }
+            Result::Err(e) => { bad = bad + 100; }
+        }
+        if (live != 0) { bad = bad + 1000; }   // t dropped at the end of its arm
+    }
+    {
+        var r = make(-1);
+        match r {
+            Result::Ok(t) => { bad = bad + 1; }
+            Result::Err(e) => { }
+        }
+    }
+    {
+        var r = pass(7);          // moved through try
+        if (live != 1) { bad = bad + 2; }
+        match r {
+            Result::Ok(_) => { }
+            _ => { bad = bad + 4; }
+        }
+        if (live != 0) { bad = bad + 8; }   // the named-less payload is dropped too
+    }
+    {
+        var r = make(3);          // never matched: dropped with the variable
+        if (live != 1) { bad = bad + 16; }
+    }
+    if (live != 0) { bad = bad + 32; }
+    return bad;
+}

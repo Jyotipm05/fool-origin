@@ -4,7 +4,7 @@
 module tests:types:optionals;
 
 class Entity {
-    id: i32;
+    pub id: i32;
     next: Entity?;
 }
 

@@ -6,8 +6,8 @@
 module tests:negative:constructor_errors;
 
 class Gauge {
-    low: i32;
-    high: i32;
+    pub low: i32;
+    pub high: i32;
 
     pub ctor ok(this &out self, low: i32, high: i32);
     pub ctor forgets(this &out self);

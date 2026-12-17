@@ -10,9 +10,9 @@ module tests:run:type_of;
 #import @std:core;
 
 class Pair {
-    a: i32;
-    b: i64;
-    fn total(this &const self) -> @type_of(self.a + self.b);
+    pub a: i32;
+    pub b: i64;
+    pub fn total(this &const self) -> @type_of(self.a + self.b);
 }
 
 fn Pair::total(this &const self) -> @type_of(self.a + self.b) {

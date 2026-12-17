@@ -324,7 +324,20 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
         return function;
     }
     if (dynamic_cast<const MatchExpr*>(expr) != nullptr) return {};   // recorded by check_match_arms, which sees the arms' scopes
-    if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(expr)) return reflection_result_type(intrinsic);
+    if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(expr)) {
+        if (text_of(intrinsic->m_name) == "try") {
+            // `try f(...)` is the Ok type of the `T!E` that `f` declares to return (when `f` is a plain function).
+            if (intrinsic->m_args.size() != 1) return {};
+            const auto* call = dynamic_cast<const CallExpr*>(intrinsic->m_args.front());
+            const FunctionDeclNode* fn = call != nullptr ? resolve_callee(call) : nullptr;
+            if (fn == nullptr || !fn->m_type_params.empty() || fn->m_return_type == nullptr) return {};
+            const TypeNode* result = fn->m_return_type;
+            if (result->m_kind != TypeNodeKind::Path || result->m_path.empty() || text_of(result->m_path.back()) != "Result" ||
+                result->m_generic_args.empty() || result->m_generic_args.front().m_type == nullptr) return {};
+            return static_type_of(result->m_generic_args.front().m_type);
+        }
+        return reflection_result_type(intrinsic);
+    }
     if (const auto* call = dynamic_cast<const CallExpr*>(expr)) {
         if (const auto* callee_id = dynamic_cast<const IdentifierExpr*>(call->m_callee); callee_id != nullptr && is_builtin_serialize(callee_id->m_identifier)) {
             StaticType text; // `serialize(value)` yields the text of the value, as a StringView

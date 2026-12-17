@@ -154,10 +154,11 @@ namespace fool {
     }
 
     /// A note at the private declaration, which lives in another file than the one being checked.
-    void TypeCheckerPass2::note_declared_here(const std::string_view file, const SourceSpan span, const std::string &name) const {
+    void TypeCheckerPass2::note_declared_here(const std::string_view file, const SourceSpan span, const std::string &name,
+                                              const std::string_view how) const {
         const std::string viewing = m_diag.current_file();
         m_diag.set_current_file(std::string(file));
-        m_diag.note(span, "'" + name + "' is declared here without `pub`");
+        m_diag.note(span, "'" + name + "' is declared here " + std::string(how));
         m_diag.set_current_file(viewing);
     }
 
@@ -262,19 +263,45 @@ namespace fool {
 
     void TypeCheckerPass2::check_field_access(const ClassDeclNode *cls, const ParameterDecl &field,
                                               const SourceSpan span) const {
-        if (field.m_is_pub || cls->m_file.empty() || m_diag.current_file().empty()) return;
-        if (unit_key(cls->m_file) == unit_key(m_diag.current_file())) return;
-        const std::string file = std::filesystem::path(std::string(cls->m_file)).filename().string();
-        m_diag.error(span, "field '" + name_of(field.m_name) + "' of '" + name_of(cls->m_name) + "' is private to '" + file +
-                           "'; declare it `pub` inside the " + (cls->m_is_struct ? "struct" : "class"));
-        note_declared_here(cls->m_file, field.m_span, name_of(field.m_name));
+        // A private field (a class's without `pub`, a struct's written `priv`, the base `super`) belongs to its type, not to its file:
+        // only the type's own code may use it. `pub` on the type itself does not change that, unlike `pub namespace`.
+        if (field.m_is_pub || cls->m_file.empty() || is_own_code(cls)) return;
+        const char *kind = cls->m_is_struct ? "struct" : "class";
+        const std::string head = "field '" + name_of(field.m_name) + "' of '" + name_of(cls->m_name) + "' is private to " + kind + " '" +
+                                 name_of(cls->m_name) + "'";
+        if (name_of(field.m_name) == "super") {
+            m_diag.error(span, head + ": outside its own code the base is reached only by converting to the base type");
+            return;
+        }
+        m_diag.error(span, head + (cls->m_is_struct ? "; remove `priv` to use it outside its methods"
+                                                    : std::string("; declare it `pub` inside the class to use it outside its methods")));
+        note_declared_here(cls->m_file, field.m_span, name_of(field.m_name), cls->m_is_struct ? "`priv`" : "without `pub`");
     }
 
     void TypeCheckerPass2::check_method_access(const FunctionDeclNode *method, const SymbolID owner,
                                                const SourceSpan span) const {
         // Methods written in a class body are public only with `pub`; those of an interface or blueprint follow it.
         if (m_pass0.find_interface(owner) != nullptr || m_pass0.find_blueprint(owner) != nullptr) return;
-        check_access(method, span, "method", name_of(owner) + "::" + name_of(method->m_name));
+        const ClassDeclNode *cls = m_pass0.find_class(owner);
+        if (cls == nullptr) {
+            check_access(method, span, "method", name_of(owner) + "::" + name_of(method->m_name));
+            return;
+        }
+        // Like a field: without `pub` a method is private to its class, whatever file the caller is in.
+        if (method->m_file.empty() || m_pass0.is_public(method) || is_own_code(cls)) return;
+        const char *kind = cls->m_is_struct ? "struct" : "class";
+        const std::string name = name_of(owner) + "::" + name_of(method->m_name);
+        m_diag.error(span, "method '" + name + "' is private to " + kind + " '" + name_of(owner) + "'" +
+                           (cls->m_is_struct ? "; remove `priv` to call it outside its methods"
+                                             : std::string("; declare it `pub` inside the class to call it outside its methods")));
+        note_declared_here(method->m_file, method->m_span, name, cls->m_is_struct ? "`priv`" : "without `pub`");
+    }
+
+    bool TypeCheckerPass2::is_own_code(const ClassDeclNode *cls) const {
+        if (cls == nullptr) return false;
+        if (m_member_owner == cls || m_current_owner == cls) return true;
+        const FunctionDeclNode *fn = m_member_fn != nullptr ? m_member_fn : m_current_fn;
+        return fn != nullptr && fn->m_owner != INVALID_SYMBOL_ID && fn->m_owner == cls->m_name;
     }
 
     bool TypeCheckerPass2::is_known_name(const SymbolID name) const {
@@ -514,7 +541,9 @@ namespace fool {
                     check_extern_rules(method);
                     if (method->m_has_body) check_function(method, cls);
                 }
+                m_member_owner = cls;   // a static's initializer is the class's own code: it may use the private members
                 for (const VarDeclNode *member: cls->m_statics) check_global_variable(member);
+                m_member_owner = nullptr;
             }
         }
         return m_diag.error_count() == errors_before;
@@ -812,6 +841,8 @@ namespace fool {
         const size_t errors_before = m_diag.error_count();
         m_current_fn = fn;
         m_current_owner = owner;
+        m_member_fn = fn;
+        m_member_owner = owner;
         m_namespace = fn->m_namespace;
         m_loop_depth = 0;
         for (const ParameterDecl &param: fn->m_params) check_type_access(param.m_type, param.m_span);
@@ -888,6 +919,8 @@ namespace fool {
         pop_scope();
         m_current_fn = nullptr;
         m_current_owner = nullptr;
+        m_member_fn = nullptr;
+        m_member_owner = nullptr;
         m_namespace = INVALID_SYMBOL_ID;
         return m_diag.error_count() == errors_before;
     }
@@ -1101,6 +1134,10 @@ namespace fool {
                 binding.m_is_const_view = cast->m_target != nullptr && cast->m_target->is_const_view();
                 binding.m_is_pointer = cast->m_target != nullptr && cast->m_target->m_kind == TypeNodeKind::Pointer;
                 binding.m_is_view = cast->m_target != nullptr && cast->m_target->is_view();
+            } else if (const auto *attempt = dynamic_cast<const IntrinsicCallExpr *>(var->m_initializer);
+                       attempt != nullptr && text_of(attempt->m_name) == "try") {
+                // `var s = try make(...)`: the Ok type of the `T!E` that `make` returns
+                if (const StaticType ok = infer_type(attempt); ok.m_kind == StaticType::Kind::Named && m_pass0.find_class(ok.m_name) != nullptr) binding.m_type_name = ok.m_name;
             } else if (const auto *call = dynamic_cast<const CallExpr *>(var->m_initializer)) {
                 // `var buffer = Buffer::with_capacity(8);`: a call of a named function that returns a class builds a value of that class
                 if (const FunctionDeclNode *callee = resolve_callee(call); callee != nullptr && callee->m_return_type != nullptr &&

@@ -268,10 +268,10 @@ void TypeCheckerPass2::check_member_access(const MemberExpr* member) {
     check_expression(member->m_object);
     require_non_null(member->m_object, member->m_span);
     const auto* object = dynamic_cast<const IdentifierExpr*>(member->m_object);
-    if (object == nullptr) return;
-    const SymbolBinding* binding = lookup(object->m_identifier);
-    if (binding == nullptr) return;
-    const ClassDeclNode* cls = class_of_binding(*binding);
+    const SymbolBinding* binding = object != nullptr ? lookup(object->m_identifier) : nullptr;
+    // A plain variable names its class; any other object (`a.b.id`, `make().id`, `(*p).id`, a global) takes it from the types it is
+    // made of, so a private field cannot be reached through a longer path. Only a variable's class is sure enough to say "no field".
+    const ClassDeclNode* cls = binding != nullptr ? class_of_binding(*binding) : receiver_class(member->m_object);
     if (cls == nullptr || cls->m_fields.empty()) return;
     for (const ClassDeclNode* holder = cls; holder != nullptr && holder->m_fields.size() > 0; holder = m_pass0.base_class(holder)) {
         for (const ParameterDecl& field : holder->m_fields) {
@@ -282,7 +282,7 @@ void TypeCheckerPass2::check_member_access(const MemberExpr* member) {
         }
         if (holder->m_base == nullptr || m_pass0.base_class(holder) == holder) break;
     }
-    m_diag.error(member->m_span, "'" + name_of(cls->m_name) + "' has no field '" + name_of(member->m_member) + "'");
+    if (binding != nullptr) m_diag.error(member->m_span, "'" + name_of(cls->m_name) + "' has no field '" + name_of(member->m_member) + "'");
 }
 
 void TypeCheckerPass2::check_struct_literal(const StructLiteralExpr* lit) {
@@ -295,7 +295,7 @@ void TypeCheckerPass2::check_struct_literal(const StructLiteralExpr* lit) {
 
     // Braces only ever say "these named fields": they never call a constructor. A type with constructors or a destructor keeps its
     // invariants by being built through them, so only its own code (its methods and constructors) may write a literal of it.
-    const bool own_code = m_current_fn != nullptr && (m_current_fn->m_owner == cls->m_name || m_current_owner == cls);
+    const bool own_code = is_own_code(cls);
     if (!own_code) {
         std::string constructors;
         bool has_dtor = false;

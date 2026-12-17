@@ -32,11 +32,10 @@ Priorities: **P1** blocks real programs or self-hosting, **P2** is needed for a 
 - **P1** Iteration over collections (`for x in v`), with a ruleset such as `Iterable` / `Iterator`.
 - **P1** Matching on integers and strings, nested patterns, and guards.
 - **P2** `++` / `--`.
-- **P2** Error handling, done: `T!E`, `Result`, `try expr` with `From` conversion. Left: `try { } catch (e: E) { }` blocks, `void!E`, droppable payloads in
-  enums (so `String!E` and `Vec<T>!E` work), a panic that can be caught at a task boundary, fallible allocation (`try v.push(x)`), more than one `From` per type.
+- **P2** Error handling, done: `T!E`, `Result`, `try expr` with `From` conversion. Left: `try { } catch (e: E) { }` blocks, `void!E`, a panic that can be caught at a task boundary, fallible allocation (`try v.push(x)`), more than one `From` per type.
 
 ### Ownership
-- **P1** Droppable values in optionals (`Token?`) and enum payloads.
+- **P1** Droppable values in optionals (`Token?`). Enum payloads are done (`String!E`, `Vec<T>!E`); a `match` that is a value cannot take them apart yet.
 - **P2** Partial moves out of fields; borrowed temporaries (`make().peek()`); move captures in lambdas.
 - **P2** Moves in loop conditions and in `&&` / `||` operands.
 - **P2** Borrow checking across functions; today it is intra-procedural and opt-in (`--check-borrow`). Decide when it becomes on

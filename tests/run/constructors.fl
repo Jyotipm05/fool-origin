@@ -8,8 +8,8 @@
 module tests:run:constructors;
 
 class Point {
-    x: i32;
-    y: i32;
+    pub x: i32;
+    pub y: i32;
 
     pub ctor origin(this &out self);
     pub ctor at(this &out self, x: i32, y: i32);
@@ -81,7 +81,7 @@ impl Level {
 /* a generic type */
 class Pair<T> {
     first: T;
-    second: T;
+    pub second: T;
 
     pub ctor of(this &out self, first: T, second: T);
     pub fn first_of(this &const self) -> T;

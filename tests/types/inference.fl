@@ -3,8 +3,8 @@
 module tests:types:inference;
 
 class Point {
-    x: i32;
-    y: i32;
+    pub x: i32;
+    pub y: i32;
 }
 
 fn area(w: u16, h: u16) -> u32 {

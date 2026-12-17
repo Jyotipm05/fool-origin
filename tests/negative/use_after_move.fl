@@ -2,10 +2,10 @@
 module tests:use_after_move;
 
 class Handle {
-    id: i32;
+    pub id: i32;
 
-    fn close(this self);
-    fn id_of(this &const self) -> i32;
+    pub fn close(this self);
+    pub fn id_of(this &const self) -> i32;
 }
 
 fn Handle::close(this self) {
