@@ -42,7 +42,7 @@ the stem suffix: `memory_posix.fex`, `mutex_linux.fex`, `file_windows.fl`, `..._
   code unit) when its context asks for one (`var unit: char8 = 'z'`). A character literal is never an integer (`var n: u32 = 'a'` is an error:
   write `'a' as u32`). The escapes are the ones of strings; exactly one character is allowed.
 - **Keywords:** `import module pub namespace class struct enum interface ruleset blueprint impl fn async await this var const constx ref
-  return if else for in while break continue true false null as`. `in` and `ref` are reserved and not used by any construct yet.
+  return if else for in while break continue try catch true false null as`. `in` and `ref` are reserved and not used by any construct yet.
 - **Marker characters:** `#import` (import directive), `@` (compile-time directive, never an operator),
   `$` (the `$serialize` attribute), `&` (address-of, reference types, and reflection when followed by
   `field_count(`, `type_name(` or `is_serializable(`).
@@ -1103,6 +1103,40 @@ for (;;) { ... }                                          // until `break` or `r
 - The variable declared in `init` is visible in the condition, the step and the body, and ends with the loop.
   A `const` loop variable cannot be stepped.
 - There is no `for x in collection` / `a..b` form and no iteration protocol yet. `in` is reserved for that design.
+
+### Errors
+
+An error is a value. A function that can fail says so in its return type: `T!E` is `Result<T, E>` (`Result` is an ordinary generic enum of
+`std:core`, `Ok(T)` or `Err(E)`), so it is built with `Result::Ok(v)` / `Result::Err(e)` and taken apart with `match` like any enum.
+
+```fool
+enum ParseError { Empty, Bad(i32) }
+enum AppError { Parse(i32), TooBig }
+
+impl From<ParseError> for AppError {
+    static fn from(error: ParseError) -> AppError { ... }
+}
+
+fn parse(n: i32) -> i32!ParseError { ... }
+
+fn limited(n: i32) -> i32!AppError {
+    const doubled: i32 = try parse(n);          // the value, or `return Err(AppError::from(error))`
+    if (doubled > 100) { return Result::Err(AppError::TooBig); }
+    return Result::Ok(doubled);
+}
+```
+
+- `try expr` takes a `Result<T, E>`: when it holds a value, that value is the result of `try`; when it holds an error, the **function returns
+  that error** (as `Err`) at once. The function must itself return a `Result<_, E2>`. When `E2` is not `E`, the error goes through
+  `E2::from(error)`, the function of `impl From<E> for E2` (a type has one `From` for now: functions are not overloaded by argument type
+  yet); with no such `impl` the compiler says what to write.
+- `try` can stand in a declaration (`var a = try f();`), an assignment, an argument, inside a `return` (`return Result::Ok(try f());`) or
+  alone as a statement (`try f();`). It does **not** stand in an `if` / `while` condition, a `match` arm or the right side of `&&` / `||`,
+  where it would not run exactly once: write `var r = try f();` before. The `try`s of a statement run before the rest of the statement,
+  from left to right.
+- Not yet: `try { ... } catch (e: E) { ... }` blocks, a `Result` with no value (`void!E`), an error or value that needs dropping inside a
+  `Result` (enum payloads that need dropping are not supported yet), panics caught at task boundaries, and fallible allocation
+  (`try v.push(x)`).
 
 ### `match`
 

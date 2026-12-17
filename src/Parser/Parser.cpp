@@ -246,6 +246,20 @@ ExprNode* Parser::parse_unary() {
         ExprNode* call = parse_intrinsic_call();
         return call == nullptr ? nullptr : parse_postfix(call);
     }
+    if (k == TokenKind::KwTry) {
+        // `try expr`: the value of a `Result` when it holds one, else the error is returned from the function
+        advance();
+        const NestingScope nesting(*this);
+        if (m_too_deep) return nullptr;
+        ExprNode* operand = parse_unary();
+        if (operand == nullptr) return nullptr;
+        ++m_subtree_height;
+        auto* call = m_arena.create<IntrinsicCallExpr>();
+        call->m_name = StringInterner::get().intern("try");
+        call->m_args.push_back(operand);
+        call->m_span = span_from(start);
+        return call;
+    }
     if (k == TokenKind::Bang || k == TokenKind::Minus || k == TokenKind::Ampersand ||
         k == TokenKind::Star || k == TokenKind::KwAwait) {
         advance();
@@ -760,6 +774,21 @@ ExprNode* Parser::parse_primary() {
 TypeNode* Parser::parse_type(bool allow_generic_args) {
     SourceLocation start = current().m_span.m_start;
     TypeNode* type = parse_type_without_optional(allow_generic_args);
+    if (type != nullptr && check(TokenKind::Bang)) {
+        // `T!E`: a value of type T or an error of type E, written for `Result<T, E>`
+        advance();
+        TypeNode* error = parse_type_without_optional(allow_generic_args);
+        if (error == nullptr) return nullptr;
+        auto* result = m_arena.create<TypeNode>(TypeNodeKind::Path);
+        result->m_path.push_back(StringInterner::get().intern("Result"));
+        GenericArg ok_arg;
+        ok_arg.m_type = type;
+        GenericArg error_arg;
+        error_arg.m_type = error;
+        result->m_generic_args = {ok_arg, error_arg};
+        result->m_span = span_from(start);
+        type = result;
+    }
     while (type != nullptr && check(TokenKind::Question)) {
         advance();
         if (type->m_kind == TypeNodeKind::Optional) {

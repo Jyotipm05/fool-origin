@@ -68,6 +68,8 @@ enum class TokenKind : uint16_t {
     KwStruct,        ///< 'struct' plain data aggregate
     KwBreak,         ///< 'break'
     KwContinue,      ///< 'continue'
+    KwTry,           ///< 'try'
+    KwCatch,         ///< 'catch'
 
     // Directives & Punctuation
     Hash,            ///< '#' directive prefix

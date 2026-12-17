@@ -1,0 +1,125 @@
+/*
+   Run test: typed errors. `T!E` is `Result<T, E>`; `try expr` gives the value of an `Ok` and returns an `Err` to the caller as it is (or
+   converted with `E2::from(error)` when the function's error type is another one, written `impl From<E> for E2`). `try` works in a
+   declaration, an assignment, an argument, a return, or as a statement of its own; a call chain stops at the first error.
+*/
+// expect-exit: 0
+
+module tests:run:errors;
+
+#import @std:core;
+
+enum ParseError {
+    Empty,
+    Bad(i32),
+}
+
+enum AppError {
+    Parse(i32),
+    TooBig,
+}
+
+impl From<ParseError> for AppError {
+    static fn from(error: ParseError) -> AppError {
+        match error {
+            ParseError::Bad(n) => { return AppError::Parse(n); }
+            ParseError::Empty => { return AppError::Parse(0); }
+        }
+    }
+}
+
+var steps: i32 = 0;
+
+fn parse(n: i32) -> i32!ParseError {
+    steps = steps + 1;
+    if (n == 0) {
+        return Result::Err(ParseError::Empty);
+    }
+    if (n < 0) {
+        return Result::Err(ParseError::Bad(n));
+    }
+    return Result::Ok(n * 2);
+}
+
+/* same error type: passed on as it is */
+fn twice(n: i32) -> i32!ParseError {
+    var a = try parse(n);
+    var b = try parse(a);
+    return Result::Ok(a + b);
+}
+
+/* another error type: converted with AppError::from */
+fn limited(n: i32) -> i32!AppError {
+    const doubled: i32 = try parse(n);
+    if (doubled > 100) {
+        return Result::Err(AppError::TooBig);
+    }
+    return Result::Ok(doubled);
+}
+
+fn add(a: i32, b: i32) -> i32 {
+    return a + b;
+}
+
+/* try as an argument, in an assignment, inside a return, and as a statement */
+fn forms(n: i32) -> i32!ParseError {
+    var total: i32 = 0;
+    total = try parse(n);
+    total = total + add(try parse(n), try parse(n + 1));
+    try parse(n);
+    return Result::Ok(total);
+}
+
+fn tail(n: i32) -> i32!ParseError {
+    return Result::Ok(try parse(n));
+}
+
+fn code(result: i32!ParseError) -> i32 {
+    match result {
+        Result::Ok(v) => { return v; }
+        Result::Err(e) => {
+            match e {
+                ParseError::Empty => { return -1; }
+                ParseError::Bad(n) => { return n - 1000; }
+            }
+        }
+    }
+}
+
+fn app_code(result: i32!AppError) -> i32 {
+    match result {
+        Result::Ok(v) => { return v; }
+        Result::Err(e) => {
+            match e {
+                AppError::Parse(n) => { return n - 2000; }
+                AppError::TooBig => { return -3; }
+            }
+        }
+    }
+}
+
+fn check(condition: bool, number: i32) -> i32 {
+    if (!condition) {
+        return number;
+    }
+    return 0;
+}
+
+fn main() -> i32 {
+    var bad: i32 = 0;
+    bad = bad + check(code(twice(3)) == 18, 1);
+    bad = bad + check(code(twice(0)) == -1, 2);
+    bad = bad + check(code(twice(-4)) == -1004, 3);
+    steps = 0;
+    twice(0);
+    bad = bad + check(steps == 1, 4);                 /* the second parse never ran */
+    bad = bad + check(app_code(limited(10)) == 20, 5);
+    bad = bad + check(app_code(limited(60)) == -3, 6);
+    bad = bad + check(app_code(limited(-7)) == -2007, 7);
+    bad = bad + check(app_code(limited(0)) == -2000, 8);
+    bad = bad + check(code(forms(2)) == 4 + 4 + 6, 9);
+    bad = bad + check(code(forms(-1)) == -1001, 10);
+    bad = bad + check(code(tail(5)) == 10, 11);
+    bad = bad + check(code(tail(0)) == -1, 12);
+    return bad;
+}

@@ -32,7 +32,8 @@ Priorities: **P1** blocks real programs or self-hosting, **P2** is needed for a 
 - **P1** Iteration over collections (`for x in v`), with a ruleset such as `Iterable` / `Iterator`.
 - **P1** Matching on integers and strings, nested patterns, and guards.
 - **P2** `++` / `--`.
-- **P2** An error-handling form (a `Result<T, E>` enum plus a propagation operator, or an agreed alternative).
+- **P2** Error handling, done: `T!E`, `Result`, `try expr` with `From` conversion. Left: `try { } catch (e: E) { }` blocks, `void!E`, droppable payloads in
+  enums (so `String!E` and `Vec<T>!E` work), a panic that can be caught at a task boundary, fallible allocation (`try v.push(x)`), more than one `From` per type.
 
 ### Ownership
 - **P1** Droppable values in optionals (`Token?`) and enum payloads.
