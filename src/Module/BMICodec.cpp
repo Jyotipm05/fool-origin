@@ -287,6 +287,7 @@ private:
             u8(StmtWhile); span(n->m_span); expr(n->m_condition); stmt(n->m_body);
         } else if (auto* n = dynamic_cast<const ForStmt*>(s)) {
             u8(StmtFor); span(n->m_span); stmt(n->m_init); expr(n->m_condition); expr(n->m_step); stmt(n->m_body);
+            u8(static_cast<uint8_t>(n->m_each));
         } else if (auto* n = dynamic_cast<const MatchStmt*>(s)) {
             u8(StmtMatch); span(n->m_span); expr(n->m_subject);
             match_arms(n->m_arms);
@@ -375,7 +376,7 @@ private:
         }
         case DeclVar: {
             const auto* n = static_cast<const VarDeclNode*>(d);
-            sym(n->m_name); type(n->m_type); expr(n->m_initializer); u8(static_cast<uint8_t>(n->m_kind));
+            sym(n->m_name); type(n->m_type); expr(n->m_initializer); u8(static_cast<uint8_t>(n->m_kind)); boolean(n->m_read_only_view);
             break;
         }
         case DeclFunction: {
@@ -886,6 +887,7 @@ private:
             n->m_condition = expr();
             n->m_step = expr();
             n->m_body = block();
+            n->m_each = enum8<ForEachForm>(static_cast<uint8_t>(ForEachForm::ConstRef));
             result = n;
             break;
         }
@@ -1027,6 +1029,7 @@ private:
             n->m_type = type();
             n->m_initializer = expr();
             n->m_kind = enum8<BindingKind>(static_cast<uint8_t>(BindingKind::Constx));
+            n->m_read_only_view = boolean();
             break;
         }
         case DeclFunction: {

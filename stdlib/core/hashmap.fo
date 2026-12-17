@@ -9,8 +9,8 @@ module std:core;
    - `K: Hashable` means the key is `Hashable` and `Equatable<K>`.
    The map grows before it is seven eighths full. It owns its keys and values and drops them when they are removed, replaced or the map is
    dropped. A reference to a value is valid until the map grows (an `insert` may) or the entry is removed.
-   There is no `for` loop over a collection yet: `next_slot` walks the entries (`var s = map.next_slot(0); while (s != map.slot_count())
-   { ...map.key_at(s)... s = map.next_slot(s + 1); }`), in an order that is not the insertion order.
+   There is no `for` loop over a collection yet: `nextSlot` walks the entries (`var s = map.nextSlot(0); while (s != map.slotCount())
+   { ...map.keyAt(s)... s = map.nextSlot(s + 1); }`), in an order that is not the insertion order.
 */
 pub class HashMap<K: Hashable, V, H: Hasher = DefaultHasher, A: Allocator = Global> {
     control: *u8;       /* private: one byte per slot, 0 empty, 1 full, 2 deleted */
@@ -22,28 +22,28 @@ pub class HashMap<K: Hashable, V, H: Hasher = DefaultHasher, A: Allocator = Glob
     alloc: A;
 
     pub ctor create(this &out self);
-    pub ctor with_capacity(this &out self, capacity: usize);
-    pub ctor with_allocator(this &out self, alloc: A);
-    pub ctor with_capacity_in(this &out self, capacity: usize, alloc: A);
+    pub ctor withCapacity(this &out self, capacity: usize);
+    pub ctor withAllocator(this &out self, alloc: A);
+    pub ctor withCapacityIn(this &out self, capacity: usize, alloc: A);
     pub fn len(this &const self) -> usize;
-    pub fn is_empty(this &const self) -> bool;
+    pub fn isEmpty(this &const self) -> bool;
     pub fn reserve(this &self, capacity: usize);
     pub fn insert(this &self, key: K, value: V) -> bool;
-    pub fn contains_key(this &const self, key: &const K) -> bool;
+    pub fn containsKey(this &const self, key: &const K) -> bool;
     pub fn find(this &auto self, key: &const K) -> *V;
-    pub fn get_or(this &const self, key: &const K, fallback: V) -> V;
+    pub fn getOr(this &const self, key: &const K, fallback: V) -> V;
     pub fn remove(this &self, key: &const K) -> bool;
     pub fn clear(this &self);
-    pub fn slot_count(this &const self) -> usize;
-    pub fn next_slot(this &const self, from: usize) -> usize;
-    pub fn key_at(this &const self, slot: usize) -> &const K;
-    pub fn value_at(this &auto self, slot: usize) -> &auto V;
+    pub fn slotCount(this &const self) -> usize;
+    pub fn nextSlot(this &const self, from: usize) -> usize;
+    pub fn keyAt(this &const self, slot: usize) -> &const K;
+    pub fn valueAt(this &auto self, slot: usize) -> &auto V;
     dtor(this &self);
 
     /* `map[key]` is the value of the key (the program stops when there is none): a place, so `map[key] = v` and `map[key] += 1` work. */
     pub fn operator[](this &auto self, key: &const K) -> &auto V;
 
-    fn hash_key(this &const self, key: &const K) -> u64;
+    fn hashKey(this &const self, key: &const K) -> u64;
     fn locate(this &const self, key: &const K) -> usize;
     fn rebuild(this &self, slots: usize);
 }

@@ -1,7 +1,7 @@
 module std:core;
 
 impl Utf8 {
-    fn is_valid(bytes: StringView) -> bool {
+    fn isValid(bytes: StringView) -> bool {
         var offset: usize = 0;
         var rune: char = 0 as char;
         while (offset < bytes.length) {
@@ -14,14 +14,14 @@ impl Utf8 {
         return true;
     }
 
-    fn is_scalar(rune: char) -> bool {
+    fn isScalar(rune: char) -> bool {
         var value: u32 = rune as u32;
         return value <= 1114111 && (value < 55296 || value > 57343);
     }
 
     /* How many bytes `rune` takes, or 0 when it is not a scalar value. */
-    fn encoded_len(rune: char) -> usize {
-        if !Utf8::is_scalar(rune) {
+    fn encodedLen(rune: char) -> usize {
+        if !Utf8::isScalar(rune) {
             return 0;
         }
         var value: u32 = rune as u32;
@@ -39,7 +39,7 @@ impl Utf8 {
 
     /* Appends the bytes of `rune` to `out`; false (and nothing appended) when it is not a scalar value. */
     fn encode(rune: char, out: &String) -> bool {
-        var count: usize = Utf8::encoded_len(rune);
+        var count: usize = Utf8::encodedLen(rune);
         if count == 0 {
             return false;
         }
@@ -122,28 +122,28 @@ impl Utf8View {
         return Utf8View { bytes: "" , length: 0 };
     }
 
-    fn from_bytes(text: StringView, out: &Utf8View) -> bool {
-        if !Utf8::is_valid(text) {
+    fn fromBytes(text: StringView, out: &Utf8View) -> bool {
+        if !Utf8::isValid(text) {
             return false;
         }
         *out = Utf8View { bytes: text.bytes, length: text.length };
         return true;
     }
 
-    fn as_bytes() -> StringView {
-        return StringView::from_raw(self.bytes, self.length);
+    fn asBytes() -> StringView {
+        return StringView::fromRaw(self.bytes, self.length);
     }
 
     fn len() -> usize {
         return self.length;
     }
 
-    fn is_empty() -> bool {
+    fn isEmpty() -> bool {
         return self.length == 0;
     }
 
     /* The characters: every byte that is not a continuation byte starts one. */
-    fn char_count() -> usize {
+    fn charCount() -> usize {
         var count: usize = 0;
         var index: usize = 0;
         while (index < self.length) {
@@ -155,7 +155,7 @@ impl Utf8View {
         return count;
     }
 
-    fn is_boundary(offset: usize) -> bool {
+    fn isBoundary(offset: usize) -> bool {
         if offset == self.length {
             return true;
         }
@@ -165,12 +165,12 @@ impl Utf8View {
         return ((self.bytes[offset] as u32) & 192) != 128;
     }
 
-    fn next_char(offset: usize, rune: &char) -> usize {
-        return Utf8::decode(self.as_bytes(), offset, rune);
+    fn nextChar(offset: usize, rune: &char) -> usize {
+        return Utf8::decode(self.asBytes(), offset, rune);
     }
 
     fn slice(start: usize, end: usize, out: &Utf8View) -> bool {
-        if start > end || end > self.length || !self.is_boundary(start) || !self.is_boundary(end) {
+        if start > end || end > self.length || !self.isBoundary(start) || !self.isBoundary(end) {
             return false;
         }
         var first: *const char8 = @reinterpret_cast<*const char8>(@reinterpret_cast<usize>(self.bytes) + start);
@@ -178,12 +178,12 @@ impl Utf8View {
         return true;
     }
 
-    fn starts_with(prefix: Utf8View) -> bool {
-        return self.as_bytes().starts_with(prefix.as_bytes());
+    fn startsWith(prefix: Utf8View) -> bool {
+        return self.asBytes().startsWith(prefix.asBytes());
     }
 
     fn equals(other: Utf8View) -> bool {
-        return self.as_bytes().equals(other.as_bytes());
+        return self.asBytes().equals(other.asBytes());
     }
 
     fn operator==(other: Utf8View) -> bool {
@@ -200,13 +200,13 @@ impl Utf8String {
         self.text = String::create();
     }
 
-    ctor from_view(view: Utf8View) {
-        self.text = String::from_view(view.as_bytes());
+    ctor fromView(view: Utf8View) {
+        self.text = String::fromView(view.asBytes());
     }
 
     /* Replaces the content of `out` with `bytes` when they are well-formed UTF-8; false (and `out` unchanged) otherwise. */
-    fn from_bytes(bytes: StringView, out: &Utf8String) -> bool {
-        if !Utf8::is_valid(bytes) {
+    fn fromBytes(bytes: StringView, out: &Utf8String) -> bool {
+        if !Utf8::isValid(bytes) {
             return false;
         }
         out.text.clear();
@@ -218,44 +218,44 @@ impl Utf8String {
         return self.text.len();
     }
 
-    fn is_empty() -> bool {
+    fn isEmpty() -> bool {
         return self.text.len() == 0;
     }
 
-    fn char_count() -> usize {
-        return self.as_view().char_count();
+    fn charCount() -> usize {
+        return self.asView().charCount();
     }
 
-    fn as_view() -> Utf8View {
+    fn asView() -> Utf8View {
         // `Utf8View`'s fields are private to it, so the view is built through its checked constructor. The text of a `Utf8String`
         // is always well-formed, so the check always succeeds (it costs one pass over the bytes).
         var view: Utf8View = Utf8View::empty();
-        Utf8View::from_bytes(self.text.as_view(), &view);
+        Utf8View::fromBytes(self.text.asView(), &view);
         return view;
     }
 
-    fn as_bytes() -> StringView {
-        return self.text.as_view();
+    fn asBytes() -> StringView {
+        return self.text.asView();
     }
 
     fn append(view: Utf8View) -> &Utf8String {
-        self.text.append(view.as_bytes());
+        self.text.append(view.asBytes());
         return self;
     }
 
-    fn push_char(rune: char) -> &Utf8String {
-        if !self.try_push_char(rune) {
-            Panic::abort("Utf8String::push_char: not a Unicode scalar value");
+    fn pushChar(rune: char) -> &Utf8String {
+        if !self.tryPushChar(rune) {
+            Panic::abort("Utf8String::pushChar: not a Unicode scalar value");
         }
         return self;
     }
 
-    fn try_push_char(rune: char) -> bool {
+    fn tryPushChar(rune: char) -> bool {
         return Utf8::encode(rune, &self.text);
     }
 
     fn equals(other: Utf8View) -> bool {
-        return self.as_view().equals(other);
+        return self.asView().equals(other);
     }
 
     fn clear() {

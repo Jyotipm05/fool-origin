@@ -12,7 +12,7 @@ pub interface Writer {
 
 /*
    The standard streams. `print` and `println` write to the output, `eprint` and `eprintln` to the error output; the number forms
-   print an integer in decimal. `read_line` reads one line of the input into `line` (its end-of-line is dropped) and tells whether
+   print an integer in decimal. `readLine` reads one line of the input into `line` (its end-of-line is dropped) and tells whether
    it got anything: false at the end of the input.
 */
 pub class IO {
@@ -20,11 +20,11 @@ pub class IO {
     pub static fn println(msg: StringView);
     pub static fn eprint(msg: StringView);
     pub static fn eprintln(msg: StringView);
-    pub static fn print_i64(value: i64);
-    pub static fn println_i64(value: i64);
-    pub static fn print_u64(value: u64);
-    pub static fn println_u64(value: u64);
-    pub static fn print_utf8(text: Utf8View);
-    pub static fn println_utf8(text: Utf8View);
-    pub static fn read_line(line: &String) -> bool;
+    pub static fn printI64(value: i64);
+    pub static fn printlnI64(value: i64);
+    pub static fn printU64(value: u64);
+    pub static fn printlnU64(value: u64);
+    pub static fn printUtf8(text: Utf8View);
+    pub static fn printlnUtf8(text: Utf8View);
+    pub static fn readLine(line: &String) -> bool;
 }

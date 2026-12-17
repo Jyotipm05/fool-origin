@@ -21,9 +21,9 @@ enum OutputTarget {
 }
 
 /*
-   An output stream with a chosen buffering. `Output::stdout`, `Output::stderr` and `Output::to_file` make one; `write`, `write_line`,
-   `write_i64` and `write_u64` add to it and return it, so they chain, and so do the operators: `out << "n = " << "five" << "\n"`
-   and `out += "text"`. `flush` hands the buffered text over, `set_mode` changes the buffering (the buffer is flushed first), and
+   An output stream with a chosen buffering. `Output::stdout`, `Output::stderr` and `Output::toFile` make one; `write`, `writeLine`,
+   `writeI64` and `writeU64` add to it and return it, so they chain, and so do the operators: `out << "n = " << "five" << "\n"`
+   and `out += "text"`. `flush` hands the buffered text over, `setMode` changes the buffering (the buffer is flushed first), and
    `close` flushes and closes a file early; an `Output` also flushes and closes when it is dropped. `IO::print` and the others of `IO` stay
    unbuffered; mixing them with a buffered `Output` on the same stream puts the text in the order of the hand-overs, so flush first.
 */
@@ -35,15 +35,15 @@ pub class Output {
 
     pub static fn stdout(mode: OutputMode = OutputMode::Buffered) -> Output;
     pub static fn stderr(mode: OutputMode = OutputMode::Unbuffered) -> Output;
-    pub static fn to_file(path: StringView, mode: OutputMode = OutputMode::Buffered, file_mode: FileMode = FileMode::Write) -> Output;
-    pub fn is_open(this &const self) -> bool;
+    pub static fn toFile(path: StringView, mode: OutputMode = OutputMode::Buffered, file_mode: FileMode = FileMode::Write) -> Output;
+    pub fn isOpen(this &const self) -> bool;
     pub fn buffering(this &const self) -> OutputMode;
-    pub fn set_mode(this &self, mode: OutputMode);
+    pub fn setMode(this &self, mode: OutputMode);
     pub fn write(this &self, text: StringView) -> &Output;
-    pub fn write_line(this &self, text: StringView) -> &Output;
-    pub fn write_utf8(this &self, text: Utf8View) -> &Output;
-    pub fn write_i64(this &self, value: i64) -> &Output;
-    pub fn write_u64(this &self, value: u64) -> &Output;
+    pub fn writeLine(this &self, text: StringView) -> &Output;
+    pub fn writeUtf8(this &self, text: Utf8View) -> &Output;
+    pub fn writeI64(this &self, value: i64) -> &Output;
+    pub fn writeU64(this &self, value: u64) -> &Output;
     pub fn operator<<(this &self, text: StringView) -> &Output;
     pub fn operator+=(this &self, text: StringView);
     pub fn flush(this &self);

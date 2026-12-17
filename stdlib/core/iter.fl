@@ -1,0 +1,39 @@
+module std:core;
+
+impl Iter<T> {
+    fn over(data: *T, count: usize) -> Iter<T> {
+        return Iter<T> { data: data, index: 0, length: count };
+    }
+
+    fn hasNext() -> bool {
+        return self.index < self.length;
+    }
+
+    fn next() -> &T {
+        if (self.index >= self.length) {
+            Panic::abort("Iter: next() past the end");
+        }
+        var at = self.index;
+        self.index = at + 1;
+        return &self.data[at];
+    }
+}
+
+impl ConstIter<T> {
+    fn over(data: *const T, count: usize) -> ConstIter<T> {
+        return ConstIter<T> { data: data, index: 0, length: count };
+    }
+
+    fn hasNext() -> bool {
+        return self.index < self.length;
+    }
+
+    fn next() -> &const T {
+        if (self.index >= self.length) {
+            Panic::abort("ConstIter: next() past the end");
+        }
+        var at = self.index;
+        self.index = at + 1;
+        return &self.data[at];
+    }
+}

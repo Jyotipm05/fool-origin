@@ -49,7 +49,7 @@ Method declarations do not use implicit hidden `this` pointers. The receiver is 
 - Parameterized compile-time templates use `blueprint`:
   ```fool
   blueprint Math<SIMD: bool = false> {
-      fn dot_product(a: *const f32, b: *const f32, length: usize) -> f32;
+      fn dotProduct(a: *const f32, b: *const f32, length: usize) -> f32;
   }
   ```
 
@@ -86,6 +86,8 @@ Method declarations do not use implicit hidden `this` pointers. The receiver is 
     #import name1;
     ```
 
-
-
-
+## 9. Standard Library Naming
+- Member functions (methods, static functions and constructors of a class, struct, interface, blueprint or ruleset, and those in
+  an `impl` block) in `stdlib/` are **camelCase**: `isEmpty`, `withCapacity`, `hashInto`, `constIter`, `readLine`.
+- Types are PascalCase; free functions, variables, fields and modules stay snake_case. Tests and examples may use either style
+  for their own declarations.

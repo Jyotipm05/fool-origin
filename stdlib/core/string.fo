@@ -5,7 +5,7 @@ module std:core;
    change them, so the text can never be read or written past the memory that was allocated for it. A string that never held a byte
    owns no memory. The memory comes from the string's allocator `A` (the C heap, `Global`, unless another is named: `String<ArenaAllocator>`),
    which the string owns; it gives the memory back when it is dropped. Written without arguments `String` is `String<Global>`.
-   `as_view` borrows the text as a `StringView`, which is valid until the string grows, clears or is dropped.
+   `asView` borrows the text as a `StringView`, which is valid until the string grows, clears or is dropped.
 */
 pub class String<A: Allocator = Global> {
     data: *char8;
@@ -14,25 +14,25 @@ pub class String<A: Allocator = Global> {
     alloc: A;
 
     pub ctor create(this &out self);
-    pub ctor from_view(this &out self, view: StringView);
-    pub ctor with_allocator(this &out self, alloc: A);
+    pub ctor fromView(this &out self, view: StringView);
+    pub ctor withAllocator(this &out self, alloc: A);
     pub fn len(this &const self) -> usize;
-    pub fn is_empty(this &const self) -> bool;
+    pub fn isEmpty(this &const self) -> bool;
     pub fn reserve(this &self, capacity: usize);
     pub fn push(this &self, unit: char8) -> &String<A>;
     pub fn append(this &self, view: StringView) -> &String<A>;
-    pub fn as_view(this &const self) -> StringView;
-    pub fn as_c_str(this &self) -> *const char8;
-    pub fn append_u64(this &self, value: u64) -> &String<A>;
-    pub fn append_i64(this &self, value: i64) -> &String<A>;
+    pub fn asView(this &const self) -> StringView;
+    pub fn asCStr(this &self) -> *const char8;
+    pub fn appendU64(this &self, value: u64) -> &String<A>;
+    pub fn appendI64(this &self, value: i64) -> &String<A>;
     pub fn equals(this &const self, other: StringView) -> bool;
     pub fn clear(this &self);
     dtor(this &self);
 
     /* Operators: `text << "a" << "b"` appends both (it returns the string), `text += "a"` appends one, `text[i]` is a byte
        (checked, and a place), `text == other` and `text != other` compare the bytes with a view. Numbers and single bytes are
-       appended by `append_i64`, `append_u64` and `push`, which return the string too, so they chain with the operators:
-       `text.append("n = ").append_i64(5).append("\n")` or `(text << "n = ").append_i64(5)`. */
+       appended by `appendI64`, `appendU64` and `push`, which return the string too, so they chain with the operators:
+       `text.append("n = ").appendI64(5).append("\n")` or `(text << "n = ").appendI64(5)`. */
     pub fn operator<<(this &self, text: StringView) -> &String<A>;
     pub fn operator+=(this &self, text: StringView);
     pub fn operator[](this &auto self, index: usize) -> &auto char8;

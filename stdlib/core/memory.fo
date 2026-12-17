@@ -8,7 +8,7 @@ pub class RawMemory {
 /*
    A bump allocator over one block of pages: `allocate` moves an offset forward, nothing is freed one by one, `reset` frees everything at
    once and dropping the arena returns the pages. It keeps the `Allocator` promise, so it serves containers: `Vec<i32, ArenaAllocator>`
-   (built with `Vec<i32, ArenaAllocator>::with_allocator(arena)`; the vector then owns the arena, and the memory goes away with it).
+   (built with `Vec<i32, ArenaAllocator>::withAllocator(arena)`; the vector then owns the arena, and the memory goes away with it).
    `reallocate` grows the newest block in place and copies any other; `deallocate` only takes the newest block back.
 */
 pub class ArenaAllocator {

@@ -16,7 +16,7 @@ pub interface Printable<T: Equatable> {
 
 // Compile-time monomorphized blueprint
 pub blueprint VectorMath<SIMD: bool = false> {
-    fn dot_product(a: *const f32, b: *const f32, len: usize) -> f32;
+    fn dotProduct(a: *const f32, b: *const f32, len: usize) -> f32;
     fn scale_vector(data: *f32, len: usize, factor: f32);
 }
 

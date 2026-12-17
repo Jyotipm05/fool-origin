@@ -1,7 +1,7 @@
 module std:core;
 
 impl StringView {
-    fn from_raw(raw: *const char8, len: usize) -> StringView {
+    fn fromRaw(raw: *const char8, len: usize) -> StringView {
         return StringView { bytes: raw, length: len };
     }
 
@@ -21,7 +21,7 @@ impl StringView {
         return true;
     }
 
-    fn starts_with(prefix: StringView) -> bool {
+    fn startsWith(prefix: StringView) -> bool {
         if prefix.length > self.length {
             return false;
         }
@@ -35,9 +35,9 @@ impl StringView {
 
     fn subview(offset: usize, count: usize) -> StringView {
         if offset + count > self.length {
-            return StringView::from_raw(0 as *const char8, 0);
+            return StringView::fromRaw(0 as *const char8, 0);
         }
         var new_ptr = (self.bytes as usize + offset) as *const char8;
-        return StringView::from_raw(new_ptr, count);
+        return StringView::fromRaw(new_ptr, count);
     }
 }

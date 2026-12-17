@@ -39,12 +39,12 @@ fn main() -> i32 {
     if (plain.len() != 3 || plain[2] != 3) { bad = bad + 1; }
 
     /* the same type written out */
-    var named: Vec<i32, Global> = Vec<i32, Global>::with_capacity(8);
+    var named: Vec<i32, Global> = Vec<i32, Global>::withCapacity(8);
     named += 7;
     if (named.len() != 1 || named[0] != 7) { bad = bad + 1; }
 
     /* an arena: growth copies or extends inside its pages, nothing is freed one by one */
-    var arena: Vec<i64, ArenaAllocator> = Vec<i64, ArenaAllocator>::with_allocator(ArenaAllocator::create(4096));
+    var arena: Vec<i64, ArenaAllocator> = Vec<i64, ArenaAllocator>::withAllocator(ArenaAllocator::create(4096));
     for (var i: i64 = 0; i < 100; i = i + 1) {
         arena << i * 2;
     }
@@ -53,7 +53,7 @@ fn main() -> i32 {
     /* an allocator of the program: it is asked to allocate, grow (4 -> 8 -> 16) and finally to free */
     var requests: i64 = 0;
     {
-        var counted: Vec<i32, Counting> = Vec<i32, Counting>::with_allocator(Counting { requests: &requests });
+        var counted: Vec<i32, Counting> = Vec<i32, Counting>::withAllocator(Counting { requests: &requests });
         for (var i: i32 = 0; i < 10; i = i + 1) {
             counted << i;
         }
@@ -66,14 +66,14 @@ fn main() -> i32 {
     var text: String = String::create();
     text << "plain " << "text";
     if (text.len() != 10) { bad = bad + 1; }
-    var in_arena: String<ArenaAllocator> = String<ArenaAllocator>::with_allocator(ArenaAllocator::create(1024));
+    var in_arena: String<ArenaAllocator> = String<ArenaAllocator>::withAllocator(ArenaAllocator::create(1024));
     for (var i: i32 = 0; i < 20; i = i + 1) {
         in_arena << "ab";
     }
     if (in_arena.len() != 40 || in_arena[39] != 'b') { bad = bad + 1; }
     var tally: i64 = 0;
     {
-        var counted_text: String<Counting> = String<Counting>::with_allocator(Counting { requests: &tally });
+        var counted_text: String<Counting> = String<Counting>::withAllocator(Counting { requests: &tally });
         counted_text << "hello";
         if (tally != 1) { bad = bad + 1; }
     }

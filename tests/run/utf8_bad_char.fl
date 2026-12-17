@@ -1,7 +1,7 @@
 /*
    Run test: a character that is not a scalar value is a panic when it is pushed to a Utf8String.
 */
-// expect-abort: Utf8String::push_char: not a Unicode scalar value
+// expect-abort: Utf8String::pushChar: not a Unicode scalar value
 
 module tests:run:utf8_bad_char;
 
@@ -10,6 +10,6 @@ module tests:run:utf8_bad_char;
 fn main() -> i32 {
     var text: Utf8String = Utf8String::create();
     var rune: char = 55296 as char;
-    text.push_char(rune);
+    text.pushChar(rune);
     return 0;
 }

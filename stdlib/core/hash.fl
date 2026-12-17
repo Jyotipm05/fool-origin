@@ -5,7 +5,7 @@ impl Hasher for DefaultHasher {
         return DefaultHasher { state: 14695981039346656037 };
     }
 
-    fn write_bytes(this &self, bytes: *const u8, length: usize) {
+    fn writeBytes(this &self, bytes: *const u8, length: usize) {
         var index: usize = 0;
         while (index < length) {
             self.state = (self.state ^ (bytes[index] as u64)) * 1099511628211;
@@ -13,7 +13,7 @@ impl Hasher for DefaultHasher {
         }
     }
 
-    fn write_u64(this &self, value: u64) {
+    fn writeU64(this &self, value: u64) {
         var mixed: u64 = (self.state ^ value) * 11400714819323198485;
         self.state = mixed ^ (mixed >> 32);
     }
@@ -31,135 +31,135 @@ impl Hasher for DefaultHasher {
 }
 
 impl Hashable for u64 {
-    fn hash_into<H: Hasher>(this &const self, state: &H) {
-        state.write_u64(*self);
+    fn hashInto<H: Hasher>(this &const self, state: &H) {
+        state.writeU64(*self);
     }
 
-    fn same_key(this &const self, other: &const u64) -> bool {
+    fn sameKey(this &const self, other: &const u64) -> bool {
         return *self == *other;
     }
 }
 
 impl Hashable for u32 {
-    fn hash_into<H: Hasher>(this &const self, state: &H) {
-        state.write_u64(*self as u64);
+    fn hashInto<H: Hasher>(this &const self, state: &H) {
+        state.writeU64(*self as u64);
     }
 
-    fn same_key(this &const self, other: &const u32) -> bool {
+    fn sameKey(this &const self, other: &const u32) -> bool {
         return *self == *other;
     }
 }
 
 impl Hashable for u16 {
-    fn hash_into<H: Hasher>(this &const self, state: &H) {
-        state.write_u64(*self as u64);
+    fn hashInto<H: Hasher>(this &const self, state: &H) {
+        state.writeU64(*self as u64);
     }
 
-    fn same_key(this &const self, other: &const u16) -> bool {
+    fn sameKey(this &const self, other: &const u16) -> bool {
         return *self == *other;
     }
 }
 
 impl Hashable for u8 {
-    fn hash_into<H: Hasher>(this &const self, state: &H) {
-        state.write_u64(*self as u64);
+    fn hashInto<H: Hasher>(this &const self, state: &H) {
+        state.writeU64(*self as u64);
     }
 
-    fn same_key(this &const self, other: &const u8) -> bool {
+    fn sameKey(this &const self, other: &const u8) -> bool {
         return *self == *other;
     }
 }
 
 impl Hashable for usize {
-    fn hash_into<H: Hasher>(this &const self, state: &H) {
-        state.write_u64(*self as u64);
+    fn hashInto<H: Hasher>(this &const self, state: &H) {
+        state.writeU64(*self as u64);
     }
 
-    fn same_key(this &const self, other: &const usize) -> bool {
+    fn sameKey(this &const self, other: &const usize) -> bool {
         return *self == *other;
     }
 }
 
 impl Hashable for i64 {
-    fn hash_into<H: Hasher>(this &const self, state: &H) {
-        state.write_u64(*self as u64);
+    fn hashInto<H: Hasher>(this &const self, state: &H) {
+        state.writeU64(*self as u64);
     }
 
-    fn same_key(this &const self, other: &const i64) -> bool {
+    fn sameKey(this &const self, other: &const i64) -> bool {
         return *self == *other;
     }
 }
 
 impl Hashable for i32 {
-    fn hash_into<H: Hasher>(this &const self, state: &H) {
-        state.write_u64(*self as u64);
+    fn hashInto<H: Hasher>(this &const self, state: &H) {
+        state.writeU64(*self as u64);
     }
 
-    fn same_key(this &const self, other: &const i32) -> bool {
+    fn sameKey(this &const self, other: &const i32) -> bool {
         return *self == *other;
     }
 }
 
 impl Hashable for i16 {
-    fn hash_into<H: Hasher>(this &const self, state: &H) {
-        state.write_u64(*self as u64);
+    fn hashInto<H: Hasher>(this &const self, state: &H) {
+        state.writeU64(*self as u64);
     }
 
-    fn same_key(this &const self, other: &const i16) -> bool {
+    fn sameKey(this &const self, other: &const i16) -> bool {
         return *self == *other;
     }
 }
 
 impl Hashable for i8 {
-    fn hash_into<H: Hasher>(this &const self, state: &H) {
-        state.write_u64(*self as u64);
+    fn hashInto<H: Hasher>(this &const self, state: &H) {
+        state.writeU64(*self as u64);
     }
 
-    fn same_key(this &const self, other: &const i8) -> bool {
+    fn sameKey(this &const self, other: &const i8) -> bool {
         return *self == *other;
     }
 }
 
 impl Hashable for isize {
-    fn hash_into<H: Hasher>(this &const self, state: &H) {
-        state.write_u64(*self as u64);
+    fn hashInto<H: Hasher>(this &const self, state: &H) {
+        state.writeU64(*self as u64);
     }
 
-    fn same_key(this &const self, other: &const isize) -> bool {
+    fn sameKey(this &const self, other: &const isize) -> bool {
         return *self == *other;
     }
 }
 
 impl Hashable for bool {
-    fn hash_into<H: Hasher>(this &const self, state: &H) {
+    fn hashInto<H: Hasher>(this &const self, state: &H) {
         if (*self) {
-            state.write_u64(1);
+            state.writeU64(1);
         } else {
-            state.write_u64(0);
+            state.writeU64(0);
         }
     }
 
-    fn same_key(this &const self, other: &const bool) -> bool {
+    fn sameKey(this &const self, other: &const bool) -> bool {
         return *self == *other;
     }
 }
 
 impl Hashable for char8 {
-    fn hash_into<H: Hasher>(this &const self, state: &H) {
-        state.write_u64(*self as u64);
+    fn hashInto<H: Hasher>(this &const self, state: &H) {
+        state.writeU64(*self as u64);
     }
 
-    fn same_key(this &const self, other: &const char8) -> bool {
+    fn sameKey(this &const self, other: &const char8) -> bool {
         return *self == *other;
     }
 }
 
 impl Hashable for char {
-    fn hash_into<H: Hasher>(this &const self, state: &H) {
-        state.write_u64(*self as u64);
+    fn hashInto<H: Hasher>(this &const self, state: &H) {
+        state.writeU64(*self as u64);
     }
 
-    fn same_key(this &const self, other: &const char) -> bool {
+    fn sameKey(this &const self, other: &const char) -> bool {
         return *self == *other;
     }
 }

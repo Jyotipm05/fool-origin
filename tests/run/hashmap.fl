@@ -45,12 +45,12 @@ class Point {
 }
 
 impl Hashable for Point {
-    fn hash_into<H: Hasher>(this &const self, state: &H) {
-        self.x.hash_into(state);
-        self.y.hash_into(state);
+    fn hashInto<H: Hasher>(this &const self, state: &H) {
+        self.x.hashInto(state);
+        self.y.hashInto(state);
     }
 
-    fn same_key(this &const self, other: &const Point) -> bool {
+    fn sameKey(this &const self, other: &const Point) -> bool {
         return self.x == other.x && self.y == other.y;
     }
 }
@@ -65,10 +65,10 @@ impl Hasher for Collide {
         return Collide { unused: 0 };
     }
 
-    fn write_bytes(this &self, bytes: *const u8, length: usize) {
+    fn writeBytes(this &self, bytes: *const u8, length: usize) {
     }
 
-    fn write_u64(this &self, value: u64) {
+    fn writeU64(this &self, value: u64) {
     }
 
     fn finish(this &const self) -> u64 {
@@ -86,12 +86,12 @@ impl Hasher for Counted {
         return Counted { inner: DefaultHasher::start() };
     }
 
-    fn write_bytes(this &self, bytes: *const u8, length: usize) {
-        self.inner.write_bytes(bytes, length);
+    fn writeBytes(this &self, bytes: *const u8, length: usize) {
+        self.inner.writeBytes(bytes, length);
     }
 
-    fn write_u64(this &self, value: u64) {
-        self.inner.write_u64(value);
+    fn writeU64(this &self, value: u64) {
+        self.inner.writeU64(value);
     }
 
     fn finish(this &const self) -> u64 {
@@ -137,9 +137,9 @@ fn main() -> i32 {
         if (!numbers.remove(&i)) { bad = bad + 1; }
     }
     if (numbers.len() != 1000) { bad = bad + 1; }
-    if (numbers.contains_key(&probe)) { bad = bad + 1; }     /* 1234 is even: removed */
+    if (numbers.containsKey(&probe)) { bad = bad + 1; }     /* 1234 is even: removed */
     var odd: u32 = 1235;
-    if (!numbers.contains_key(&odd) || numbers[odd] != 3705) { bad = bad + 1; }
+    if (!numbers.containsKey(&odd) || numbers[odd] != 3705) { bad = bad + 1; }
     for (var i: u32 = 0; i < 2000; i = i + 2) {
         numbers.insert(i, 1);                                  /* the deleted slots are used again */
     }
@@ -150,7 +150,7 @@ fn main() -> i32 {
     numbers[again] += 3;                                       /* the value is a place */
     if (numbers[again] != 80) { bad = bad + 1; }
     var missing: u32 = 99999;
-    if (numbers.get_or(&missing, -1) != -1 || numbers.get_or(&again, -1) != 80) { bad = bad + 1; }
+    if (numbers.getOr(&missing, -1) != -1 || numbers.getOr(&again, -1) != 80) { bad = bad + 1; }
     var found: *i64 = numbers.find(&again);
     if (@reinterpret_cast<usize>(found) == 0 || *found != 80) { bad = bad + 1; }
     if (@reinterpret_cast<usize>(numbers.find(&missing)) != 0) { bad = bad + 1; }
@@ -158,26 +158,26 @@ fn main() -> i32 {
     /* walking the entries visits each one once */
     var visited: usize = 0;
     var total: i64 = 0;
-    var slot: usize = numbers.next_slot(0);
-    while (slot != numbers.slot_count()) {
+    var slot: usize = numbers.nextSlot(0);
+    while (slot != numbers.slotCount()) {
         visited = visited + 1;
-        var entry: i64 = *numbers.value_at(slot);
+        var entry: i64 = *numbers.valueAt(slot);
         total = total + entry;
-        slot = numbers.next_slot(slot + 1);
+        slot = numbers.nextSlot(slot + 1);
     }
     if (visited != 2000) { bad = bad + 1; }
     numbers.clear();
-    if (numbers.len() != 0 || !numbers.is_empty() || numbers.contains_key(&again)) { bad = bad + 1; }
+    if (numbers.len() != 0 || !numbers.isEmpty() || numbers.containsKey(&again)) { bad = bad + 1; }
 
     /* strings as keys, and as values */
     var words: HashMap<String, String> = HashMap<String, String>::create();
-    words.insert(String::from_view("one"), String::from_view("uno"));
-    words.insert(String::from_view("two"), String::from_view("dos"));
-    var two = String::from_view("two");
+    words.insert(String::fromView("one"), String::fromView("uno"));
+    words.insert(String::fromView("two"), String::fromView("dos"));
+    var two = String::fromView("two");
     var spanish: *String = words.find(&two);
     if (words.len() != 2 || @reinterpret_cast<usize>(spanish) == 0 || !spanish.equals("dos")) { bad = bad + 1; }
-    var three = String::from_view("three");
-    if (words.contains_key(&three)) { bad = bad + 1; }
+    var three = String::fromView("three");
+    if (words.containsKey(&three)) { bad = bad + 1; }
 
     /* a key class of the program, a character key and a bool key */
     var grid: HashMap<Point, i32> = HashMap<Point, i32>::create();
@@ -207,7 +207,7 @@ fn main() -> i32 {
     var fifty: u32 = 50;
     if (worst.len() != 100 || worst[fifty] != 51) { bad = bad + 1; }
     worst.remove(&fifty);
-    if (worst.contains_key(&fifty) || worst.len() != 99) { bad = bad + 1; }
+    if (worst.containsKey(&fifty) || worst.len() != 99) { bad = bad + 1; }
 
     /* ...and so is the counting generator: it is asked for at least one hash per operation */
     var counted: HashMap<u32, u32, Counted> = HashMap<u32, u32, Counted>::create();
@@ -219,7 +219,7 @@ fn main() -> i32 {
 
     /* the allocator is a parameter: an arena, and one that counts */
     var in_arena: HashMap<u32, u32, DefaultHasher, ArenaAllocator> =
-        HashMap<u32, u32, DefaultHasher, ArenaAllocator>::with_allocator(ArenaAllocator::create(1048576));
+        HashMap<u32, u32, DefaultHasher, ArenaAllocator>::withAllocator(ArenaAllocator::create(1048576));
     for (var i: u32 = 0; i < 300; i = i + 1) {
         in_arena.insert(i, i * 2);
     }
@@ -228,7 +228,7 @@ fn main() -> i32 {
     var requests: i64 = 0;
     {
         var tallied: HashMap<u32, u32, DefaultHasher, Counting> =
-            HashMap<u32, u32, DefaultHasher, Counting>::with_allocator(Counting { requests: &requests });
+            HashMap<u32, u32, DefaultHasher, Counting>::withAllocator(Counting { requests: &requests });
         tallied.insert(1, 1);                                  /* 8 slots: three arrays */
         if (requests != 3) { bad = bad + 1; }
     }

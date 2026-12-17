@@ -46,6 +46,7 @@ class Parser {
     bool m_no_struct_literal{false};               ///< Inside if/while/for headers: '{' opens the body
     bool m_in_angle_list{false};                   ///< Inside '<...>': '>' closes the list, not an operator
     bool m_in_impl{false};                         ///< Parsing a method of an `impl` block (its receiver is the declaration's)
+    bool m_for_in_failed{false};                   ///< parse_for_in consumed a `for (x in v)` header and reported an error
     bool m_allow_auto{false};                      ///< The return type being parsed may be `&auto T` (a method with a deduced receiver)
     std::vector<CaptureName> m_pending_captures;   ///< `capture=[...]` of the call whose arguments were just parsed
     bool m_pending_has_capture{false};
@@ -180,6 +181,7 @@ private:
     StmtNode* parse_if();
     StmtNode* parse_while();
     StmtNode* parse_for();
+    StmtNode* parse_for_in(SourceLocation start, ForStmt* stmt);   ///< the `for (x in v)` forms, written as a loop over an iterator; null when not one
     StmtNode* parse_match();
     bool parse_match_pattern(MatchArm& arm);                           ///< the pattern of one arm; false after a reported error
     StmtNode* parse_conditional_stmt();

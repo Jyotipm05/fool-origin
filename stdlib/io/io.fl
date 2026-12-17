@@ -22,39 +22,39 @@ impl IO {
     }
 
     /* The bytes of the text as they are: a terminal that expects UTF-8 shows the characters. */
-    fn print_utf8(text: Utf8View) {
-        IO::print(text.as_bytes());
+    fn printUtf8(text: Utf8View) {
+        IO::print(text.asBytes());
     }
 
-    fn println_utf8(text: Utf8View) {
-        IO::print(text.as_bytes());
+    fn printlnUtf8(text: Utf8View) {
+        IO::print(text.asBytes());
         IO::print("\n");
     }
 
-    fn print_i64(value: i64) {
+    fn printI64(value: i64) {
         var text: String = String::create();
-        text.append_i64(value);
-        IO::print(text.as_view());
+        text.appendI64(value);
+        IO::print(text.asView());
     }
 
-    fn println_i64(value: i64) {
-        IO::print_i64(value);
+    fn printlnI64(value: i64) {
+        IO::printI64(value);
         IO::print("\n");
     }
 
-    fn print_u64(value: u64) {
+    fn printU64(value: u64) {
         var text: String = String::create();
-        text.append_u64(value);
-        IO::print(text.as_view());
+        text.appendU64(value);
+        IO::print(text.asView());
     }
 
-    fn println_u64(value: u64) {
-        IO::print_u64(value);
+    fn printlnU64(value: u64) {
+        IO::printU64(value);
         IO::print("\n");
     }
 
     /* One byte per call to the system: simple and correct, not fast. */
-    fn read_line(line: &String) -> bool {
+    fn readLine(line: &String) -> bool {
         line.clear();
         var any: bool = false;
         var cell: u8 = 0;

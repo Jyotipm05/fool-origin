@@ -10,7 +10,7 @@ fn Mutex<T>::create(value: T) -> Mutex<T> {
 
 fn Mutex<T>::lock(this &self) -> MutexGuard<T> {
     // Uncontended Fast-Path CAS
-    if self.state.compare_exchange(0, 1) {
+    if self.state.compareExchange(0, 1) {
         return MutexGuard<T> { lock_ref: self };
     }
     // Slow path blocking wait
@@ -28,7 +28,7 @@ fn MutexGuard<T>::get(this &const self) -> &const T {
     return self.lock_ref.data;
 }
 
-fn MutexGuard<T>::get_mut(this &self) -> &T {
+fn MutexGuard<T>::getMut(this &self) -> &T {
     return self.lock_ref.data;
 }
 

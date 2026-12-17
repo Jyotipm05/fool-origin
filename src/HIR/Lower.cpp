@@ -2813,7 +2813,9 @@ private:
         }
         if (resolved == nullptr) {
             // `value.method(...)` on a value whose type is a type parameter here: bound now that the type argument is known.
-            if (const auto* member = dynamic_cast<const MemberExpr*>(call->m_callee); member != nullptr && !m_subst.empty()) {
+            if (const auto* member = dynamic_cast<const MemberExpr*>(call->m_callee); member != nullptr &&
+                (!m_subst.empty() || dynamic_cast<const IdentifierExpr*>(member->m_object) != nullptr)) {
+                /* also a plain variable whose type the checker could not name (`s` bound by `var s = it.next()`, a reference to a `T` of a generic) */
                 ExprPtr object = lower_expr(member->m_object, NO_TYPE);
                 const FunctionDeclNode* method = bound_function(value_type(object->m_type), member->m_member);
                 if (method != nullptr && method->m_receiver.m_kind != ReceiverKind::None && !method->m_is_ctor && !method->m_is_dtor) {
@@ -3015,7 +3017,7 @@ private:
                 }
                 display += "::";
             } else if (callee->m_owner != INVALID_SYMBOL_ID) {
-                display = name_of(callee->m_owner) + "::";   // `impl Hashable for u32 { fn hash_into<H>... }`: each owner has its own instances
+                display = name_of(callee->m_owner) + "::";   // `impl Hashable for u32 { fn hashInto<H>... }`: each owner has its own instances
             } else if (callee->m_namespace != INVALID_SYMBOL_ID) {
                 display = name_of(callee->m_namespace) + "::";
             }

@@ -26,26 +26,26 @@ fn main() -> i32 {
     lines << "line one";            /* waits: no line end yet */
     IO::print("");                  /* nothing */
     lines << "\n";                  /* handed over */
-    lines.write_line("line two");
+    lines.writeLine("line two");
     lines.close();
-    buffered.write_line("done");
+    buffered.writeLine("done");
     buffered.close();
     unbuffered.close();
 
     var path: StringView = "output_test.tmp";
-    var file: Output = Output::to_file(path);
-    if (!file.is_open()) { failures = failures + 1; }
+    var file: Output = Output::toFile(path);
+    if (!file.isOpen()) { failures = failures + 1; }
     file << "file: ";
-    file.write_i64(1).write(" ").write_i64(-2).write(" ").write_u64(3).write_line("");
+    file.writeI64(1).write(" ").writeI64(-2).write(" ").writeU64(3).writeLine("");
     file += "x y\n";
     file.close();
     var content: String = String::create();
-    if (!File::read_to_string(path, &content)) { failures = failures + 1; }
-    IO::print(content.as_view());
+    if (!File::readToString(path, &content)) { failures = failures + 1; }
+    IO::print(content.asView());
     File::remove(path);
 
-    var missing: Output = Output::to_file("no/such/dir/file");
-    if (missing.is_open()) { failures = failures + 1; }
+    var missing: Output = Output::toFile("no/such/dir/file");
+    if (missing.isOpen()) { failures = failures + 1; }
     missing.close();
     return failures;
 }

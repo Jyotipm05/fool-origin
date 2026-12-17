@@ -4,5 +4,5 @@ pub class EventLoop {
     pub loop_fd: i32;
 
     pub static fn init() -> EventLoop;
-    pub fn poll_events(this &self, timeout_ms: i32);
+    pub fn pollEvents(this &self, timeout_ms: i32);
 }

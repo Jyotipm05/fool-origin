@@ -16,6 +16,7 @@ pub #import core:memory;
 pub #import core:panic;
 pub #import core:parse;
 pub #import core:interfaces;
+pub #import core:iter;
 pub #import core:span;
 pub #import core:string;
 pub #import core:string_view;

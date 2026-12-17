@@ -712,6 +712,9 @@ private:
     void check_statements(const std::vector<StmtNode*>& stmts);
     void check_statement(const StmtNode* stmt);
     void check_var_decl(const VarDeclNode* var);
+    /// `for (x in v)` (a loop with a `m_each` form): the read-only forms walk with `constIter()` when `v` has it; `&x` needs `iter()`
+    /// on a mutable `v` and an iterator whose `next()` can change the element.
+    void choose_for_each_iterator(const ForStmt* loop);
     /// Checks the expressions inside a type (`@type_of(x + 1)`) with the names in scope, as never evaluated.
     void check_type_expressions(const TypeNode* type);
     /// Is `expr` a place (a variable, a field, an element, a dereference)? Whether it is read-only, if so.

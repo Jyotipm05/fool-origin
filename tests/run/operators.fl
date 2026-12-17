@@ -79,7 +79,7 @@ fn main() -> i32 {
     if (bits != 20) { failures = failures + 1; }
     var values: Vec<i32> = Vec<i32>::create();
     values.push(7);
-    var raw: *i32 = values.as_ptr();
+    var raw: *i32 = values.asPtr();
     raw[0] += 1;
     if (raw[0] != 8) { failures = failures + 1; }
 

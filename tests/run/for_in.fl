@@ -1,0 +1,131 @@
+/*
+   Run test: `for (x in v)`. The four forms: `x` (a mutable copy of each element), `const x` (an immutable copy), `&x` / `x: &auto`
+   (a reference that changes the element in place) and `&const x` / `x: &const auto` (a read-only reference). Works on `Vec`, `Span`,
+   inside generic functions, nested, with `break` / `continue`, and on any type with an `iter()` of its own: one that may change the
+   elements, or a read-only one (`next()` gives `&const T`). `constIter()` is the extra read-only walk beside a mutable `iter()`.
+   The read-only forms also work on a type that has only a mutable `iter()`.
+*/
+// expect-exit: 0
+
+module tests:run:for_in;
+
+#import @std:core;
+
+var failures: i32 = 0;
+
+fn expect(ok: bool) {
+    if (!ok) {
+        failures = failures + 1;
+    }
+}
+
+struct Point { x: i32; y: i32; }
+
+/* Any type with iter() giving something with hasNext() / next() can be looped over. A read-only collection: one iter() giving &const. */
+class Countdown {
+    left: i32;
+    shown: i32;
+    pub ctor from(this &out self, from: i32) { self.left = from; self.shown = 0; }
+    pub fn iter(this &const self) -> Countdown { return *self; }
+    pub fn hasNext(this &const self) -> bool { return self.left > 0; }
+    pub fn next(this &self) -> &const i32 {
+        self.shown = self.left;
+        self.left = self.left - 1;
+        return &self.shown;
+    }
+}
+
+/* Only the default walk, which can change the elements: the read-only forms use it too. */
+class Slots {
+    pub items: Vec<i32>;
+    pub fn iter(this &self) -> Iter<i32>;
+}
+
+impl Slots {
+    fn iter() -> Iter<i32> { return self.items.iter(); }
+}
+
+fn sum_all<T>(items: &const Vec<T>) -> T {
+    var total: T = 0;
+    for (const item in items) { total = total + item; }
+    return total;
+}
+
+fn main() -> i32 {
+    var v = Vec<i32>::create();
+    v << 1 << 2 << 3;
+
+    var total: i32 = 0;
+    for (x in v) { x = x + 100; total = total + x; }     /* a copy: the vector keeps its values */
+    expect(total == 306);
+    expect(v[0] == 1 && v[2] == 3);
+    for (const y in v) { total = total + y; }
+    expect(total == 312);
+
+    for (&z in v) { *z = *z * 2; }
+    expect(v[0] == 2 && v[1] == 4 && v[2] == 6);
+    for (q: &auto in v) { *q = *q + 1; }
+    expect(v[0] == 3 && v[2] == 7);
+    var seen: i32 = 0;
+    for (&const w in v) { seen = seen + *w; }
+    for (q: &const auto in v) { seen = seen + *q; }
+    expect(seen == 30);
+
+    /* elements that are structs: members through `.` */
+    var points = Vec<Point>::create();
+    points << Point { x: 1, y: 2 } << Point { x: 3, y: 4 };
+    for (&p in points) { p.x = p.x + p.y; }
+    var xs: i32 = 0;
+    for (&const p in points) { xs = xs + p.x; }
+    expect(xs == 10);
+    var ys: i32 = 0;
+    for (p in points) { ys = ys + p.y; }
+    expect(ys == 6);
+
+    /* elements that need a drop are borrowed, never copied out */
+    var names = Vec<String>::create();
+    names << String::fromView("ab") << String::fromView("cde");
+    var chars: usize = 0;
+    for (&s in names) { s.append("!"); }
+    for (&const s in names) { chars = chars + s.len(); }
+    expect(chars == 7);
+
+    /* break, continue and nesting */
+    var count: i32 = 0;
+    for (a in v) {
+        if (a == 5) { continue; }
+        if (a == 7) { break; }
+        for (b in v) { count = count + 1; }
+        count = count + 10;
+    }
+    expect(count == 13);
+
+    /* spans */
+    var slice = Span<i32>::fromParts(v.asPtr(), 2);
+    var in_slice: i32 = 0;
+    for (const e in slice) { in_slice = in_slice + e; }
+    expect(in_slice == 8);
+    for (&e in slice) { *e = 0; }
+    expect(v[0] == 0 && v[1] == 0 && v[2] == 7);
+
+    /* in a generic function, and over a type of its own */
+    expect(sum_all<i32>(&v) == 7);
+    var down = Countdown::from(3);
+    var counted: i32 = 0;
+    for (n in down) { counted = counted * 10 + n; }
+    expect(counted == 321);
+    var slots = Slots { items: Vec<i32>::create() };
+    slots.items << 1 << 2;
+    for (&s in slots) { *s = *s * 10; }
+    var read: i32 = 0;
+    for (&const s in slots) { read = read + *s; }
+    for (s: &const auto in slots) { read = read + *s; }
+    for (s in slots) { read = read + s; }
+    expect(read == 90);
+
+    /* empty collections run nothing */
+    var none = Vec<i32>::create();
+    for (n in none) { failures = failures + 1; }
+
+    return failures;
+}

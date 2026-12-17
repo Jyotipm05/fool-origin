@@ -1975,6 +1975,103 @@ StmtNode* Parser::parse_match() {
     return stmt;
 }
 
+/// `for (x in v)`, `for (const x in v)`, `for (&x in v)` / `for (x: &auto in v)`, `for (&const x in v)` / `for (x: &const auto in v)`.
+/// Written as the loop over an iterator it stands for:
+///     for (var __it = v.iter(); __it.hasNext(); ) { var x = *__it.next(); ... }
+/// A value form copies the element out of the reference `next()` gives; a reference form keeps the reference, and `&const x` keeps
+/// it read-only whatever the iterator gives. The loop records its form (`m_each`): the checker turns `iter()` into the read-only
+/// `constIter()` for the forms that do not change the elements, when the collection has one, and rejects `&x` over a read-only
+/// collection or iterator. Returns null when the header is not this form (nothing consumed).
+StmtNode* Parser::parse_for_in(SourceLocation start, ForStmt* stmt) {
+    const auto kind_at = [&](size_t i) { return i == 0 ? current().m_kind : peek(i).m_kind; };
+    const SymbolID auto_symbol = StringInterner::get().intern("auto");
+    const auto is_auto = [&](size_t i) { return kind_at(i) == TokenKind::Identifier && (i == 0 ? current() : peek(i)).m_symbol_id == auto_symbol; };
+    bool by_value = false;
+    bool read_only = false;   // `const x`, `&const x`, `x: &const auto`
+    size_t name_at = 0;
+    if (kind_at(0) == TokenKind::Identifier && kind_at(1) == TokenKind::KwIn) {
+        by_value = true;
+    } else if (kind_at(0) == TokenKind::KwConst && kind_at(1) == TokenKind::Identifier && kind_at(2) == TokenKind::KwIn) {
+        by_value = true;
+        read_only = true;
+        name_at = 1;
+    } else if (kind_at(0) == TokenKind::Ampersand && kind_at(1) == TokenKind::Identifier && kind_at(2) == TokenKind::KwIn) {
+        name_at = 1;
+    } else if (kind_at(0) == TokenKind::Ampersand && kind_at(1) == TokenKind::KwConst && kind_at(2) == TokenKind::Identifier && kind_at(3) == TokenKind::KwIn) {
+        read_only = true;
+        name_at = 2;
+    } else if (kind_at(0) == TokenKind::Identifier && kind_at(1) == TokenKind::Colon && kind_at(2) == TokenKind::Ampersand && is_auto(3) && kind_at(4) == TokenKind::KwIn) {
+        // `x: &auto in v`
+    } else if (kind_at(0) == TokenKind::Identifier && kind_at(1) == TokenKind::Colon && kind_at(2) == TokenKind::Ampersand && kind_at(3) == TokenKind::KwConst &&
+               is_auto(4) && kind_at(5) == TokenKind::KwIn) {
+        read_only = true;   // `x: &const auto in v`
+    } else {
+        return nullptr;
+    }
+    const SymbolID name = (name_at == 0 ? current() : peek(name_at)).m_symbol_id;
+    const SourceSpan name_span = (name_at == 0 ? current() : peek(name_at)).m_span;
+    while (!check(TokenKind::KwIn)) advance();
+    advance(); // 'in'
+    ExprNode* iterable = parse_expression();
+    if (iterable == nullptr) {
+        synchronize_statement();
+        m_for_in_failed = true;
+        return nullptr;
+    }
+    consume(TokenKind::CloseParen, "Expected ')' after the collection of the 'for' loop");
+    BlockStmt* body = parse_block();
+    if (body == nullptr) {
+        m_for_in_failed = true;
+        return nullptr;
+    }
+    const SourceSpan span = span_from(start);
+    auto& interner = StringInterner::get();
+    const SymbolID cursor = interner.intern("__it" + std::to_string(start.m_offset));
+    const auto identifier = [&](SymbolID id) {
+        auto* node = m_arena.create<IdentifierExpr>(id);
+        node->m_span = span;
+        return node;
+    };
+    const auto call_method = [&](SymbolID object, std::string_view method) {
+        auto* member = m_arena.create<MemberExpr>(identifier(object), interner.intern(std::string(method)));
+        member->m_span = span;
+        auto* call = m_arena.create<CallExpr>();
+        call->m_callee = member;
+        call->m_span = span;
+        return call;
+    };
+
+    // var __it = v.iter();   (the checker may make it `v.constIter()`, see above)
+    auto* member = m_arena.create<MemberExpr>(iterable, interner.intern("iter"));
+    member->m_span = span;
+    auto* start_call = m_arena.create<CallExpr>();
+    start_call->m_callee = member;
+    start_call->m_span = span;
+    auto* cursor_var = m_arena.create<VarDeclNode>(cursor, nullptr, start_call, BindingKind::Mutable);
+    cursor_var->m_span = span;
+    auto* cursor_decl = m_arena.create<DeclStmt>(cursor_var);
+    cursor_decl->m_span = span;
+    stmt->m_init = cursor_decl;
+    stmt->m_condition = call_method(cursor, "hasNext");
+    stmt->m_each = by_value ? (read_only ? ForEachForm::ConstCopy : ForEachForm::Copy) : (read_only ? ForEachForm::ConstRef : ForEachForm::Ref);
+
+    // var x = *__it.next();  (value forms)  or  var x = __it.next();  (reference forms)
+    ExprNode* element = call_method(cursor, "next");
+    if (by_value) {
+        element = m_arena.create<UnaryExpr>(TokenKind::Star, element);
+        element->m_span = span;
+    }
+    auto* element_var = m_arena.create<VarDeclNode>(name, nullptr, element, by_value && read_only ? BindingKind::Immutable : BindingKind::Mutable);
+    element_var->m_read_only_view = !by_value && read_only;   // `&const x` over the mutable `iter()` still cannot change the element
+    element_var->m_span = name_span;
+    auto* element_decl = m_arena.create<DeclStmt>(element_var);
+    element_decl->m_span = name_span;
+    body->m_statements.insert(body->m_statements.begin(), element_decl);
+    stmt->m_body = body;
+    stmt->m_span = span;
+    return stmt;
+}
+
 StmtNode* Parser::parse_for() {
     SourceLocation start = current().m_span.m_start;
     advance(); // 'for'
@@ -1982,12 +2079,15 @@ StmtNode* Parser::parse_for() {
 
     if (!check(TokenKind::OpenParen)) {
         error_here("Expected '(' after 'for', found '" + describe(current()) +
-                   "': write 'for (var i: T = start; condition; step) { ... }' (there is no 'for i in a..b' form)");
+                   "': write 'for (var i: T = start; condition; step) { ... }' or 'for (x in collection) { ... }'");
         while (!is_at_end() && !check(TokenKind::OpenBrace) && !check(TokenKind::Semicolon) && !check(TokenKind::CloseBrace)) advance();
         if (check(TokenKind::OpenBrace)) (void)parse_block(); // skip the body so it does not cascade into more errors
         return nullptr;
     }
     advance(); // '('
+
+    if (StmtNode* each = parse_for_in(start, stmt)) return each;
+    if (m_for_in_failed) { m_for_in_failed = false; return nullptr; }
 
     // init: a declaration (which consumes its own ';'), an expression statement, or nothing
     if (check(TokenKind::Semicolon)) {

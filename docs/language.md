@@ -441,9 +441,9 @@ byte is not a character, so a function that wants one cannot be called with the 
 between a character type and an integer, or between `char8` and `char`; write `as` (`c as u32`, `233 as char`, `scalar as char8`).
 Characters of the same type compare (`==`, `!=`, `<`, `<=`, `>`, `>=`), and nothing else is defined on them: do arithmetic on the
 integer behind them (`(c as u32) - ('0' as u32)`). A `char` literal that is a surrogate or above U+10FFFF, and a `char8` literal above
-0x7F, are errors; `as` does not check (it is the way to build any value on purpose, as `Utf8::is_scalar` tests). Raw memory, files
+0x7F, are errors; `as` does not check (it is the way to build any value on purpose, as `Utf8::isScalar` tests). Raw memory, files
 and sockets work with `u8` (`Span<u8>`, `Vec<u8>`, `File::read`), and text with `char8` (`String::push(unit: char8)`, `StringView.bytes`,
-`as_c_str() -> *const char8`); `@reinterpret_cast` moves between them where bytes become text.
+`asCStr() -> *const char8`); `@reinterpret_cast` moves between them where bytes become text.
 
 A type name must name something: a primitive, a class, struct, enum, interface, ruleset or blueprint of this module or an imported one, or
 a type parameter in scope. Anything else is `unknown type 'Name'`. (Checking one file on its own, `foolc file.fl`, cannot see the
@@ -669,7 +669,7 @@ ruleset HasLen<C> {                    // structural: what must compile for C
 ruleset Key<T> = Hashable<T> && Equatable<T> && !Pointer<T>;   // a combination, with && || !
 
 blueprint VectorMath<SIMD: bool = false> {   // a compile-time template of functions
-    fn dot_product(a: *const f32, b: *const f32, len: usize) -> f32;
+    fn dotProduct(a: *const f32, b: *const f32, len: usize) -> f32;
 }
 ```
 
@@ -892,16 +892,16 @@ impl Buffer {
         self.capacity = capacity;      /* the last field: from here on `self` is a whole object */
     }
     ctor empty() {
-        self = Buffer::with_capacity(0);   /* or build the whole object at once */
+        self = Buffer::withCapacity(0);   /* or build the whole object at once */
     }
     dtor() { release(self.data); }
 }
 
-var buffer = Buffer::with_capacity(64);    /* the result of a constructor is a plain value of the type */
+var buffer = Buffer::withCapacity(64);    /* the result of a constructor is a plain value of the type */
 ```
 
 A constructor is a static function whose result is its type (`Buffer`, `Pair<T>`); it has no `-> T` and no `return value`, its
-body fills `self` and ends. The name is free (`new`, `create`, `with_capacity`, `from_view`...): there is no overloading, so
+body fills `self` and ends. The name is free (`new`, `create`, `withCapacity`, `fromView`...): there is no overloading, so
 different ways to build a value have different names. The checker proves, per path through the body:
 
 | Rule | Error |
@@ -984,11 +984,11 @@ Containers are generic over their allocator, as in C++ and Rust, with the C heap
 
 ```fool
 var plain: Vec<i32> = Vec<i32>::create();                                            // Global
-var arena: Vec<i64, ArenaAllocator> = Vec<i64, ArenaAllocator>::with_allocator(ArenaAllocator::create(4096));
+var arena: Vec<i64, ArenaAllocator> = Vec<i64, ArenaAllocator>::withAllocator(ArenaAllocator::create(4096));
 ```
 
-`create` and `with_capacity` make the allocator with `A::default()` (the `Default` interface: `static fn default() -> Self`), so they
-exist for allocators that have one; `with_allocator(alloc)` and `with_capacity_in(capacity, alloc)` take it. A program's own allocator
+`create` and `withCapacity` make the allocator with `A::default()` (the `Default` interface: `static fn default() -> Self`), so they
+exist for allocators that have one; `withAllocator(alloc)` and `withCapacityIn(capacity, alloc)` take it. A program's own allocator
 is a class with `impl Allocator for MyAlloc { ... }`. `ArenaAllocator` is a bump allocator: it grows its newest block in place, copies
 other blocks, and frees everything at once when it is dropped (the containers that hold it go with it). Not done yet: a container
 that borrows an allocator instead of owning it, and a fallible `try v.push(x)` for out-of-memory.
@@ -1001,27 +1001,27 @@ the one before:
 
 ```fool
 var ages = HashMap<String, i32>::create();                  // DefaultHasher, Global
-ages.insert(String::from_view("ada"), 36);                  // true: a new key (false: the old value was replaced and dropped)
-var who = String::from_view("ada");
+ages.insert(String::fromView("ada"), 36);                  // true: a new key (false: the old value was replaced and dropped)
+var who = String::fromView("ada");
 var age = ages[who];                                        // a place: ages[who] += 1; stops the program when the key is missing
 var found: *i32 = ages.find(&who);                          // null when absent
-ages.contains_key(&who);  ages.get_or(&who, -1);  ages.remove(&who);  ages.clear();  ages.len();
+ages.containsKey(&who);  ages.getOr(&who, -1);  ages.remove(&who);  ages.clear();  ages.len();
 
 var fast = HashMap<u32, u32, MyHasher>::create();           // another hash generator
-var arena = HashMap<u32, u32, DefaultHasher, ArenaAllocator>::with_allocator(ArenaAllocator::create(1 << 20));
+var arena = HashMap<u32, u32, DefaultHasher, ArenaAllocator>::withAllocator(ArenaAllocator::create(1 << 20));
 ```
 
-- A **key** is `Hashable`: `fn hash_into<H: Hasher>(this &const self, state: &H)` writes what identifies the value into any hash
-  generator, and `fn same_key(this &const self, other: &const Self) -> bool` says when two values are the same key (equal keys must
+- A **key** is `Hashable`: `fn hashInto<H: Hasher>(this &const self, state: &H)` writes what identifies the value into any hash
+  generator, and `fn sameKey(this &const self, other: &const Self) -> bool` says when two values are the same key (equal keys must
   write the same hash, so the two are one promise). The integers, `bool`, `char`, `char8` and `String` are `Hashable`; a class writes
-  its fields in turn: `self.x.hash_into(state); self.y.hash_into(state);`. A key type without the `impl` is refused when the map is
+  its fields in turn: `self.x.hashInto(state); self.y.hashInto(state);`. A key type without the `impl` is refused when the map is
   instantiated.
-- A **hash generator** is a `Hasher`: `static fn start() -> Self`, `write_bytes`, `write_u64` and `finish`. The map starts a fresh one
+- A **hash generator** is a `Hasher`: `static fn start() -> Self`, `writeBytes`, `writeU64` and `finish`. The map starts a fresh one
   (`H::start()`) for every key it hashes, so a generator that wants a seed or a secret key keeps it in what `start` returns.
   `DefaultHasher` is fast and well spread but not collision-resistant against chosen keys; write an `impl Hasher` for that.
-- There is no `for` loop over collections yet: `next_slot(from)` walks the entries (`var s = m.next_slot(0); while (s != m.slot_count())
-  { ... m.key_at(s) ... m.value_at(s) ... s = m.next_slot(s + 1); }`), in no particular order.
-- References to values (`find`, `value_at`, `m[key]`) stay valid until the map grows (an `insert` may) or the entry is removed.
+- There is no `for` loop over collections yet: `nextSlot(from)` walks the entries (`var s = m.nextSlot(0); while (s != m.slotCount())
+  { ... m.keyAt(s) ... m.valueAt(s) ... s = m.nextSlot(s + 1); }`), in no particular order.
+- References to values (`find`, `valueAt`, `m[key]`) stay valid until the map grows (an `insert` may) or the entry is removed.
 
 `A::default()` shows a general rule of generic code: `T::name(...)` calls a function without receiver of the type argument (a class
 function, or one of an `impl Interface for i32` block). An interface may declare such a function (`static fn default() -> Self;`, where
@@ -1119,7 +1119,52 @@ for (;;) { ... }                                          // until `break` or `r
   optional); `step` is an expression run after every iteration, including after `continue`.
 - The variable declared in `init` is visible in the condition, the step and the body, and ends with the loop.
   A `const` loop variable cannot be stepped.
-- There is no `for x in collection` / `a..b` form and no iteration protocol yet. `in` is reserved for that design.
+- Over a collection: `for (x in v)`, below.
+
+#### `for (x in collection)`
+
+A loop over the elements of a collection, with four spellings that say how the element is held:
+
+```fool
+for (x in v) { ... }              // `x` is a mutable copy of each element (a `T`)
+for (const x in v) { ... }        // `x` is an immutable copy (a `const T`)
+for (&x in v) { ... }             // `x` is a reference to the element (`&T`): changes it in place
+for (x: &auto in v) { ... }       // the same, spelled with the type
+for (&const x in v) { ... }       // `x` is a read-only reference (`&const T`): no copy
+for (x: &const auto in v) { ... } // the same, spelled with the type
+```
+
+- Reference forms copy nothing: for a class element use `.` (`p.x = 1`), for a number `*x`. They are the only forms for elements that
+  need a drop (`String`, a class with a destructor): copying one out would be a second owner, and the compiler says so.
+- The loop is written out as a walk with an iterator: `for (var it = v.iter(); it.hasNext(); ) { var x = *it.next(); ... }`.
+  **Any type with `iter()` can be looped over**; `iter()` is always the default walk:
+  - `iter()`, the **default**. Usually it takes `this &self` and its `next()` gives `&T`, so the loop may change the elements
+    (`Vec<T>` and `Span<T>` return an `Iter<T>`). A collection whose elements must never change (a set, where changing an
+    element would break its hash) has only this one walk, and its `next()` gives `&const T`.
+  - `constIter()`, an **extra read-only** walk, only for a collection whose `iter()` can change the elements: it takes
+    `this &const self` and its `next()` gives `&const T`. `Vec<T>` and `Span<T>` return a `ConstIter<T>`. A type with
+    `constIter()` and no `iter()` cannot be looped over.
+- The read-only forms (`x`, `const x`, `&const x`, `x: &const auto`) use `constIter()` when the collection has it (so they work
+  through a `&const` view) and `iter()` otherwise. Either way they never change an element: a `&const x` loop over
+  `iter()` still makes `x` a `&const T`, and `*x = 1` is an error.
+- `&x` / `x: &auto` change the elements, so they need `iter()` on a collection that may be changed, and an iterator whose `next()`
+  gives `&T`. Each of these is an error that says to write `&const x` instead:
+
+| Mistake | Error |
+|---|---|
+| `&x` over a read-only collection (`v: &const Vec<i32>`) | `cannot loop with '&x' over 'Vec': it is read-only here, ...` |
+| `&x` over an `iter()` whose `next()` gives `&const T` | `cannot loop with '&x' over 'T': its 'iter()' gives read-only elements ...` |
+
+- Any loop over a type that has `constIter()` but no `iter()` is an error: `cannot loop over 'T': it has 'constIter()' but no
+  'iter()'; ...`. Name the walk `iter()` and have its `next()` give `&const T`.
+
+- A reference kept from a call keeps its `const`: `var r = v.constIter().next(); *r = 1;` is an error, also when the type of `r`
+  is not written. `HashMap` cannot be looped over yet.
+- `break` and `continue` work as in every loop. The iterator points into the collection: adding or removing elements while
+  looping over it is a mistake the compiler does not catch yet.
+- Not yet: ranges (`a..b`), a ruleset (`Iterable`) that names the protocol, and iterator adaptors (`map`, `filter`, `enumerate`).
+- Single-file checking (`foolc file.fl` without `--build` or `--project`) does not see the classes of imported modules, so the
+  rules above are reported for a `Vec` or `Span` only when the program is built or checked as a project.
 
 ### Errors
 

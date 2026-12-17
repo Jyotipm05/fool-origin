@@ -9,8 +9,8 @@ pub enum FileMode {
 
 /*
    An open file of the operating system. The handle is private: it is only made by `open` and only closing gives it back, so a
-   `File` cannot be forged from outside. `open` takes any `StringView` (the path need not end in a zero) and `is_open` tells
-   whether it worked. A `File` is closed when it is dropped; `close` closes it earlier (and may be called again: nothing happens). `read_to_string` and `write_all` do a whole file at once, `remove` deletes one; all three tell whether
+   `File` cannot be forged from outside. `open` takes any `StringView` (the path need not end in a zero) and `isOpen` tells
+   whether it worked. A `File` is closed when it is dropped; `close` closes it earlier (and may be called again: nothing happens). `readToString` and `writeAll` do a whole file at once, `remove` deletes one; all three tell whether
    they worked.
 */
 pub class File {
@@ -19,13 +19,13 @@ pub class File {
 
     pub static fn open(path: StringView, mode: FileMode = FileMode::Read) -> File;
     pub static fn none() -> File;
-    pub fn is_open(this &const self) -> bool;
+    pub fn isOpen(this &const self) -> bool;
     pub fn read(this &self, buffer: &Span<u8>) -> isize;
     pub fn write(this &self, data: &const Span<u8>) -> isize;
-    pub fn write_text(this &self, text: StringView) -> bool;
+    pub fn writeText(this &self, text: StringView) -> bool;
     pub fn close(this &self);
     dtor(this &self);
-    pub static fn read_to_string(path: StringView, out: &String) -> bool;
-    pub static fn write_all(path: StringView, text: StringView) -> bool;
+    pub static fn readToString(path: StringView, out: &String) -> bool;
+    pub static fn writeAll(path: StringView, text: StringView) -> bool;
     pub static fn remove(path: StringView) -> bool;
 }

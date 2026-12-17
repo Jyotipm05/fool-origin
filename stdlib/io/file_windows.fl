@@ -14,8 +14,8 @@ impl File {
             access = 0x4;        // FILE_APPEND_DATA: every write goes to the end
             creation = 4;        // OPEN_ALWAYS
         }
-        var native: String = String::from_view(path);
-        var h = win32_ffi::CreateFileA(native.as_c_str(), access, 0, 0 as *void, creation, 128, 0 as*void);
+        var native: String = String::fromView(path);
+        var h = win32_ffi::CreateFileA(native.asCStr(), access, 0, 0 as *void, creation, 128, 0 as*void);
         return File { handle: h as i64, opened: (h as i64 != -1) };
     }
 
@@ -43,8 +43,8 @@ impl File {
     }
 
     fn remove(path: StringView) -> bool {
-        var native: String = String::from_view(path);
-        var ok = win32_ffi::DeleteFileA(native.as_c_str());
+        var native: String = String::fromView(path);
+        var ok = win32_ffi::DeleteFileA(native.asCStr());
         return ok != 0;
     }
 }
