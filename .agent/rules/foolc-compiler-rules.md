@@ -24,8 +24,12 @@ public:
 ```
 - In plain `struct` data types (e.g. AST nodes), fields are declared first, followed by constructors, followed by helper methods.
 
-## 2. C++20 / C++23 Modules Conventions
-- All subsystems are modularized: `export module fool.<subsystem>;`.
+## 2. C++23 Modules Conventions
+- The compiler is C++23 with named modules only: `.ixx` interface units, `.cpp` implementation units, **no headers**.
+- All subsystems are modularized: `export module fool.<subsystem>;` (`fool.common`, `fool.diagnostics`, `fool.platform`,
+  `fool.lexer`, `fool.ast`, `fool.parser`, `fool.macros`, `fool.sema`, `fool.borrow`, `fool.hir`, `fool.mir`, `fool.llvm`,
+  `fool.bmi`, `fool.toml`, `fool.manifest`, `fool.resolve`, `fool.buildscript`). Each imports only modules below it in
+  `docs/source-structure.md` §4; MIR never looks at the AST or the checker, the LLVM emitter reads only MIR.
 - Global module fragments are used for headers:
   ```cpp
   module;
@@ -39,12 +43,31 @@ public:
 - AST nodes and intermediate compilation structures must be allocated via the linear bump `fool::Arena`. Never allocate AST nodes with raw `new` or `std::make_unique`.
 - Strings, tokens, and identifiers must be interned into 32-bit `fool::SymbolID` via `fool::StringInterner::get()` for $O(1)$ equality checks.
 
+- HIR and MIR data are ordinary owning C++ (not arena-allocated).
+- **The AST is immutable after parsing.** Passes keep side tables (expression types, resolved calls); Pass 0 never mutates the tree,
+  so one tree can be checked under several `@target` / template configurations.
+- **Argument evaluation order is unspecified** (right-to-left on the Windows ABI): never write `x->field` and `std::move(x)` in one
+  call; compute into locals first. Never hold a `const Type&` into the HIR type table across an `intern` call (the vector reallocates).
+
 ## 4. Parser Progress Guarantee
 - Pratt and recursive descent parsers must guarantee monotonic cursor advancement during error recovery.
 - In `Parser::consume(TokenKind k, std::string_view err_msg)`, never enter an infinite loop when an expected token is missing. Always synchronize or advance.
 
+- The parser refuses nesting deeper than `Parser::MAX_NESTING` (10 000) with one error; every later pass recurses, and the driver
+  runs on a 512 MiB stack (`COMPILER_STACK_BYTES`).
+
 ## 5. Automated Build Tool Constraint
 - **NEVER** run `cmake`, `ctest`, or any build commands without the user's explicit permission.
+- Never build inside the repository tree; use a separate build directory or scratch copy.
+
+## 5b. BMI Codec Invariant
+- Any new or changed AST field must be written and read in `src/Module/BMICodec.cpp`, and `BMI_FORMAT_VERSION` (`BMICache.ixx`)
+  must be bumped. The `--bmi-roundtrip` golden runs catch a forgotten field only if a fixture exercises it: add one.
+
+## 5c. Never Drop Silently
+- A function HIR cannot lower stays "not lowerable yet: <reason> (line N)"; one the LLVM emitter cannot emit is listed as
+  `; not emitted: <function>: <reason>`. `--build` refuses only what `main` reaches. Keep this property for every new feature.
+- The checker is conservative: an undeterminable type is never reported. A missed error is acceptable; a wrong one is not.
 
 ## 6. Test Scripts Must Read Child Output as UTF-8 (Windows)
 - In the CMake test scripts under `tests/` (`run_program.cmake`, `run_cases.cmake`, `cache/cache_cycle.cmake`, `build_steps/run_steps.cmake`, ...), every `execute_process` that captures `OUTPUT_VARIABLE` / `ERROR_VARIABLE` and compares or prints it **must pass `ENCODING UTF-8`**.

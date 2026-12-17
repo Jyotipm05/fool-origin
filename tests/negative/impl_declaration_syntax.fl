@@ -1,0 +1,10 @@
+/*
+   Negative test: only `impl Interface for Type;` can be written without a block.
+*/
+module tests:negative:impl_declaration_syntax;
+
+class Square {
+    side: i64;
+}
+
+impl Square;                    // expect-error: only 'impl Interface for Type;' can be declared without a block

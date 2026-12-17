@@ -270,6 +270,9 @@ if (BUILD_TESTING)
     # Path imports: roots (@src, @lib, @sup, @std, relative), `{a, b} from`, `pub #import`, files loaded on demand.
     add_project_test(foolc_project_import_forms import_forms "checked [0-9]+ module.s. from [0-9]+ file.s. for linux-x86_64 .0 instantiation.s.., 0 error" "project;positive")
     add_project_test(foolc_project_import_lazy lazy/app "2 module.s. from 2 file.s.*, 0 error" "project;positive")
+    # `impl I for T` coherence: a .fo declaration needs its block; the orphan rule keeps std's types and interfaces to std.
+    add_project_test(foolc_project_impl_missing_block impl_coherence "shapes.fo:[0-9]+:[0-9]+: error: 'impl Shape for Circle;' is declared, but no 'impl Shape for Circle [{] ... [}]' block" "project;negative")
+    add_project_test(foolc_project_impl_orphan impl_coherence "main.fl:[0-9]+:[0-9]+: error: 'impl Default for i32' must be written in the package of the interface 'Default' [(]the standard library[)] or of the type 'i32' [(]the standard library[)], not in this program" "project;negative")
     add_project_test(foolc_project_import_missing_name import_names "'nothing' is not declared in 'math'" "project;negative")
     add_project_test(foolc_project_import_private_name import_names "'hidden' is private to 'math.fl'" "project;negative")
     add_project_test(foolc_project_import_not_selected import_names "main.fl:8:[0-9]+: error: .*'mul'" "project;negative")

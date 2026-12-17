@@ -847,7 +847,8 @@ public:
  * @class ImplDeclNode
  * @brief The header of `impl Interface<Args> for Owner<Args> { fn ... }`: the type `Owner` promises every function of the interface.
  * @details The functions of the block are ordinary definitions of `Owner` (owner set, `m_implements` naming the interface); this node
- *          records that the promise was made, also for an interface without functions.
+ *          records that the promise was made, also for an interface without functions. `impl Interface for Owner;` (no block) is the
+ *          declaration of the promise in a `.fo`: `m_is_declaration` is set and `m_functions` is empty.
  */
 class ImplDeclNode : public DeclNode {
 public:
@@ -857,6 +858,7 @@ public:
     SymbolID m_owner{INVALID_SYMBOL_ID};
     std::vector<GenericArg> m_owner_args;
     std::vector<SymbolID> m_functions;   ///< names of the functions the block defines
+    bool m_is_declaration{false};        ///< `impl I for T;`: the promise only, its block is elsewhere in the module
 
     // 2. Constructors
     ImplDeclNode() = default;

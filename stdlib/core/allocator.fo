@@ -7,3 +7,7 @@ module std:core;
 */
 pub struct Global {
 }
+
+// The promises this unit keeps (the blocks are in allocator.fl).
+impl Allocator for Global;
+impl Default for Global;

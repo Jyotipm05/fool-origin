@@ -39,3 +39,6 @@ pub class String<A: Allocator = Global> {
     pub fn operator==(this &const self, other: StringView) -> bool;
     pub fn operator!=(this &const self, other: StringView) -> bool;
 }
+
+// The promise this unit keeps (the block is in string.fl).
+impl Hashable for String<A>;

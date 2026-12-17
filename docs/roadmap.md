@@ -16,17 +16,23 @@ Priorities: **P1** blocks real programs or self-hosting, **P2** is needed for a 
 - **P1** Generics across modules in the LLVM backend (instantiating a generic defined in another module).
 - **P2** Constant generic arguments (`Array<T, N: usize>`).
 - **P2** Types inside namespaces.
-- **P2** Interface default methods, bounds on `impl Interface for Box<T>`, and the runtime test behind `@dynamic_cast`.
+- **P2** Interface default methods, bounds on `impl Interface for Box<T>`, and the runtime test behind `@dynamic_cast` (all part
+  of phase B1 in section 1b).
 - **Done:** structural rulesets (`ruleset`, `requires`, `field`, combinations), bounds and `where` on functions, methods and
   fields, `@if Ruleset<T>`; computed types (`@type_of`, `@ref_type_of`, `@declval`, type functions). Today's nominal
   `ruleset` became `interface`.
 - **P2** Rest of rulesets: associated types (`type C::Item;`), `nothrow`, `@size_of` in constant conditions, choosing an
   overload by the more specific condition, `impl Ruleset` parameters, type aliases (`type Name<T> = ...;`).
 - **Done:** single inheritance (`class Dog: Animal`, static dispatch, `&Dog` converts to `&Animal`, `@slice<Base>(x)` for bases
-  without a destructor). **P2** left: virtual dispatch through interface views, `from_base` / `into_base`.
+  without a destructor). What is left (dispatch, constructors, copies and conversions) is planned in section 1b.
 - **P2** A method call on the result of an index operator (`map[key].method()`, `v[i].method()`) is not bound by the checker; bind
   it to the element type, or call through a pointer from `find`.
-- **P3** Overloading operators by argument type; declaring unary operators (`-x`, `!x`).
+- **P2** Overloading by argument type (needed by `ctor from`, section 1b); operators by argument type; declaring unary
+  operators (`-x`, `!x`).
+
+### Classes, interfaces, dispatch and ownership (section 1b)
+See section 1b below: it replaces the old P2 item "virtual dispatch through interface views, `from_base` / `into_base`" and the
+P2 item "bounds on `impl Interface for Box<T>`".
 
 ### Control flow and patterns
 - **P1** Iteration over collections: `for (x in v)` done for `Vec` and `Span` (four forms; `iter()` is the one required walk, mutable or read-only; `constIter()` is the extra read-only walk beside a mutable `iter()`). Left: `HashMap` iteration, ranges (`a..b`), a ruleset (`Iterable`) naming the protocol, adaptors (`map`, `filter`, `enumerate`).
@@ -52,6 +58,65 @@ Priorities: **P1** blocks real programs or self-hosting, **P2** is needed for a 
 - **P2** A package manager: download (`git = "..."`, a registry later), verify, install into `name@version` folders.
 - **P2** Pre-release versions (`1.0.0-beta`) and `||` alternatives in requirements.
 - **P2** Restrict what a dependency's `[link] args` and `fool:link-arg` lines may pass to the linker (today: anything).
+
+---
+
+## 1b. Classes, interfaces and conversions (accepted direction)
+
+The type model this section aims at. Breaking syntax lands **before the self-hosting port starts (before M2)**, because every line
+of Fool written in the meantime would have to migrate; the run-time features (dispatch, vtables) can follow later, since the
+self-hosted compiler is built on enums and `match`, not on class hierarchies.
+
+### Decisions
+- **`struct`** is plain data (public fields, no vtable); **`class`** is encapsulated (private fields), may have one base class.
+- **Conformance is nominal and declared.** The header lists it: `class Dog: Animal, Drawable, Serializable` (at most one base class,
+  written first; checked by Sema, not the parser) and `struct Vec2: Equatable<Vec2>`.
+- **Interface bodies live in `impl Interface for Type { ... }` blocks** (owned or not; "Uniform" variant). Inside the block a
+  method name is unambiguous, so two interfaces declaring `write` need no qualified definitions and no `override`.
+- **Retroactive conformance** (a type you do not declare, such as `i32`) uses the same `impl I for T`, restricted by the
+  **orphan rule**: the `impl` must be in the package that declares the interface or the type (the standard library counts as one
+  package, and owns the scalar types). A conformance is part of a module's interface: it is declared in the `.fo` as
+  `impl I for T;`, with the block in the `.fl`. Each `(I, T)` pair has one `impl` per program.
+- **`impl Type { ... }` blocks are removed**; methods are defined as `fn Type::method(...)`. `impl` survives only as `impl I for T`.
+- **Dispatch:** static by default. `virtual` on a base method opts into run-time dispatch; `override` is required on a derived
+  method that overrides a `virtual` one and implies it stays virtual (`final` stops it). Hiding a non-virtual base method needs
+  `shadow`. `virtual` may only be introduced where the vptr can sit at offset 0 (the root of the hierarchy), so `&Dog` → `&Animal`
+  stays free. A class with a `virtual` method gets a virtual `dtor` automatically.
+- **Interfaces at run time are fat pointers** `{ data, vtable }`; a struct or class carries no vtable for them. The vtable of a
+  class with `virtual` methods calls through the class's vptr, so `&Updatable` made from a `&Entity` that is a `Player` reaches
+  `Player::update`.
+- **`this &auto self` keeps meaning const-deduction only** (compiled once). Deducing the derived type (CRTP) would make methods
+  generic; if wanted, it gets its own opt-in spelling (`this &Self self`).
+- **Slicing** stays explicit: `@slice<Base>(x)`, which resets the vptr once `virtual` exists and uses the base's copy.
+- **Constructors:** one unnamed primary `ctor(this &out self, ...)` called `Type(...)`, plus named ones (`Type::guest()`); no
+  overloading of constructors (defaults and named arguments instead). The base is built with `super(...)` / `super::name(...)`
+  before `self` is used (replacing `self.super = Base::make(...)`).
+- **Copies and moves:** moves are always bitwise (containers keep using `@ptr_read` / `@ptr_write` and `realloc`); a type that must
+  not move (self-referential) is `@pinned`. There is **no user `ctor move`**. A type with a `dtor` is not copyable unless it declares
+  `ctor copy(this &out self, other: &const T)`. **Copies are explicit unless the type marks its copy `@implicit`** (the same rule
+  as `ctor from`): code that may be expensive runs silently only where the type's author says it is cheap.
+  - Plain data (no `dtor`, no droppable field) copies bitwise and implicitly, as today.
+  - A type with `ctor copy` is copied with `copy a`; moved with `move a`. `var b = a;` on it is an error naming both.
+  - A type with `@implicit ctor copy` (a reference-counted handle, a small fixed buffer) copies on `var b = a;`; `move a` still moves.
+  - Temporaries and `return x` of a local move without a keyword. The same rules cover arguments, struct-literal fields and `v.push(x)`.
+  - Open: whether a variable's **last use** (`spawn(p)` as the final use of `p`) moves automatically (Swift, Mojo), which would
+    remove most `move` keywords and most copies of `@implicit` types.
+- **Conversions:** `ctor from(this &out self, x: T)` implements `From<T>` (so `try` gets several `From`s per type). Conversions
+  are **explicit** (`Type::from(x)`) unless marked `@implicit`, which is meant for cheap, lossless ones; at most one user conversion
+  per expression, and several matching candidates are an ambiguity error, never ranked.
+
+### Phases
+| Phase | Priority | Contents |
+| :--- | :--- | :--- |
+| **A1. Conformance coherence** | P1 | **Done:** `impl I for T;` declarations in `.fo` files (each needs its block in the module), one `impl` per `(I, T)` pair in a module, the orphan rule across packages. Left: cross-module duplicate detection at link time, and requiring the `.fo` declaration whenever the unit has a `.fo`. |
+| **A2. Header conformance** | P1 | `class X: Base, I1, I2` and `struct S: I`; Sema checks that the base comes first and that every listed interface has an `impl`, and that an `impl I for T` of a type declared in the same package is listed in its header. |
+| **A3. Remove `impl Type { }`** | P1 | A `foolc --migrate` rewrite to `fn Type::m`, one release with a deprecation warning, then an error. 94 blocks in 51 files of `stdlib/`, `tests/` and `examples/`. Update the editor grammars. |
+| **A4. Constructors** | P1 | Unnamed primary `ctor` and `Type(...)`, `super(...)`; migrate the `self.super = ...` uses. |
+| **A5. `copy` / `move`** | P1 | The keywords, the "owning values copy or move explicitly unless `@implicit ctor copy`" rule, `ctor copy` (and `= default` / `= delete`), `@pinned`; decide the last-use rule. Touches `CtorChecker.cpp`, the move tracking in Pass 2, `HIR/Drops.cpp`. |
+| **A6. `override` / `shadow` / `virtual` as checks** | P1 | Parsed and checked only (no code generation), so code written now already says what it means. |
+| **B1. Interface dispatch** | P2 | Fat pointers and vtables in HIR, MIR and LLVM; `&I` / `*I` views; the run-time test behind `@dynamic_cast`; interface default methods; conditional conformance `impl<T> I for Box<T> where I<T>`. |
+| **B2. Virtual dispatch** | P2 | vptr layout, virtual `dtor`, `@slice` resetting the vptr; then `Box<Base>` owning a derived value. |
+| **C. Conversions** | P2 | Overloading by argument type (moved up from P3), `ctor from`, `@implicit`, one-hop and ambiguity checks, `From<T>` through `ctor from`. |
 
 ---
 

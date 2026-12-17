@@ -726,6 +726,8 @@ private:
     // declarations
     void check_declaration_consistency() const;
     void check_interface_impls() const;
+    /// `impl I for T` coherence: `.fo` declarations against `.fl` blocks, one `impl` per pair in a module, and the orphan rule.
+    void check_impl_coherence() const;
     void check_type_declarations() const;
     void check_base_class(const ClassDeclNode* cls) const;
     void check_global_variable(const VarDeclNode* var);

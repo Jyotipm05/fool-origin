@@ -707,8 +707,8 @@ blueprint VectorMath<SIMD: bool = false> {   // a compile-time template of funct
 
 #### Interfaces
 
-A type keeps an interface's promise in an `impl Interface for Type` block, which may be written in any module (the interface's,
-the type's, or a third one that sees both) and also for scalars:
+A type keeps an interface's promise in an `impl Interface for Type` block, which may be written in any module of the interface's
+package or the type's (see the orphan rule below), and also for scalars:
 
 ```fool
 impl Equatable<Point> for Point {
@@ -724,6 +724,29 @@ requires every function of the interface (one with a body is a default and may b
 result, the interface's type parameters read as the arguments of the `impl`; a function the interface does not have belongs in a plain
 `impl Type` block. Numbers implement `Equatable`, `Comparable` and `Numeric` by themselves. A class that is generic over its own
 `impl` (`impl Hashable for Box<T>`) and default methods of interfaces are not done yet.
+
+A promise is part of what a module offers, so it can be **declared** in the `.fo`, with the block in the `.fl`:
+
+```fool
+// hash.fo
+impl Hashable for i32;
+
+// hash.fl
+impl Hashable for i32 {
+    fn hash(this &const self) -> u64 { return *self as u64; }
+}
+```
+
+- `impl I for T;` is written only in a `.fo`, and a block only in a `.fl` (or a file with no `.fo`). A declaration needs its block
+  somewhere in the module: `'impl Shape for Circle;' is declared, but no 'impl Shape for Circle { ... }' block in the module defines it`.
+- A module writes each `impl I for T` (and each declaration) once.
+- **Orphan rule.** An `impl` is written in the package that declares the interface or the one that declares the type. A package is
+  the folder of the nearest `fool.toml`; files with none belong to the program being built; the standard library is one package and
+  owns the scalar types. So a program can implement its own interfaces for `u8` and the standard library's interfaces for its own
+  types, but not `impl Default for i32`: two packages could otherwise give one type two different promises of one interface. Wrap the
+  type in one of your own instead.
+
+The declaration is optional for now; it will become required when a unit has a `.fo` (roadmap, section 1b).
 
 #### Rulesets
 

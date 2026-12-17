@@ -416,6 +416,7 @@ private:
             sym(n->m_interface); generic_args(n->m_interface_args); sym(n->m_owner); generic_args(n->m_owner_args);
             count(n->m_functions.size());
             for (SymbolID s : n->m_functions) sym(s);
+            boolean(n->m_is_declaration);
             break;
         }
         case DeclInterface: {
@@ -1101,6 +1102,7 @@ private:
             n->m_owner = sym();
             n->m_owner_args = generic_args();
             for (uint32_t i = 0, names = count(4); i < names && m_ok; ++i) n->m_functions.push_back(sym());
+            n->m_is_declaration = boolean();
             break;
         }
         case DeclInterface: {

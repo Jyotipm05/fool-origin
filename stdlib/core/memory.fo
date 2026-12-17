@@ -20,3 +20,6 @@ pub class ArenaAllocator {
     pub fn reset(this &self);
     dtor(this &self);
 }
+
+// The promise this unit keeps (the block is in memory.fl).
+impl Allocator for ArenaAllocator;
