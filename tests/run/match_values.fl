@@ -1,0 +1,64 @@
+/*
+   Run test: `match` on numbers, characters, booleans and strings (`1 | 2 | 3`, ranges `10..=19` / `20..30`, `-1`), a name that takes
+   the value (`k if k > 1000`), and guards (`if condition`) on enum arms. A guarded arm runs only when its condition holds,
+   otherwise the next arm is tried. Both forms: the statement and the value.
+*/
+// expect-exit: 0
+
+module tests:run:match_values;
+
+#import @std:core;
+
+enum Shape { Circle(i32), Rect(i32, i32), Empty }
+
+fn classify(n: i32) -> i32 {
+    match n {
+        0 => { return 100; }
+        1 | 2 | 3 => { return 200; }
+        10..=19 => { return 300; }
+        20..30 => { return 400; }
+        -1 => { return 500; }
+        k if k > 1000 => { return 600; }
+        _ => { return 700; }
+    }
+}
+
+fn letter(c: char) -> i32 {
+    return match c { 'a' => 1, 'b' | 'c' => 2, 'x'..='z' => 3, _ => 0 };
+}
+
+fn truth(b: bool) -> i32 {
+    return match b { true => 1, false => 2 };
+}
+
+fn area(s: Shape) -> i32 {
+    return match s {
+        Shape::Circle(r) if r > 10 => 1000,
+        Shape::Circle(r) => r * 3,
+        Shape::Rect(w, h) if w == h => w * w,
+        Shape::Rect(w, h) => w * h,
+        Shape::Empty => 0,
+    };
+}
+
+fn word(s: StringView) -> i32 {
+    return match s { "one" => 1, "two" | "deux" => 2, _ => 0 };
+}
+
+fn main() -> i32 {
+    var failures: i32 = 0;
+    if (classify(0) != 100) { failures = failures + 1; }
+    if (classify(2) != 200) { failures = failures + 1; }
+    if (classify(15) != 300) { failures = failures + 1; }
+    if (classify(29) != 400) { failures = failures + 1; }
+    if (classify(30) != 700) { failures = failures + 1; }
+    if (classify(-1) != 500) { failures = failures + 1; }
+    if (classify(5000) != 600) { failures = failures + 1; }
+    if (classify(500) != 700) { failures = failures + 1; }
+    if (letter('a') != 1 || letter('c') != 2 || letter('y') != 3 || letter('q') != 0) { failures = failures + 1; }
+    if (truth(true) != 1 || truth(false) != 2) { failures = failures + 1; }
+    if (area(Shape::Circle(20)) != 1000 || area(Shape::Circle(2)) != 6) { failures = failures + 1; }
+    if (area(Shape::Rect(3, 3)) != 9 || area(Shape::Rect(2, 5)) != 10 || area(Shape::Empty) != 0) { failures = failures + 1; }
+    if (word("one") != 1 || word("deux") != 2 || word("zzz") != 0) { failures = failures + 1; }
+    return failures;
+}

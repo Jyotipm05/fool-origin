@@ -185,7 +185,9 @@ private:
     StmtNode* parse_for();
     StmtNode* parse_for_in(SourceLocation start, ForStmt* stmt);   ///< the `for (x in v)` forms, written as a loop over an iterator; null when not one
     StmtNode* parse_match();
-    bool parse_match_pattern(MatchArm& arm);                           ///< the pattern of one arm; false after a reported error
+    bool parse_match_pattern(MatchArm& arm);
+    bool parse_match_pattern_head(MatchArm& arm);   ///< `_`, a name, scalar values or `Enum::Variant(...)`
+    bool parse_match_guard(MatchArm& arm);          ///< an optional `if condition`                           ///< the pattern of one arm; false after a reported error
     StmtNode* parse_conditional_stmt();
     void synchronize_statement();
 };

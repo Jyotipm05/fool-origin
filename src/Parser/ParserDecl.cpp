@@ -1924,22 +1924,64 @@ StmtNode* Parser::parse_while() {
     return stmt;
 }
 
+/// An optional `if condition` after a pattern.
+bool Parser::parse_match_guard(MatchArm& arm) {
+    if (!match(TokenKind::KwIf)) return true;
+    const bool saved = m_no_struct_literal;
+    m_no_struct_literal = true;
+    arm.m_guard = parse_expression();
+    m_no_struct_literal = saved;
+    return arm.m_guard != nullptr;
+}
+
 bool Parser::parse_match_pattern(MatchArm& arm) {
+    if (!parse_match_pattern_head(arm)) return false;
+    return parse_match_guard(arm);
+}
+
+bool Parser::parse_match_pattern_head(MatchArm& arm) {
     const SourceLocation arm_start = current().m_span.m_start;
-    if (check(TokenKind::Identifier) && current().m_raw_lexeme == "_" && peek().m_kind == TokenKind::FatArrow) {
+    const TokenKind first = current().m_kind;
+    const bool is_wild = first == TokenKind::Identifier && current().m_raw_lexeme == "_" &&
+                         (peek().m_kind == TokenKind::FatArrow || peek().m_kind == TokenKind::KwIf);
+    if (is_wild) {
         advance();
         arm.m_wildcard = true;
         return true;
     }
+    // a lone name: it takes the whole value (`n if n > 3 => ...`)
+    if (first == TokenKind::Identifier && (peek().m_kind == TokenKind::FatArrow || peek().m_kind == TokenKind::KwIf) &&
+        !(current().m_raw_lexeme.front() >= 'A' && current().m_raw_lexeme.front() <= 'Z')) {
+        arm.m_binding = current().symbol_id();
+        advance();
+        return true;
+    }
+    // scalar values: `1`, `-1`, `'a'`, `true`, `"text"`, `1 | 2`, `10..=20`, `0..10`
+    if (first == TokenKind::IntegerLiteral || first == TokenKind::CharLiteral || first == TokenKind::StringLiteral || first == TokenKind::KwTrue ||
+        first == TokenKind::KwFalse || first == TokenKind::Minus || first == TokenKind::FloatLiteral) {
+        while (true) {
+            MatchAlternative alternative;
+            alternative.m_low = parse_unary();
+            if (alternative.m_low == nullptr) return false;
+            if (match(TokenKind::DotDot)) {
+                alternative.m_inclusive = match(TokenKind::Equal);
+                alternative.m_high = parse_unary();
+                if (alternative.m_high == nullptr) return false;
+            }
+            arm.m_alternatives.push_back(alternative);
+            if (!match(TokenKind::Pipe)) break;
+        }
+        return true;
+    }
     // `Enum::Variant` with an optional `(a, b, _)`
     while (true) {
-        Token segment = consume(TokenKind::Identifier, "Expected a variant like 'Shape::Circle' or '_' as a match pattern");
+        Token segment = consume(TokenKind::Identifier, "Expected a pattern: 'Shape::Circle', a literal value, a name or '_'");
         if (segment.m_kind != TokenKind::Identifier) return false;
         arm.m_path.push_back(arm.m_path.empty() ? unaliased(segment.symbol_id()) : segment.symbol_id());
         if (!match(TokenKind::DoubleColon)) break;
     }
     if (arm.m_path.size() != 2) {
-        error(span_from(arm_start), "A match pattern names a variant as 'Enum::Variant'");
+        error(span_from(arm_start), "A match pattern names a variant as 'Enum::Variant' (or is a literal value, a lowercase name that takes the value, or '_')");
     }
     if (match(TokenKind::OpenParen)) {
         arm.m_has_bindings = true;

@@ -461,9 +461,20 @@ struct MatchBinding {
 
 /// One arm of a `match`: `Enum::Variant` or `Enum::Variant(a, _, c)` or `_`, then `=>` and a block (statement form)
 /// or an expression (expression form).
+/// One value a scalar pattern accepts: `3`, `'a'`, `true`, `-1`, a string, or a range `1..=5` / `1..5` (`m_high` set).
+struct MatchAlternative {
+    // 1. Member variables
+    ExprNode* m_low{nullptr};
+    ExprNode* m_high{nullptr};      ///< the end of a range; null for a single value
+    bool m_inclusive{false};        ///< `..=`
+};
+
 struct MatchArm {
     // 1. Member variables
     std::vector<SymbolID> m_path;            ///< `Shape`, `Circle`; empty for the wildcard
+    std::vector<MatchAlternative> m_alternatives;   ///< scalar pattern: `1 | 2 | 10..=20` (a match on a number, char, bool or string)
+    SymbolID m_binding{INVALID_SYMBOL_ID};   ///< scalar pattern: a lone name that takes the whole value (`n if n > 3 =>`)
+    ExprNode* m_guard{nullptr};              ///< `if condition` after the pattern: the arm runs only when it holds
     bool m_wildcard{false};
     bool m_has_bindings{false};              ///< parentheses were written (possibly empty)
     std::vector<MatchBinding> m_bindings;

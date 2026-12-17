@@ -1,0 +1,22 @@
+// A match on values needs a `_` arm (or a name that takes the rest); a pattern is a literal, not an expression; values and
+// variants cannot be mixed in one match.
+
+module tests:negative:match_values_errors;
+
+enum Kind { A, B }
+
+fn not_exhaustive(n: i32) -> i32 {
+    return match n { 1 => 10, 2 => 20 }; // expect-error: match is not exhaustive: values are not all listed
+}
+
+fn guarded_name_is_not_enough(n: i32) -> i32 {
+    return match n { 1 => 10, k if k > 5 => 20 }; // expect-error: match is not exhaustive: values are not all listed
+}
+
+fn mixed(kind: Kind) -> i32 {
+    match kind {
+        Kind::A => { return 1; }
+        7 => { return 2; } // expect-error: this pattern names a value, but the other arms name variants of enum 'Kind'
+        _ => { return 3; }
+    }
+}

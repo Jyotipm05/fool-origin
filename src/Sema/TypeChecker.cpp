@@ -1319,14 +1319,48 @@ namespace fool {
 
         std::set<SymbolID> handled;
         bool wildcard_seen = false;
+        bool scalar_match = false;     // some arm names values (`1 | 2`, a name) instead of enum variants
+        bool true_seen = false;
+        bool false_seen = false;
+        const StaticType subject_type = infer_type(subject_expr);
         for (const MatchArm &arm: arms) {
             if (wildcard_seen) {
                 m_diag.error(arm.m_span, "this arm can never run: an earlier '_' arm already matches everything");
                 continue;
             }
-            if (arm.m_wildcard) {
-                wildcard_seen = true;
+            const bool named = arm.m_binding != INVALID_SYMBOL_ID;
+            if (arm.m_wildcard || named || !arm.m_alternatives.empty()) {
+                scalar_match = scalar_match || named || !arm.m_alternatives.empty();
+                if (enum_decl != nullptr && (named || !arm.m_alternatives.empty())) {
+                    m_diag.error(arm.m_span, "this pattern names a value, but the other arms name variants of enum '" + name_of(enum_name) + "'");
+                }
+                push_scope();
+                if (named) {
+                    SymbolBinding binding = make_binding(arm.m_binding, nullptr, BindingKind::Immutable, arm.m_span);
+                    binding.m_static_type = subject_type;
+                    declare(std::move(binding));
+                }
+                for (const MatchAlternative &alternative: arm.m_alternatives) {
+                    for (const ExprNode *bound: {alternative.m_low, alternative.m_high}) {
+                        if (bound == nullptr) continue;
+                        const ExprNode *shape = bound;
+                        if (const auto *negated = dynamic_cast<const UnaryExpr *>(bound); negated != nullptr && negated->m_op == TokenKind::Minus) shape = negated->m_operand;
+                        const bool literal = dynamic_cast<const IntegerLiteralExpr *>(shape) != nullptr || dynamic_cast<const FloatLiteralExpr *>(shape) != nullptr ||
+                                             dynamic_cast<const BooleanLiteralExpr *>(shape) != nullptr || dynamic_cast<const StringLiteralExpr *>(shape) != nullptr;
+                        if (!literal) {
+                            m_diag.error(bound->m_span, "a match pattern is a literal value (a number, character, string or 'true' / 'false'), a name, or 'Enum::Variant'");
+                            continue;
+                        }
+                        check_expression(bound);
+                        if (const auto *flag = dynamic_cast<const BooleanLiteralExpr *>(shape); flag != nullptr && arm.m_guard == nullptr) {
+                            (flag->m_value ? true_seen : false_seen) = true;
+                        }
+                    }
+                }
+                if (arm.m_guard != nullptr) check_expression(arm.m_guard);
                 check_arm_body(arm);
+                pop_scope();
+                if ((arm.m_wildcard || named) && arm.m_guard == nullptr) wildcard_seen = true;
                 continue;
             }
             if (arm.m_path.size() != 2) { // the parser already said so
@@ -1349,6 +1383,8 @@ namespace fool {
                 }
                 if (variant == nullptr) {
                     m_diag.error(arm.m_span, "enum '" + name_of(arm.m_path[0]) + "' has no variant '" + name_of(arm.m_path[1]) + "'");
+                } else if (arm.m_guard != nullptr) {
+                    // a guarded arm may not run: it does not cover its variant
                 } else if (!handled.insert(variant->m_name).second) {
                     m_diag.error(arm.m_span, "variant '" + name_of(arm.m_path[0]) + "::" + name_of(arm.m_path[1]) +
                                              "' is already handled by an earlier arm");
@@ -1379,8 +1415,13 @@ namespace fool {
                     }
                 }
             }
+            if (arm.m_guard != nullptr) check_expression(arm.m_guard);   // sees the payload names
             check_arm_body(arm);
             pop_scope();
+        }
+
+        if (scalar_match && !wildcard_seen && !(true_seen && false_seen)) {
+            m_diag.error(match_span, "match is not exhaustive: values are not all listed (add a '_' arm, or a name that takes the rest)");
         }
 
         if (!wildcard_seen && enum_decl != nullptr) {

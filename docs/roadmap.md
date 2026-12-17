@@ -30,7 +30,7 @@ Priorities: **P1** blocks real programs or self-hosting, **P2** is needed for a 
 
 ### Control flow and patterns
 - **P1** Iteration over collections: `for (x in v)` done for `Vec` and `Span` (four forms; `iter()` is the one required walk, mutable or read-only; `constIter()` is the extra read-only walk beside a mutable `iter()`). Left: `HashMap` iteration, ranges (`a..b`), a ruleset (`Iterable`) naming the protocol, adaptors (`map`, `filter`, `enumerate`).
-- **P1** Matching on integers and strings, nested patterns, and guards.
+- **P1** Matching: integers, characters, booleans, strings, ranges, `|` and guards are done. Left: nested patterns, guards on enums whose payloads need a drop, a match value in conditions.
 - **P2** `++` / `--`.
 - **P2** Error handling, done: `T!E`, `Result`, `try expr` with `From` conversion. Left: `try { } catch (e: E) { }` blocks, `void!E`, a panic that can be caught at a task boundary, fallible allocation (`try v.push(x)`), more than one `From` per type.
 

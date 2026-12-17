@@ -2033,9 +2033,179 @@ private:
         return converted;
     }
 
+    /// A `match` that is not a plain switch on enum variants: a match on numbers, characters, booleans or strings, or one with guards.
+    [[nodiscard]] static bool needs_sequential_match(const std::vector<MatchArm>& arms) {
+        return std::ranges::any_of(arms, [](const MatchArm& arm) { return !arm.m_alternatives.empty() || arm.m_binding != INVALID_SYMBOL_ID || arm.m_guard != nullptr; });
+    }
+
+    [[nodiscard]] ExprPtr bool_value(bool value, SourceSpan span) {
+        ExprPtr out = node(ExprKind::BoolLit, bool_type(), span);
+        out->m_int = value ? 1 : 0;
+        return out;
+    }
+
+    [[nodiscard]] ExprPtr binary_of(TokenKind op, ExprPtr lhs, ExprPtr rhs, SourceSpan span) {
+        ExprPtr out = node(ExprKind::Binary, bool_type(), span);
+        out->m_op = op;
+        out->m_operands.push_back(std::move(lhs));
+        out->m_operands.push_back(std::move(rhs));
+        return out;
+    }
+
+    /// A match with scalar patterns or guards, written out as a sequence of tests, each running its arm only when no earlier one did:
+    ///     let held = subject;  let done = false;
+    ///     if (!done && (held == 1 || held >= 10 && held <= 20)) { let n = held; if (guard) { done = true; body } }
+    ///     if (!done) { match held { Enum::A(x) => { if (guard) { done = true; body } } _ => {} } }
+    /// The statements go to `out`; in the value form the arms store into one local, which is returned (NO_LOCAL for the statement form).
+    LocalId lower_sequential_match(const ExprNode* subject_node, const std::vector<MatchArm>& arms, SourceSpan span, bool as_value, TypeId expected,
+                                   std::vector<Stmt>& out) {
+        ExprPtr subject = to_value(lower_expr(subject_node, NO_TYPE));
+        const PreludeScope no_try(*this, nullptr);   // only some arms run: no `try` in a guard or an arm's value
+        const TypeId subject_type = subject->m_type;
+        const std::string tag = "__match" + std::to_string(m_try_count++);
+        auto& interner = StringInterner::get();
+        const LocalId held = declare(interner.intern(tag), subject_type, false, false);
+        {
+            Stmt let = make_stmt(StmtKind::Let, span);
+            let.m_local = held;
+            let.m_expr = std::move(subject);
+            out.push_back(std::move(let));
+        }
+        const LocalId done = declare(interner.intern(tag + "_done"), bool_type(), true, false);
+        {
+            Stmt let = make_stmt(StmtKind::Let, span);
+            let.m_local = done;
+            let.m_expr = bool_value(false, span);
+            out.push_back(std::move(let));
+        }
+        TypeId result_type = expected;
+        LocalId result = NO_LOCAL;
+        if (as_value) {
+            result = declare(interner.intern(tag + "_value"), result_type, true, false);
+            Stmt let = make_stmt(StmtKind::Let, span);
+            let.m_local = result;
+            out.push_back(std::move(let));
+        }
+        const Type& subject_shape = ty(subject_type);
+        const EnumInfo* enum_info = subject_shape.m_kind == TypeKind::Named ? m_module.find_enum(subject_shape.m_name) : nullptr;
+        const EnumInfo enum_copy = enum_info != nullptr ? *enum_info : EnumInfo{};   // a copy: lowering an arm may register more enums
+
+        // `done = true;` then the arm's statements (or its value), all behind the guard when there is one
+        const auto arm_run = [&](const MatchArm& arm, std::vector<Stmt>& body) {
+            std::vector<Stmt> run;
+            Stmt flag = make_stmt(StmtKind::Expr, arm.m_span);
+            flag.m_expr = node(ExprKind::Assign, void_type(), arm.m_span);
+            flag.m_expr->m_operands.push_back(local_read(done, arm.m_span));
+            flag.m_expr->m_operands.push_back(bool_value(true, arm.m_span));
+            run.push_back(std::move(flag));
+            if (!as_value) {
+                lower_scoped(arm.m_body, run);
+            } else {
+                ExprPtr value = lower_expr(arm.m_value, result_type);
+                if (result_type == NO_TYPE) {
+                    result_type = value->m_type;
+                    m_fn->m_locals[result].m_type = result_type;
+                }
+                Stmt store = make_stmt(StmtKind::Expr, arm.m_span);
+                store.m_expr = node(ExprKind::Assign, void_type(), arm.m_span);
+                store.m_expr->m_operands.push_back(local_read(result, arm.m_span));
+                store.m_expr->m_operands.push_back(coerce(std::move(value), result_type, arm.m_value->m_span));
+                run.push_back(std::move(store));
+            }
+            if (arm.m_guard != nullptr) {
+                Stmt guarded = make_stmt(StmtKind::If, arm.m_span);
+                guarded.m_expr = as_condition(lower_expr(arm.m_guard, bool_type()), arm.m_guard->m_span);
+                guarded.m_body = std::move(run);
+                body.push_back(std::move(guarded));
+            } else {
+                for (Stmt& s : run) body.push_back(std::move(s));
+            }
+        };
+        const auto not_done = [&](SourceSpan at) {
+            ExprPtr flag = node(ExprKind::Unary, bool_type(), at);
+            flag->m_op = TokenKind::Bang;
+            flag->m_operands.push_back(local_read(done, at));
+            return flag;
+        };
+
+        for (const MatchArm& arm : arms) {
+            const bool by_value = arm.m_wildcard || arm.m_binding != INVALID_SYMBOL_ID || !arm.m_alternatives.empty();
+            Stmt gate = make_stmt(StmtKind::If, arm.m_span);
+            if (!by_value) {
+                // an enum arm (with a guard): a one-arm match that binds the payload, with the guard inside
+                if (enum_info == nullptr) fail("a match on '" + m_module.m_types.text(subject_type) + "' (only enum values, numbers, characters, booleans and strings can be matched)", subject_node->m_span);
+                MatchCase lowered = lower_match_pattern(arm, enum_copy);   // opens the scope of the payload names
+                arm_run(arm, lowered.m_body);
+                pop_scope();
+                Stmt one = make_stmt(StmtKind::Match, arm.m_span);
+                one.m_expr = local_read(held, arm.m_span);
+                one.m_arms.push_back(std::move(lowered));
+                MatchCase rest;
+                rest.m_wildcard = true;
+                rest.m_span = arm.m_span;
+                one.m_arms.push_back(std::move(rest));
+                gate.m_expr = not_done(arm.m_span);
+                gate.m_body.push_back(std::move(one));
+                out.push_back(std::move(gate));
+                continue;
+            }
+            push_scope();
+            ExprPtr test;
+            for (const MatchAlternative& alternative : arm.m_alternatives) {
+                ExprPtr one;
+                const auto* text = dynamic_cast<const StringLiteralExpr*>(alternative.m_low);
+                if (text != nullptr) {
+                    // `held.equals("text")`, written as the call it is
+                    auto receiver = std::make_unique<IdentifierExpr>(interner.intern(tag));
+                    receiver->m_span = alternative.m_low->m_span;
+                    auto member = std::make_unique<MemberExpr>(receiver.get(), interner.intern("equals"));
+                    member->m_span = alternative.m_low->m_span;
+                    auto call = std::make_unique<CallExpr>();
+                    call->m_callee = member.get();
+                    call->m_args.emplace_back(INVALID_SYMBOL_ID, alternative.m_low);
+                    call->m_span = alternative.m_low->m_span;
+                    const CallExpr* call_ptr = call.get();
+                    m_synthetic.push_back(std::move(receiver));
+                    m_synthetic.push_back(std::move(member));
+                    m_synthetic.push_back(std::move(call));
+                    one = as_condition(lower_call(call_ptr, bool_type()), alternative.m_low->m_span);
+                } else if (alternative.m_high == nullptr) {
+                    one = binary_of(TokenKind::EqualEqual, local_read(held, arm.m_span), lower_expr(alternative.m_low, subject_type), alternative.m_low->m_span);
+                } else {
+                    ExprPtr low = binary_of(TokenKind::GreaterEqual, local_read(held, arm.m_span), lower_expr(alternative.m_low, subject_type), alternative.m_low->m_span);
+                    ExprPtr high = binary_of(alternative.m_inclusive ? TokenKind::LessEqual : TokenKind::Less, local_read(held, arm.m_span),
+                                             lower_expr(alternative.m_high, subject_type), alternative.m_high->m_span);
+                    one = binary_of(TokenKind::AmpAmp, std::move(low), std::move(high), alternative.m_low->m_span);
+                }
+                test = test == nullptr ? std::move(one) : binary_of(TokenKind::PipePipe, std::move(test), std::move(one), arm.m_span);
+            }
+            if (arm.m_binding != INVALID_SYMBOL_ID) {
+                const LocalId name = declare(arm.m_binding, subject_type, false, false);
+                Stmt let = make_stmt(StmtKind::Let, arm.m_span);
+                let.m_local = name;
+                let.m_expr = local_read(held, arm.m_span);
+                gate.m_body.push_back(std::move(let));
+            }
+            arm_run(arm, gate.m_body);
+            pop_scope();
+            gate.m_expr = test == nullptr ? not_done(arm.m_span) : binary_of(TokenKind::AmpAmp, not_done(arm.m_span), std::move(test), arm.m_span);
+            out.push_back(std::move(gate));
+        }
+        return result;
+    }
+
     /// `match value { Enum::A(x) => expr, _ => expr }` as a value: every arm is converted to one type, the expected
     /// type when the context gives one, otherwise the type of the first arm.
     [[nodiscard]] ExprPtr lower_match_expr(const MatchExpr* match, TypeId expected) {
+        if (needs_sequential_match(match->m_arms)) {
+            if (m_prelude == nullptr) {
+                fail("a 'match' on values or with guards can only be used in a statement that is an expression, a declaration or a return, and not in a condition, "
+                     "a loop head, a match arm or the right side of '&&' / '||': write 'var r = match ...;' first", match->m_span);
+            }
+            std::vector<Stmt>& out = *m_prelude;
+            const LocalId result = lower_sequential_match(match->m_subject, match->m_arms, match->m_span, true, expected, out);
+            return local_read(result, match->m_span);
+        }
         ExprPtr subject = lower_expr(match->m_subject, NO_TYPE);
         const Type& subject_type = ty(subject->m_type);
         const EnumInfo* found = subject_type.m_kind == TypeKind::Named ? m_module.find_enum(subject_type.m_name) : nullptr;
@@ -2060,6 +2230,13 @@ private:
 
     /// `match value { Enum::A(x) => {...} _ => {...} }`: each arm gets locals for the payload it names.
     Stmt lower_match(const MatchStmt* match_stmt) {
+        if (needs_sequential_match(match_stmt->m_arms)) {
+            Stmt block = make_stmt(StmtKind::Block, match_stmt->m_span);
+            push_scope();
+            (void)lower_sequential_match(match_stmt->m_subject, match_stmt->m_arms, match_stmt->m_span, false, NO_TYPE, block.m_body);
+            pop_scope();
+            return block;
+        }
         Stmt s = make_stmt(StmtKind::Match, match_stmt->m_span);
         s.m_expr = lower_expr(match_stmt->m_subject, NO_TYPE);
         const Type& subject = ty(s.m_expr->m_type);
