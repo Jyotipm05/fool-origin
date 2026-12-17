@@ -40,7 +40,8 @@ enum class TokenKind : uint16_t {
     KwImport,        ///< 'import'
     KwModule,        ///< 'module'
     KwPub,           ///< 'pub'
-    KwPriv,          ///< 'priv' a struct member usable only in the struct's own code (struct members are public otherwise)
+    KwPriv,          ///< 'priv' a struct member usable only in its file unit (struct members are public otherwise)
+    KwMod,           ///< 'mod' a member usable in every file of its module
     KwNamespace,     ///< 'namespace'
     KwClass,         ///< 'class'
     KwInterface,     ///< 'interface' a nominal set of functions a type promises with `impl Interface for Type`
@@ -75,6 +76,8 @@ enum class TokenKind : uint16_t {
     // Directives & Punctuation
     Hash,            ///< '#' directive prefix
     HashImport,      ///< '#import' module import directive
+    HashFriend,      ///< '#friend' an import that also sees the private declarations of the named units
+    HashGrant,       ///< '#grant' lets other modules '#friend' this unit
     Question,        ///< '?' optional type suffix
     At,              ///< '@' compile-time attribute directive marker
     Dollar,          ///< '$' derive-style directive marker ($serialize)

@@ -574,6 +574,7 @@ public:
     bool m_is_active{true};                 ///< Cleared during Pass 0 if @target / @if prunes it
     SymbolID m_module{INVALID_SYMBOL_ID};   ///< 'module' section this declaration appeared in
     bool m_is_pub{false};                   ///< written `pub`, or inside a `pub namespace`: visible outside its file unit
+    bool m_is_mod{false};                   ///< a member written `mod`: visible in every file of its module
     SymbolID m_namespace{INVALID_SYMBOL_ID};///< qualified name (`a::b`) of the enclosing `namespace`, INVALID at the top level
     std::string_view m_file;                ///< Interned path of the defining file (set by the driver / module graph)
 
@@ -654,12 +655,28 @@ public:
     std::vector<SymbolID> m_names;               ///< the names in braces
     std::vector<SymbolID> m_aliases;             ///< `as {x, y}`: the name the file uses for m_names[i]; INVALID where there is none (m_aliases[i] is always present)
     std::vector<ImportArg> m_template_args;
+    bool m_friend{false};                        ///< `#friend`: the importing unit also sees the private declarations of the named units
 
     // 2. Constructors
     ImportDeclNode() = default;
     explicit ImportDeclNode(SymbolID path) : m_module_path(path) {}
     ImportDeclNode(SymbolID path, std::vector<ImportArg> args)
         : m_module_path(path), m_template_args(std::move(args)) {}
+};
+
+/**
+ * @class GrantDeclNode
+ * @brief `#grant tests:data;`, `#grant tests:*, tools:inspect;`, `#grant {Token} to tools:inspect;`: the modules that may
+ *        `#friend` the file unit this is written in (any module may already befriend a unit of its own module).
+ */
+class GrantDeclNode : public DeclNode {
+public:
+    // 1. Member variables
+    std::vector<SymbolID> m_modules;   ///< module names as written; a last segment `*` covers every module below (`tests:*`), `*` alone any
+    std::vector<SymbolID> m_names;     ///< `{a, b} to`: only these declarations of the unit (and the members of these types); empty means all
+
+    // 2. Constructors
+    GrantDeclNode() = default;
 };
 
 /**
@@ -687,7 +704,8 @@ struct ParameterDecl {
     TypeNode* m_type{nullptr};
     ExprNode* m_default_value{nullptr}; ///< Supports middle and trailing defaults
     SourceSpan m_span;
-    bool m_is_pub{false};               ///< class / struct fields: written `pub`
+    bool m_is_pub{false};               ///< class / struct fields: written `pub` (or a struct field without `priv` / `mod`)
+    bool m_is_mod{false};               ///< class / struct fields: written `mod`, visible in every file of the module
     bool m_is_const{false};             ///< function parameters: written `const name: T` (the parameter cannot be assigned)
     ConstraintNode* m_where{nullptr};   ///< class / struct fields: `cache: u64 where Hashable<T>;` exists only in the instances that meet it
 

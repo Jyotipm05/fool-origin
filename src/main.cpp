@@ -637,9 +637,12 @@ check_module_group(const fool::ModuleGraphPass1& graph, const fool::ModuleNode& 
         for (const fool::ResolvedImportTarget& target_module : resolved->m_targets) {
             auto it = built.find(target_module.m_module);
             table->add_import(imp, target_module.m_module, it != built.end() ? it->second->m_table.get() : nullptr, target_module.m_units);
+            if (imp->m_friend) table->add_friend(imp, target_module.m_units, false);
         }
+        if (imp->m_friend) table->add_friend(imp, resolved->m_friend_units, true);
     }
     table->check_selective_imports();
+    table->check_friend_names();
     auto checked = std::make_unique<CheckedModule>();
     checked->m_checker = std::make_unique<fool::TypeCheckerPass2>(*table, diag);
     fool::TypeCheckerPass2& checker = *checked->m_checker;

@@ -30,6 +30,7 @@ const char* token_kind_to_str(TokenKind kind) {
         case TokenKind::KwModule: return "module";
         case TokenKind::KwPub: return "pub";
         case TokenKind::KwPriv: return "priv";
+        case TokenKind::KwMod: return "mod";
         case TokenKind::KwNamespace: return "namespace";
         case TokenKind::KwClass: return "class";
         case TokenKind::KwInterface: return "interface";
@@ -62,6 +63,8 @@ const char* token_kind_to_str(TokenKind kind) {
         case TokenKind::KwCatch: return "catch";
         case TokenKind::Hash: return "#";
         case TokenKind::HashImport: return "#import";
+        case TokenKind::HashFriend: return "#friend";
+        case TokenKind::HashGrant: return "#grant";
         case TokenKind::At: return "@";
         case TokenKind::Dollar: return "$";
         case TokenKind::Question: return "?";
@@ -210,6 +213,7 @@ TokenKind Lexer::classify_keyword(std::string_view text) {
     if (text == "module")    return TokenKind::KwModule;
     if (text == "pub")       return TokenKind::KwPub;
     if (text == "priv")      return TokenKind::KwPriv;
+    if (text == "mod")       return TokenKind::KwMod;
     if (text == "namespace") return TokenKind::KwNamespace;
     if (text == "class")     return TokenKind::KwClass;
     if (text == "interface")   return TokenKind::KwInterface;
@@ -270,6 +274,12 @@ Token Lexer::make_directive(SourceLocation start) {
     std::string_view directive = m_source.substr(start.m_offset, length);
     if (directive == "#import") {
         return Token{TokenKind::HashImport, INVALID_SYMBOL_ID, directive, SourceSpan{start, m_loc}};
+    }
+    if (directive == "#friend") {
+        return Token{TokenKind::HashFriend, INVALID_SYMBOL_ID, directive, SourceSpan{start, m_loc}};
+    }
+    if (directive == "#grant") {
+        return Token{TokenKind::HashGrant, INVALID_SYMBOL_ID, directive, SourceSpan{start, m_loc}};
     }
     return Token{TokenKind::Hash, INVALID_SYMBOL_ID, directive, SourceSpan{start, m_loc}};
 }

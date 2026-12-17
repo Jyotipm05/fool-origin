@@ -1,0 +1,3 @@
+module fg:tools;
+
+pub #friend {Token} from @sup:data:store;

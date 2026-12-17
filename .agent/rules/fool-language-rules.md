@@ -85,6 +85,11 @@ Method declarations do not use implicit hidden `this` pointers. The receiver is 
     ```fool
     #import name1;
     ```
+- **Visibility and friends**: top-level declarations are private to their file unit (`x.fo`, `x.fl`, `x_<platform>.fex`) unless
+  `pub`. Class members are private unless `pub`, struct members public unless `priv`, and `mod` opens a member to its whole module;
+  a private member is usable anywhere in its type's file unit. `#friend path;` imports a unit and opens its private declarations to
+  the writing unit: freely within a module, across modules only where the owner writes `#grant module;` or
+  `#grant {Type} to module;`. Prefer `pub` APIs; keep `#friend` for tests and tightly coupled helpers.
 
 ## 9. Standard Library Naming
 - Member functions (methods, static functions and constructors of a class, struct, interface, blueprint or ruleset, and those in

@@ -8,7 +8,7 @@ pub class Counter {
 
     pub fn bump(this &self);
     fn hidden(this &self) -> i32;
-    pub static fn start(secret: i32) -> Counter;   // `secret` is private to the class, even for this file's `make`
+    pub static fn start(secret: i32) -> Counter;   // `secret` is private to this file unit (store.fo, store.fl, store_linux.fex)
 }
 
 pub fn make() -> Counter;

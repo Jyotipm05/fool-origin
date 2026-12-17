@@ -1,0 +1,3 @@
+module fg:tools;
+
+#friend @sup:data:store;

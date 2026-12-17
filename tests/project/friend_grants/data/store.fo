@@ -1,0 +1,10 @@
+module fg:data;
+
+#grant {Token} to fg:tools;
+#grant fg:checks:*;
+
+pub class Token {
+    id: i32;
+}
+
+fn helper() -> i32;

@@ -46,7 +46,7 @@ enum Tag : uint8_t {
     // statements
     StmtReturn = 1, StmtExpr, StmtDecl, StmtBlock, StmtIf, StmtWhile, StmtFor, StmtBreak, StmtContinue, StmtConditional, StmtMatch,
     // declarations
-    DeclCondBlock = 1, DeclImport, DeclVar, DeclFunction, DeclInterface, DeclClass, DeclBlueprint, DeclEnum, DeclNamespace, DeclImpl, DeclRuleset
+    DeclCondBlock = 1, DeclImport, DeclVar, DeclFunction, DeclInterface, DeclClass, DeclBlueprint, DeclEnum, DeclNamespace, DeclImpl, DeclRuleset, DeclGrant
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -159,6 +159,7 @@ private:
             expr(p.m_default_value);
             span(p.m_span);
             boolean(p.m_is_pub);
+            boolean(p.m_is_mod);
             boolean(p.m_is_const);
             constraint(p.m_where);
         }
@@ -336,6 +337,7 @@ private:
         else if (dynamic_cast<const BlueprintDeclNode*>(d)) tag = DeclBlueprint;
         else if (dynamic_cast<const EnumDeclNode*>(d)) tag = DeclEnum;
         else if (dynamic_cast<const NamespaceDeclNode*>(d)) tag = DeclNamespace;
+        else if (dynamic_cast<const GrantDeclNode*>(d)) tag = DeclGrant;
         if (tag == 0) { fail(); return; }
 
         u8(tag);
@@ -350,6 +352,7 @@ private:
         boolean(d->m_is_active);
         sym(d->m_module);
         boolean(d->m_is_pub);
+        boolean(d->m_is_mod);
         sym(d->m_namespace);
         // DeclNode::m_file is deliberately not stored: it names the path the file has *now*, and the
         // driver assigns it after loading (a renamed file with identical content still hits the cache).
@@ -372,6 +375,15 @@ private:
             for (SymbolID s : n->m_names) sym(s);
             count(n->m_template_args.size());
             for (const ImportArg& a : n->m_template_args) { sym(a.m_name); expr(a.m_value); span(a.m_span); }
+            boolean(n->m_friend);
+            break;
+        }
+        case DeclGrant: {
+            const auto* n = static_cast<const GrantDeclNode*>(d);
+            count(n->m_modules.size());
+            for (SymbolID s : n->m_modules) sym(s);
+            count(n->m_names.size());
+            for (SymbolID s : n->m_names) sym(s);
             break;
         }
         case DeclVar: {
@@ -641,6 +653,7 @@ private:
             p.m_default_value = expr();
             p.m_span = span();
             p.m_is_pub = boolean();
+            p.m_is_mod = boolean();
             p.m_is_const = boolean();
             p.m_where = constraint();
             out.push_back(p);
@@ -970,6 +983,7 @@ private:
         case DeclBlueprint: d = m_arena.create<BlueprintDeclNode>(); break;
         case DeclEnum: d = m_arena.create<EnumDeclNode>(); break;
         case DeclNamespace: d = m_arena.create<NamespaceDeclNode>(); break;
+        case DeclGrant: d = m_arena.create<GrantDeclNode>(); break;
         default: fail(); return nullptr;
         }
 
@@ -989,6 +1003,7 @@ private:
         d->m_is_active = boolean();
         d->m_module = sym();
         d->m_is_pub = boolean();
+        d->m_is_mod = boolean();
         d->m_namespace = sym();
 
         switch (tag) {
@@ -1021,6 +1036,13 @@ private:
                 a.m_span = span();
                 n->m_template_args.push_back(a);
             }
+            n->m_friend = boolean();
+            break;
+        }
+        case DeclGrant: {
+            auto* n = static_cast<GrantDeclNode*>(d);
+            for (uint32_t i = 0, modules = count(4); i < modules && m_ok; ++i) n->m_modules.push_back(sym());
+            for (uint32_t i = 0, names = count(4); i < names && m_ok; ++i) n->m_names.push_back(sym());
             break;
         }
         case DeclVar: {
