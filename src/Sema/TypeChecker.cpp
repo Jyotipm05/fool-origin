@@ -261,21 +261,39 @@ namespace fool {
         for (const TypeNode *param: type->m_param_types) check_type_expressions(param);
     }
 
+    bool TypeCheckerPass2::sees_private_members(const ClassDeclNode *cls) const {
+        // A private member (a class's without `pub`, a struct's written `priv`) is usable in the type's file unit (its `.fo`, `.fl` and
+        // `.fex`) and in the units that `#friend` it. `pub` on the type itself does not change that, unlike `pub namespace`.
+        if (cls == nullptr || cls->m_file.empty() || is_own_code(cls)) return true;
+        const std::string viewing = m_diag.current_file();
+        if (viewing.empty() || unit_key(cls->m_file) == unit_key(viewing)) return true;
+        return m_pass0.friend_sees(cls->m_file, cls->m_name, viewing);
+    }
+
+    std::string TypeCheckerPass2::private_member_advice(const ClassDeclNode *cls, const std::string_view use) const {
+        const std::string file = std::filesystem::path(std::string(cls->m_file)).filename().string();
+        return " is private to '" + file + "'; " + (cls->m_is_struct ? "remove `priv`" : std::string("declare it `pub` inside the class")) +
+               " (or `mod` for this module), or write '#friend' for its file, to " + std::string(use) + " it here";
+    }
+
     void TypeCheckerPass2::check_field_access(const ClassDeclNode *cls, const ParameterDecl &field,
                                               const SourceSpan span) const {
-        // A private field (a class's without `pub`, a struct's written `priv`, the base `super`) belongs to its type, not to its file:
-        // only the type's own code may use it. `pub` on the type itself does not change that, unlike `pub namespace`.
         if (field.m_is_pub || cls->m_file.empty() || is_own_code(cls)) return;
-        const char *kind = cls->m_is_struct ? "struct" : "class";
-        const std::string head = "field '" + name_of(field.m_name) + "' of '" + name_of(cls->m_name) + "' is private to " + kind + " '" +
-                                 name_of(cls->m_name) + "'";
-        if (name_of(field.m_name) == "super") {
-            m_diag.error(span, head + ": outside its own code the base is reached only by converting to the base type");
+        const std::string head = "field '" + name_of(field.m_name) + "' of '" + name_of(cls->m_name) + "'";
+        if (name_of(field.m_name) == "super") {   // the base: only the type's own code, whatever the file
+            m_diag.error(span, head + " is private to " + (cls->m_is_struct ? "struct" : "class") + " '" + name_of(cls->m_name) +
+                               "': outside its own code the base is reached only by converting to the base type");
             return;
         }
-        m_diag.error(span, head + (cls->m_is_struct ? "; remove `priv` to use it outside its methods"
-                                                    : std::string("; declare it `pub` inside the class to use it outside its methods")));
-        note_declared_here(cls->m_file, field.m_span, name_of(field.m_name), cls->m_is_struct ? "`priv`" : "without `pub`");
+        if (sees_private_members(cls)) return;
+        if (field.m_is_mod && m_pass0.is_own_module(cls->m_module)) return;
+        if (field.m_is_mod) {
+            m_diag.error(span, head + " is visible only in its module '" + name_of(cls->m_module) + "' (it is written `mod`)");
+        } else {
+            m_diag.error(span, head + private_member_advice(cls, "use"));
+        }
+        note_declared_here(cls->m_file, field.m_span, name_of(field.m_name),
+                           field.m_is_mod ? "`mod`" : cls->m_is_struct ? "`priv`" : "without `pub`");
     }
 
     void TypeCheckerPass2::check_method_access(const FunctionDeclNode *method, const SymbolID owner,
@@ -287,14 +305,20 @@ namespace fool {
             check_access(method, span, "method", name_of(owner) + "::" + name_of(method->m_name));
             return;
         }
-        // Like a field: without `pub` a method is private to its class, whatever file the caller is in.
-        if (method->m_file.empty() || m_pass0.is_public(method) || is_own_code(cls)) return;
-        const char *kind = cls->m_is_struct ? "struct" : "class";
+        // Like a field: without `pub` a method is private to its class's file unit (and the units that `#friend` it).
+        if (method->m_file.empty() || m_pass0.is_public(method) || sees_private_members(cls)) return;
+        // `mod` is written on the declaration in the class body; an `impl` definition of it follows it.
+        const bool is_mod = method->m_is_mod || std::ranges::any_of(cls->m_methods, [&](const FunctionDeclNode *declared) {
+            return declared->m_name == method->m_name && declared->m_is_mod;
+        });
+        if (is_mod && m_pass0.is_own_module(cls->m_module)) return;
         const std::string name = name_of(owner) + "::" + name_of(method->m_name);
-        m_diag.error(span, "method '" + name + "' is private to " + kind + " '" + name_of(owner) + "'" +
-                           (cls->m_is_struct ? "; remove `priv` to call it outside its methods"
-                                             : std::string("; declare it `pub` inside the class to call it outside its methods")));
-        note_declared_here(method->m_file, method->m_span, name, cls->m_is_struct ? "`priv`" : "without `pub`");
+        if (is_mod) {
+            m_diag.error(span, "method '" + name + "' is visible only in its module '" + name_of(cls->m_module) + "' (it is written `mod`)");
+        } else {
+            m_diag.error(span, "method '" + name + "'" + private_member_advice(cls, "call"));
+        }
+        note_declared_here(method->m_file, method->m_span, name, is_mod ? "`mod`" : cls->m_is_struct ? "`priv`" : "without `pub`");
     }
 
     bool TypeCheckerPass2::is_own_code(const ClassDeclNode *cls) const {

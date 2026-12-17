@@ -5,7 +5,7 @@
 module tests:negative:priv_syntax_errors;
 
 struct Both {
-    pub priv x: i32;   // expect-error: a member is either 'pub' or 'priv', not both
+    pub priv x: i32;   // expect-error: a member has one of 'pub', 'priv' and 'mod', not two
     priv y: i32;
 }
 

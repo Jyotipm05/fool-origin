@@ -1,0 +1,9 @@
+module fp:data;
+
+// A friend of `Token` only: `Pair`'s private field stays closed; a name the unit does not declare is an error.
+#friend {Token} from store;
+#friend {Nope} from store;
+
+fn narrow(t: &const Token, p: Pair) -> i32 {
+    return t.id + p.left;
+}

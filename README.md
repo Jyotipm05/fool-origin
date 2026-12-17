@@ -43,10 +43,12 @@ Fool replaces legacy C/C++ header files and monolithic source translation units 
 | **`.fex`** | **External / Platform Overlay** | Foreign ABI bindings (`@extern("C")`, `@extern("llvm")`), kernel syscalls, and target-specific overrides. | Gated by `@target(os = "...", arch = "...")`. Merged in Pass 0. |
 
 Declarations are private to their file unless written `pub` (files sharing a name stem, such as `store.fo`, `store.fl` and
-`store_linux.fex`, count as one file). Members of a class are private unless marked `pub`; members of a struct are public
-unless marked `priv`. A private member belongs to the type itself: it is usable only in the type's own methods, constructors
-and destructor, not by other functions of the same file. `pub class` / `pub struct` do not change member visibility, while
-`pub namespace n { ... }` makes everything in it public. See [`docs/language.md`](docs/language.md).
+`store_linux.fex`, count as one file, the *file unit*). Members of a class are private unless marked `pub`; members of a struct
+are public unless marked `priv`. A private member is usable anywhere in its type's file unit, free functions included; a member
+marked `mod` is usable in every file of the module. Another file reaches private declarations with `#friend store;` (an import
+that also opens them): freely within the same module, and from another module only when the owner allows it with
+`#grant that:module;` (or `#grant {Token} to that:module;` for some types). `pub class` / `pub struct` do not change member
+visibility, while `pub namespace n { ... }` makes everything in it public. See [`docs/language.md`](docs/language.md).
 
 Pairing every `.fo` with a `.fl` is the preferred layout but not required: a `.fo` on its own is a valid, complete module
 (types, constants and signatures whose implementation lives elsewhere), and importers type-check their calls against it.

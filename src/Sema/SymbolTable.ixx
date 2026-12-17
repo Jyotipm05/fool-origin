@@ -288,6 +288,16 @@ class SymbolTablePass0 {
     std::set<std::pair<SymbolID, SymbolID>> m_pub_functions;   ///< (owner, qualified name) of every function some declaration marks `pub`
     std::set<SymbolID> m_pub_globals;                          ///< qualified names of the globals some declaration marks `pub`
     size_t m_pruned_count{0};
+    SymbolID m_own_module{INVALID_SYMBOL_ID};   ///< the module collected (project mode); INVALID: every declaration counts as this module's
+
+    /// A `#friend`: the unit that wrote it sees the private declarations of `m_units` (of `m_names` and their members when selective).
+    struct FriendAccess {
+        const ImportDeclNode* m_decl{nullptr};
+        std::string m_viewer;                 ///< `unit_key` of the file that wrote it
+        std::set<std::string> m_units;        ///< `unit_key` of the befriended files
+        bool m_own_module{false};             ///< the befriended files belong to this module
+    };
+    std::vector<FriendAccess> m_friends;
 
 public:
     // 2. Constructors in the MIDDLE
@@ -306,6 +316,10 @@ public:
     void add_import(const ImportDeclNode* decl, SymbolID module, const SymbolTablePass0* table, std::set<std::string> units);
     /// Checks the names of every `#import {a, b} from path`: each must exist in the imported files and be usable here.
     void check_selective_imports() const;
+    /// Records a `#friend`: the unit that wrote `decl` may use the private declarations of `units` (of this module when `own_module`).
+    void add_friend(const ImportDeclNode* decl, std::set<std::string> units, bool own_module);
+    /// Checks the names of every `#friend {a, b} from path` of files of this module: each must be declared in the befriended files.
+    void check_friend_names() const;
     void define(const SymbolID name, const ConstValue &value) { m_definitions[name] = value; }
 
     [[nodiscard]] FunctionDeclNode* find_function(SymbolID name) const;
@@ -345,8 +359,13 @@ public:
     /// Is the declaration marked `pub`, or does another declaration of the same function or constant (the `.fo` side of a `.fl`
     /// definition, say) mark it?
     [[nodiscard]] bool is_public(const DeclNode* decl) const;
-    /// Whether code in `viewing_file` may use `decl`: it is public, or both live in the same privacy unit.
+    /// Whether code in `viewing_file` may use `decl`: it is public, both live in the same privacy unit, it is a `mod` member of
+    /// this module, or the viewing unit is a `#friend` of the declaring one.
     [[nodiscard]] bool is_accessible(const DeclNode* decl, std::string_view viewing_file) const;
+    /// `module` (a declaration's `m_module`) is the module being checked.
+    [[nodiscard]] bool is_own_module(SymbolID module) const { return m_own_module == INVALID_SYMBOL_ID || module == m_own_module; }
+    /// The unit of `viewing_file` is a `#friend` of the unit of `declared_in` for the declaration (or member of the type) `name`.
+    [[nodiscard]] bool friend_sees(std::string_view declared_in, SymbolID name, std::string_view viewing_file) const;
 
     [[nodiscard]] const std::vector<DeclNode*>& active_declarations() const { return m_active_decls; }
     [[nodiscard]] const std::vector<ImportDeclNode*>& import_declarations() const { return m_import_decls; }
@@ -402,6 +421,7 @@ struct ResolvedImportTarget {
 struct ResolvedImport {
     // 1. Member variables
     std::vector<ResolvedImportTarget> m_targets;
+    std::set<std::string> m_friend_units;   ///< `#friend` of files of the importing module: their `unit_key` (nothing is imported from them)
 };
 
 /**
@@ -489,6 +509,9 @@ public:
     [[nodiscard]] std::string expanded_sources() const;
     /// The modules and files an import resolved to (null before `resolve_imports`, or when it did not resolve).
     [[nodiscard]] const ResolvedImport* resolved_import(const ImportDeclNode* decl) const;
+    /// A `#friend` of `units` of the module `owner`, written in the module `importer`: reports what `owner`'s `#grant`s do not allow.
+    void check_friend_grants(const ImportDeclNode& imp, const std::string& spelled, const std::string& importer, const std::string& owner,
+                             const std::set<std::string>& units);
     /// A report of the projects behind the search paths: their manifests, folders, collections and where each dependency resolves.
     [[nodiscard]] std::string describe_projects() const;
     /// Orders modules so dependencies come first; reports import cycles.
@@ -801,6 +824,10 @@ private:
     [[nodiscard]] StaticType intrinsic_subject(const ExprNode* arg);
     [[nodiscard]] StaticType reflection_result_type(const IntrinsicCallExpr* intrinsic);
     void check_member_access(const MemberExpr* member);
+    /// The code being checked may use the private members of `cls`: its own code, its file unit, or a unit that `#friend`s it.
+    [[nodiscard]] bool sees_private_members(const ClassDeclNode* cls) const;
+    /// The end of the message for a private member of `cls` used outside: where it is private and how to open it.
+    [[nodiscard]] std::string private_member_advice(const ClassDeclNode* cls, std::string_view use) const;
     void check_struct_literal(const StructLiteralExpr* lit);
     void bind_arguments(const FunctionDeclNode* fn, const CallExpr* call, std::string_view display_name,
                         const ExprNode* receiver);

@@ -1,0 +1,15 @@
+module fp:data;
+
+impl Token {
+    ctor make(id: i32) { self.id = id; self.tag = id; self.shown = 0; }
+    fn secret() -> i32 { return self.id; }
+    fn label() -> i32 { return self.tag; }
+}
+
+pub fn make_token(id: i32) -> Token {
+    return Token::make(id);
+}
+
+fn helper() -> i32 {
+    return 1;
+}

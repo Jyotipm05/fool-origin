@@ -1,0 +1,6 @@
+module fr:data;
+
+// Same module, no `#friend`: only the `pub` and `mod` members.
+pub fn near_sum(t: &const Token) -> i32 {
+    return t.tag + t.label() + t.shown;
+}

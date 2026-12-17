@@ -153,6 +153,8 @@ private:
     AttributeNode parse_attribute();
     void parse_module_header();
     ImportDeclNode* parse_import();
+    /// `#grant module, other:*;` or `#grant {a, b} to module;`
+    GrantDeclNode* parse_grant();
     /// Parses `[@root:]a:b:c` into `imp` and returns it as written; empty after a reported error.
     std::string parse_import_path(ImportDeclNode& imp);
     std::string parse_module_path();

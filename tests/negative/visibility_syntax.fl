@@ -1,0 +1,22 @@
+/*
+   Where `mod`, `#friend` and `#grant` may be written. `mod` is a member's visibility (every file of the module); a top-level
+   declaration is private to its file unit or `pub`. A member has one visibility keyword. `#friend` and `#grant` are not re-exported.
+*/
+
+module tests:negative:visibility_syntax;
+
+mod fn helper() -> i32 { return 2; }              // expect-error: 'mod' is written on a member of a class or struct
+
+struct Mixed {
+    pub mod a: i32;                               // expect-error: a member has one of 'pub', 'priv' and 'mod', not two
+    priv mod b: i32;                              // expect-error: a member has one of 'pub', 'priv' and 'mod', not two
+    mod c: i32;
+}
+
+pub #grant tests:*;                               // expect-error: 'pub' cannot be applied to '#grant'
+#grant { } to tests:other;                        // expect-error: '#grant { }' names nothing
+#grant {Mixed} tests:other;                       // expect-error: Expected 'to' and the modules after the granted names
+
+fn main() -> i32 {
+    return 0;
+}

@@ -88,6 +88,8 @@ bool starts_declaration(TokenKind k) {
         case TokenKind::KwConst:
         case TokenKind::KwConstx:
         case TokenKind::HashImport:
+        case TokenKind::HashFriend:
+        case TokenKind::HashGrant:
         case TokenKind::At:
         case TokenKind::Dollar:
         case TokenKind::Eof:
@@ -231,7 +233,8 @@ void Parser::collect_import_aliases() {
     // Types and `::` paths are written with the alias in this file, and every other part of the compiler knows them by the name
     // they were declared with: rename them here, where the syntax says that a name is a type or a path.
     for (size_t i = 0; i + 1 < m_tokens.size(); ++i) {
-        if (m_tokens[i].m_kind != TokenKind::HashImport || m_tokens[i + 1].m_kind != TokenKind::OpenBrace) continue;
+        if ((m_tokens[i].m_kind != TokenKind::HashImport && m_tokens[i].m_kind != TokenKind::HashFriend) ||
+            m_tokens[i + 1].m_kind != TokenKind::OpenBrace) continue;
         std::vector<SymbolID> names;
         size_t at = i + 2;
         for (; at < m_tokens.size() && m_tokens[at].m_kind != TokenKind::CloseBrace; ++at) {
@@ -255,8 +258,9 @@ SymbolID Parser::unaliased(SymbolID name) const {
 }
 
 ImportDeclNode* Parser::parse_import() {
-    advance(); // '#import'
+    const bool is_friend = advance().m_kind == TokenKind::HashFriend; // '#import' or '#friend'
     auto* import_decl = m_arena.create<ImportDeclNode>();
+    import_decl->m_friend = is_friend;
     if (match(TokenKind::OpenBrace)) {
         // `{a, b} from path`
         import_decl->m_selective = true;
@@ -269,7 +273,7 @@ ImportDeclNode* Parser::parse_import() {
             if (!match(TokenKind::Comma)) break;
         }
         consume(TokenKind::CloseBrace, "Expected '}' after the imported names");
-        if (import_decl->m_names.empty()) error_here("'#import { }' names nothing to import");
+        if (import_decl->m_names.empty()) error_here(std::string(is_friend ? "'#friend { }'" : "'#import { }'") + " names nothing to import");
         import_decl->m_aliases.assign(import_decl->m_names.size(), INVALID_SYMBOL_ID);
         if (match(TokenKind::KwAs)) {
             // `as {x, y}`: the first aliases rename the first names; names without an alias keep theirs
@@ -327,8 +331,53 @@ ImportDeclNode* Parser::parse_import() {
         }
         consume(TokenKind::Greater, "Expected '>' to close import template arguments");
     }
-    consume(TokenKind::Semicolon, "Expected ';' after #import");
+    consume(TokenKind::Semicolon, is_friend ? "Expected ';' after #friend" : "Expected ';' after #import");
     return import_decl;
+}
+
+GrantDeclNode* Parser::parse_grant() {
+    advance(); // '#grant'
+    auto* grant = m_arena.create<GrantDeclNode>();
+    if (match(TokenKind::OpenBrace)) {
+        while (!check(TokenKind::CloseBrace) && !is_at_end()) {
+            if (!is_name_token(current())) {
+                error_here("Expected a name to grant, found '" + describe(current()) + "'");
+                break;
+            }
+            grant->m_names.push_back(StringInterner::get().intern(std::string(advance().m_raw_lexeme)));
+            if (!match(TokenKind::Comma)) break;
+        }
+        consume(TokenKind::CloseBrace, "Expected '}' after the granted names");
+        if (grant->m_names.empty()) error_here("'#grant { }' names nothing");
+        if (check(TokenKind::Identifier) && current().m_raw_lexeme == "to") {
+            advance();
+        } else {
+            error_here("Expected 'to' and the modules after the granted names");
+        }
+    }
+    // The modules: `a:b`, `a:*` (every module below `a`) or `*` (any module), separated by commas.
+    while (!is_at_end()) {
+        std::string name;
+        while (true) {
+            if (check(TokenKind::Star)) {
+                advance();
+                name += "*";
+                break;
+            }
+            if (!is_name_token(current())) {
+                error_here("Expected a module name to grant to, found '" + describe(current()) + "'");
+                synchronize_declaration();
+                return nullptr;
+            }
+            name += std::string(advance().m_raw_lexeme);
+            if (!match(TokenKind::Colon)) break;
+            name += ":";
+        }
+        grant->m_modules.push_back(StringInterner::get().intern(name));
+        if (!match(TokenKind::Comma)) break;
+    }
+    consume(TokenKind::Semicolon, "Expected ';' after #grant");
+    return grant;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -780,6 +829,20 @@ DeclNode* Parser::parse_declaration() {
         case TokenKind::HashImport:
             decl = parse_import();
             break;
+        case TokenKind::HashFriend:
+            if (is_pub) error_here("'#friend' cannot be re-exported: write 'pub #import' to pass the names on");
+            decl = parse_import();
+            is_pub = false;
+            break;
+        case TokenKind::HashGrant:
+            if (is_pub) error_here("'pub' cannot be applied to '#grant'");
+            decl = parse_grant();
+            is_pub = false;
+            break;
+        case TokenKind::KwMod:
+            error_here("'mod' is written on a member of a class or struct; a top-level declaration is private to its file unit or 'pub'");
+            advance();
+            return nullptr;
         case TokenKind::KwNamespace:
             advance();
             decl = parse_namespace(is_pub);
@@ -1562,15 +1625,20 @@ ClassDeclNode* Parser::parse_class(bool is_struct) {
         }
 
         const SourceLocation member_start = current().m_span.m_start;
-        // Visibility of a member: a class's members are private to the class unless written `pub`; a struct's are public unless
-        // written `priv`. The keyword that restates the default is accepted and changes nothing.
+        // Visibility of a member: a class's members are private to the file unit unless written `pub`; a struct's are public unless
+        // written `priv`. `mod` makes a member usable in every file of the module. The keyword that restates the default is accepted
+        // and changes nothing.
         const bool wrote_pub = match(TokenKind::KwPub);
         const bool wrote_priv = !wrote_pub && match(TokenKind::KwPriv);
-        if ((wrote_pub && check(TokenKind::KwPriv)) || (wrote_priv && check(TokenKind::KwPub))) {
-            error_here("a member is either 'pub' or 'priv', not both");
-            advance();
+        const bool wrote_mod = !wrote_pub && !wrote_priv && match(TokenKind::KwMod);
+        if (check(TokenKind::KwPub) || check(TokenKind::KwPriv) || check(TokenKind::KwMod)) {
+            if (wrote_pub || wrote_priv || wrote_mod) {
+                error_here("a member has one of 'pub', 'priv' and 'mod', not two");
+                advance();
+            }
         }
-        const bool is_pub = wrote_pub || (is_struct && !wrote_priv);
+        const bool is_pub = wrote_pub || (is_struct && !wrote_priv && !wrote_mod);
+        const bool is_mod = wrote_mod;
         const bool is_static = match(TokenKind::KwStatic);
         bool is_async = check(TokenKind::KwAsync);
         if (is_async) advance();
@@ -1578,6 +1646,7 @@ ClassDeclNode* Parser::parse_class(bool is_struct) {
             // `static var count: i64 = 0;` is a variable of the type: a module-level variable that is reached as `Class::count`.
             if (VarDeclNode* var = parse_var_decl()) {
                 var->m_is_pub = is_pub;
+                var->m_is_mod = is_mod;
                 var->m_span = SourceSpan{member_start, previous_end()};
                 const std::string outer = m_current_namespace == INVALID_SYMBOL_ID ? std::string() : std::string(StringInterner::get().resolve(m_current_namespace)) + "::";
                 var->m_namespace = StringInterner::get().intern(outer + std::string(StringInterner::get().resolve(cls->m_name)));
@@ -1595,12 +1664,14 @@ ClassDeclNode* Parser::parse_class(bool is_struct) {
             if (FunctionDeclNode* fn = parse_ctor_or_dtor(cls->m_name, self_args, false)) {
                 fn->m_attributes = std::move(attrs);
                 fn->m_is_pub = is_pub;
+                fn->m_is_mod = is_mod;
                 cls->m_methods.push_back(fn);
             }
         } else if (match(TokenKind::KwFn)) {
             if (FunctionDeclNode* fn = parse_function(is_async)) {
                 fn->m_attributes = std::move(attrs);
                 fn->m_is_pub = is_pub;
+                fn->m_is_mod = is_mod;
                 // The receiver tells a method from a static function; `static` makes the second kind easy to see.
                 if (is_static && fn->m_receiver.m_kind != ReceiverKind::None) {
                     error(fn->m_span, "a 'static fn' has no receiver: remove 'static' or the 'this' parameter of '" + std::string(StringInterner::get().resolve(fn->m_name)) + "'");
@@ -1615,6 +1686,7 @@ ClassDeclNode* Parser::parse_class(bool is_struct) {
         } else if (check(TokenKind::Identifier) && peek().m_kind == TokenKind::Colon) {
             ParameterDecl field;
             field.m_is_pub = is_pub;
+            field.m_is_mod = is_mod;
             field.m_span.m_start = current().m_span.m_start;
             field.m_name = advance().m_symbol_id;
             advance(); // ':'

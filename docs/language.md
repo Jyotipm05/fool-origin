@@ -373,20 +373,52 @@ pub class Counter { ... }
 - **Members.** This is the difference between a class and a struct:
   - the fields and methods of a **class** are private unless each is written `pub` inside the body (`pub n: i32;`,
     `pub fn bump(this &self);`);
-  - those of a **struct** are public unless each is written `priv` (`priv len: usize;`, `priv fn grow(this &self);`).
+  - those of a **struct** are public unless each is written `priv` (`priv len: usize;`, `priv fn grow(this &self);`);
+  - in either, a member written `mod` (`mod tag: i32;`, `mod fn label(this &const self) -> i32;`) is usable in **every file of
+    the module** and in no other module.
 
-  The keyword that restates the default (`priv` in a class, `pub` in a struct) is accepted and changes nothing; writing both is
-  an error. Privacy belongs to **the type**, not to the file: a private member is usable only in the type's own code, that is its
-  methods, constructors and destructor (in the body or any `impl` of it, `impl Interface for T` included), the lambdas written
-  inside them and the initializers of its statics. A free function in the same file is outside the type
-  (`fn value_of(t: &const Token) -> i32 { return t.id; }` is an error when `id` is a private field of `Token`), and so is a derived
-  type: it reaches its base's private members only through the base's public methods. The check follows any path to the member
-  (`a.b.id`, `make().id`, `(*p).id`). The base field `super` is always private.
+  A member has one of these keywords; the one that restates the default (`priv` in a class, `pub` in a struct) is accepted and
+  changes nothing. A private member is usable anywhere in **its type's file unit**: the type's own code and any other code of
+  `store.fo`, `store.fl` and `store_linux.fex`, free functions included (`fn value_of(t: &const Token) -> i32 { return t.id; }`
+  in `store.fl` is fine). Outside the unit it needs a `#friend` (below), and a derived type in another unit reaches its base's
+  private members only through the base's public methods. The check follows any path to the member (`a.b.id`, `make().id`,
+  `(*p).id`). The base field `super` is always private to the type's own code, and a type with constructors or a destructor is
+  built with a `{ ... }` literal only by its own code.
 - `pub` on the type (`pub class`, `pub struct`) only lets other files name it; it does not change its members' visibility. This
   is unlike `pub namespace`, which makes every member public (next section).
   Enum variants follow their enum; the functions of an interface or blueprint follow it.
 - A use of a private name from another unit is an error that names the file and points at the declaration
-  (`function 'helper' is private to 'store.fo'; declare it `pub` to use it from another file`).
+  (`function 'helper' is private to 'store.fo'; declare it `pub` to use it from another file`,
+  `field 'id' of 'Token' is private to 'store.fo'; ...`, `field 'tag' of 'Token' is visible only in its module 'app:data'`).
+
+#### Friends: `#friend` and `#grant`
+
+`#friend` is an `#import` that also opens the **private declarations** of the units it names, to the whole unit that writes it
+(its `.fo`, `.fl` and `.fex`): private functions, constants and types, and the private members of their types.
+
+```fool
+#friend store;                          // every private declaration of store (a unit of this module: nothing else to say)
+#friend {Token, helper} from store;     // only these: Token's private members, the private function helper
+```
+
+- **Same module:** any unit may befriend any other unit of its module. Their names are already visible, so the directive only
+  opens the private ones. `#friend {a, b} from path` names declarations of that unit (`'x' is not declared in 'path'`).
+- **Another module:** the owner must allow it, in any file of the befriended unit, with `#grant`:
+
+  ```fool
+  // store.fo   (module app:data)
+  #grant tests:data;                    // the module tests:data may befriend this unit
+  #grant tests:*;                       // every module below tests (`*` alone: any module)
+  #grant {Token} to tools:inspect;      // that module may see only Token's private members
+  ```
+
+  Without a grant that covers the importing module, `#friend` is an error (`'store.fo' does not grant friend access to module
+  'tools:other'`). When the grants give it only some names, the `#friend` must select them (`#friend {Token} from ...;`), and
+  every name it selects must be granted.
+- `#friend` is not passed on: `pub #friend` is an error (use `pub #import` to re-export names), and a friend of a friend gets
+  nothing. `pub #grant` is an error too. Grants are stored in the module's `.flbmi`, so they are checked against cached modules.
+- A selective `#friend` also narrows what it imports, like `#import {a} from`; add a plain `#import` for the public names you
+  need besides (`#import {make_token} from @sup:data:store;`).
 
 ### Namespaces
 

@@ -1,0 +1,9 @@
+module fp:user;
+
+#import @sup:data:store;
+
+// Another module with a plain import: neither the private nor the `mod` members.
+fn use_it() -> i32 {
+    var t: Token = make_token(2);
+    return t.shown + t.id + t.tag + t.label() + t.secret();
+}
