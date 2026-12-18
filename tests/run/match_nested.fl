@@ -1,0 +1,53 @@
+/*
+   Run test: a pattern inside a pattern. `Found::Some(Shape::Circle(r))` takes the enum inside `Some` apart, `Tok::Num(0)`,
+   `Tok::Num(1 | 2)` and `Tok::Op('a'..='z')` test the payload, and they combine with names, `_` and guards. Arms are tried in order.
+*/
+// expect-exit: 0
+
+module tests:run:match_nested;
+
+#import @std:core;
+
+enum Shape { Circle(i32), Rect(i32, i32), Empty }
+enum Found { Some(Shape), Nothing }
+enum Tok { Num(i32), Op(char), Pair(Tok2, i32) }
+enum Tok2 { A(i32), B }
+
+fn describe(f: Found) -> i32 {
+    return match f {
+        Found::Some(Shape::Circle(r)) if r > 10 => 1000,
+        Found::Some(Shape::Circle(r)) => r,
+        Found::Some(Shape::Rect(w, 0)) => w,
+        Found::Some(Shape::Rect(w, h)) => w * h,
+        Found::Some(_) => -1,
+        Found::Nothing => -2,
+    };
+}
+
+fn lex(t: Tok) -> i32 {
+    match t {
+        Tok::Num(0) => { return 100; }
+        Tok::Num(1 | 2) => { return 200; }
+        Tok::Num(n) => { return n; }
+        Tok::Op('+') => { return 300; }
+        Tok::Op('a'..='z') => { return 400; }
+        Tok::Op(_) => { return 500; }
+        Tok::Pair(Tok2::A(x), 7) => { return x + 600; }
+        Tok::Pair(Tok2::A(x), y) => { return x + y; }
+        Tok::Pair(_, _) => { return 700; }
+    }
+}
+
+fn main() -> i32 {
+    var bad: i32 = 0;
+    if (describe(Found::Some(Shape::Circle(20))) != 1000) { bad = bad + 1; }
+    if (describe(Found::Some(Shape::Circle(4))) != 4) { bad = bad + 1; }
+    if (describe(Found::Some(Shape::Rect(5, 0))) != 5) { bad = bad + 1; }
+    if (describe(Found::Some(Shape::Rect(2, 3))) != 6) { bad = bad + 1; }
+    if (describe(Found::Some(Shape::Empty)) != -1) { bad = bad + 1; }
+    if (describe(Found::Nothing) != -2) { bad = bad + 1; }
+    if (lex(Tok::Num(0)) != 100 || lex(Tok::Num(2)) != 200 || lex(Tok::Num(9)) != 9) { bad = bad + 1; }
+    if (lex(Tok::Op('+')) != 300 || lex(Tok::Op('q')) != 400 || lex(Tok::Op('#')) != 500) { bad = bad + 1; }
+    if (lex(Tok::Pair(Tok2::A(1), 7)) != 601 || lex(Tok::Pair(Tok2::A(1), 8)) != 9 || lex(Tok::Pair(Tok2::B, 1)) != 700) { bad = bad + 1; }
+    return bad;
+}

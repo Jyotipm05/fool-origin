@@ -1999,6 +1999,17 @@ bool Parser::parse_match_pattern_head(MatchArm& arm) {
         while (!check(TokenKind::CloseParen) && !is_at_end()) {
             MatchBinding binding;
             binding.m_span = current().m_span;
+            const TokenKind head = current().m_kind;
+            if ((head == TokenKind::Identifier && peek().m_kind == TokenKind::DoubleColon) || head == TokenKind::IntegerLiteral || head == TokenKind::CharLiteral ||
+                head == TokenKind::StringLiteral || head == TokenKind::KwTrue || head == TokenKind::KwFalse || head == TokenKind::Minus || head == TokenKind::FloatLiteral) {
+                // a pattern inside the pattern: `Shape::Circle(r)`, `0`, `1 | 2`, `'a'..='z'`
+                binding.m_nested = m_arena.create<MatchArm>();
+                binding.m_nested->m_span = current().m_span;
+                if (!parse_match_pattern_head(*binding.m_nested)) return false;
+                arm.m_bindings.push_back(binding);
+                if (!match(TokenKind::Comma)) break;
+                continue;
+            }
             Token name = consume(TokenKind::Identifier, "Expected a name for the payload value (or '_')");
             if (name.m_kind != TokenKind::Identifier) return false;
             binding.m_name = name.symbol_id();

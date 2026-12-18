@@ -10,6 +10,7 @@
 module;
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <filesystem>
 #include <ranges>
 #include <memory>
@@ -1416,6 +1417,53 @@ namespace fool {
             }
         }
 
+        // A pattern inside a pattern (`Shape::Circle(r)` in `Some(Shape::Circle(r))`, or `0`): names it binds are declared in the current
+        // scope, enum paths and arities are checked, literals are type-checked.
+        std::function<void(const MatchArm &)> check_nested = [&](const MatchArm &pattern) {
+            for (const MatchAlternative &alternative: pattern.m_alternatives) {
+                for (const ExprNode *bound: {alternative.m_low, alternative.m_high}) {
+                    if (bound == nullptr) continue;
+                    const ExprNode *shape = bound;
+                    if (const auto *negated = dynamic_cast<const UnaryExpr *>(bound); negated != nullptr && negated->m_op == TokenKind::Minus) shape = negated->m_operand;
+                    if (dynamic_cast<const IntegerLiteralExpr *>(shape) == nullptr && dynamic_cast<const FloatLiteralExpr *>(shape) == nullptr &&
+                        dynamic_cast<const BooleanLiteralExpr *>(shape) == nullptr && dynamic_cast<const StringLiteralExpr *>(shape) == nullptr) {
+                        m_diag.error(bound->m_span, "a match pattern is a literal value (a number, character, string or 'true' / 'false'), a name, or 'Enum::Variant'");
+                        continue;
+                    }
+                    check_expression(bound);
+                }
+            }
+            if (pattern.m_path.size() != 2) return;   // the parser already said so (or a scalar pattern)
+            const EnumDeclNode *inner_enum = m_pass0.find_enum(pattern.m_path[0]);
+            const EnumVariant *inner_variant = nullptr;
+            if (inner_enum == nullptr) {
+                m_diag.error(pattern.m_span, "'" + name_of(pattern.m_path[0]) + "' is not an enum, so '" + name_of(pattern.m_path[0]) + "::" + name_of(pattern.m_path[1]) + "' cannot be matched");
+            } else {
+                for (const EnumVariant &candidate: inner_enum->m_variants) {
+                    if (candidate.m_name == pattern.m_path[1]) inner_variant = &candidate;
+                }
+                if (inner_variant == nullptr) m_diag.error(pattern.m_span, "enum '" + name_of(pattern.m_path[0]) + "' has no variant '" + name_of(pattern.m_path[1]) + "'");
+            }
+            if (inner_variant != nullptr && pattern.m_has_bindings && pattern.m_bindings.size() != inner_variant->m_payload.size()) {
+                m_diag.error(pattern.m_span, "variant '" + name_of(pattern.m_path[0]) + "::" + name_of(pattern.m_path[1]) + "' carries " + std::to_string(inner_variant->m_payload.size()) +
+                                             " value(s), but the pattern binds " + std::to_string(pattern.m_bindings.size()));
+            }
+            const bool usable = inner_variant != nullptr && pattern.m_bindings.size() == inner_variant->m_payload.size();
+            const bool generic_inner = inner_enum != nullptr && !inner_enum->m_type_params.empty();
+            for (size_t i = 0; i < pattern.m_bindings.size(); ++i) {
+                const MatchBinding &binding = pattern.m_bindings[i];
+                if (binding.m_nested != nullptr) { check_nested(*binding.m_nested); continue; }
+                if (binding.m_ignored) continue;
+                if (lookup_in_current_scope(binding.m_name) != nullptr) {
+                    m_diag.error(binding.m_span, "'" + name_of(binding.m_name) + "' is bound twice in this pattern");
+                    continue;
+                }
+                declare(make_binding(binding.m_name, usable && !generic_inner ? inner_variant->m_payload[i] : nullptr, BindingKind::Immutable, binding.m_span));
+            }
+        };
+        const auto has_nested = [](const MatchArm &arm) {
+            return std::ranges::any_of(arm.m_bindings, [](const MatchBinding &b) { return b.m_nested != nullptr; });
+        };
         std::set<SymbolID> handled;
         bool wildcard_seen = false;
         bool scalar_match = false;     // some arm names values (`1 | 2`, a name) instead of enum variants
@@ -1482,8 +1530,8 @@ namespace fool {
                 }
                 if (variant == nullptr) {
                     m_diag.error(arm.m_span, "enum '" + name_of(arm.m_path[0]) + "' has no variant '" + name_of(arm.m_path[1]) + "'");
-                } else if (arm.m_guard != nullptr) {
-                    // a guarded arm may not run: it does not cover its variant
+                } else if (arm.m_guard != nullptr || has_nested(arm)) {
+                    // a guarded arm, or one with a pattern inside, may not run: it does not cover its variant
                 } else if (!handled.insert(variant->m_name).second) {
                     m_diag.error(arm.m_span, "variant '" + name_of(arm.m_path[0]) + "::" + name_of(arm.m_path[1]) +
                                              "' is already handled by an earlier arm");
@@ -1500,6 +1548,7 @@ namespace fool {
             if (variant != nullptr && arm.m_bindings.size() == variant->m_payload.size()) {
                 const bool generic = !arm_enum->m_type_params.empty();   // payload types name type parameters: left unknown
                 for (const auto& [binding, payload] : std::views::zip(arm.m_bindings, variant->m_payload)) {
+                    if (binding.m_nested != nullptr) { check_nested(*binding.m_nested); continue; }
                     if (binding.m_ignored) continue;
                     if (lookup_in_current_scope(binding.m_name) != nullptr) {
                         m_diag.error(binding.m_span, "'" + name_of(binding.m_name) + "' is bound twice in this pattern");
@@ -1509,6 +1558,7 @@ namespace fool {
                 }
             } else {
                 for (const MatchBinding &binding: arm.m_bindings) {   // arity error: still declare the names so the body is checked
+                    if (binding.m_nested != nullptr) { check_nested(*binding.m_nested); continue; }
                     if (!binding.m_ignored && lookup_in_current_scope(binding.m_name) == nullptr) {
                         declare(make_binding(binding.m_name, nullptr, BindingKind::Immutable, binding.m_span));
                     }
