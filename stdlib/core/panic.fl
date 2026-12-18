@@ -1,4 +1,5 @@
-module std:core;
+module std:core:panic;
+#import @std:core:string_view;
 
 #import @std:core:sys:sys_panic;
 

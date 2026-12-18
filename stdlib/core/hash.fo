@@ -1,4 +1,5 @@
-module std:core;
+module std:core:hash;
+#import @std:core:interfaces;
 
 /*
    `DefaultHasher` is the hash generator of `HashMap` unless another is named: every word and byte fed to it is mixed into a 64-bit state

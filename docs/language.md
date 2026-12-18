@@ -82,7 +82,11 @@ The project root is the nearest folder above the file that holds a `fool.toml`, 
   such file exists but a folder does, the import covers every file directly inside that folder (not sub-folders): `@std:core`
   is all of `stdlib/core/*`. The standard library does not rely on that: each of its folders has a facade file beside it
   (`stdlib/core.fo`, `stdlib/io.fo`, ...) that `pub #import`s the folder's units one by one, so `#import @std:core;` reads that file
-  and a new unit has to be listed there (a test checks the lists). Files named by an import that were not indexed from a search root are loaded from disk.
+  and a new unit has to be listed there (a test checks the lists).
+  Each unit of `stdlib/core` is a module of its own (`std:core:vec`, `std:core:heap`, ...) that imports exactly the units it uses
+  (`vec.fo` imports `allocator`, `iter` and `interfaces`; `vec.fl` adds `heap` and `panic`), so a dependency such as `Vec` on the
+  heap is written down and cannot be a cycle. A module cannot import itself: files that name the same module already see each
+  other's `pub` declarations, which is what the standard library avoids by naming one module per unit. Files named by an import that were not indexed from a search root are loaded from disk.
 - **What it brings in.** The `pub` declarations of exactly those files (plus the private ones, which then fail with a
   "private" error when used). Names are used unqualified, or with the last path segment in front (`store::make()`).
 - **`{a, b} from path`** brings in only those names. Each must exist in the named files and be usable from here

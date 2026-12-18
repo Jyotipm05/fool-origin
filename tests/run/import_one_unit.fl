@@ -1,0 +1,17 @@
+/*
+   Run test: one unit of the core library can be imported alone, here with a selective import. `Vec` brings in its own
+   dependencies (allocator, heap, iterators, panics); the program sees only the name it selected. Returns 9 - 9 = 0.
+*/
+// expect-exit: 0
+
+module tests:run:import_one_unit;
+
+#import {Vec} from @std:core:vec;
+
+fn main() -> i32 {
+    var v = Vec<i32>::create();
+    v.push(4); v.push(5);
+    var n: i32 = 0;
+    for (x in v) { n = n + x; }
+    return n - 9;
+}

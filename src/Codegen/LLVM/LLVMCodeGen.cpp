@@ -264,8 +264,8 @@ private:
             return name;
         }
         if (name_of(t.m_name) == "StringView") {   // a string literal's type when the program does not import the library's own class
-            m_type_defs["%\"std:core.StringView\""] = "{ ptr, i64 }";
-            return "%\"std:core.StringView\"";
+            m_type_defs["%\"std:core:string_view.StringView\""] = "{ ptr, i64 }";
+            return "%\"std:core:string_view.StringView\"";
         }
         throw Unsupported("the type '" + m_module.m_types.text(id) + "' (the other library types are not emitted yet)");
     }

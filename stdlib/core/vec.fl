@@ -1,4 +1,7 @@
-module std:core;
+module std:core:vec;
+#import @std:core:heap;
+#import @std:core:iter;
+#import @std:core:panic;
 
 impl Vec<T, A> {
     ctor create() {

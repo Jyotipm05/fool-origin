@@ -1,4 +1,5 @@
-module std:core;
+module std:core:span;
+#import @std:core:iter;
 
 pub class Span<T> {
     pub ptr: *T;

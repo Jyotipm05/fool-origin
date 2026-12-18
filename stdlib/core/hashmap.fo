@@ -1,4 +1,7 @@
-module std:core;
+module std:core:hashmap;
+#import @std:core:allocator;
+#import @std:core:hash;
+#import @std:core:interfaces;
 
 /*
    A hash map from keys to values, with open addressing (linear probing) over a power-of-two number of slots. Three arrays share the
@@ -52,4 +55,50 @@ pub class HashMap<K: Hashable, V, H: Hasher = DefaultHasher, A: Allocator = Glob
     fn hashKey(this &const self, key: &const K) -> u64;
     fn locate(this &const self, key: &const K) -> usize;
     fn rebuild(this &self, slots: usize);
+}
+
+/*
+   Iteration over a `HashMap`: `for (&e in map)` / `for (&const e in map)`. Each step gives an entry with `key()` (read-only) and
+   `value()`. The order is the order of the slots (not the order of insertion), and it changes when the map grows.
+   Like the other iterators these point into the map: inserting or removing while looping over it is a mistake.
+*/
+
+/* An entry of a walk that may change the values: `value()` can be assigned through (`e.value() = 3`). */
+pub class MapEntry<K, V> {
+    keyRef: *const K;
+    valueRef: *V;
+
+    pub fn key(this &const self) -> &const K;
+    pub fn value(this &self) -> &V;
+}
+
+/* An entry of a read-only walk. */
+pub class ConstMapEntry<K, V> {
+    keyRef: *const K;
+    valueRef: *const V;
+
+    pub fn key(this &const self) -> &const K;
+    pub fn value(this &const self) -> &const V;
+}
+
+/* The default walk over a map (`HashMap::iter`). */
+pub class MapIter<K: Hashable, V, H: Hasher, A: Allocator> {
+    map: *HashMap<K, V, H, A>;
+    slot: usize;
+    entry: MapEntry<K, V>;
+
+    pub static fn over(map: *HashMap<K, V, H, A>) -> MapIter<K, V, H, A>;
+    pub fn hasNext(this &const self) -> bool;
+    pub fn next(this &self) -> &MapEntry<K, V>;
+}
+
+/* The read-only walk over a map (`HashMap::constIter`). */
+pub class ConstMapIter<K: Hashable, V, H: Hasher, A: Allocator> {
+    map: *const HashMap<K, V, H, A>;
+    slot: usize;
+    entry: ConstMapEntry<K, V>;
+
+    pub static fn over(map: *const HashMap<K, V, H, A>) -> ConstMapIter<K, V, H, A>;
+    pub fn hasNext(this &const self) -> bool;
+    pub fn next(this &self) -> &const ConstMapEntry<K, V>;
 }

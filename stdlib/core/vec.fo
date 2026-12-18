@@ -1,4 +1,7 @@
-module std:core;
+module std:core:vec;
+#import @std:core:allocator;
+#import @std:core:interfaces;
+#import @std:core:iter;
 
 /*
    A growable array. `data` points at `capacity` slots of which the first `length` hold values; a vector that never held a value owns

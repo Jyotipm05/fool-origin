@@ -1,4 +1,4 @@
-module std:core;
+module std:core:result;
 
 /*
    `Result<T, E>` is a value of type `T` (`Ok`) or an error of type `E` (`Err`); it is what `T!E` means in a type
