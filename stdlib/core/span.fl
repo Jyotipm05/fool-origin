@@ -1,5 +1,4 @@
-module std:core:span;
-#import @std:core:iter;
+module core;
 
 impl Span<T> {
     fn iter() -> Iter<T> {

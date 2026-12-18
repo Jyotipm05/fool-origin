@@ -1,0 +1,6 @@
+// A part name is one name in brackets.
+module negative[];   // expect-error: names no part
+
+#import [a:b];   // expect-error: a part name is one name, not a path
+
+fn main() -> i32 { return 0; }

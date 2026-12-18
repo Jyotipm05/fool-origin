@@ -1139,7 +1139,7 @@ size_t MacroExpander::expand_call(const std::vector<Token>& tokens, size_t name_
     if (found == scope.end()) {
         if (m_reported.insert({call_span.m_start.m_line, call_span.m_start.m_column}).second) {
             m_diag.error(call_span, "unknown macro '" + spelled + "' (it is declared with 'macro " + name +
-                                    "(...) -> ...' in this module, or `pub` in a module that this file imports)");
+                                    "(...) -> ...' in this file, `mod` in this module, `pkg` in a module of this package that this file imports, or `pub` in any module it imports)");
         }
         if (target == nullptr) out.insert(out.end(), tokens.begin() + static_cast<std::ptrdiff_t>(name_at - 1), tokens.begin() + static_cast<std::ptrdiff_t>(next));
         return next;

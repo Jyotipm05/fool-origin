@@ -79,6 +79,8 @@ public:
     void write_module(const ModuleAST& m) {
         sym(m.m_module_name);
         span(m.m_span);
+        span(m.m_module_span);
+        sym(m.m_module_part);
         count(m.m_parameters.size());
         for (const ModuleParam& p : m.m_parameters) {
             sym(p.m_name);
@@ -160,6 +162,7 @@ private:
             span(p.m_span);
             boolean(p.m_is_pub);
             boolean(p.m_is_mod);
+            boolean(p.m_is_pkg);
             boolean(p.m_is_const);
             constraint(p.m_where);
         }
@@ -366,6 +369,7 @@ private:
         sym(d->m_module);
         boolean(d->m_is_pub);
         boolean(d->m_is_mod);
+        boolean(d->m_is_pkg);
         sym(d->m_namespace);
         // DeclNode::m_file is deliberately not stored: it names the path the file has *now*, and the
         // driver assigns it after loading (a renamed file with identical content still hits the cache).
@@ -505,6 +509,8 @@ public:
         auto* m = m_arena.create<ModuleAST>();
         m->m_module_name = sym();
         m->m_span = span();
+        m->m_module_span = span();
+        m->m_module_part = sym();
         uint32_t n = count(1);
         for (uint32_t i = 0; i < n && m_ok; ++i) {
             ModuleParam p;
@@ -668,6 +674,7 @@ private:
             p.m_span = span();
             p.m_is_pub = boolean();
             p.m_is_mod = boolean();
+            p.m_is_pkg = boolean();
             p.m_is_const = boolean();
             p.m_where = constraint();
             out.push_back(p);
@@ -1038,6 +1045,7 @@ private:
         d->m_module = sym();
         d->m_is_pub = boolean();
         d->m_is_mod = boolean();
+        d->m_is_pkg = boolean();
         d->m_namespace = sym();
 
         switch (tag) {

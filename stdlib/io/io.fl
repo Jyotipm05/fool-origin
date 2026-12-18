@@ -1,10 +1,10 @@
-module std:io;
+module io;
 #import @std:core;
 #import @std:io:sys:file;
 
 impl IO {
     fn print(msg: StringView) {
-        sys_file::stdout_write(msg.bytes, msg.length);
+        file::stdout_write(msg.bytes, msg.length);
     }
 
     fn println(msg: StringView) {
@@ -13,7 +13,7 @@ impl IO {
     }
 
     fn eprint(msg: StringView) {
-        sys_file::stderr_write(msg.bytes, msg.length);
+        file::stderr_write(msg.bytes, msg.length);
     }
 
     fn eprintln(msg: StringView) {
@@ -59,7 +59,7 @@ impl IO {
         var any: bool = false;
         var cell: u8 = 0;
         while (true) {
-            var got: isize = sys_file::stdin_read(&cell, 1);
+            var got: isize = file::stdin_read(&cell, 1);
             if (got <= 0) {
                 return any;
             }

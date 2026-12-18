@@ -1,0 +1,17 @@
+module engine<FAST = 0>;
+
+#import [impl];
+
+@if (FAST == 1)
+pub fn speed() -> i32 {
+    return 7;
+}
+
+@if (FAST == 0)
+pub fn speed() -> i32 {
+    return 3;
+}
+
+pub fn total() -> i32 {
+    return speed() + impl_value();
+}

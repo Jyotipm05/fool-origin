@@ -1,7 +1,4 @@
-module std:core:hashmap;
-#import @std:core:allocator;
-#import @std:core:hash;
-#import @std:core:interfaces;
+module core;
 
 /*
    A hash map from keys to values, with open addressing (linear probing) over a power-of-two number of slots. Three arrays share the

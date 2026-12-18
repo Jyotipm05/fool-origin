@@ -1,4 +1,4 @@
-module std:core:string_view;
+module core;
 
 impl StringView {
     fn fromRaw(raw: *const char8, len: usize) -> StringView {

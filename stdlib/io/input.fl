@@ -1,4 +1,4 @@
-module std:io;
+module io;
 #import @std:core;
 #import @std:io:sys:file;
 
@@ -42,7 +42,7 @@ impl Input {
         var base: *u8 = self.block.asPtr();
         var got: isize = 0;
         if self.source == InputSource::Stdin {
-            got = sys_file::stdin_read(base, BLOCK_SIZE);
+            got = file::stdin_read(base, BLOCK_SIZE);
         } else {
             var window: Span<u8> = Span<u8> { ptr: base, length: BLOCK_SIZE };
             got = self.file.read(&window);

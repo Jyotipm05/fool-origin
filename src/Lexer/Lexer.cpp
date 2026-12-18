@@ -31,6 +31,7 @@ const char* token_kind_to_str(TokenKind kind) {
         case TokenKind::KwPub: return "pub";
         case TokenKind::KwPriv: return "priv";
         case TokenKind::KwMod: return "mod";
+        case TokenKind::KwPkg: return "pkg";
         case TokenKind::KwNamespace: return "namespace";
         case TokenKind::KwClass: return "class";
         case TokenKind::KwInterface: return "interface";
@@ -214,6 +215,7 @@ TokenKind Lexer::classify_keyword(std::string_view text) {
     if (text == "pub")       return TokenKind::KwPub;
     if (text == "priv")      return TokenKind::KwPriv;
     if (text == "mod")       return TokenKind::KwMod;
+    if (text == "pkg")       return TokenKind::KwPkg;
     if (text == "namespace") return TokenKind::KwNamespace;
     if (text == "class")     return TokenKind::KwClass;
     if (text == "interface")   return TokenKind::KwInterface;

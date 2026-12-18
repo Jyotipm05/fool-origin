@@ -197,9 +197,19 @@ namespace fool {
                                         const std::string &name) const {
         if (m_pass0.is_accessible(decl, m_diag.current_file())) return;
         const std::string file = std::filesystem::path(std::string(decl->m_file)).filename().string();
-        m_diag.error(span, std::string(what) + " '" + name + "' is private to '" + file +
-                           "'; declare it `pub` to use it from another file");
-        note_declared_here(decl->m_file, decl->m_span, name);
+        const std::string module = name_of(decl->m_module).substr(0, name_of(decl->m_module).find('['));
+        if (m_pass0.is_package_visible(decl)) {
+            m_diag.error(span, std::string(what) + " '" + name + "' is visible only in its package (it is written `pkg`); declare it `pub` to use it from another package");
+            note_declared_here(decl->m_file, decl->m_span, name, "`pkg`");
+        } else if (m_pass0.is_module_visible(decl)) {
+            m_diag.error(span, std::string(what) + " '" + name + "' is visible only in its module '" + module +
+                               "' (it is written `mod`); declare it `pkg` or `pub` to use it from another module");
+            note_declared_here(decl->m_file, decl->m_span, name, "`mod`");
+        } else {
+            m_diag.error(span, std::string(what) + " '" + name + "' is private to '" + file +
+                               "'; declare it `pub` to use it from another file (or `mod` for this module, `pkg` for this package)");
+            note_declared_here(decl->m_file, decl->m_span, name);
+        }
     }
 
     /// A note at the private declaration, which lives in another file than the one being checked.
@@ -336,13 +346,16 @@ namespace fool {
         }
         if (sees_private_members(cls)) return;
         if (field.m_is_mod && m_pass0.is_own_module(cls->m_module)) return;
-        if (field.m_is_mod) {
-            m_diag.error(span, head + " is visible only in its module '" + name_of(cls->m_module) + "' (it is written `mod`)");
+        if (field.m_is_pkg && m_pass0.is_own_package(cls->m_module)) return;
+        if (field.m_is_pkg) {
+            m_diag.error(span, head + " is visible only in its package (it is written `pkg`)");
+        } else if (field.m_is_mod) {
+            m_diag.error(span, head + " is visible only in its module '" + name_of(cls->m_module).substr(0, name_of(cls->m_module).find('[')) + "' (it is written `mod`)");
         } else {
             m_diag.error(span, head + private_member_advice(cls, "use"));
         }
         note_declared_here(cls->m_file, field.m_span, name_of(field.m_name),
-                           field.m_is_mod ? "`mod`" : cls->m_is_struct ? "`priv`" : "without `pub`");
+                           field.m_is_pkg ? "`pkg`" : field.m_is_mod ? "`mod`" : cls->m_is_struct ? "`priv`" : "without `pub`");
     }
 
     void TypeCheckerPass2::check_method_access(const FunctionDeclNode *method, const SymbolID owner,
@@ -361,13 +374,19 @@ namespace fool {
             return declared->m_name == method->m_name && declared->m_is_mod;
         });
         if (is_mod && m_pass0.is_own_module(cls->m_module)) return;
+        const bool is_pkg = method->m_is_pkg || std::ranges::any_of(cls->m_methods, [&](const FunctionDeclNode *declared) {
+            return declared->m_name == method->m_name && declared->m_is_pkg;
+        });
+        if (is_pkg && m_pass0.is_own_package(cls->m_module)) return;
         const std::string name = name_of(owner) + "::" + name_of(method->m_name);
-        if (is_mod) {
-            m_diag.error(span, "method '" + name + "' is visible only in its module '" + name_of(cls->m_module) + "' (it is written `mod`)");
+        if (is_pkg) {
+            m_diag.error(span, "method '" + name + "' is visible only in its package (it is written `pkg`)");
+        } else if (is_mod) {
+            m_diag.error(span, "method '" + name + "' is visible only in its module '" + name_of(cls->m_module).substr(0, name_of(cls->m_module).find('[')) + "' (it is written `mod`)");
         } else {
             m_diag.error(span, "method '" + name + "'" + private_member_advice(cls, "call"));
         }
-        note_declared_here(method->m_file, method->m_span, name, is_mod ? "`mod`" : cls->m_is_struct ? "`priv`" : "without `pub`");
+        note_declared_here(method->m_file, method->m_span, name, is_pkg ? "`pkg`" : is_mod ? "`mod`" : cls->m_is_struct ? "`priv`" : "without `pub`");
     }
 
     bool TypeCheckerPass2::is_own_code(const ClassDeclNode *cls) const {

@@ -40,6 +40,8 @@ class Parser {
     SymbolID m_current_section{INVALID_SYMBOL_ID}; ///< Module named by the latest 'module' line
     SymbolID m_current_namespace{INVALID_SYMBOL_ID}; ///< Qualified name of the `namespace` being parsed (`a::b`), INVALID outside one
     bool m_namespace_pub{false};                   ///< Some enclosing `namespace` is `pub`: its members are public
+    bool m_namespace_pkg{false};                   ///< ... is `pkg`: its members are visible in the package
+    bool m_namespace_mod{false};                   ///< ... is `mod`: its members are visible in the module
     int m_speculation_depth{0};                    ///< >0: errors are swallowed and flagged instead
     bool m_speculation_failed{false};
     std::map<SymbolID, SymbolID> m_import_aliases;  ///< `#import {a} as {x} from ...`: `x` -> `a` for the names of types and paths of this file
@@ -146,12 +148,14 @@ private:
     void skip_macro_attribute(MacroPosition position);                 ///< `$[ ... ]`: balanced, recorded in the module
     void skip_macro_call(MacroPosition position);                      ///< `$name(...)`: balanced tokens, recorded in the module
     [[nodiscard]] bool at_macro_definition() const;                    ///< `macro name(`
-    void parse_macro_definition(bool is_pub, size_t begin);
+    void parse_macro_definition(bool is_pub, size_t begin, bool is_pkg = false, bool is_mod = false);
 
     // --- declarations (ParserDecl.cpp)
     DeclNode* parse_declaration();
     AttributeNode parse_attribute();
     void parse_module_header();
+    /// `[name]` after a module name or `#import`: the name of a part (one identifier). `before` is what precedes it, for messages.
+    SymbolID parse_part_name(const std::string& before);
     ImportDeclNode* parse_import();
     /// `#grant module, other:*;` or `#grant {a, b} to module;`
     GrantDeclNode* parse_grant();
@@ -172,7 +176,7 @@ private:
     void parse_impl(ModuleAST* module_ast);
     FunctionDeclNode* parse_ctor_or_dtor(SymbolID owner, const std::vector<GenericArg>& owner_args, bool in_impl);
     BlueprintDeclNode* parse_blueprint();
-    NamespaceDeclNode* parse_namespace(bool is_pub);
+    NamespaceDeclNode* parse_namespace(bool is_pub, bool is_pkg = false, bool is_mod = false);
     EnumDeclNode* parse_enum();
     VarDeclNode* parse_var_decl();
     void synchronize_declaration();

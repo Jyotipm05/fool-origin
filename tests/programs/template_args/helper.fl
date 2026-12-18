@@ -1,0 +1,5 @@
+#import engine;
+
+pub fn helper_value() -> i32 {
+    return speed() - 5;   /* 7 with FAST = 1 */
+}

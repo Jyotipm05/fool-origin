@@ -1,0 +1,7 @@
+module area;
+
+#import inner;
+
+pub fn square_area(side: i32) -> i32 {
+    return side * side + inner_bias();
+}

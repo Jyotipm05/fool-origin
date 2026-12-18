@@ -196,11 +196,35 @@ void assign_file_recursive(const std::vector<DeclNode*>& decls, std::string_view
     }
 }
 
+void assign_module_recursive(const std::vector<DeclNode*>& decls, SymbolID module) {
+    for (DeclNode* decl : decls) {
+        if (decl == nullptr) continue;
+        decl->m_module = module;
+        if (auto* ns = dynamic_cast<NamespaceDeclNode*>(decl)) assign_module_recursive(ns->m_declarations, module);
+        if (auto* blueprint = dynamic_cast<BlueprintDeclNode*>(decl)) assign_module_recursive(blueprint->m_declarations, module);
+        if (auto* cls = dynamic_cast<ClassDeclNode*>(decl)) {
+            for (FunctionDeclNode* method : cls->m_methods) method->m_module = module;
+        }
+        if (auto* iface = dynamic_cast<InterfaceDeclNode*>(decl)) {
+            for (FunctionDeclNode* method : iface->m_methods) method->m_module = module;
+        }
+        if (auto* block = dynamic_cast<ConditionalDeclBlock*>(decl)) {
+            for (const ConditionalDeclBranch& branch : block->m_branches) assign_module_recursive(branch.m_declarations, module);
+        }
+    }
+}
+
 } // namespace
 
 void assign_source_file(ModuleAST* module, std::string_view path) {
     auto& interner = StringInterner::get();
     assign_file_recursive(module->m_declarations, interner.resolve(interner.intern(path)));
+}
+
+void assign_source_module(ModuleAST* module, SymbolID name) {
+    module->m_module_name = name;
+    module->m_module_sections.assign(1, name);
+    assign_module_recursive(module->m_declarations, name);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -381,6 +405,8 @@ void SymbolTablePass0::register_declaration(DeclNode* decl) {
     if (auto* fn = dynamic_cast<FunctionDeclNode*>(decl)) {
         const SymbolID key = fn->m_owner != INVALID_SYMBOL_ID ? fn->m_name : qualify(fn->m_namespace, fn->m_name);
         if (fn->m_is_pub) m_pub_functions.emplace(fn->m_owner, key);
+        if (fn->m_is_pkg) m_pkg_functions.emplace(fn->m_owner, key);
+        if (fn->m_is_mod) m_mod_functions.emplace(fn->m_owner, key);
         if (fn->m_owner != INVALID_SYMBOL_ID) m_methods[fn->m_owner].push_back(fn);
         else m_functions[key].push_back(fn);
         if (fn->m_is_constx && fn->m_owner == INVALID_SYMBOL_ID) m_const_functions.emplace(key, fn);   // calls in the constant expressions that follow may run it
@@ -402,6 +428,8 @@ void SymbolTablePass0::register_declaration(DeclNode* decl) {
     } else if (auto* var = dynamic_cast<VarDeclNode*>(decl)) {
         const SymbolID key = qualify(var->m_namespace, var->m_name);
         if (var->m_is_pub) m_pub_globals.insert(key);
+        if (var->m_is_pkg) m_pkg_globals.insert(key);
+        if (var->m_is_mod) m_mod_globals.insert(key);
         auto existing = m_globals.find(key);
         if (existing != m_globals.end()) {
             // A constant may be repeated in the interface (.fo) and the implementation (.fl) as
@@ -428,6 +456,12 @@ void SymbolTablePass0::register_declaration(DeclNode* decl) {
             if (auto value = evaluator.evaluate(var->m_initializer)) m_definitions[key] = *value;
         }
     }
+}
+
+bool SymbolTablePass0::is_own_module(SymbolID module) const {
+    if (m_own_module == INVALID_SYMBOL_ID || module == m_own_module) return true;
+    const auto owner = [](std::string_view name) { return name.substr(0, name.find('[')); };
+    return owner(text_of(module)) == owner(text_of(m_own_module));
 }
 
 bool ImportedModule::admits_name(SymbolID key) const {
@@ -813,18 +847,19 @@ VarDeclNode* SymbolTablePass0::find_global_from(SymbolID current_namespace, Symb
     return find_global(name);
 }
 
-bool SymbolTablePass0::is_public(const DeclNode* decl) const {
-    if (decl == nullptr || decl->m_is_pub) return true;
+bool SymbolTablePass0::marked_by_twin(const DeclNode* decl, const Marks marks) const {
     auto twin = [&](const SymbolTablePass0& table) {
+        const auto& functions = marks == Marks::Pub ? table.m_pub_functions : marks == Marks::Pkg ? table.m_pkg_functions : table.m_mod_functions;
+        const auto& globals = marks == Marks::Pub ? table.m_pub_globals : marks == Marks::Pkg ? table.m_pkg_globals : table.m_mod_globals;
         if (const auto* fn = dynamic_cast<const FunctionDeclNode*>(decl)) {
             // Only functions registered in the table have twins: a method written inside a class body stands alone.
             const SymbolID key = fn->m_owner != INVALID_SYMBOL_ID ? fn->m_name : qualify(fn->m_namespace, fn->m_name);
             const auto& group = fn->m_owner != INVALID_SYMBOL_ID ? table.m_methods : table.m_functions;
             const auto found = group.find(fn->m_owner != INVALID_SYMBOL_ID ? fn->m_owner : key);
             if (found == group.end() || !std::ranges::contains(found->second, fn)) return false;
-            return table.m_pub_functions.contains({fn->m_owner, key});
+            return functions.contains({fn->m_owner, key});
         }
-        if (const auto* var = dynamic_cast<const VarDeclNode*>(decl)) return table.m_pub_globals.contains(qualify(var->m_namespace, var->m_name));
+        if (const auto* var = dynamic_cast<const VarDeclNode*>(decl)) return globals.contains(qualify(var->m_namespace, var->m_name));
         return false;
     };
     if (twin(*this)) return true;
@@ -834,11 +869,30 @@ bool SymbolTablePass0::is_public(const DeclNode* decl) const {
     return false;
 }
 
+bool SymbolTablePass0::is_public(const DeclNode* decl) const {
+    return decl == nullptr || decl->m_is_pub || marked_by_twin(decl, Marks::Pub);
+}
+
+bool SymbolTablePass0::is_package_visible(const DeclNode* decl) const {
+    return decl != nullptr && (decl->m_is_pkg || marked_by_twin(decl, Marks::Pkg));
+}
+
+bool SymbolTablePass0::is_module_visible(const DeclNode* decl) const {
+    return decl != nullptr && (decl->m_is_mod || marked_by_twin(decl, Marks::Mod));
+}
+
+bool SymbolTablePass0::is_own_package(SymbolID module) const {
+    if (m_module_packages == nullptr || module == INVALID_SYMBOL_ID) return true;
+    const auto found = m_module_packages->find(module);
+    return found != m_module_packages->end() && found->second == m_own_package;
+}
+
 bool SymbolTablePass0::is_accessible(const DeclNode* decl, std::string_view viewing_file) const {
     if (decl == nullptr || decl->m_file.empty() || viewing_file.empty()) return true;
     if (is_public(decl)) return true;
     if (unit_key(decl->m_file) == unit_key(viewing_file)) return true;
-    if (decl->m_is_mod && is_own_module(decl->m_module)) return true;
+    if (is_module_visible(decl) && is_own_module(decl->m_module)) return true;
+    if (is_package_visible(decl) && is_own_package(decl->m_module)) return true;
     // The name a `#friend {a, b}` selects: a function or constant by its own name, a method or static by its type's.
     SymbolID name = INVALID_SYMBOL_ID;
     if (const auto* fn = dynamic_cast<const FunctionDeclNode*>(decl)) name = fn->m_owner != INVALID_SYMBOL_ID ? fn->m_owner : fn->m_name;

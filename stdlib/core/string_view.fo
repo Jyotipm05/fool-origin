@@ -1,4 +1,4 @@
-module std:core:string_view;
+module core;
 
 pub class StringView {
     pub bytes: *const char8;   /* the UTF-8 code units (any sequence of them: a plain "..." literal is not checked) */

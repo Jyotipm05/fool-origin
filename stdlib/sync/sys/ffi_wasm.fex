@@ -1,4 +1,4 @@
-module std:sync:ffi;
+module sync:sys;
 #import @std:core;
 
 @target(arch = "wasm32")

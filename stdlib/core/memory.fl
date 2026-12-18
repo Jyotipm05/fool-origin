@@ -1,5 +1,4 @@
-module std:core:memory;
-#import @std:core:interfaces;
+module core;
 #import @std:core:sys:sys_mem;
 
 fn RawMemory::copy(dest: *u8, src: *const u8, bytes: usize) {

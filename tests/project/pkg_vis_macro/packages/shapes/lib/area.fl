@@ -1,0 +1,5 @@
+module area;
+
+pkg macro area_twice(x: expr) -> expr {
+    $x * 2
+}

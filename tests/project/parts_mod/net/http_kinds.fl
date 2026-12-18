@@ -1,0 +1,12 @@
+module net:http[kinds];
+
+pub struct Status {
+    mod code: i32;
+}
+
+pub fn make_status(code: i32) -> Status {
+    return Status { code: code };
+}
+
+// A part sees only what it imports, not the other files of its module.
+pub fn uses_base() -> i32 { return base(); }

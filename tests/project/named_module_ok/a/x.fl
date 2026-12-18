@@ -1,0 +1,4 @@
+module shared;
+
+// `base` is in b/y.fl: units of one module see each other without imports.
+pub fn twice_base() -> i32 { return base() * 2; }

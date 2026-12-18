@@ -1,4 +1,4 @@
-module std:core:heap;
+module core;
 
 /*
    Typed access to the C heap: `T` objects, not bytes. `allocate` and `reallocate` take a count of objects and return a null

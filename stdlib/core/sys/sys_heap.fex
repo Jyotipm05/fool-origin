@@ -1,4 +1,4 @@
-module std:core:sys_heap;
+module core:sys;
 
 /* The C library's heap: every hosted target and WASI have it. Memory of a collection that grows comes from here. */
 

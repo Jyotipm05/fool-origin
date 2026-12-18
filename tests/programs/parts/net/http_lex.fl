@@ -1,0 +1,13 @@
+module net:http[lex];
+
+pub struct Status {
+    mod code: i32;
+}
+
+pub fn make_status(code: i32) -> Status {
+    return Status { code: code };
+}
+
+pub fn token_count() -> i32 {
+    return 4;
+}

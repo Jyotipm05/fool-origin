@@ -4,7 +4,59 @@ What is still to build, what to improve, how to depend less on other languages w
 for Fool to compile itself. Section 10 of [language.md](language.md) ("What does not exist yet") and the status table in the
 README stay the source of truth for what works today; this file is the plan.
 
+The planned redesign of modules, visibility, platform files and `#friend` is in
+[design-modules-visibility.md](design-modules-visibility.md).
+
 Priorities: **P1** blocks real programs or self-hosting, **P2** is needed for a usable language, **P3** can wait.
+
+---
+
+## 0. Next up (most urgent)
+
+Finish the modules and visibility redesign before anything else in this file, in this order. The decisions (D1 to D5), what each
+step removes and how the finished steps were built are in [design-modules-visibility.md](design-modules-visibility.md): read its
+§2, §3 and §5, and §9 to §11 for how the done steps were built.
+
+Already done: declared modules, file modules and package-owned names (1a′); partitions `module m[part];` / `#import [part];`
+(1a″), including import template arguments reaching parts and `--build` compiling each module with the arguments the program's
+imports give it; `pkg` and top-level `mod` on declarations, members, namespaces and macros (1b).
+
+1. **P1 · 1c: finish the D2 visibility rules.**
+   - The methods of an `impl Interface for Type` block get the interface's visibility: an `impl` of a `pkg interface` gives
+     methods only the package can call. Today they are ordinary public methods of the type. Step 2 depends on this.
+   - A member is never more visible than its type: a `pub` field or method of a `pkg class` is usable only inside the package,
+     of a `mod class` only inside the module. No such check exists yet, so a `pub` function returning the type leaks its `pub`
+     members.
+   - Tests: positive and negative project fixtures (see `tests/project/pkg_vis_ok`, `pkg_vis_bad` for the pattern), including
+     `pkg` on a class, which no test covers yet.
+2. **P1 · Remove `#friend` and `#grant` (D5).** Syntax (all forms and the `pub #friend` / `pub #grant` errors); compiler
+   (`grant_covers`, `check_friend_grants` in `Sema/ModuleGraph.cpp`, `FriendAccess` / `m_friends` / `friend_sees` in
+   `Sema/SymbolTable.cpp`, the AST nodes, parser, `.flbmi` codec, the grants stored per module). Replace the tests
+   `tests/project/friend_ok`, `friend_grants`, `friend_private` and the friend/grant lines of `tests/negative/visibility_syntax.fl`
+   and `member_privacy.fl` with `pkg` / `pkg interface` cases (positive and negative). Remove the "Friends" section of
+   `language.md` §3. Error messages that still suggest `#friend` (for example `private_member_advice` in
+   `Sema/TypeChecker.cpp`) must point to `mod`, `pkg` or a `pkg interface` instead.
+3. **P1 · Dot qualifiers for platform files (D3).** The unit stem is the file name up to the first `.` (`_` is an ordinary
+   character: `my_wasm.fo` is the unit `my_wasm`). A qualifier must be a known target key; an unknown one is an error that lists
+   them. Several qualifiers must all match (`tool.linux.x86_64.fl`); the same one twice is an error. A qualified file acts as if
+   wrapped in the matching `@target(...)`. `unit_key` loses its platform word list. Rename the `stdlib` files
+   (`event_loop_epoll.fl` → `event_loop.epoll.fl`, `file_posix.fl` → `file.posix.fl`, ...), give a clear error for the old
+   `_suffix` form for one release, and update the platform-suffix sentence of `language.md` §1.
+4. **P2 · `String` and `StringView` (D4).** `String::asView()` is the main conversion and `String::fromView(view)` builds one;
+   `string` uses `string_view`, never the reverse. Add `pub interface IntoString { fn toString(this &const self) -> String; }`
+   in the `string` unit with `impl IntoString for StringView;` so `view.toString()` works.
+
+Each step updates `language.md`, `source-structure.md`, the editor grammars (`editors/vscode`, `editors/clion`) when syntax
+changes, the design note's §5 (mark it done) and a "How step N was done" section, and passes the whole test suite.
+
+Recorded limits, not planned: `--build` compiles one copy of each module, so two imports asking for different template
+arguments are an error (one copy per argument set needs per-instance symbol names); private access from another package is
+not possible (a test-only `@testable #import` could be added later, not designed).
+
+Working notes: build with `cmake --build build/release-LLVM --target foolc` and run the suite with `ctest` in that folder
+(`-R foolc_project --output-on-failure` for one group; failing case names are in `Testing/Temporary/LastTest.log`). Run `foolc`
+from the repository root, since `@std:` resolves against `--std-root` (default `stdlib`). Class members come first with the
+`m_` prefix; keep `BMI_FORMAT_VERSION` at 1 until release; source files mix CRLF and LF, so keep each file's line endings.
 
 ---
 

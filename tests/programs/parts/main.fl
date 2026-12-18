@@ -1,0 +1,12 @@
+/*
+   Program test: a module split into parts. `net:http` imports its parts `[parse]` and `[lex]` and re-exports `token_count` of
+   `[lex]`; `[parse]` imports `[lex]` too. `Status` is declared in the part `[lex]` with a `mod` field that `net:http` reads:
+   `mod` covers every part of a module.
+*/
+// expect-exit: 47
+
+#import net:http;
+
+fn main() -> i32 {
+    return fetch() + token_count();   /* 43 + 4 */
+}

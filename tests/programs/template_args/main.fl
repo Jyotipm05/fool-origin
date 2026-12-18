@@ -1,0 +1,12 @@
+/*
+   Program test: a build uses the template arguments the program's imports give a module, and its parts get the same ones.
+   `helper` imports `engine` without arguments: that accepts the arguments `main` asks for.
+*/
+// expect-exit: 39
+
+#import engine<FAST = 1>;
+#import helper;
+
+fn main() -> i32 {
+    return total() + helper_value();   /* 7 + 30, then 2 */
+}

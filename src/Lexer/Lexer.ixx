@@ -41,7 +41,8 @@ enum class TokenKind : uint16_t {
     KwModule,        ///< 'module'
     KwPub,           ///< 'pub'
     KwPriv,          ///< 'priv' a struct member usable only in its file unit (struct members are public otherwise)
-    KwMod,           ///< 'mod' a member usable in every file of its module
+    KwMod,           ///< 'mod' a declaration or member usable in every file of its module
+    KwPkg,           ///< 'pkg' a declaration or member usable in every module of its package
     KwNamespace,     ///< 'namespace'
     KwClass,         ///< 'class'
     KwInterface,     ///< 'interface' a nominal set of functions a type promises with `impl Interface for Type`

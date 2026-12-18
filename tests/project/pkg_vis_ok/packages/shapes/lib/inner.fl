@@ -1,0 +1,5 @@
+module inner;
+
+pkg fn inner_bias() -> i32 {
+    return 0;
+}

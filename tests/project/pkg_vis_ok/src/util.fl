@@ -1,0 +1,25 @@
+module util;
+
+pkg fn util_pkg() -> i32 {
+    return util_mod() + 1;
+}
+
+mod fn util_mod() -> i32 {
+    return 1;
+}
+
+pkg namespace geo {
+    fn twice(x: i32) -> i32 { return x * 2; }
+}
+
+pub struct Box {
+    pkg size: i32;
+}
+
+pkg macro triple(x: expr) -> expr {
+    $x * 3
+}
+
+mod macro one() -> expr {
+    1
+}

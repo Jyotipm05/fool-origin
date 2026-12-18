@@ -1,0 +1,8 @@
+// A file belongs to exactly one module: a second `module` line cannot switch to another module.
+module negative;
+
+fn first() -> i32 { return 1; }
+
+module other;   // expect-error: a file belongs to one module: this file already declared 'module negative;'
+
+fn second() -> i32 { return 2; }

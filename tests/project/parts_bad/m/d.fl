@@ -1,0 +1,6 @@
+// Parts of one module may not import each other in a cycle.
+module m[d];
+
+#import [c];
+
+pub fn d() -> i32 { return 4; }

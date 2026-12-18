@@ -1,4 +1,4 @@
-module std:io;
+module io;
 #import @std:core;
 
 /*

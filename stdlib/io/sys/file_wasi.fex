@@ -1,5 +1,4 @@
-module std:io:sys_file;
-#import ffi;
+module io:sys;
 
 struct CioVec {
     buf: *const u8;
@@ -10,21 +9,21 @@ struct CioVec {
 pub fn stdout_write(buf: *const char8, len: usize) {
     var iov = CioVec { buf: @reinterpret_cast<*const u8>(buf), buf_len: len };
     var written: usize = 0;
-    wasi_ffi::wasi_fd_write(1, &iov as *const void, 1, &written);
+    wasi_fd_write(1, &iov as *const void, 1, &written);
 }
 
 @target(os = "wasi")
 pub fn stderr_write(buf: *const char8, len: usize) {
     var iov = CioVec { buf: @reinterpret_cast<*const u8>(buf), buf_len: len };
     var written: usize = 0;
-    wasi_ffi::wasi_fd_write(2, &iov as *const void, 1, &written);
+    wasi_fd_write(2, &iov as *const void, 1, &written);
 }
 
 @target(os = "wasi")
 pub fn stdin_read(buf: *u8, len: usize) -> isize {
     var iov = CioVec { buf: buf, buf_len: len };
     var read_bytes: usize = 0;
-    var status = wasi_ffi::wasi_fd_read(0, &iov as *const void, 1, &read_bytes);
+    var status = wasi_fd_read(0, &iov as *const void, 1, &read_bytes);
     if status != 0 { return -1; }
     return read_bytes as isize;
 }

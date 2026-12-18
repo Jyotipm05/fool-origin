@@ -185,7 +185,6 @@ if (BUILD_TESTING)
     #    @target / @if / platform file selection (wasm/wasi are not listed: the stdlib has no std::io / std::net backend
     #    for them yet), under the borrow checker, with the .flbmi round trip, with every HIR-lowered function built into a
     #    verified MIR graph, and with the bound calls of examples/03_middle_defaults.
-    fool_case(workspace ok "standard library facades" @CMAKE@ -DSTDLIB=@SOURCE@/stdlib -P @SOURCE@/tests/check_std_facades.cmake)
     fool_case(workspace ok "check" @FOOLC@ --project -I stdlib -I examples)
     foreach(TARGET_TRIPLE linux-aarch64 darwin-aarch64 windows-x86_64)
         fool_case(workspace ok "check for ${TARGET_TRIPLE}" @FOOLC@ --project --target ${TARGET_TRIPLE} -I stdlib -I examples)
@@ -224,6 +223,25 @@ if (BUILD_TESTING)
     add_project_test(foolc_project_cycle cycle "circular module dependency" "project;negative")
     add_project_test(foolc_project_unresolved unresolved "unresolved import" "project;negative")
     add_project_test(foolc_project_bad_template bad_template "has no template parameter" "project;negative")
+    # Modules: a unit with no `module` line is a module of its own; units that write the same `module` line form one module,
+    # in any folders; a `module` line may not take a file module's name; a unit's files are in one module; a name may not be
+    # both a file and a folder; only one unit of a module writes its template parameters.
+    add_project_test(foolc_project_file_modules file_modules "2 module.s. from 2 file.s.*, 0 error" "project;positive")
+    add_project_test(foolc_project_named_module_ok named_module_ok "2 module.s. from 3 file.s.*, 0 error" "project;positive")
+    add_project_test(foolc_project_module_clash module_clash "module 'util' is named by the 'module' line of '[^']*other.fl' and is also the module of '[^']*util.fl'" "project;negative")
+    add_project_test(foolc_project_unit_split unit_split "the files of one unit are in one module: this file is in '(data|store)', but 'data' is already in '(store|data)'" "project;negative")
+    add_project_test(foolc_project_module_ambiguous module_ambiguous "import 'util' is ambiguous: .* is both a file .* and a folder" "project;negative")
+    add_project_test(foolc_project_module_params_twice module_params_twice "module 'shared' already has template parameters" "project;negative")
+    # Parts: `module m[part];` files are imported only by files of `m`, with `#import [part];`; a part sees only what it imports.
+    add_project_test(foolc_project_parts_outside parts_outside "'net:http_parse' is the part 'parse' of module 'net:http': only files of that module may import it" "project;negative")
+    add_project_test(foolc_project_parts_file_module parts_bad "'#import \\[x\\]' imports a part of this file's own module, but this file has no 'module' line" "project;negative")
+    add_project_test(foolc_project_parts_missing parts_bad "module 'm' has no part 'missing'" "project;negative")
+    add_project_test(foolc_project_parts_self parts_bad "part 'b' of module 'm' imports itself" "project;negative")
+    add_project_test(foolc_project_parts_cycle parts_bad "circular module dependency: m\\[(c|d)\\] -> m\\[(d|c)\\] -> m\\[(c|d)\\]" "project;negative")
+    add_project_test(foolc_project_parts_mod parts_mod "field 'code' of 'Status' is visible only in its module 'net:http' \\(it is written `mod`\\)" "project;negative")
+    add_project_test(foolc_project_parts_isolated parts_mod "http_kinds.fl:[0-9]+:[0-9]+: error: call to undeclared function 'base'" "project;negative")
+    add_project_test(foolc_project_parts_args parts_args "3 module.s. from 3 file.s. for [^ ]+ .2 instantiation.s.., 0 error" "project;positive")
+    add_project_test(foolc_project_parts_args_error parts_args_error "http_impl.fl:6:12: error: .*not_declared.*note: errors above occurred in instantiation 'net:http<FAST=1>@[^']*' .in its part 'net:http\\[impl\\]'" "project;negative")
     # An interface (.fo) without an implementation file (.fl) is valid; calls across the import are still type-checked.
     add_project_test(foolc_project_interface_only interface_only "2 module.s. from 2 file.s.*, 0 error" "project;positive")
     add_project_test(foolc_project_import_type_mismatch import_type_mismatch
@@ -290,6 +308,13 @@ if (BUILD_TESTING)
     fool_case(packages ok "toml selftest" @FOOLC@ --toml-selftest EXTRA "toml selftest: ok .*manifest selftest: ok")
     # Only what is imported is loaded: the unused package next to `shapes` has a syntax error and is never read.
     add_package_test(foolc_pkg_local pkg_local "project geometry-app 0.3.0.*shapes 1 -> tests/project/pkg_local/packages/shapes.*checked 2 module.s. from 2 file.s.*, 0 error" "project;packages;positive")
+    # A package's `module` lines are written without the package: `module shapes:area;` in the package `shapes` is an error.
+    add_package_test(foolc_pkg_module_prefix pkg_module_prefix "a 'module' line is written without its package: write 'module area;'" "project;packages;negative")
+    # `pkg` names are visible in every module of their package (also inside an installed package), `mod` names in every file
+    # of their module; both hold for functions, namespaces, fields and macros.
+    add_package_test(foolc_pkg_vis_ok pkg_vis_ok "checked 4 module.s. from 5 file.s.*, 0 error" "project;packages;positive")
+    add_package_test(foolc_pkg_vis_bad pkg_vis_bad "main.fl:7:12: error: function 'util_mod' is visible only in its module 'util' .it is written `mod`.*main.fl:7:25: error: function 'area_pkg' is visible only in its package .it is written `pkg`.; declare it `pub` to use it from another package.*main.fl:7:38: error: function 'area_mod' is visible only in its module 'shapes:area'.*3 error" "project;packages;negative")
+    add_package_test(foolc_pkg_vis_macro pkg_vis_macro "main.fl:7:12: error: unknown macro '.area_twice' .*`pkg` in a module of this package" "project;packages;negative")
     add_package_test(foolc_pkg_global pkg_global "collections:.*pkg_global/collection.*mathx 2 -> tests/project/pkg_global/collection/mathx.*localtool [*] -> tests/project/pkg_global/packages/localtool.*checked 3 module.s. from 3 file.s.*, 0 error" "project;packages;positive")
     add_package_test(foolc_pkg_override pkg_override "tools -> tests/project/pkg_override/checkout/tools.*checked 2 module.s. from 2 file.s.*, 0 error" "project;packages;positive")
     add_package_test(foolc_pkg_chain pkg_chain "outer 1 -> tests/project/pkg_chain/packages/outer.*checked 3 module.s. from 3 file.s.*, 0 error" "project;packages;positive")
@@ -411,6 +436,10 @@ if (BUILD_TESTING)
               @FOOLC@ -q --build "${CMAKE_SOURCE_DIR}/tests/llvm/scalars.fl"
               -o "${CMAKE_BINARY_DIR}/tests_llvm/scalars${CMAKE_EXECUTABLE_SUFFIX}"
               EXTRA "the program has no 'fn main\\(\\)'")
+    fool_case(llvm fail "a build needs one set of template arguments per module"
+              @FOOLC@ -q --build "${CMAKE_SOURCE_DIR}/tests/build_fail/template_conflict/main.fl"
+              -o "${CMAKE_BINARY_DIR}/tests_llvm/template_conflict${CMAKE_EXECUTABLE_SUFFIX}"
+              EXTRA "module 'engine' is imported with different template arguments in one program: <FAST=1> \\([^)]*a.fl:1\\) and <FAST=2> \\([^)]*b.fl:1\\)")
     fool_case(llvm fail "a hash map key must be Hashable"
               @FOOLC@ --build "${CMAKE_SOURCE_DIR}/tests/build_fail/hashmap_key.fl"
               -o "${CMAKE_BINARY_DIR}/tests_llvm/hashmap_key${CMAKE_EXECUTABLE_SUFFIX}"

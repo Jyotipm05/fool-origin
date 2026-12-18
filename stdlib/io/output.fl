@@ -1,4 +1,4 @@
-module std:io;
+module io;
 #import @std:core;
 #import @std:io:sys:file;
 
@@ -109,9 +109,9 @@ impl Output {
 
     fn emit(text: StringView) {
         if self.target == OutputTarget::Stdout {
-            sys_file::stdout_write(text.bytes, text.length);
+            file::stdout_write(text.bytes, text.length);
         } else if self.target == OutputTarget::Stderr {
-            sys_file::stderr_write(text.bytes, text.length);
+            file::stderr_write(text.bytes, text.length);
         } else {
             self.file.writeText(text);
         }

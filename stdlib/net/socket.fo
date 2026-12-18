@@ -1,4 +1,4 @@
-module std:net;
+module net;
 #import @std:core;
 
 pub class TcpSocket {
