@@ -1,0 +1,65 @@
+/*
+   Run test: a `match` that is a value on an enum that owns a value needing a drop (a `Token` with a destructor, a `String`). The arm
+   that names the payload owns it and drops it when its value is made; an arm that returns the payload moves it out; the result of the
+   match may itself need a drop. Returns the number of mistakes found.
+*/
+// expect-exit: 0
+
+module tests:run:match_value_drops;
+
+#import @std:core;
+
+var live: i32 = 0;
+
+class Token {
+    id: i32;
+    pub ctor make(this &out self, id: i32);
+    pub fn value(this &const self) -> i32;
+    dtor(this &self);
+}
+
+impl Token {
+    ctor make(id: i32) { self.id = id; live = live + 1; }
+    fn value() -> i32 { return self.id; }
+    dtor() { live = live - 1; }
+}
+
+enum Fail { Bad, Worse }
+
+fn valueOf(t: &const Token) -> i32 { return t.value(); }   // `id` is private to `Token`
+
+fn make(n: i32) -> Token!Fail {
+    if (n < 0) { return Result::Err(Fail::Bad); }
+    return Result::Ok(Token::make(n));
+}
+
+fn read(r: Token!Fail) -> i32 {
+    return match r { Result::Ok(t) => valueOf(&t), Result::Err(e) => -1 };
+}
+
+fn unwrapOr(r: Token!Fail, fallback: i32) -> Token {
+    return match r { Result::Ok(t) => t, Result::Err(e) => Token::make(fallback) };
+}
+
+fn greeting(r: String!Fail) -> usize {
+    var n = match r { Result::Ok(s) => s.len(), Result::Err(e) => 0 };
+    return n;
+}
+
+fn main() -> i32 {
+    var bad: i32 = 0;
+    if (read(make(7)) != 7) { bad = bad + 1; }
+    if (live != 0) { bad = bad + 10; }            /* the payload was dropped in its arm */
+    if (read(make(-1)) != -1) { bad = bad + 100; }
+    if (live != 0) { bad = bad + 1000; }
+    {
+        var kept = unwrapOr(make(3), 9);          /* moved out of the arm */
+        if (live != 1 || valueOf(&kept) != 3) { bad = bad + 1; }
+        var other = unwrapOr(make(-1), 9);        /* built by the other arm */
+        if (live != 2 || valueOf(&other) != 9) { bad = bad + 1; }
+    }
+    if (live != 0) { bad = bad + 10; }
+    var text: String!Fail = Result::Ok(String::fromView("hello"));
+    if (greeting(text) != 5) { bad = bad + 1; }
+    return bad;
+}

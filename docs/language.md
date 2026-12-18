@@ -1017,8 +1017,8 @@ Loops are checked until the state settles, so moving a variable inside a loop th
 Values that do not need dropping (numbers, pointers, references, views, plain structs of them) are copied as before. An optional of
 a droppable type (`Token?`) is not supported yet and is an error. An enum payload that needs dropping is fine (`String!E`): the enum
 is dropped with its variable, a `match` statement that names the payload owns it and drops it at the end of the arm unless it is moved,
-and a payload left unnamed (`_`, or a `_` arm) is dropped by the `match`. A `match` that is a value cannot take such an enum apart yet
-(use the statement form).
+and a payload left unnamed (`_`, or a `_` arm) is dropped by the `match`. A `match` that is a value works too, as long as it is
+in an expression statement, a declaration or a `return` (the rule of `try`); elsewhere (a condition) use the statement form.
 
 For a type that owns raw memory, three operations work on one element at a time without the rules above: `@ptr_write(p, value)`
 initializes the memory at `p` without dropping what was there; `@ptr_read(p)` moves the value out and leaves the memory as it
@@ -1330,8 +1330,8 @@ match command {          // a `StringView` or `String`
 - Strings are compared with `equals`, so the value must be a `String` or `StringView`.
 - A match on values or with guards is written out as a sequence of tests, so as a value it follows the same rule as `try`: it
   must be in an expression statement, a declaration or a `return`, not in a condition, a loop head, an arm or the right side
-  of `&&` / `||`. An enum whose payload needs a drop (a `String`) cannot have guards yet: it would take the payload apart
-  once per guard; test it in the arm instead.
+  of `&&` / `||`. An enum whose payload needs a drop (a `String`) cannot have guards yet (the arm would own the
+  payload before the guard decides); test the condition inside the arm instead. A value-form `match` on such an enum is fine.
 
 #### `match` as an expression
 
