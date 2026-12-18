@@ -1,4 +1,9 @@
-module std:core;
+module std:core:string;
+#import @std:core:heap;
+#import @std:core:interfaces;
+#import @std:core:memory;
+#import @std:core:panic;
+#import @std:core:string_view;
 
 impl String<A> {
     ctor create() {

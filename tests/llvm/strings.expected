@@ -1,7 +1,7 @@
 ; ModuleID = 'tests:llvm:strings'
 source_filename = "tests:llvm:strings"
 
-%"std:core.StringView" = type { ptr, i64 }
+%"std:core:string_view.StringView" = type { ptr, i64 }
 
 @.str.0 = private unnamed_addr constant [7 x i8] c"hello\0A\00"
 @.str.1 = private unnamed_addr constant [38 x i8] c"tab:\09 quote:\22 backslash:\5C nul:\00 hex:A\00"
@@ -44,10 +44,10 @@ bb0:
 
 define i64 @"tests:llvm:strings.view"() {
 entry:
-  %l0 = alloca %"std:core.StringView"
+  %l0 = alloca %"std:core:string_view.StringView"
   br label %bb0
 bb0:
-  store %"std:core.StringView" { ptr @.str.2, i64 8 }, ptr %l0
+  store %"std:core:string_view.StringView" { ptr @.str.2, i64 8 }, ptr %l0
   ret i64 8
 }
 

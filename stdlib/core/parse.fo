@@ -1,4 +1,5 @@
-module std:core;
+module std:core:parse;
+#import @std:core:string_view;
 
 /*
    Numbers read from text. Each function takes the whole text (no spaces around it) and tells whether it was a number that fits

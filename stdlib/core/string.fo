@@ -1,4 +1,7 @@
-module std:core;
+module std:core:string;
+#import @std:core:allocator;
+#import @std:core:interfaces;
+#import @std:core:string_view;
 
 /*
    An owned, growable string of bytes (no terminating zero). The buffer, the length and the capacity are private: only these methods

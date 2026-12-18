@@ -1,4 +1,4 @@
-module std:core;
+module std:core:interfaces;
 
 /// Nominal contract for types supporting equality comparisons
 pub interface Equatable<T> {

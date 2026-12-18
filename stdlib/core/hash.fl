@@ -1,4 +1,5 @@
-module std:core;
+module std:core:hash;
+#import @std:core:interfaces;
 
 impl Hasher for DefaultHasher {
     static fn start() -> DefaultHasher {

@@ -1,4 +1,4 @@
-module std:core;
+module std:core:atomic;
 
 pub enum MemoryOrder {
     Relaxed,
