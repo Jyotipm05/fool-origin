@@ -36,7 +36,7 @@ P2 item "bounds on `impl Interface for Box<T>`".
 
 ### Control flow and patterns
 - **P1** Iteration over collections: `for (x in v)` done for `Vec` and `Span` (four forms; `iter()` is the one required walk, mutable or read-only; `constIter()` is the extra read-only walk beside a mutable `iter()`). Left: `HashMap` iteration, ranges (`a..b`), a ruleset (`Iterable`) naming the protocol, adaptors (`map`, `filter`, `enumerate`).
-- **P1** Matching: integers, characters, booleans, strings, ranges, `|` and guards are done. Left: nested patterns, guards on enums whose payloads need a drop, a match value in conditions.
+- **P1** Matching: integers, characters, booleans, strings, ranges, `|` and guards are done. Nested patterns are done too. Left: guards and nested patterns on enums whose payloads need a drop, exhaustiveness of inner patterns, a match value in conditions.
 - **P2** `++` / `--`.
 - **P2** Error handling, done: `T!E`, `Result`, `try expr` with `From` conversion. Left: `try { } catch (e: E) { }` blocks, `void!E`, a panic that can be caught at a task boundary, fallible allocation (`try v.push(x)`), more than one `From` per type.
 
@@ -214,8 +214,8 @@ Steps 1–2 first (they make "hello world" independent of the C runtime), then 8
 - **Collections:** `HashMap` exists (generic over hasher and allocator); `HashSet`, sorting and `HashMap` iteration remain. The C++ compiler leans on `std::unordered_map`
   everywhere.
 - **Enums with droppable payloads and full pattern matching.** Done: droppable payloads, integers, characters, strings, ranges, `|`,
-  guards. A `match` that is a value on an enum with droppable payloads works. Left (**P1**, they block AST and HIR enums): guards on
-  such enums, nested patterns. AST, HIR and MIR
+  guards. A `match` that is a value on an enum with droppable payloads works. Nested patterns (`Some(Shape::Circle(r))`, `Num(0)`) are done. Left (**P1**, it blocks AST and HIR enums): guards and nested
+  patterns on enums with droppable payloads. AST, HIR and MIR
   nodes are naturally enums with payloads.
 - **Error handling** with propagation: done (`T!E`, `try`; section 1).
 - **Generics checked against bounds and usable across modules** (`Vec<Node>` defined in `std:core`, used everywhere).

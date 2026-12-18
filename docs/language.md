@@ -1289,7 +1289,25 @@ match shape {
   errors. The value must be the enum the arms name.
 - A `match` that starts a statement is the statement form above: it has no value, and a function whose every arm returns
   counts as returning on all paths. Anywhere an expression is expected, `match` is an expression (next section).
-- Not yet: nested patterns (`Some(Shape::Circle(r))`). Generic enums match like any other.
+- A payload position may hold a pattern of its own (see below). Generic enums match like any other.
+
+#### Patterns inside patterns
+
+A payload can be taken apart further, and compared with values:
+
+```fool
+match found {
+    Found::Some(Shape::Circle(r)) if r > 10 => { big(r); }
+    Found::Some(Shape::Rect(w, 0)) => { flat(w); }          // a value in a payload: `0`, `'a'..='z'`, `1 | 2`, `"text"`
+    Found::Some(_) => { }
+    Found::Nothing => { }
+}
+```
+
+- Arms are tried in order; an arm runs when every part of its pattern matches (and its guard holds).
+- An arm with a pattern inside does not cover its variant by itself: the same variant needs an arm with plain names or `_`
+  (the compiler lists the variants that are not covered). Which values an inner pattern misses is not checked.
+- Like guards, patterns inside patterns are not supported yet on an enum that owns a value needing a drop (a `String` payload).
 
 #### Matching on values, and guards
 

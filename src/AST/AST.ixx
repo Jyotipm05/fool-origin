@@ -451,11 +451,15 @@ public:
     ForStmt() = default;
 };
 
-/// A name bound by a `match` arm: `r` in `Shape::Circle(r)`; `_` binds nothing.
+struct MatchArm;
+
+/// A name bound by a `match` arm: `r` in `Shape::Circle(r)`; `_` binds nothing. Or a pattern inside the pattern
+/// (`Some(Shape::Circle(r))`, `Token::Num(0)`): then `m_nested` holds it (only its pattern fields are used).
 struct MatchBinding {
     // 1. Member variables
     SymbolID m_name{INVALID_SYMBOL_ID};
     bool m_ignored{false};
+    MatchArm* m_nested{nullptr};
     SourceSpan m_span;
 };
 
