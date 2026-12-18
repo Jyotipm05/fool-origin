@@ -143,11 +143,20 @@ std::string Parser::parse_module_path() {
 }
 
 void Parser::parse_module_header() {
+    const Token keyword = current();
     advance(); // 'module'
     std::string path = parse_module_path();
     SymbolID name = path.empty() ? INVALID_SYMBOL_ID : StringInterner::get().intern(path);
 
+    // `module net:http[parse];`: the file is a part of `net:http` that only the module's own files may import.
+    SymbolID part = INVALID_SYMBOL_ID;
+    if (check(TokenKind::OpenBracket)) part = parse_part_name("module " + path);
+
     std::vector<ModuleParam> params;
+    const bool has_params = check(TokenKind::Less);
+    if (has_params && part != INVALID_SYMBOL_ID) {
+        error_here("a part takes the template parameters of its module: write them on a plain 'module " + path + "<...>;' line");
+    }
     if (match(TokenKind::Less)) {
         while (!check(TokenKind::Greater) && !is_at_end()) {
             Token pname = consume(TokenKind::Identifier, "Expected module parameter name");
@@ -161,16 +170,46 @@ void Parser::parse_module_header() {
             if (!match(TokenKind::Comma)) break;
         }
         consume(TokenKind::Greater, "Expected '>' to close module parameter list");
+        if (check(TokenKind::OpenBracket)) {
+            error_here("a part takes the template parameters of its module: write 'module " + path + "[part];' without them");
+            parse_part_name("module " + path);
+        }
     }
     consume(TokenKind::Semicolon, "Expected ';' after module declaration");
 
     if (name == INVALID_SYMBOL_ID) return;
-    m_current_section = name;
-    if (m_current_module->m_module_name == INVALID_SYMBOL_ID) {
-        m_current_module->m_module_name = name;
-        m_current_module->m_parameters = std::move(params);
+    if (m_current_module->m_module_name != INVALID_SYMBOL_ID) {
+        // A module is a folder: a file belongs to exactly one, so a second `module` line cannot switch to another.
+        error(keyword.m_span, "a file belongs to one module: this file already declared 'module " +
+                              std::string(StringInterner::get().resolve(m_current_module->m_module_name)) + ";'");
+        return;
     }
+    m_current_section = name;
+    m_current_module->m_module_name = name;
+    m_current_module->m_module_span = span_from(keyword.m_span.m_start);
+    m_current_module->m_module_part = part;
+    if (part == INVALID_SYMBOL_ID) m_current_module->m_parameters = std::move(params);
     m_current_module->m_module_sections.push_back(name);
+}
+
+SymbolID Parser::parse_part_name(const std::string& before) {
+    advance();   // '['
+    if (check(TokenKind::CloseBracket)) {
+        error_here("'" + before + "[]' names no part: write one name in the brackets, e.g. '" + before + "[parse]'");
+        advance();
+        return INVALID_SYMBOL_ID;
+    }
+    if (!is_name_token(current())) {
+        error_here("Expected a part name after '" + before + "[', found '" + describe(current()) + "'");
+        return INVALID_SYMBOL_ID;
+    }
+    const std::string name(advance().m_raw_lexeme);
+    if (check(TokenKind::Colon) || check(TokenKind::DoubleColon)) {
+        error_here("a part name is one name, not a path: '" + before + "[" + name + "]'");
+        while (!check(TokenKind::CloseBracket) && !check(TokenKind::Semicolon) && !is_at_end()) advance();
+    }
+    consume(TokenKind::CloseBracket, "Expected ']' after the part name");
+    return StringInterner::get().intern(name);
 }
 
 std::string Parser::parse_import_path(ImportDeclNode& imp) {
@@ -179,6 +218,14 @@ std::string Parser::parse_import_path(ImportDeclNode& imp) {
         error_here(message);
         return std::string();
     };
+    if (check(TokenKind::OpenBracket)) {
+        // `[parse]`: a part of the importing file's own module
+        const SymbolID part = parse_part_name("#import ");
+        if (part == INVALID_SYMBOL_ID) return std::string();
+        imp.m_root = ImportRoot::Part;
+        imp.m_segments.push_back(part);
+        return "[" + std::string(StringInterner::get().resolve(part)) + "]";
+    }
     if (check(TokenKind::At)) {
         // `@std:` `@src:` `@lib:` `@sup:` (may repeat) `@pack:name:`
         while (check(TokenKind::At)) {
@@ -446,7 +493,7 @@ void Parser::skip_macro_call(MacroPosition position) {
     }
 }
 
-void Parser::parse_macro_definition(bool is_pub, size_t begin) {
+void Parser::parse_macro_definition(bool is_pub, size_t begin, bool is_pkg, bool is_mod) {
     const SourceLocation start = m_tokens[begin].m_span.m_start;
     advance(); // 'macro'
     // The first parse of a file is silent, and the definitions are gone from the second: keep what is wrong with them for the expansion to report.
@@ -464,6 +511,8 @@ void Parser::parse_macro_definition(bool is_pub, size_t begin) {
     }};
     MacroDef def;
     def.m_is_pub = is_pub;
+    def.m_is_pkg = is_pkg;
+    def.m_is_mod = is_mod;
     def.m_begin = begin;
     def.m_name = advance().m_symbol_id;
     advance(); // '('
@@ -810,17 +859,30 @@ DeclNode* Parser::parse_declaration() {
         attrs.push_back(parse_attribute());
     }
 
+    // Visibility of a top-level declaration: private to its file unit, or `mod` (its module), `pkg` (its package), `pub` (anyone).
     bool is_pub = false;
+    bool is_pkg = false;
+    bool is_mod = false;
     const size_t declaration_begin = m_cursor;
-    if (check(TokenKind::KwPub)) {
-        is_pub = true;
-        advance();
-        if (check(TokenKind::KwModule)) error_here("'pub' cannot be applied to 'module'");
+    if (check(TokenKind::KwPub) || check(TokenKind::KwPkg) || check(TokenKind::KwMod)) {
+        const std::string keyword(advance().m_raw_lexeme);
+        is_pub = keyword == "pub";
+        is_pkg = keyword == "pkg";
+        is_mod = keyword == "mod";
+        if (check(TokenKind::KwPub) || check(TokenKind::KwPkg) || check(TokenKind::KwMod)) {
+            error_here("a declaration has one of 'pub', 'pkg' and 'mod', not two");
+            advance();
+        }
+        if (check(TokenKind::KwModule)) error_here("'" + keyword + "' cannot be applied to 'module'");
+        if (!is_pub && (check(TokenKind::HashImport) || check(TokenKind::HashFriend) || check(TokenKind::HashGrant))) {
+            error_here("'" + keyword + "' cannot be applied to '" + describe(current()) + "'; write 'pub #import' to pass imported names on");
+            is_pkg = is_mod = false;
+        }
     }
 
     if (at_macro_definition()) {
         if (!attrs.empty()) error_here("a macro takes no attributes");
-        parse_macro_definition(is_pub, declaration_begin);
+        parse_macro_definition(is_pub, declaration_begin, is_pkg, is_mod);
         return nullptr;
     }
 
@@ -839,13 +901,9 @@ DeclNode* Parser::parse_declaration() {
             decl = parse_grant();
             is_pub = false;
             break;
-        case TokenKind::KwMod:
-            error_here("'mod' is written on a member of a class or struct; a top-level declaration is private to its file unit or 'pub'");
-            advance();
-            return nullptr;
         case TokenKind::KwNamespace:
             advance();
-            decl = parse_namespace(is_pub);
+            decl = parse_namespace(is_pub, is_pkg, is_mod);
             break;
         case TokenKind::KwFn:
             advance();
@@ -927,6 +985,8 @@ DeclNode* Parser::parse_declaration() {
         decl->m_module = m_current_section;
         decl->m_span = span_from(start);
         decl->m_is_pub = is_pub || m_namespace_pub;   // a member of a `pub namespace` is public
+        decl->m_is_pkg = is_pkg || m_namespace_pkg;   // ... of a `pkg namespace` is visible in the package
+        decl->m_is_mod = is_mod || m_namespace_mod;   // ... of a `mod namespace` is visible in the module
         decl->m_namespace = m_current_namespace;
     }
     return decl;
@@ -935,7 +995,7 @@ DeclNode* Parser::parse_declaration() {
 /// `namespace name { fn ...; constx ...; namespace inner { ... } }`; the keyword is already consumed. Members are
 /// functions, constants and nested namespaces: they carry the qualified namespace and are public when this namespace
 /// (or an enclosing one) is `pub`.
-NamespaceDeclNode* Parser::parse_namespace(bool is_pub) {
+NamespaceDeclNode* Parser::parse_namespace(bool is_pub, bool is_pkg, bool is_mod) {
     auto* ns = m_arena.create<NamespaceDeclNode>();
     Token name = consume(TokenKind::Identifier, "Expected namespace name");
     ns->m_name = name.m_symbol_id;
@@ -943,9 +1003,13 @@ NamespaceDeclNode* Parser::parse_namespace(bool is_pub) {
 
     const SymbolID outer_namespace = m_current_namespace;
     const bool outer_pub = m_namespace_pub;
+    const bool outer_pkg = m_namespace_pkg;
+    const bool outer_mod = m_namespace_mod;
     const std::string outer_text = outer_namespace == INVALID_SYMBOL_ID ? std::string() : std::string(StringInterner::get().resolve(outer_namespace)) + "::";
     m_current_namespace = StringInterner::get().intern(outer_text + std::string(StringInterner::get().resolve(ns->m_name)));
     m_namespace_pub = outer_pub || is_pub;
+    m_namespace_pkg = outer_pkg || is_pkg;
+    m_namespace_mod = outer_mod || is_mod;
 
     while (!check(TokenKind::CloseBrace) && !is_at_end()) {
         size_t before = m_cursor;
@@ -963,6 +1027,8 @@ NamespaceDeclNode* Parser::parse_namespace(bool is_pub) {
     consume(TokenKind::CloseBrace, "Expected '}' to close namespace");
     m_current_namespace = outer_namespace;
     m_namespace_pub = outer_pub;
+    m_namespace_pkg = outer_pkg;
+    m_namespace_mod = outer_mod;
     return ns;
 }
 
@@ -1637,19 +1703,21 @@ ClassDeclNode* Parser::parse_class(bool is_struct) {
 
         const SourceLocation member_start = current().m_span.m_start;
         // Visibility of a member: a class's members are private to the file unit unless written `pub`; a struct's are public unless
-        // written `priv`. `mod` makes a member usable in every file of the module. The keyword that restates the default is accepted
-        // and changes nothing.
+        // written `priv`. `mod` makes a member usable in every file of the module, `pkg` in every module of the package. The keyword
+        // that restates the default is accepted and changes nothing.
         const bool wrote_pub = match(TokenKind::KwPub);
         const bool wrote_priv = !wrote_pub && match(TokenKind::KwPriv);
         const bool wrote_mod = !wrote_pub && !wrote_priv && match(TokenKind::KwMod);
-        if (check(TokenKind::KwPub) || check(TokenKind::KwPriv) || check(TokenKind::KwMod)) {
-            if (wrote_pub || wrote_priv || wrote_mod) {
-                error_here("a member has one of 'pub', 'priv' and 'mod', not two");
+        const bool wrote_pkg = !wrote_pub && !wrote_priv && !wrote_mod && match(TokenKind::KwPkg);
+        if (check(TokenKind::KwPub) || check(TokenKind::KwPriv) || check(TokenKind::KwMod) || check(TokenKind::KwPkg)) {
+            if (wrote_pub || wrote_priv || wrote_mod || wrote_pkg) {
+                error_here("a member has one of 'pub', 'pkg', 'mod' and 'priv', not two");
                 advance();
             }
         }
-        const bool is_pub = wrote_pub || (is_struct && !wrote_priv && !wrote_mod);
+        const bool is_pub = wrote_pub || (is_struct && !wrote_priv && !wrote_mod && !wrote_pkg);
         const bool is_mod = wrote_mod;
+        const bool is_pkg = wrote_pkg;
         const bool is_static = match(TokenKind::KwStatic);
         bool is_async = check(TokenKind::KwAsync);
         if (is_async) advance();
@@ -1658,6 +1726,7 @@ ClassDeclNode* Parser::parse_class(bool is_struct) {
             if (VarDeclNode* var = parse_var_decl()) {
                 var->m_is_pub = is_pub;
                 var->m_is_mod = is_mod;
+                var->m_is_pkg = is_pkg;
                 var->m_span = SourceSpan{member_start, previous_end()};
                 const std::string outer = m_current_namespace == INVALID_SYMBOL_ID ? std::string() : std::string(StringInterner::get().resolve(m_current_namespace)) + "::";
                 var->m_namespace = StringInterner::get().intern(outer + std::string(StringInterner::get().resolve(cls->m_name)));
@@ -1676,6 +1745,7 @@ ClassDeclNode* Parser::parse_class(bool is_struct) {
                 fn->m_attributes = std::move(attrs);
                 fn->m_is_pub = is_pub;
                 fn->m_is_mod = is_mod;
+                fn->m_is_pkg = is_pkg;
                 cls->m_methods.push_back(fn);
             }
         } else if (match(TokenKind::KwFn)) {
@@ -1683,6 +1753,7 @@ ClassDeclNode* Parser::parse_class(bool is_struct) {
                 fn->m_attributes = std::move(attrs);
                 fn->m_is_pub = is_pub;
                 fn->m_is_mod = is_mod;
+                fn->m_is_pkg = is_pkg;
                 // The receiver tells a method from a static function; `static` makes the second kind easy to see.
                 if (is_static && fn->m_receiver.m_kind != ReceiverKind::None) {
                     error(fn->m_span, "a 'static fn' has no receiver: remove 'static' or the 'this' parameter of '" + std::string(StringInterner::get().resolve(fn->m_name)) + "'");
@@ -1698,6 +1769,7 @@ ClassDeclNode* Parser::parse_class(bool is_struct) {
             ParameterDecl field;
             field.m_is_pub = is_pub;
             field.m_is_mod = is_mod;
+            field.m_is_pkg = is_pkg;
             field.m_span.m_start = current().m_span.m_start;
             field.m_name = advance().m_symbol_id;
             advance(); // ':'

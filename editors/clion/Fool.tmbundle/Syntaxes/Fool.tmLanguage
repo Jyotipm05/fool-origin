@@ -226,7 +226,7 @@
 				</dict>
 				<dict>
 					<key>match</key>
-					<string>\b(fn|async|await|pub|priv|static|ctor|dtor)\b</string>
+					<string>\b(fn|async|await|pub|pkg|mod|priv|static|ctor|dtor)\b</string>
 					<key>name</key>
 					<string>keyword.declaration.function.fool</string>
 				</dict>

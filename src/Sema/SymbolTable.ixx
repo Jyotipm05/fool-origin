@@ -214,6 +214,10 @@ std::string unit_key(std::string_view file);
 /// so diagnostics point at the right file even when several files are analysed together.
 void assign_source_file(ModuleAST* module, std::string_view path);
 
+/// Records the module a file belongs to (its full name, see `ModuleGraphPass1::place_in_module`) on the file and on every
+/// declaration in it.
+void assign_source_module(ModuleAST* module, SymbolID name);
+
 // =============================================================================================
 // Pass 0: target pruning and out-of-order symbol collection
 // =============================================================================================
@@ -287,8 +291,17 @@ class SymbolTablePass0 {
     std::set<SymbolID> m_namespaces;                           ///< qualified names (`a`, `a::b`) of the namespaces of this module
     std::set<std::pair<SymbolID, SymbolID>> m_pub_functions;   ///< (owner, qualified name) of every function some declaration marks `pub`
     std::set<SymbolID> m_pub_globals;                          ///< qualified names of the globals some declaration marks `pub`
+    std::set<std::pair<SymbolID, SymbolID>> m_pkg_functions;   ///< ... marks `pkg`
+    std::set<SymbolID> m_pkg_globals;
+    std::set<std::pair<SymbolID, SymbolID>> m_mod_functions;   ///< ... marks `mod`
+    std::set<SymbolID> m_mod_globals;
     size_t m_pruned_count{0};
     SymbolID m_own_module{INVALID_SYMBOL_ID};   ///< the module collected (project mode); INVALID: every declaration counts as this module's
+    const std::map<SymbolID, std::string>* m_module_packages{nullptr};   ///< module -> its package (project mode); null: one package
+    std::string m_own_package;                                           ///< the package of the module collected
+    enum class Marks : uint8_t { Pub, Pkg, Mod };
+    /// Another declaration of the same function or constant (in this table or an imported one) carries the mark.
+    [[nodiscard]] bool marked_by_twin(const DeclNode* decl, Marks marks) const;
 
     /// A `#friend`: the unit that wrote it sees the private declarations of `m_units` (of `m_names` and their members when selective).
     struct FriendAccess {
@@ -359,11 +372,22 @@ public:
     /// Is the declaration marked `pub`, or does another declaration of the same function or constant (the `.fo` side of a `.fl`
     /// definition, say) mark it?
     [[nodiscard]] bool is_public(const DeclNode* decl) const;
-    /// Whether code in `viewing_file` may use `decl`: it is public, both live in the same privacy unit, it is a `mod` member of
-    /// this module, or the viewing unit is a `#friend` of the declaring one.
+    /// Is the declaration marked `pkg` / `mod`, by itself or by another declaration of the same function or constant?
+    [[nodiscard]] bool is_package_visible(const DeclNode* decl) const;
+    [[nodiscard]] bool is_module_visible(const DeclNode* decl) const;
+    /// Whether code in `viewing_file` may use `decl`: it is public, both live in the same privacy unit, it is `mod` and of this
+    /// module, it is `pkg` and of this package, or the viewing unit is a `#friend` of the declaring one.
     [[nodiscard]] bool is_accessible(const DeclNode* decl, std::string_view viewing_file) const;
-    /// `module` (a declaration's `m_module`) is the module being checked.
-    [[nodiscard]] bool is_own_module(SymbolID module) const { return m_own_module == INVALID_SYMBOL_ID || module == m_own_module; }
+    /// `module` (a declaration's `m_module`) is the module being checked, or a part of the same module (`net:http[parse]` and
+    /// `net:http` are one module for `mod`).
+    [[nodiscard]] bool is_own_module(SymbolID module) const;
+    /// `module` belongs to the package of the module being checked (always true when packages are not known: file mode).
+    [[nodiscard]] bool is_own_package(SymbolID module) const;
+    /// The packages of the modules (`ModuleGraphPass1::module_packages`) and the package of the module this table collects.
+    void set_packages(const std::map<SymbolID, std::string>* packages, std::string own) {
+        m_module_packages = packages;
+        m_own_package = std::move(own);
+    }
     /// The unit of `viewing_file` is a `#friend` of the unit of `declared_in` for the declaration (or member of the type) `name`.
     [[nodiscard]] bool friend_sees(std::string_view declared_in, SymbolID name, std::string_view viewing_file) const;
 
@@ -408,6 +432,7 @@ struct ModuleInstantiation {
     // 1. Member variables
     std::string m_key;      ///< Canonical text such as `examples::import_templates<ASIO_IOURING_ON=1>@linux-x86_64`
     ConstTable m_overrides;
+    std::vector<std::pair<SymbolID, std::string>> m_requested_by;   ///< each import that asked for it: its module and `file:line`
 };
 
 /// One module an import brings in, with the privacy units (files) the import's path named in it.
@@ -433,6 +458,7 @@ struct ModuleNode {
     SymbolID m_name{INVALID_SYMBOL_ID};
     std::vector<ModuleFile> m_files;
     std::vector<ModuleParam> m_parameters;
+    std::filesystem::path m_parameters_file;   ///< the one file whose `module` line wrote `m_parameters`
     std::vector<SymbolID> m_dependencies;
     std::vector<ModuleInstantiation> m_instantiations;
 
@@ -441,12 +467,24 @@ struct ModuleNode {
 };
 
 /**
+ * @struct ModulePackage
+ * @brief The package a source file belongs to, as far as module names are concerned.
+ */
+struct ModulePackage {
+    std::string m_name;                    ///< `std`, the `fool.toml` name or the installed folder; empty for a local root without `fool.toml`
+    bool m_local{true};                    ///< the project being built: its module names are printed without the package
+    std::filesystem::path m_source_root;   ///< where file-module names count from (`src` / `lib` of a package with `fool.toml`, else its root)
+    std::string m_key;                     ///< what `pkg` compares: the name for other packages, `local:<project folder>` for a local one
+};
+
+/**
  * @class ModuleGraphPass1
- * @brief Pass 1 Module Graph: indexes source roots by their declared `module` names, resolves
+ * @brief Pass 1 Module Graph: indexes source files by the module they belong to, resolves
  *        imports (including template arguments), and produces a topological compilation order.
- * @details Modules are identified by the name written in the `module` line, not by file path, so a
- *          module may span any number of files (`.fo` interface, `.fl` implementation, platform
- *          `.fex` overlays) and one file may open several module sections.
+ * @details A file's `module net:http;` line names its module; units of any folders of one package that name the same module form
+ *          it. A unit with no `module` line is a module of its own, named by its import path (`file_module_name`). A module
+ *          belongs to its package: other packages' modules are `<package>:<name>` (`std:core`), the local package's are `<name>`.
+ *          Units (same stem) are the privacy boundary inside a module.
  */
 class ModuleGraphPass1 {
     // 1. Member variables FIRST on top with 'm_' prefix
@@ -464,6 +502,11 @@ class ModuleGraphPass1 {
     mutable std::map<std::string, Manifest> m_manifests;   ///< `fool.toml` / `overwrite.toml` of each project folder, loaded on first use
     ResolveOptions m_resolve_options;                      ///< `--locked`, `--update-lock`
     mutable std::optional<Resolution> m_resolution;        ///< the packages' versions for the workspace, resolved on first use
+    std::map<std::string, std::string> m_unit_modules;     ///< unit (`unit_key`) -> its module, so a unit's files agree
+    std::map<std::string, std::filesystem::path> m_file_modules;    ///< modules of units without a `module` line -> one of their files
+    std::map<std::string, std::filesystem::path> m_named_modules;   ///< modules named by a `module` line -> the first file naming it
+    std::map<SymbolID, std::string> m_module_packages;     ///< module -> `ModulePackage::m_key` of its files, for `pkg`
+    std::map<std::string, std::vector<std::pair<std::filesystem::path, std::string>>> m_module_lines;   ///< package source root -> its files' `module` lines (read on demand)
     size_t m_indexed_files{0};
     BMICacheManager* m_cache{nullptr};   ///< optional `.flbmi` cache used instead of re-parsing unchanged files
 
@@ -493,8 +536,12 @@ public:
     void set_cache(BMICacheManager* cache) { m_cache = cache; }
     /// Parses every source file below the search paths that applies to the target.
     void index_search_paths();
-    /// Parses one file and registers it under every module section it declares.
+    /// Parses one file and registers it under its module (its `module` line, else its own file module).
     void add_source_file(const std::filesystem::path& path);
+    /// Puts a parsed file in its module: the name its `module` line declares, or its file-module name, prefixed with the package
+    /// unless the package is local. Reports a line that repeats its own package's name, records the module on the file and its
+    /// declarations (`assign_source_module`), and returns the full name; `named` says whether a `module` line chose it.
+    std::string place_in_module(ModuleAST* ast, const std::filesystem::path& path, bool* named = nullptr) const;
     /// How `fool.lock` is treated when the packages are resolved (before `index_search_paths`).
     void set_resolve_options(const ResolveOptions& options) { m_resolve_options = options; }
     /// Where `@std:` points (default `stdlib`).
@@ -524,6 +571,8 @@ public:
     [[nodiscard]] const std::vector<SymbolID>& get_compilation_order() const { return m_topological_order; }
     [[nodiscard]] const ModuleNode* get_module(SymbolID name) const;
     [[nodiscard]] const std::map<std::string, ModuleNode>& modules() const { return m_modules; }
+    /// The package of each module (what `pkg` visibility compares).
+    [[nodiscard]] const std::map<SymbolID, std::string>& module_packages() const { return m_module_packages; }
     [[nodiscard]] size_t indexed_file_count() const { return m_indexed_files; }
     [[nodiscard]] const TargetConfig& target() const { return m_target; }
 
@@ -534,8 +583,19 @@ private:
     [[nodiscard]] std::vector<size_t> match_files(const std::filesystem::path& base) const;
     /// Loads the files `base` names from disk (a unit, else a folder); true when it found any.
     bool load_from_disk(const std::filesystem::path& base);
+    /// `#import [part];` in a file of `module_name`: the part `owner[part]` of the same module, which must exist.
+    void resolve_part_import(ImportDeclNode& imp, const std::string& module_name, const std::string& spelled, std::set<std::string>& dependencies);
+    /// After a unit with a `module` line was loaded from disk: loads the other units of its package that write the same line,
+    /// since a named module's units use each other without imports.
+    void load_module_units(const std::filesystem::path& file);
     /// The project root for a file: the folder with `fool.toml` above it, else the search root holding it.
     [[nodiscard]] std::filesystem::path project_root(const std::filesystem::path& file) const;
+    /// The package of a file: `std` under the standard library root; the package folder in the project's `packages` folder or a
+    /// collection (its `fool.toml` name when it has one); else the local project, named by its `fool.toml` if it has one.
+    [[nodiscard]] ModulePackage package_of(const std::filesystem::path& file) const;
+    /// The module of a unit without a `module` line: its import path from the package's source root, folders and stem
+    /// (`src/net/util.fl` is `net:util`), without the package.
+    [[nodiscard]] std::string file_module_name(const std::filesystem::path& file) const;
     /// The nearest folder holding `fool.toml` at or above `dir`, written the way `dir` is (empty when there is none).
     [[nodiscard]] std::filesystem::path find_manifest_dir(const std::filesystem::path& dir) const;
     /// The projects behind the search paths, then those added with add_project, each once.

@@ -1,4 +1,4 @@
-module std:io;
+module io;
 #import @std:core;
 #import @std:io:sys:ffi;
 
@@ -15,14 +15,14 @@ impl File {
             creation = 4;        // OPEN_ALWAYS
         }
         var native: String = String::fromView(path);
-        var h = win32_ffi::CreateFileA(native.asCStr(), access, 0, 0 as *void, creation, 128, 0 as*void);
+        var h = ffi::CreateFileA(native.asCStr(), access, 0, 0 as *void, creation, 128, 0 as*void);
         return File { handle: h as i64, opened: (h as i64 != -1) };
     }
 
     fn read(buffer: &Span<u8>) -> isize {
         if !self.opened { return -1; }
         var read_bytes: u32 = 0;
-        var ok = win32_ffi::ReadFile(self.handle as *void, buffer.ptr, buffer.length as u32, &read_bytes, 0 as*void);
+        var ok = ffi::ReadFile(self.handle as *void, buffer.ptr, buffer.length as u32, &read_bytes, 0 as*void);
         if ok == 0 { return -1; }
         return read_bytes as isize;
     }
@@ -30,21 +30,21 @@ impl File {
     fn write(data: &const Span<u8>) -> isize {
         if !self.opened { return -1; }
         var written: u32 = 0;
-        var ok = win32_ffi::WriteFile(self.handle as *void, data.ptr, data.length as u32, &written, 0 as*void);
+        var ok = ffi::WriteFile(self.handle as *void, data.ptr, data.length as u32, &written, 0 as*void);
         if ok == 0 { return -1; }
         return written as isize;
     }
 
     fn close() {
         if self.opened {
-            win32_ffi::CloseHandle(self.handle as *void);
+            ffi::CloseHandle(self.handle as *void);
             self.opened = false;
         }
     }
 
     fn remove(path: StringView) -> bool {
         var native: String = String::fromView(path);
-        var ok = win32_ffi::DeleteFileA(native.asCStr());
+        var ok = ffi::DeleteFileA(native.asCStr());
         return ok != 0;
     }
 }

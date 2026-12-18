@@ -1,6 +1,4 @@
-module std:core:hashmap;
-#import @std:core:heap;
-#import @std:core:panic;
+module core;
 
 impl HashMap<K, V, H, A> {
     ctor create() {

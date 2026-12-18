@@ -1,4 +1,4 @@
-module std:sys;
+module sys;
 
 pub class Target {
     pub static fn isLinux() -> bool;

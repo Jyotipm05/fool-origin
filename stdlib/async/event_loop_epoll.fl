@@ -1,8 +1,8 @@
-module std:async;
+module async;
 #import @std:async:sys:ffi;
 
 fn EventLoop::init() -> EventLoop {
-    var fd = epoll_ffi::epoll_create1(0);
+    var fd = ffi::epoll_create1(0);
     return EventLoop { loop_fd: fd };
 }
 

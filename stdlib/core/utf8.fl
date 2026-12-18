@@ -1,7 +1,4 @@
-module std:core:utf8;
-#import @std:core:panic;
-#import @std:core:string;
-#import @std:core:string_view;
+module core;
 
 impl Utf8 {
     fn isValid(bytes: StringView) -> bool {

@@ -1,4 +1,4 @@
-module std:core:sys_mem;
+module core:sys;
 
 @target(os = "linux")
 @target(os = "darwin")

@@ -1,4 +1,4 @@
-module std:io;
+module io;
 #import @std:core;
 #import @std:io:sys:ffi;
 
@@ -11,30 +11,30 @@ impl File {
 
         /* The system wants a path that ends in a zero; a view of a longer text does not. */
         var native: String = String::fromView(path);
-        var fd = posix_ffi::c_open(native.asCStr(), flags, 438 /* 0666 */);
+        var fd = ffi::c_open(native.asCStr(), flags, 438 /* 0666 */);
         return File { handle: fd as i64, opened: (fd >= 0) };
     }
 
     fn read(buffer: &Span<u8>) -> isize {
         if !self.opened { return -1; }
-        return posix_ffi::c_read(self.handle as i32, buffer.ptr, buffer.length);
+        return ffi::c_read(self.handle as i32, buffer.ptr, buffer.length);
     }
 
     fn write(data: &const Span<u8>) -> isize {
         if !self.opened { return -1; }
-        return posix_ffi::c_write(self.handle as i32, data.ptr, data.length);
+        return ffi::c_write(self.handle as i32, data.ptr, data.length);
     }
 
     fn close() {
         if self.opened {
-            posix_ffi::c_close(self.handle as i32);
+            ffi::c_close(self.handle as i32);
             self.opened = false;
         }
     }
 
     fn remove(path: StringView) -> bool {
         var native: String = String::fromView(path);
-        var status: i32 = posix_ffi::c_unlink(native.asCStr());
+        var status: i32 = ffi::c_unlink(native.asCStr());
         return status == 0;
     }
 }

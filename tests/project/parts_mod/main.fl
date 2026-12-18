@@ -1,0 +1,7 @@
+// `mod` covers the parts of a module, not the modules that import it.
+#import net:http;
+
+fn main() -> i32 {
+    var s: Status = make_status(1);
+    return s.code;
+}

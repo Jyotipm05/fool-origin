@@ -1,4 +1,4 @@
-module left:api;
+module api;
 
 #import @pack:shapes:area;
 

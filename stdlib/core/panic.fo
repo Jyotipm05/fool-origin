@@ -1,5 +1,4 @@
-module std:core:panic;
-#import @std:core:string_view;
+module core;
 
 /*
    The way out of a program that broke a rule (an index out of bounds, memory that cannot be had): the message goes to the error

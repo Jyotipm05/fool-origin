@@ -1,0 +1,4 @@
+// No `module` line: this file is a module of its own, which has no parts.
+#import [x];
+
+fn main() -> i32 { return 0; }

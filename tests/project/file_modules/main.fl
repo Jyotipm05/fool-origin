@@ -1,0 +1,6 @@
+// No `module` lines: each unit is a module of its own, so `util` next to this file is an ordinary import.
+#import util;
+
+fn main() -> i32 {
+    return answer();
+}

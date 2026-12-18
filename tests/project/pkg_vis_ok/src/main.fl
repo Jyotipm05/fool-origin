@@ -1,0 +1,10 @@
+// `pkg` names are visible in every module of their package, `mod` names in every file of their module.
+module app;
+
+#import util;
+#import @pack:shapes:area;
+
+fn run() -> i32 {
+    var box = Box { size: 4 };
+    return util_pkg() + geo::twice(3) + box.size + square_area(2) + $triple(1);
+}

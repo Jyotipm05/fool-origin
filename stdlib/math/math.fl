@@ -1,4 +1,4 @@
-module std:math;
+module math;
 
 // Default scalar branch monomorphization
 fn Math<SIMD = false>::dotProduct(a: *const f32, b: *const f32, length: usize) -> f32 {

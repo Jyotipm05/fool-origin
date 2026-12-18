@@ -17,6 +17,7 @@ module;
 #include <fstream>
 #include <functional>
 #include <map>
+#include <optional>
 #include <ranges>
 #include <set>
 #include <sstream>
@@ -38,6 +39,12 @@ namespace fool {
 namespace {
 
 std::string_view text_of(SymbolID id) { return StringInterner::get().resolve(id); }
+
+/// The module a part belongs to: `net:http[parse]` -> `net:http`; any other name is its own owner.
+std::string_view owner_of(std::string_view module) {
+    const size_t bracket = module.find('[');
+    return bracket == std::string_view::npos ? module : module.substr(0, bracket);
+}
 
 /// The same folder written differently (relative, absolute, with `..`) gets the same key.
 std::string folder_key(const std::filesystem::path& dir) {
@@ -134,7 +141,7 @@ void ModuleGraphPass1::add_source_file(const std::filesystem::path& path) {
         return;
     }
 
-    if (!m_loaded.insert(path.lexically_normal().generic_string()).second) return; // already indexed
+    if (!m_loaded.insert(folder_key(path)).second) return; // already indexed (however the path is written)
 
     std::ifstream in(path, std::ios::binary);
     if (!in) {
@@ -182,30 +189,46 @@ void ModuleGraphPass1::add_source_file(const std::filesystem::path& path) {
         m_pending_macros.push_back(PendingMacroFile{m_files.size() - 1, std::move(macro_tokens), ast, {}});
     }
 
-    if (ast->m_module_sections.empty()) {
-        m_diag.error(SourceSpan{}, "file does not declare a module (expected 'module name;')");
-        return;
+    bool named = false;
+    const std::string module_name = place_in_module(ast, path, &named);
+    const SymbolID module_id = ast->m_module_name;
+    // The `.fo`, `.fl` and platform files of one unit are in one module.
+    const std::string unit = unit_key(path.string());
+    if (const auto [it, added] = m_unit_modules.try_emplace(unit, module_name); !added && it->second != module_name) {
+        m_diag.error(ast->m_module_span, "the files of one unit are in one module: this file is in '" + module_name + "', but '" +
+                                         std::filesystem::path(unit).filename().string() + "' is already in '" + it->second +
+                                         "'; write the same 'module' line in each of its files, or none");
     }
-
-    std::set<SymbolID> seen;
-    for (SymbolID section : ast->m_module_sections) {
-        if (!seen.insert(section).second) continue;
-        ModuleNode& node = m_modules[std::string(text_of(section))];
-        node.m_name = section;
-        node.m_files.push_back(ModuleFile{path, role, ast});
-
-        if (section != ast->m_module_name || ast->m_parameters.empty()) continue;
+    // A unit without a `module` line is a module of its own, so no `module` line may take that name.
+    auto& mine = named ? m_named_modules : m_file_modules;
+    const auto& other = named ? m_file_modules : m_named_modules;
+    mine.try_emplace(module_name, path);
+    if (const auto it = other.find(module_name); it != other.end()) {
+        const std::filesystem::path& line_file = named ? path : it->second;
+        const std::filesystem::path& plain_file = named ? it->second : path;
+        m_diag.error(named ? ast->m_module_span : SourceSpan{}, "module '" + module_name + "' is named by the 'module' line of '" +
+                                         line_file.generic_string() + "' and is also the module of '" + plain_file.generic_string() +
+                                         "', which has no 'module' line; rename one of them");
+    }
+    m_module_packages.try_emplace(module_id, package_of(path).m_key);
+    ModuleNode& node = m_modules[module_name];
+    node.m_name = module_id;
+    node.m_files.push_back(ModuleFile{path, role, ast});
+    if (!ast->m_parameters.empty()) {
         if (node.m_parameters.empty()) {
             node.m_parameters = ast->m_parameters;
-            continue;
-        }
-        bool same = node.m_parameters.size() == ast->m_parameters.size();
-        for (size_t i = 0; same && i < node.m_parameters.size(); ++i) {
-            same = node.m_parameters[i].m_name == ast->m_parameters[i].m_name;
-        }
-        if (!same) {
-            m_diag.error(ast->m_span, "module '" + std::string(text_of(section)) +
-                                      "' declares a different template parameter list than its other files");
+            node.m_parameters_file = path;
+        } else if (unit_key(node.m_parameters_file.string()) != unit_key(path.string())) {
+            m_diag.error(ast->m_module_span, "module '" + module_name + "' already has template parameters, written in '" +
+                                             node.m_parameters_file.generic_string() + "'; only one unit of a module may write them");
+        } else {
+            // The `.fo` and `.fl` of that unit both write the line: they must agree.
+            bool same = node.m_parameters.size() == ast->m_parameters.size();
+            for (size_t i = 0; same && i < node.m_parameters.size(); ++i) same = node.m_parameters[i].m_name == ast->m_parameters[i].m_name;
+            if (!same) {
+                m_diag.error(ast->m_module_span, "module '" + module_name + "' declares a different template parameter list than '" +
+                                                 node.m_parameters_file.generic_string() + "'");
+            }
         }
     }
 }
@@ -250,6 +273,129 @@ const Manifest& ModuleGraphPass1::manifest_for(const std::filesystem::path& dir)
     auto it = m_manifests.find(key);
     if (it == m_manifests.end()) it = m_manifests.emplace(key, load_manifest(dir, m_diag)).first;
     return it->second;
+}
+
+namespace {
+
+/// A folder or package name as one segment of a module name: characters that cannot be in a name become `_`.
+std::string name_segment(std::string_view text) {
+    std::string out;
+    for (const char c : text) out += (std::isalnum(static_cast<unsigned char>(c)) || c == '_') ? c : '_';
+    if (out.empty() || std::isdigit(static_cast<unsigned char>(out.front()))) out.insert(out.begin(), '_');
+    return out;
+}
+
+std::filesystem::path absolute_normal(const std::filesystem::path& path) {
+    std::error_code ec;
+    std::filesystem::path out = std::filesystem::absolute(path.empty() ? std::filesystem::path(".") : path, ec).lexically_normal();
+    if (out.filename().empty() && out.has_parent_path() && out != out.parent_path()) out = out.parent_path();
+    return out;
+}
+
+/// `dir` relative to `root` when it is `root` or inside it.
+std::optional<std::filesystem::path> inside(const std::filesystem::path& dir, const std::filesystem::path& root) {
+    const std::filesystem::path relative = dir.lexically_relative(root);
+    if (relative.empty()) return std::nullopt;
+    if (relative == ".") return std::filesystem::path{};
+    if (*relative.begin() == "..") return std::nullopt;
+    return relative;
+}
+
+} // namespace
+
+ModulePackage ModuleGraphPass1::package_of(const std::filesystem::path& file) const {
+    namespace fs = std::filesystem;
+    const fs::path dir = absolute_normal(file).parent_path();
+    std::error_code ec;
+
+    ModulePackage out;
+    fs::path root;   // the package root
+    if (inside(dir, absolute_normal(m_std_root))) {
+        out.m_name = "std";
+        out.m_local = false;
+        root = absolute_normal(m_std_root);
+    } else {
+        const fs::path project = absolute_normal(project_root(file));
+        const Manifest& manifest = manifest_for(project_root(file));
+        if (manifest.m_has_manifest) out.m_name = manifest.m_name;
+        root = project;
+        // A package installed in the project's `packages` folder or a collection.
+        std::vector<fs::path> installs{absolute_normal(manifest.packages_dir())};
+        for (const fs::path& collection : manifest.m_collections) installs.push_back(absolute_normal(collection.is_absolute() ? collection : project / collection));
+        for (const fs::path& install : installs) {
+            const auto relative = inside(dir, install);
+            if (!relative || relative->empty()) continue;
+            std::string folder = relative->begin()->string();
+            root = install / folder;
+            if (const size_t at = folder.find('@'); at != std::string::npos) folder.resize(at);   // `shapes@1.4.2` is the package `shapes`
+            out.m_name = folder;
+            out.m_local = false;
+            const Manifest& installed = manifest_for(root);
+            if (installed.m_has_manifest && !installed.m_name.empty()) out.m_name = installed.m_name;
+            break;
+        }
+        // A package with its own `fool.toml` that is not one of the projects being built (a path dependency, an override
+        // checkout, a collection) is a dependency too. In file mode there are no such projects: everything is local.
+        if (out.m_local && manifest.m_has_manifest) {
+            const std::vector<fs::path> projects = workspace_projects();
+            const std::string key = folder_key(project_root(file));
+            if (!projects.empty() && std::ranges::none_of(projects, [&](const fs::path& dir) { return folder_key(dir) == key; })) {
+                out.m_local = false;
+                if (out.m_name.empty()) out.m_name = project.filename().string();
+            }
+        }
+    }
+    if (!out.m_name.empty()) out.m_name = name_segment(out.m_name);
+    out.m_key = out.m_local ? "local:" + folder_key(project_root(file)) : out.m_name;
+
+    // File-module names count from the package's `src` or `lib` folder when the file is inside it (only a package with a
+    // `fool.toml` has that convention), else from the package root.
+    out.m_source_root = root;
+    const Manifest& manifest = manifest_for(root);
+    for (const std::string& name : {manifest.m_src, manifest.m_lib}) {
+        if (!manifest.m_has_manifest) break;
+        const fs::path candidate = (root / name).lexically_normal();
+        if (fs::is_directory(candidate, ec) && inside(dir, candidate)) {
+            out.m_source_root = candidate;
+            break;
+        }
+    }
+    return out;
+}
+
+std::string ModuleGraphPass1::file_module_name(const std::filesystem::path& file) const {
+    namespace fs = std::filesystem;
+    const fs::path dir = absolute_normal(file).parent_path();
+    std::string name;
+    if (const auto relative = inside(dir, package_of(file).m_source_root)) {
+        for (const fs::path& segment : *relative) name += name_segment(segment.string()) + ":";
+    }
+    // The unit's stem, without the platform suffix: `store_linux.fex` belongs to the unit `store`.
+    return name + name_segment(fs::path(unit_key(file.string())).filename().string());
+}
+
+std::string ModuleGraphPass1::place_in_module(ModuleAST* ast, const std::filesystem::path& path, bool* named) const {
+    const ModulePackage package = package_of(path);
+    const bool has_line = ast->m_module_name != INVALID_SYMBOL_ID;
+    if (named != nullptr) *named = has_line;
+    std::string declared = has_line ? std::string(text_of(ast->m_module_name)) : file_module_name(path);
+    if (has_line) {
+        // A module line is written without the package: the package is where the file is (`@std:`, `@pack:name:`).
+        const std::string first = declared.substr(0, declared.find(':'));
+        if (!package.m_name.empty() && first == package.m_name) {
+            const std::string rest = declared.size() > first.size() ? declared.substr(first.size() + 1) : std::string("...");
+            m_diag.error(ast->m_module_span, "a 'module' line is written without its package: write 'module " + rest +
+                                             ";' (this file is in the package '" + package.m_name + "', so the module is '" +
+                                             package.m_name + ":" + rest + "')");
+        } else if (package.m_local && first == "std") {
+            m_diag.error(ast->m_module_span, "'std' names the standard library: a module of this project cannot be called '" + declared + "'");
+        }
+    }
+    // A part is a module of its own in the graph, keyed `net:http[parse]`; `mod` and part imports treat it as `net:http`.
+    if (ast->m_module_part != INVALID_SYMBOL_ID) declared += "[" + std::string(text_of(ast->m_module_part)) + "]";
+    const std::string full = package.m_local ? declared : package.m_name + ":" + declared;
+    assign_source_module(ast, StringInterner::get().intern(full));
+    return full;
 }
 
 std::vector<std::filesystem::path> ModuleGraphPass1::workspace_projects() const {
@@ -372,6 +518,9 @@ std::filesystem::path ModuleGraphPass1::import_base(const ImportDeclNode& imp, c
             base = fs::is_directory(lib, ec) ? lib : found.m_root;
             break;
         }
+        case ImportRoot::Part:
+            error = "a part is not a path";   // resolved by module, before any path is made
+            return {};
         case ImportRoot::Drive: {
             std::string drive(text_of(imp.m_drive));
             for (char& c : drive) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
@@ -417,7 +566,62 @@ bool ModuleGraphPass1::load_from_disk(const std::filesystem::path& base) {
     if (found.empty()) scan(base, false);
     std::ranges::sort(found);
     for (const fs::path& file : found) add_source_file(file);
+    for (const fs::path& file : found) load_module_units(file);
     return !found.empty();
+}
+
+namespace {
+
+/// The name a file's `module` line declares (`module net:http;` -> `net:http`), read without parsing the file: the line comes
+/// before any declaration. Empty when the file has none.
+std::string declared_module_line(const std::filesystem::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    std::string line;
+    while (std::getline(in, line)) {
+        size_t i = line.find_first_not_of(" \t\r\xEF\xBB\xBF");
+        if (i == std::string::npos || line.compare(i, 2, "//") == 0) continue;
+        if (line.compare(i, 1, "#") == 0 || line.compare(i, 1, "@") == 0) continue;   // imports and attributes may come first
+        if (line.compare(i, 7, "module ") != 0) return {};
+        i = line.find_first_not_of(' ', i + 7);
+        if (i == std::string::npos) return {};
+        size_t end = i;
+        while (end < line.size() && (std::isalnum(static_cast<unsigned char>(line[end])) || line[end] == '_' || line[end] == ':')) ++end;
+        return line.substr(i, end - i);
+    }
+    return {};
+}
+
+} // namespace
+
+void ModuleGraphPass1::load_module_units(const std::filesystem::path& file) {
+    namespace fs = std::filesystem;
+    const std::string declared = declared_module_line(file);
+    if (declared.empty()) return;
+    const fs::path root = package_of(file).m_source_root;
+    auto [it, added] = m_module_lines.try_emplace(folder_key(root));
+    if (added) {
+        std::error_code ec;
+        for (auto entry = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec);
+             !ec && entry != fs::recursive_directory_iterator(); entry.increment(ec)) {
+            if (entry->is_directory(ec)) {
+                // Not other packages, nor build output and other hidden folders.
+                const std::string name = entry->path().filename().string();
+                if (name.starts_with('.') || name == "packages") entry.disable_recursion_pending();
+                continue;
+            }
+            FileRole role;
+            if (!entry->is_regular_file(ec) || !role_for_extension(entry->path(), role) || !m_target.file_applies(entry->path())) continue;
+            if (std::string line = declared_module_line(entry->path()); !line.empty()) it->second.emplace_back(entry->path(), std::move(line));
+        }
+        std::ranges::sort(it->second);
+    }
+    std::error_code ec;
+    const fs::path here = fs::current_path(ec);
+    for (const auto& [path, line] : it->second) {
+        if (line != declared) continue;
+        // Written the way the importing path was, so diagnostics do not switch between relative and absolute paths.
+        add_source_file(file.is_relative() && !ec ? path.lexically_proximate(here) : path);   // already loaded files are skipped there
+    }
 }
 
 void ModuleGraphPass1::check_friend_grants(const ImportDeclNode& imp, const std::string& spelled, const std::string& importer,
@@ -478,6 +682,7 @@ bool ModuleGraphPass1::resolve_imports() {
         std::vector<ImportDeclNode*> imports;
         collect_imports(m_files[i].m_ast->m_declarations, imports);
         for (ImportDeclNode* imp : imports) {
+            if (imp->m_root == ImportRoot::Part) continue;   // a part of a loaded module is loaded with it
             std::string ignored;
             const std::filesystem::path base = import_base(*imp, from, ignored);
             if (base.empty() || !match_files(base).empty()) continue;
@@ -495,6 +700,10 @@ bool ModuleGraphPass1::resolve_imports() {
             for (ImportDeclNode* imp : imports) {
                 if (imp->m_module != node.m_name) continue;
                 const std::string spelled(text_of(imp->m_module_path));
+                if (imp->m_root == ImportRoot::Part) {
+                    resolve_part_import(*imp, module_name, spelled, dependencies);
+                    continue;
+                }
                 std::string error;
                 const std::filesystem::path base = import_base(*imp, file.m_path, error);
                 if (base.empty()) {
@@ -507,6 +716,17 @@ bool ModuleGraphPass1::resolve_imports() {
                                               "' (looked for .fo, .fl and .fex files)");
                     continue;
                 }
+                {
+                    // A path names a unit (file stem) or a folder: one name may not be both in the same place.
+                    std::error_code ec;
+                    const std::string key = base.generic_string();
+                    const bool names_unit = std::ranges::any_of(matched, [&](size_t index) { return unit_key(m_files[index].m_path.string()) == key; });
+                    if (names_unit && std::filesystem::is_directory(base, ec)) {
+                        m_diag.error(imp->m_span, "import '" + spelled + "' is ambiguous: '" + base.generic_string() + "' is both a file (" +
+                                                  base.filename().string() + ".fo/.fl/.fex) and a folder; rename one of them");
+                        continue;
+                    }
+                }
 
                 // The modules the named files belong to, and which files of each the import covers.
                 std::map<std::string, std::set<std::string>> by_module;
@@ -515,6 +735,20 @@ bool ModuleGraphPass1::resolve_imports() {
                         by_module[std::string(text_of(section))].insert(unit_key(m_files[index].m_path.string()));
                     }
                 }
+                // A part's files may be named by path only from files of the part's own module.
+                const std::string_view own_owner = owner_of(module_name);
+                std::vector<std::string> foreign_parts;
+                for (const auto& [name, units] : by_module) {
+                    if (name != owner_of(name) && owner_of(name) != own_owner) foreign_parts.push_back(name);
+                }
+                if (!foreign_parts.empty() && foreign_parts.size() == by_module.size()) {
+                    const std::string& part = foreign_parts.front();
+                    m_diag.error(imp->m_span, "'" + spelled + "' is the part '" + part.substr(owner_of(part).size() + 1, part.size() - owner_of(part).size() - 2) +
+                                              "' of module '" + std::string(owner_of(part)) + "': only files of that module may import it; import the module instead");
+                    continue;
+                }
+                for (const std::string& part : foreign_parts) by_module.erase(part);   // a folder import skips the parts in it
+
                 ResolvedImport resolved;
                 for (auto& [name, units] : by_module) {
                     if (name == module_name) {
@@ -577,8 +811,10 @@ bool ModuleGraphPass1::resolve_imports() {
                 std::string key = target_name + "<" +
                                   join(rendered, ",", [](const auto& entry) { return entry.first + "=" + entry.second; }) +
                                   ">@" + target.to_string();
-                const bool exists = std::ranges::any_of(dep.m_instantiations, [&](const ModuleInstantiation& inst) { return inst.m_key == key; });
-                if (!exists) dep.m_instantiations.push_back(ModuleInstantiation{key, std::move(overrides)});
+                const std::string where = file.m_path.generic_string() + ":" + std::to_string(imp->m_span.m_start.m_line);
+                const auto existing = std::ranges::find_if(dep.m_instantiations, [&](const ModuleInstantiation& inst) { return inst.m_key == key; });
+                if (existing != dep.m_instantiations.end()) existing->m_requested_by.emplace_back(node.m_name, where);
+                else dep.m_instantiations.push_back(ModuleInstantiation{key, std::move(overrides), {{node.m_name, where}}});
             }
         }
 
@@ -587,22 +823,70 @@ bool ModuleGraphPass1::resolve_imports() {
             node.m_dependencies.push_back(StringInterner::get().intern(dependency));
         }
     }
+
+    // Parts take the template parameters of their module, and every set of arguments an import gives the module: a part is
+    // checked with the same arguments, under the module's instantiation key, so the module's check can find the part's.
+    for (auto& [module_name, node] : m_modules) {
+        const std::string_view owner = owner_of(module_name);
+        if (owner == module_name) continue;
+        const auto found = m_modules.find(std::string(owner));
+        if (found == m_modules.end()) continue;
+        node.m_parameters = found->second.m_parameters;
+        node.m_instantiations = found->second.m_instantiations;
+    }
     return m_diag.error_count() == errors_before;
+}
+
+void ModuleGraphPass1::resolve_part_import(ImportDeclNode& imp, const std::string& module_name, const std::string& spelled,
+                                           std::set<std::string>& dependencies) {
+    const std::string part(text_of(imp.m_segments.front()));
+    const std::string owner(owner_of(module_name));
+    // A file module has no parts: its name is its path, so only a `module` line can make a module with parts.
+    if (owner == module_name && !m_named_modules.contains(module_name)) {
+        m_diag.error(imp.m_span, "'#import " + spelled + "' imports a part of this file's own module, but this file has no 'module' line; "
+                                 "parts belong to a module named by one ('module name;')");
+        return;
+    }
+    const std::string target = owner + "[" + part + "]";
+    if (target == module_name) {
+        m_diag.error(imp.m_span, "part '" + part + "' of module '" + owner + "' imports itself");
+        return;
+    }
+    if (!m_modules.contains(target)) {
+        m_diag.error(imp.m_span, "module '" + owner + "' has no part '" + part + "' (no file writes 'module " + owner + "[" + part + "];')");
+        return;
+    }
+    if (!imp.m_template_args.empty()) {
+        m_diag.error(imp.m_span, "a part takes the template parameters of its module: remove the template arguments from '#import " + spelled + "'");
+    }
+    ResolvedImport resolved;
+    resolved.m_targets.push_back(ResolvedImportTarget{StringInterner::get().intern(target), {}});
+    m_resolved[&imp] = std::move(resolved);
+    dependencies.insert(target);
 }
 
 bool ModuleGraphPass1::expand_macros() {
     if (m_pending_macros.empty()) return true;
     const size_t errors_before = m_diag.error_count();
 
-    // What each file can call: its own macros, the `pub` ones of the other files of its modules, and the `pub` ones of what it imports.
+    // What each file can call: its own macros, the `pub`, `pkg` and `mod` ones of the other files of its module, and from what it
+    // imports the `pub` ones (and the `pkg` ones when that module is in the same package).
     // A `$( ... )` of a macro may also run the `constx fn` and use the constants of the same files.
     std::map<std::string, std::vector<const ModuleAST*>> const_sources;
     for (const PendingMacroFile& pending : m_pending_macros) {
         const ModuleFile& file = m_files[pending.m_file];
         MacroScope scope;
-        auto add = [&](const ModuleAST* ast, bool only_pub, const std::set<SymbolID>* names, const std::map<SymbolID, SymbolID>* aliases = nullptr) {
+        enum class Reach : uint8_t { File, Module, Package, Outside };
+        const auto package_of_module = [&](SymbolID module) {
+            const auto found = m_module_packages.find(module);
+            return found == m_module_packages.end() ? std::string() : found->second;
+        };
+        const std::string own_package = pending.m_first->m_module_sections.empty() ? std::string() : package_of_module(pending.m_first->m_module_sections.front());
+        auto add = [&](const ModuleAST* ast, Reach reach, const std::set<SymbolID>* names, const std::map<SymbolID, SymbolID>* aliases = nullptr) {
             for (const MacroDef& def : ast->m_macros) {
-                if (only_pub && !def.m_is_pub) continue;
+                const bool visible = reach == Reach::File || def.m_is_pub || (def.m_is_pkg && reach != Reach::Outside) ||
+                                     (def.m_is_mod && reach == Reach::Module);
+                if (!visible) continue;
                 if (names != nullptr && !names->contains(def.m_name)) continue;
                 scope.emplace(def.m_name, &def);
                 if (aliases != nullptr) {
@@ -612,14 +896,14 @@ bool ModuleGraphPass1::expand_macros() {
                 }
             }
         };
-        add(pending.m_first, false, nullptr);
+        add(pending.m_first, Reach::File, nullptr);
         std::vector<const ModuleAST*> sources{pending.m_first};
         for (SymbolID section : pending.m_first->m_module_sections) {
             const auto module = m_modules.find(std::string(text_of(section)));
             if (module == m_modules.end()) continue;
             for (const ModuleFile& other : module->second.m_files) {
                 if (other.m_ast != pending.m_first) {
-                    add(other.m_ast, true, nullptr);
+                    add(other.m_ast, Reach::Module, nullptr);
                     sources.push_back(other.m_ast);
                 }
             }
@@ -637,9 +921,10 @@ bool ModuleGraphPass1::expand_macros() {
             for (const ResolvedImportTarget& target : resolved->m_targets) {
                 const auto module = m_modules.find(std::string(text_of(target.m_module)));
                 if (module == m_modules.end()) continue;
+                const Reach reach = !own_package.empty() && package_of_module(target.m_module) == own_package ? Reach::Package : Reach::Outside;
                 for (const ModuleFile& other : module->second.m_files) {
                     if (target.m_units.contains(unit_key(other.m_path.string()))) {
-                        add(other.m_ast, true, imp->m_selective ? &only : nullptr, &aliases);
+                        add(other.m_ast, reach, imp->m_selective ? &only : nullptr, &aliases);
                         sources.push_back(other.m_ast);
                     }
                 }
@@ -685,6 +970,7 @@ bool ModuleGraphPass1::expand_macros() {
         ModuleAST* final_ast = parser.parse_module();
         final_ast->m_macros = pending.m_first->m_macros;
         assign_source_file(final_ast, file.m_path.string());
+        assign_source_module(final_ast, pending.m_first->m_module_name);
 
         // The imports of the new tree are the same, in the same order: they keep what `resolve_imports` found.
         std::vector<ImportDeclNode*> before;

@@ -1,0 +1,5 @@
+module util;
+
+mod fn util_mod() -> i32 {
+    return 1;
+}

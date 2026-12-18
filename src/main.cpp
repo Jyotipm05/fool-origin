@@ -475,6 +475,12 @@ void check_single_file(const fs::path& path, const std::string& source, const fo
     if (module != nullptr && options.m_expand) std::cout << "/* ---- " << path.generic_string() << " (macros expanded) ---- */\n" << expanded << "\n";
     if (module == nullptr) module = options.m_cache->parse_cached(source, path, target.to_string(), arena, diag);
     fool::assign_source_file(module, path.string());
+    {
+        // The file's module is its folder, as in project mode; only the folder's place is looked up, no other file is read.
+        fool::ModuleGraphPass1 graph(arena, diag, target);
+        graph.set_std_root(options.m_std_root);
+        graph.place_in_module(module, path);
+    }
     if (diag.has_errors()) return; // do not run semantic checks on a broken tree
 
     fool::SymbolTablePass0 pass0(target, diag);
@@ -612,6 +618,19 @@ int run_file_mode(const Options& options) {
 // Project mode
 // ---------------------------------------------------------------------------------------------
 
+/// The module a part belongs to (`net:http[parse]` -> `net:http`); any other module is its own.
+std::string_view module_owner(fool::SymbolID module) {
+    const std::string_view text = fool::StringInterner::get().resolve(module);
+    return text.substr(0, text.find('['));
+}
+
+/// `engine<FAST=1>@linux-x86_64` -> `<FAST=1>`: the arguments of an instantiation key, for messages.
+std::string_view instantiation_arguments(std::string_view key) {
+    const size_t open = key.find('<');
+    const size_t at = key.rfind('@');
+    return open == std::string_view::npos ? key : key.substr(open, (at == std::string_view::npos || at < open ? key.size() : at) - open);
+}
+
 /// A checked module: its symbol table and the checker that holds the results for its function bodies. Both stay alive while
 /// later modules are lowered, because a generic function declared here is instantiated from them by the modules that call it.
 struct CheckedModule {
@@ -626,6 +645,8 @@ check_module_group(const fool::ModuleGraphPass1& graph, const fool::ModuleNode& 
                    const fool::TargetConfig& target, fool::DiagnosticEngine& diag, const Options& options,
                    const std::unordered_map<fool::SymbolID, const CheckedModule*>& built) {
     auto table = std::make_unique<fool::SymbolTablePass0>(target, diag);
+    const auto package = graph.module_packages().find(node.m_name);
+    table->set_packages(&graph.module_packages(), package != graph.module_packages().end() ? package->second : std::string());
     table->define_parameters(node.m_parameters, overrides);
     for (const fool::ModuleFile& file : node.m_files) {
         table->collect_declarations(file.m_ast, node.m_name);
@@ -727,6 +748,9 @@ int run_project_mode(const Options& options) {
 
     std::vector<std::unique_ptr<CheckedModule>> owned;
     std::unordered_map<fool::SymbolID, const CheckedModule*> built;
+    // A part checked with a set of its module's template arguments, by (part, instantiation key).
+    std::map<std::pair<fool::SymbolID, std::string>, const CheckedModule*> part_instances;
+    const auto owner_of = module_owner;
     size_t instantiations = 0;
     for (fool::SymbolID id : graph.get_compilation_order()) {
         const fool::ModuleNode* node = graph.get_module(id);
@@ -734,12 +758,23 @@ int run_project_mode(const Options& options) {
         built[id] = owned.back().get();
 
         // Each distinct set of import template arguments is checked as its own instantiation, so
-        // @if branches that only become active for that configuration are verified too.
+        // @if branches that only become active for that configuration are verified too. The module and its parts share the
+        // sets: in one instantiation the module (or a part) sees its parts checked with the same arguments.
         for (const fool::ModuleInstantiation& inst : node->m_instantiations) {
             ++instantiations;
             size_t before = diag.error_count();
-            check_module_group(graph, *node, inst.m_overrides, options.m_target, diag, options, built);
-            if (diag.error_count() != before) std::cerr << "note: errors above occurred in instantiation '" << inst.m_key << "'\n";
+            std::unordered_map<fool::SymbolID, const CheckedModule*> scoped = built;
+            for (fool::SymbolID dependency : node->m_dependencies) {
+                if (owner_of(dependency) != owner_of(id)) continue;
+                if (const auto found = part_instances.find({dependency, inst.m_key}); found != part_instances.end()) scoped[dependency] = found->second;
+            }
+            owned.push_back(check_module_group(graph, *node, inst.m_overrides, options.m_target, diag, options, scoped));
+            if (owner_of(id) != fool::StringInterner::get().resolve(id)) part_instances[{id, inst.m_key}] = owned.back().get();
+            if (diag.error_count() != before) {
+                std::cerr << "note: errors above occurred in instantiation '" << inst.m_key << "'";
+                if (owner_of(id) != fool::StringInterner::get().resolve(id)) std::cerr << " (in its part '" << fool::StringInterner::get().resolve(id) << "')";
+                std::cerr << "\n";
+            }
         }
     }
 
@@ -861,13 +896,41 @@ int run_build_mode(Options& options) {
         }
     }
 
+    // A program holds one copy of each module (its symbols are `<module>.<function>`), built with the template arguments the
+    // program's imports give it; its parts get the same ones. Imports that ask for different arguments cannot both be met.
+    std::map<std::string, const fool::ModuleInstantiation*> chosen;   // module -> the arguments it is built with
+    for (fool::SymbolID id : graph.get_compilation_order()) {
+        if (!needed.contains(id) || module_owner(id) != fool::StringInterner::get().resolve(id)) continue;
+        const fool::ModuleInstantiation* pick = nullptr;
+        for (const fool::ModuleInstantiation& inst : graph.get_module(id)->m_instantiations) {
+            const auto from_program = std::ranges::find_if(inst.m_requested_by, [&](const auto& request) { return needed.contains(request.first); });
+            if (from_program == inst.m_requested_by.end()) continue;   // asked for only by modules this program does not use
+            if (pick == nullptr) {
+                pick = &inst;
+                continue;
+            }
+            const auto first = std::ranges::find_if(pick->m_requested_by, [&](const auto& request) { return needed.contains(request.first); });
+            diag.set_current_file(entry.string());
+            diag.error(fool::SourceSpan{}, "module '" + std::string(fool::StringInterner::get().resolve(id)) +
+                                           "' is imported with different template arguments in one program: " +
+                                           std::string(instantiation_arguments(pick->m_key)) + " (" + first->second + ") and " +
+                                           std::string(instantiation_arguments(inst.m_key)) + " (" + from_program->second +
+                                           "); a build compiles one copy of each module, so its imports must agree");
+        }
+        if (pick != nullptr) chosen[std::string(fool::StringInterner::get().resolve(id))] = pick;
+    }
+    if (diag.has_errors()) return 1;
+
     std::vector<ModuleIR> modules;
     options.m_ir_sink = &modules;
     std::vector<std::unique_ptr<CheckedModule>> owned;
     std::unordered_map<fool::SymbolID, const CheckedModule*> built;
     for (fool::SymbolID id : graph.get_compilation_order()) {
         if (!needed.contains(id)) continue;
-        owned.push_back(check_module_group(graph, *graph.get_module(id), {}, options.m_target, diag, options, built));
+        const auto picked = chosen.find(std::string(module_owner(id)));
+        const fool::ConstTable no_arguments;
+        const fool::ConstTable& arguments = picked != chosen.end() ? picked->second->m_overrides : no_arguments;
+        owned.push_back(check_module_group(graph, *graph.get_module(id), arguments, options.m_target, diag, options, built));
         built[id] = owned.back().get();
     }
     if (diag.has_errors() || (options.m_werror && diag.warning_count() > 0)) return 1;

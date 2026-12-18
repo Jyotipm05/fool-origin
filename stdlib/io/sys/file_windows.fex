@@ -1,25 +1,24 @@
-module std:io:sys_file;
-#import ffi;
+module io:sys;
 
 @target(os = "windows")
 pub fn stdout_write(buf: *const char8, len: usize) {
-    var out_h = win32_ffi::GetStdHandle(0xFFFFFFF5); // STD_OUTPUT_HANDLE
+    var out_h = GetStdHandle(0xFFFFFFF5); // STD_OUTPUT_HANDLE
     var written: u32 = 0;
-    win32_ffi::WriteFile(out_h, @reinterpret_cast<*const u8>(buf), len as u32, &written, 0 as*void);
+    WriteFile(out_h, @reinterpret_cast<*const u8>(buf), len as u32, &written, 0 as*void);
 }
 
 @target(os = "windows")
 pub fn stderr_write(buf: *const char8, len: usize) {
-    var err_h = win32_ffi::GetStdHandle(0xFFFFFFF4); // STD_ERROR_HANDLE
+    var err_h = GetStdHandle(0xFFFFFFF4); // STD_ERROR_HANDLE
     var written: u32 = 0;
-    win32_ffi::WriteFile(err_h, @reinterpret_cast<*const u8>(buf), len as u32, &written, 0 as*void);
+    WriteFile(err_h, @reinterpret_cast<*const u8>(buf), len as u32, &written, 0 as*void);
 }
 
 @target(os = "windows")
 pub fn stdin_read(buf: *u8, len: usize) -> isize {
-    var in_h = win32_ffi::GetStdHandle(0xFFFFFFF6); // STD_INPUT_HANDLE
+    var in_h = GetStdHandle(0xFFFFFFF6); // STD_INPUT_HANDLE
     var read_bytes: u32 = 0;
-    var ok = win32_ffi::ReadFile(in_h, buf, len as u32, &read_bytes, 0 as*void);
+    var ok = ReadFile(in_h, buf, len as u32, &read_bytes, 0 as*void);
     if ok == 0 { return -1; }
     return read_bytes as isize;
 }

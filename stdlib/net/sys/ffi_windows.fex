@@ -1,4 +1,4 @@
-module std:net:ffi;
+module net:sys;
 
 @target(os = "windows")
 @extern("C", link_name = "socket")

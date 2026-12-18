@@ -589,7 +589,8 @@ public:
     bool m_is_active{true};                 ///< Cleared during Pass 0 if @target / @if prunes it
     SymbolID m_module{INVALID_SYMBOL_ID};   ///< 'module' section this declaration appeared in
     bool m_is_pub{false};                   ///< written `pub`, or inside a `pub namespace`: visible outside its file unit
-    bool m_is_mod{false};                   ///< a member written `mod`: visible in every file of its module
+    bool m_is_mod{false};                   ///< written `mod` (or inside a `mod namespace`): visible in every file of its module
+    bool m_is_pkg{false};                   ///< written `pkg` (or inside a `pkg namespace`): visible in every module of its package
     SymbolID m_namespace{INVALID_SYMBOL_ID};///< qualified name (`a::b`) of the enclosing `namespace`, INVALID at the top level
     std::string_view m_file;                ///< Interned path of the defining file (set by the driver / module graph)
 
@@ -648,7 +649,8 @@ enum class ImportRoot : uint8_t {
     Lib,        ///< `@lib:a`     the `lib` folder of the library or package
     Sup,        ///< `@sup:a`     the folder above the importing file's (repeat for more)
     Pack,       ///< `@pack:name:a` an installed package
-    Drive       ///< `:c:a`       a drive path
+    Drive,      ///< `:c:a`       a drive path
+    Part        ///< `[name]`     a part of the importing file's own module (`m_segments` holds the part's name)
 };
 
 /**
@@ -721,6 +723,7 @@ struct ParameterDecl {
     SourceSpan m_span;
     bool m_is_pub{false};               ///< class / struct fields: written `pub` (or a struct field without `priv` / `mod`)
     bool m_is_mod{false};               ///< class / struct fields: written `mod`, visible in every file of the module
+    bool m_is_pkg{false};               ///< class / struct fields: written `pkg`, visible in every module of the package
     bool m_is_const{false};             ///< function parameters: written `const name: T` (the parameter cannot be assigned)
     ConstraintNode* m_where{nullptr};   ///< class / struct fields: `cache: u64 where Hashable<T>;` exists only in the instances that meet it
 
@@ -969,6 +972,8 @@ struct MacroParam {
 struct MacroDef {
     SymbolID m_name{INVALID_SYMBOL_ID};
     bool m_is_pub{false};
+    bool m_is_pkg{false};   ///< written `pkg`: callable from every module of its package
+    bool m_is_mod{false};   ///< written `mod`: callable from every file of its module
     std::vector<MacroParam> m_params;
     MacroResult m_result{MacroResult::Stmts};
     SymbolID m_brace_for{INVALID_SYMBOL_ID};     ///< `... -> expr for Type`: this macro writes the `var x: Type = { ... };` initializers of that type
@@ -992,6 +997,8 @@ class ModuleAST : public ASTNode {
 public:
     // 1. Member variables
     SymbolID m_module_name{INVALID_SYMBOL_ID};   ///< First 'module' line of the file
+    SourceSpan m_module_span;                     ///< where that line is (empty when the file has none)
+    SymbolID m_module_part{INVALID_SYMBOL_ID};    ///< `module net:http[parse];`: the file is the part `parse` of `net:http`
     std::vector<ModuleParam> m_parameters;
     std::vector<SymbolID> m_module_sections;     ///< Every module named in the file, in order
     std::vector<DeclNode*> m_declarations;

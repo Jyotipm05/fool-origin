@@ -1,0 +1,4 @@
+// A part of `net:http` named by its path from outside the module.
+#import net:http_parse;
+
+fn main() -> i32 { return 0; }

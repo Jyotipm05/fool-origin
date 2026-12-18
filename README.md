@@ -510,7 +510,7 @@ The `foolc` compiler is written in modern C++23 using C++ modules (`.ixx` interf
 
 4. **Multi-Pass Compilation Pipeline**:
    - **Pass 0 (Target Pruning)**: Evaluates `@target(os, arch, pointer_width)` attributes (several `@target`s are OR'd, keys inside one are AND'd; `os = "posix"` matches linux/darwin/BSDs), top-level and statement-level `@if` conditions, module parameters and `constx` values. Platform files are selected by stem suffix (`_linux`, `_posix`, `_windows`, `_wasm`, `_wasi`, ...). The AST is never mutated, so one tree can be checked under several instantiations.
-   - **Pass 1 (Module Graph)**: Indexes files by their declared module name, resolves `#import`s (including template arguments), reports unresolved/self/cyclic imports and produces a topological compilation order.
+   - **Pass 1 (Module Graph)**: Indexes files by their module (the `module` line, else the file's own module), resolves `#import`s (including template arguments), reports unresolved/self/cyclic imports and produces a topological compilation order.
    - **Pass 2 (Type Checking)**: Declaration consistency between `.fo` and `.fl`, duplicate fields/variants/definitions, `const`/`&const`/`*const` immutability, `this` receiver rules, use-after-move for consuming receivers, named/default argument binding, expression types and implicit-conversion rules, struct-literal field checks, `constx` evaluation with integer range and overflow checks, return-path analysis, `break`/`continue` placement.
 
 ### Expression types and implicit conversions

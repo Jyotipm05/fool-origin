@@ -1,0 +1,13 @@
+module net:http<FAST = 0>;
+
+#import [impl];
+
+@if (FAST == 1)
+pub fn run() -> i32 {
+    return fast_only();   // only in the FAST = 1 instantiation of the part
+}
+
+@if (FAST == 0)
+pub fn run() -> i32 {
+    return slow();
+}

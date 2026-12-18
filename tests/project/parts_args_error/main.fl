@@ -1,0 +1,6 @@
+// The arguments of an import reach the module's parts: `fast_only` exists only in the part checked with FAST = 1.
+#import net:http<FAST = 1>;
+
+fn main() -> i32 {
+    return run();
+}

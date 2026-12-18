@@ -1,5 +1,4 @@
-module std:core:iter;
-#import @std:core:panic;
+module core;
 
 impl Iter<T> {
     fn over(data: *T, count: usize) -> Iter<T> {

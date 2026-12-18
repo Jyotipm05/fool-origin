@@ -1,0 +1,11 @@
+// The module's own file: it sees its parts only through `#import [part];`.
+module net:http;
+
+#import [parse];
+#import {Status, make_status} from [lex];
+pub #import {token_count} from [lex];
+
+pub fn fetch() -> i32 {
+    var s: Status = make_status(3);
+    return parse_status() + s.code;   /* 40 + 3: `code` is `mod`, and a part is in the module */
+}

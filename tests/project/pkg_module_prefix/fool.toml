@@ -1,0 +1,7 @@
+# A package whose module line repeats its own package name (`module shapes:area;`): an error.
+[package]
+name = "geometry-app"
+version = "0.3.0"
+
+[dependencies]
+shapes = "1"          # any 1.x

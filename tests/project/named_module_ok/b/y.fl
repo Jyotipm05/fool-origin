@@ -1,0 +1,3 @@
+module shared;
+
+pub fn base() -> i32 { return 21; }

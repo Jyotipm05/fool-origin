@@ -1,0 +1,9 @@
+module area;
+
+pkg fn area_pkg() -> i32 {
+    return 2;
+}
+
+mod fn area_mod() -> i32 {
+    return 3;
+}

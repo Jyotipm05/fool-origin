@@ -1,0 +1,8 @@
+module app;
+
+#import util;
+#import @pack:shapes:area;
+
+fn run() -> i32 {
+    return util_mod() + area_pkg() + area_mod();
+}

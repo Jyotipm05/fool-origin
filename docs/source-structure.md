@@ -133,10 +133,21 @@ tree can be checked under several configurations. (`active_branch` exposes which
 (`is_accessible`: the declaration is `pub`, a twin declaration of the same function is, or both live in one privacy unit,
 `unit_key` = directory + file stem without a platform suffix).
 
-**Pass 1 (`ModuleGraphPass1`).** Indexes files by their declared module name. An `#import` is a *path* (`import_base`): it
+**Pass 1 (`ModuleGraphPass1`).** Indexes files by their module. An `#import` is a *path* (`import_base`): it
 becomes a file-system location from the root (`@std`, `@src`, `@lib`, `@sup`, `@pack`, a drive, or the importing file's
 folder), which names a same-stem unit or else a folder (`match_files`). Files not indexed yet are loaded from disk
-(`load_from_disk`) and their imports followed. The files' module sections are the dependency edges, and the result
+(`load_from_disk`; for a unit with a `module` line, `load_module_units` also loads the package's other units that write the same
+line, found by reading only the `module` lines) and their imports followed. A file's module is its `module` line, else its own
+file module (`file_module_name`: the import path from the package's source root). `place_in_module` prefixes the name with the
+package (`package_of`: `std`, a dependency's name; none for the projects being built), reports a line that repeats its package,
+and stamps the module on the file and its declarations (`assign_source_module`), in project mode and in file mode alike;
+`add_source_file` checks that a unit's files agree and that no `module` line takes a file module's name. A part
+(`module m[p];`, `ModuleAST::m_module_part`) is a module of its own in the graph, keyed `m[p]`, with its own table, so it sees
+only what it imports; `#import [p];` (`ImportRoot::Part`) is resolved by `resolve_part_import`, imports of a part's file from
+another module are refused, parts get their module's template parameters and instantiations (`main.cpp` checks a module's
+instantiation against its parts' instantiation with the same key), and `SymbolTablePass0::is_own_module` treats `m` and
+`m[p]` as one module for `mod`. The modules' imports
+are the dependency edges, and the result
 (`ResolvedImport`: module plus the privacy units the path covered) is what Pass 0 filters its views with. It also validates
 template arguments, reports unresolved, self and cyclic imports, and produces the compilation order.
 The project root of a file is the nearest folder with a `fool.toml` (`find_manifest_dir`); `manifest_for` loads that

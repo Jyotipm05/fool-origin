@@ -1,6 +1,4 @@
-module std:core:utf8;
-#import @std:core:string;
-#import @std:core:string_view;
+module core;
 
 /*
    UTF-8, the text encoding of Unicode. A character is a Unicode scalar value: a number from 0 to 0x10FFFF that is not a surrogate

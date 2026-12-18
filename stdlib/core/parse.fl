@@ -1,5 +1,4 @@
-module std:core:parse;
-#import @std:core:string_view;
+module core;
 
 impl Parse {
     fn toU64(text: StringView, out: &u64) -> bool {

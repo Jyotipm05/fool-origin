@@ -1,4 +1,4 @@
-module std:core:sys_mem;
+module core:sys;
 
 @target(arch = "wasm32")
 @extern("llvm", link_name = "llvm.wasm.memory.grow")

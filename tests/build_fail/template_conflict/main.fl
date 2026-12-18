@@ -1,0 +1,5 @@
+// Two imports of one module with different arguments: a build has one copy of each module.
+#import a;
+#import b;
+
+fn main() -> i32 { return from_a() + from_b(); }

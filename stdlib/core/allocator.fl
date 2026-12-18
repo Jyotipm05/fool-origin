@@ -1,5 +1,4 @@
-module std:core:allocator;
-#import @std:core:interfaces;
+module core;
 
 #import @std:core:sys:sys_heap;
 
