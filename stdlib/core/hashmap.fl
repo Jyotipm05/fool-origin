@@ -217,6 +217,36 @@ impl HashMap<K, V, H, A> {
         self.used = 0;
     }
 
+    fn iter() -> MapIter<K, V, H, A> {
+        return MapIter<K, V, H, A>::over(self);
+    }
+
+    fn constIter() -> ConstMapIter<K, V, H, A> {
+        return ConstMapIter<K, V, H, A>::over(self);
+    }
+
+    /* The same as keyAt / valueAt, as pointers (what the iterators keep). */
+    fn keyPtr(slot: usize) -> *const K {
+        if (slot >= self.slots || self.control[slot] != 1) {
+            Panic::abort("HashMap::keyPtr: the slot holds no entry");
+        }
+        return &self.keys[slot];
+    }
+
+    fn valuePtr(slot: usize) -> *V {
+        if (slot >= self.slots || self.control[slot] != 1) {
+            Panic::abort("HashMap::valuePtr: the slot holds no entry");
+        }
+        return &self.values[slot];
+    }
+
+    fn constValuePtr(slot: usize) -> *const V {
+        if (slot >= self.slots || self.control[slot] != 1) {
+            Panic::abort("HashMap::constValuePtr: the slot holds no entry");
+        }
+        return &self.values[slot];
+    }
+
     fn slotCount() -> usize {
         return self.slots;
     }

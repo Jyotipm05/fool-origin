@@ -1,0 +1,56 @@
+/*
+   Run test: `for (&const e in map)` and `for (&e in map)` over a `HashMap`. An entry has `key()` (read-only) and `value()`; the walk
+   visits every entry once, in no particular order, and a `&e` walk can change the values. Works with `String` keys, with a
+   read-only view of the map, and on an empty map.
+*/
+// expect-exit: 0
+
+module tests:run:hashmap_iter;
+
+#import @std:core;
+
+var failures: i32 = 0;
+
+fn expect(ok: bool) {
+    if (!ok) {
+        failures = failures + 1;
+    }
+}
+
+fn total(map: &const HashMap<i32, i32>) -> i32 {
+    var sum: i32 = 0;
+    for (&const e in map) { sum = sum + *e.value(); }
+    return sum;
+}
+
+fn main() -> i32 {
+    var map = HashMap<i32, i32>::create();
+    for (var i: i32 = 1; i <= 100; i = i + 1) { map.insert(i, i * 2); }
+
+    var keys: i32 = 0;
+    var values: i32 = 0;
+    var seen: i32 = 0;
+    for (&const e in map) { keys = keys + *e.key(); values = values + *e.value(); seen = seen + 1; }
+    expect(seen == 100 && keys == 5050 && values == 10100);
+
+    for (&e in map) { *e.value() = *e.value() + 1; }
+    expect(total(&map) == 10200);
+    expect(map[7] == 15);
+
+    var names = HashMap<String, usize>::create();
+    names.insert(String::fromView("alpha"), 1);
+    names.insert(String::fromView("be"), 2);
+    var letters: usize = 0;
+    var ids: usize = 0;
+    for (&const e in names) { letters = letters + e.key().len(); ids = ids + *e.value(); }
+    expect(letters == 7 && ids == 3);
+
+    var none = HashMap<i32, i32>::create();
+    for (&const e in none) { failures = failures + 1; }
+    var seven: i32 = 7;
+    map.remove(&seven);
+    var after: i32 = 0;
+    for (&const e in map) { after = after + 1; }
+    expect(after == 99);
+    return failures;
+}

@@ -34,6 +34,12 @@ pub class HashMap<K: Hashable, V, H: Hasher = DefaultHasher, A: Allocator = Glob
     pub fn getOr(this &const self, key: &const K, fallback: V) -> V;
     pub fn remove(this &self, key: &const K) -> bool;
     pub fn clear(this &self);
+    /* `for (&e in map)` / `for (&const e in map)`: the entries, with `e.key()` and `e.value()`. */
+    pub fn iter(this &self) -> MapIter<K, V, H, A>;
+    pub fn constIter(this &const self) -> ConstMapIter<K, V, H, A>;
+    pub fn keyPtr(this &const self, slot: usize) -> *const K;
+    pub fn valuePtr(this &self, slot: usize) -> *V;
+    pub fn constValuePtr(this &const self, slot: usize) -> *const V;
     pub fn slotCount(this &const self) -> usize;
     pub fn nextSlot(this &const self, from: usize) -> usize;
     pub fn keyAt(this &const self, slot: usize) -> &const K;

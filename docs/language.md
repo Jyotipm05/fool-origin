@@ -1197,7 +1197,10 @@ for (x: &const auto in v) { ... } // the same, spelled with the type
     (`Vec<T>` and `Span<T>` return an `Iter<T>`). A collection whose elements must never change (a set, where changing an
     element would break its hash) has only this one walk, and its `next()` gives `&const T`.
   - `constIter()`, an **extra read-only** walk, only for a collection whose `iter()` can change the elements: it takes
-    `this &const self` and its `next()` gives `&const T`. `Vec<T>` and `Span<T>` return a `ConstIter<T>`. A type with
+    `this &const self` and its `next()` gives `&const T`. `Vec<T>` and `Span<T>` return a `ConstIter<T>`. `HashMap<K, V>` walks
+    entries: `next()` gives a `MapEntry<K, V>` (`iter()`) or `ConstMapEntry<K, V>` (`constIter()`) with `key()` (read-only) and
+    `value()`, so `for (&const e in map) { use(*e.key(), *e.value()); }` and `for (&e in map) { *e.value() += 1; }`; the order is the
+    order of the slots, not of insertion. A type with
     `constIter()` and no `iter()` cannot be looped over.
 - The read-only forms (`x`, `const x`, `&const x`, `x: &const auto`) use `constIter()` when the collection has it (so they work
   through a `&const` view) and `iter()` otherwise. Either way they never change an element: a `&const x` loop over

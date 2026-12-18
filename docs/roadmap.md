@@ -35,7 +35,7 @@ See section 1b below: it replaces the old P2 item "virtual dispatch through inte
 P2 item "bounds on `impl Interface for Box<T>`".
 
 ### Control flow and patterns
-- **P1** Iteration over collections: `for (x in v)` done for `Vec` and `Span` (four forms; `iter()` is the one required walk, mutable or read-only; `constIter()` is the extra read-only walk beside a mutable `iter()`). Left: `HashMap` iteration, ranges (`a..b`), a ruleset (`Iterable`) naming the protocol, adaptors (`map`, `filter`, `enumerate`).
+- **P1** Iteration over collections: `for (x in v)` done for `Vec` and `Span` (four forms; `iter()` is the one required walk, mutable or read-only; `constIter()` is the extra read-only walk beside a mutable `iter()`). `HashMap` too (`for (&const e in map)`, `e.key()`, `e.value()`). Left: ranges (`a..b`), a ruleset (`Iterable`) naming the protocol, adaptors (`map`, `filter`, `enumerate`).
 - **P1** Matching: integers, characters, booleans, strings, ranges, `|` and guards are done. Nested patterns are done too. Left: guards and nested patterns on enums whose payloads need a drop, exhaustiveness of inner patterns, a match value in conditions.
 - **P2** `++` / `--`.
 - **P2** Error handling, done: `T!E`, `Result`, `try expr` with `From` conversion. Left: `try { } catch (e: E) { }` blocks, `void!E`, a panic that can be caught at a task boundary, fallible allocation (`try v.push(x)`), more than one `From` per type.
@@ -211,7 +211,7 @@ Steps 1–2 first (they make "hello world" independent of the C runtime), then 8
 ## 4. Self-hosting: writing `foolc` in Fool
 
 ### What the language needs first
-- **Collections:** `HashMap` exists (generic over hasher and allocator); `HashSet`, sorting and `HashMap` iteration remain. The C++ compiler leans on `std::unordered_map`
+- **Collections:** `HashMap` exists (generic over hasher and allocator); `HashMap` iterates (`iter()`, `constIter()`); `HashSet` and sorting remain. The C++ compiler leans on `std::unordered_map`
   everywhere.
 - **Enums with droppable payloads and full pattern matching.** Done: droppable payloads, integers, characters, strings, ranges, `|`,
   guards. A `match` that is a value on an enum with droppable payloads works. Nested patterns (`Some(Shape::Circle(r))`, `Num(0)`) are done. Left (**P1**, it blocks AST and HIR enums): guards and nested
