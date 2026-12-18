@@ -2134,6 +2134,10 @@ private:
             if (!by_value) {
                 // an enum arm (with a guard): a one-arm match that binds the payload, with the guard inside
                 if (enum_info == nullptr) fail("a match on '" + m_module.m_types.text(subject_type) + "' (only enum values, numbers, characters, booleans and strings can be matched)", subject_node->m_span);
+                if (m_drops.kind_of(subject_type) != DropKind::None) {
+                    fail("a guard (`if`) on an arm of an enum that owns a value needing a drop is not supported yet: the arm would own the payload before "
+                         "the guard has decided; test the condition inside the arm instead", arm.m_span);
+                }
                 MatchCase lowered = lower_match_pattern(arm, enum_copy);   // opens the scope of the payload names
                 arm_run(arm, lowered.m_body);
                 pop_scope();
@@ -2212,6 +2216,37 @@ private:
         if (found == nullptr) fail("a match on '" + m_module.m_types.text(subject->m_type) + "' (only non-generic enum values can be matched)", match->m_subject->m_span);
         const EnumInfo info = *found;   // a copy: lowering an arm may register more enums
         TypeId result = expected;
+        if (m_prelude != nullptr && m_drops.kind_of(subject->m_type) != DropKind::None) {
+            // An enum that owns a value needing a drop is taken apart by a match statement (its arms own the payloads and drop them),
+            // so the value form is written as one: each arm stores its value into a local that the match then stands for.
+            std::vector<Stmt>& out = *m_prelude;
+            const LocalId slot = declare(StringInterner::get().intern("__match" + std::to_string(m_try_count++) + "_value"), result, true, false);
+            {
+                Stmt let = make_stmt(StmtKind::Let, match->m_span);
+                let.m_local = slot;
+                out.push_back(std::move(let));
+            }
+            Stmt taken = make_stmt(StmtKind::Match, match->m_span);
+            taken.m_expr = std::move(subject);
+            const PreludeScope no_try_inside(*this, nullptr);
+            for (const MatchArm& arm : match->m_arms) {
+                MatchCase lowered = lower_match_pattern(arm, info);
+                ExprPtr value = lower_expr(arm.m_value, result);
+                if (result == NO_TYPE) {
+                    result = value->m_type;
+                    m_fn->m_locals[slot].m_type = result;
+                }
+                Stmt store = make_stmt(StmtKind::Expr, arm.m_span);
+                store.m_expr = node(ExprKind::Assign, void_type(), arm.m_span);
+                store.m_expr->m_operands.push_back(local_read(slot, arm.m_span));
+                store.m_expr->m_operands.push_back(coerce(std::move(value), result, arm.m_value->m_span));
+                lowered.m_body.push_back(std::move(store));
+                pop_scope();
+                taken.m_arms.push_back(std::move(lowered));
+            }
+            out.push_back(std::move(taken));
+            return local_read(slot, match->m_span);
+        }
         std::vector<MatchCase> arms;
         const PreludeScope no_try(*this, nullptr);   // only one arm runs: no `try` inside
         for (const MatchArm& arm : match->m_arms) {

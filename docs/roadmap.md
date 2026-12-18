@@ -41,7 +41,7 @@ P2 item "bounds on `impl Interface for Box<T>`".
 - **P2** Error handling, done: `T!E`, `Result`, `try expr` with `From` conversion. Left: `try { } catch (e: E) { }` blocks, `void!E`, a panic that can be caught at a task boundary, fallible allocation (`try v.push(x)`), more than one `From` per type.
 
 ### Ownership
-- **P1** Droppable values in optionals (`Token?`). Enum payloads are done (`String!E`, `Vec<T>!E`); a `match` that is a value cannot take them apart yet.
+- **P1** Droppable values in optionals (`Token?`). Enum payloads are done (`String!E`, `Vec<T>!E`), including a `match` that is a value; guards on such enums are not supported yet (**P1**, section 4).
 - **P2** Partial moves out of fields; borrowed temporaries (`make().peek()`); move captures in lambdas.
 - **P2** Moves in loop conditions and in `&&` / `||` operands.
 - **P2** Borrow checking across functions; today it is intra-procedural and opt-in (`--check-borrow`). Decide when it becomes on
@@ -213,9 +213,11 @@ Steps 1–2 first (they make "hello world" independent of the C runtime), then 8
 ### What the language needs first
 - **Collections:** `HashMap` exists (generic over hasher and allocator); `HashSet`, sorting and `HashMap` iteration remain. The C++ compiler leans on `std::unordered_map`
   everywhere.
-- **Enums with droppable payloads and full pattern matching** (nested patterns, integers, strings, guards). AST, HIR and MIR
+- **Enums with droppable payloads and full pattern matching.** Done: droppable payloads, integers, characters, strings, ranges, `|`,
+  guards. A `match` that is a value on an enum with droppable payloads works. Left (**P1**, they block AST and HIR enums): guards on
+  such enums, nested patterns. AST, HIR and MIR
   nodes are naturally enums with payloads.
-- **Error handling** with propagation (see section 1).
+- **Error handling** with propagation: done (`T!E`, `try`; section 1).
 - **Generics checked against bounds and usable across modules** (`Vec<Node>` defined in `std:core`, used everywhere).
 - **Arena allocation** through the `Allocator` work, for AST and HIR nodes.
 - **Strings:** formatting (`format`/`print` with arguments), building, UTF-8 iteration, number ↔ text conversion.
