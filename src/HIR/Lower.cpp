@@ -3082,8 +3082,9 @@ private:
         if (resolved == nullptr) {
             // `value.method(...)` on a value whose type is a type parameter here: bound now that the type argument is known.
             if (const auto* member = dynamic_cast<const MemberExpr*>(call->m_callee); member != nullptr &&
-                (!m_subst.empty() || dynamic_cast<const IdentifierExpr*>(member->m_object) != nullptr)) {
-                /* also a plain variable whose type the checker could not name (`s` bound by `var s = it.next()`, a reference to a `T` of a generic) */
+                (!m_subst.empty() || dynamic_cast<const IdentifierExpr*>(member->m_object) != nullptr || dynamic_cast<const CallExpr*>(member->m_object) != nullptr ||
+                 dynamic_cast<const IndexExpr*>(member->m_object) != nullptr)) {
+                /* also a variable, a call or an index whose type the checker could not name (`s` bound by `var s = it.next()`, `e.key().len()`, `map[k].len()`) */
                 ExprPtr object = lower_expr(member->m_object, NO_TYPE);
                 const FunctionDeclNode* method = bound_function(value_type(object->m_type), member->m_member);
                 if (method != nullptr && method->m_receiver.m_kind != ReceiverKind::None && !method->m_is_ctor && !method->m_is_dtor) {
