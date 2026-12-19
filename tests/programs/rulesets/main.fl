@@ -4,8 +4,6 @@
 */
 // expect-exit: 0
 
-module tests:programs:interfaces:main;
-
 #import @std:core;
 #import lib;
 

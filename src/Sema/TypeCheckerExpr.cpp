@@ -748,6 +748,17 @@ void TypeCheckerPass2::check_call(const CallExpr* call) {
             // A receiver that is not a plain variable (a field, a call's result, an element, ...): its class comes from the declared
             // types it is made of. The mutability of a `this &self` receiver is checked along a chain of fields of a variable.
             const ClassDeclNode* object_class = receiver_class(member->m_object);
+            if (object_class == nullptr) {
+                // An enum receiver: its methods come from `impl` blocks. Only their visibility is checked here (an `impl` of a `pkg`
+                // interface, a `pkg` / `mod` enum handed out by a `pub` function).
+                StaticType object_type = infer_type(member->m_object);
+                while (object_type.is_view() && object_type.m_pointee) object_type = *object_type.m_pointee;
+                if (object_type.m_kind == StaticType::Kind::Named && m_pass0.find_enum(object_type.m_name) != nullptr) {
+                    if (const FunctionDeclNode* method = m_pass0.find_method(object_type.m_name, member->m_member)) {
+                        check_method_access(method, object_type.m_name, member->m_span);
+                    }
+                }
+            }
             SymbolID declared_in = object_class != nullptr ? object_class->m_name : INVALID_SYMBOL_ID;
             const FunctionDeclNode* method = object_class != nullptr ? m_pass0.find_method_inherited(object_class->m_name, member->m_member, &declared_in) : nullptr;
             if (method != nullptr && method->m_receiver.m_kind != ReceiverKind::None && method->m_receiver.m_kind != ReceiverKind::ByValue) {

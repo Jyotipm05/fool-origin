@@ -3,8 +3,6 @@
 // Interface blueprint for full sample application.
 //
 
-module examples:full_program;
-
 #import @std:core;
 #import @std:io;
 

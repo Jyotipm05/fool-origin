@@ -4,8 +4,6 @@
 */
 // expect-exit: 29
 
-module tests:run:methods;
-
 struct Counter {
     value: i32;
     step: i32;

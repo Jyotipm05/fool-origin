@@ -3,8 +3,6 @@
    variable is not assigned when it is a constant, and a static of a generic type is refused.
 */
 
-module tests:negative:static_errors;
-
 class Registry {
     id: i32;
 

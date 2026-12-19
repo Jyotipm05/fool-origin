@@ -1,0 +1,4 @@
+// The module '@std:math': it re-exports every module of the folder math/, so '#import @std:math;' sees all their
+// public names. Import one of them ('#import @std:math:math;') to take only that one.
+pub #import math:math;
+pub #import math:math_simd;

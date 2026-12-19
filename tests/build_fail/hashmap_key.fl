@@ -1,5 +1,4 @@
 // A hash map key must be `Hashable`: a class that has no `impl Hashable` is refused when the map is instantiated, with the way out.
-module tests:build_fail:hashmap_key;
 
 #import @std:core;
 

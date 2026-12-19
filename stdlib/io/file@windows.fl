@@ -1,0 +1,49 @@
+#import @std:core;
+#import @std:io:sys:ffi;
+
+impl File {
+    fn open(path: StringView, mode: FileMode) -> File {
+        var access = 0x80000000; // GENERIC_READ
+        var creation = 3;        // OPEN_EXISTING
+        if mode == FileMode::Write {
+            access = 0x40000000; // GENERIC_WRITE
+            creation = 2;        // CREATE_ALWAYS
+        }
+        if mode == FileMode::Append {
+            access = 0x4;        // FILE_APPEND_DATA: every write goes to the end
+            creation = 4;        // OPEN_ALWAYS
+        }
+        var native: String = String::fromView(path);
+        var h = ffi::CreateFileA(native.asCStr(), access, 0, 0 as *void, creation, 128, 0 as*void);
+        return File { handle: h as i64, opened: (h as i64 != -1) };
+    }
+
+    fn read(buffer: &Span<u8>) -> isize {
+        if !self.opened { return -1; }
+        var read_bytes: u32 = 0;
+        var ok = ffi::ReadFile(self.handle as *void, buffer.ptr, buffer.length as u32, &read_bytes, 0 as*void);
+        if ok == 0 { return -1; }
+        return read_bytes as isize;
+    }
+
+    fn write(data: &const Span<u8>) -> isize {
+        if !self.opened { return -1; }
+        var written: u32 = 0;
+        var ok = ffi::WriteFile(self.handle as *void, data.ptr, data.length as u32, &written, 0 as*void);
+        if ok == 0 { return -1; }
+        return written as isize;
+    }
+
+    fn close() {
+        if self.opened {
+            ffi::CloseHandle(self.handle as *void);
+            self.opened = false;
+        }
+    }
+
+    fn remove(path: StringView) -> bool {
+        var native: String = String::fromView(path);
+        var ok = ffi::DeleteFileA(native.asCStr());
+        return ok != 0;
+    }
+}

@@ -6,8 +6,6 @@
 */
 // expect-exit: 0
 
-module tests:run:drops;
-
 #import @std:core;
 
 var live: i32 = 0;

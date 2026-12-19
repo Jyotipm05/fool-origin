@@ -1,9 +1,0 @@
-module async;
-
-fn EventLoop::init() -> EventLoop {
-    return EventLoop { loop_fd: -1 };
-}
-
-fn EventLoop::pollEvents(this &self, timeout_ms: i32) {
-    // macOS/BSD kqueue dispatch
-}

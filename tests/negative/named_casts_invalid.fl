@@ -1,5 +1,3 @@
-module tests:named_casts_invalid;
-
 class Square {
     side: i32;
 }

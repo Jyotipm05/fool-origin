@@ -2,8 +2,6 @@
    Misplaced `&auto`: it is only the result of a method that has a `this &auto self` receiver.
 */
 
-module tests:negative:deduced_syntax_errors;
-
 class Slot {
     value: i32;
 

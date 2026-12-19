@@ -43,7 +43,7 @@ Fool replaces legacy C/C++ header files and monolithic source translation units 
 | **`.fex`** | **External / Platform Overlay** | Foreign ABI bindings (`@extern("C")`, `@extern("llvm")`), kernel syscalls, and target-specific overrides. | Gated by `@target(os = "...", arch = "...")`. Merged in Pass 0. |
 
 Declarations are private to their file unless written `pub` (files sharing a name stem, such as `store.fo`, `store.fl` and
-`store_linux.fex`, count as one file, the *file unit*). Members of a class are private unless marked `pub`; members of a struct
+`store@linux.fex`, count as one file, the *file unit*). Members of a class are private unless marked `pub`; members of a struct
 are public unless marked `priv`. A private member is usable anywhere in its type's file unit, free functions included; a member
 marked `mod` is usable in every file of the module. Another file reaches private declarations with `#friend store;` (an import
 that also opens them): freely within the same module, and from another module only when the owner allows it with
@@ -509,7 +509,7 @@ The `foolc` compiler is written in modern C++23 using C++ modules (`.ixx` interf
    Identifiers, tokens, and symbols are interned into compact 32-bit `SymbolID` values for fast $O(1)$ equality comparisons.
 
 4. **Multi-Pass Compilation Pipeline**:
-   - **Pass 0 (Target Pruning)**: Evaluates `@target(os, arch, pointer_width)` attributes (several `@target`s are OR'd, keys inside one are AND'd; `os = "posix"` matches linux/darwin/BSDs), top-level and statement-level `@if` conditions, module parameters and `constx` values. Platform files are selected by stem suffix (`_linux`, `_posix`, `_windows`, `_wasm`, `_wasi`, ...). The AST is never mutated, so one tree can be checked under several instantiations.
+   - **Pass 0 (Target Pruning)**: Evaluates `@target(os, arch, pointer_width)` attributes (several `@target`s are OR'd, keys inside one are AND'd; `os = "posix"` matches linux/darwin/BSDs), top-level and statement-level `@if` conditions, module parameters and `constx` values. Platform files are selected by the `@target`s of their name (`file@posix.fl`, `mutex@linux.fex`, `io@posix@x86_64.fl`). The AST is never mutated, so one tree can be checked under several instantiations.
    - **Pass 1 (Module Graph)**: Indexes files by their module (the `module` line, else the file's own module), resolves `#import`s (including template arguments), reports unresolved/self/cyclic imports and produces a topological compilation order.
    - **Pass 2 (Type Checking)**: Declaration consistency between `.fo` and `.fl`, duplicate fields/variants/definitions, `const`/`&const`/`*const` immutability, `this` receiver rules, use-after-move for consuming receivers, named/default argument binding, expression types and implicit-conversion rules, struct-literal field checks, `constx` evaluation with integer range and overflow checks, return-path analysis, `break`/`continue` placement.
 

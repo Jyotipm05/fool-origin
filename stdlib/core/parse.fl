@@ -1,4 +1,4 @@
-module core;
+#import string_view;
 
 impl Parse {
     fn toU64(text: StringView, out: &u64) -> bool {

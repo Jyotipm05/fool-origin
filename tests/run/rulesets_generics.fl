@@ -5,8 +5,6 @@
 */
 // expect-exit: 0
 
-module tests:run:rulesets_generics;
-
 #import @std:core;
 
 interface Hashable {

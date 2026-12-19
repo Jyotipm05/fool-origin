@@ -1,5 +1,4 @@
 /* A module with state that two other modules use: it must be defined once, and declared `external` in the users. */
-module tests:programs:shared:store;
 
 pub var level: i32 = 100;
 

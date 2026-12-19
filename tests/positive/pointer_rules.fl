@@ -1,6 +1,6 @@
 // Pointers and references: what `const` means in each place it can be written. There is no `mut` keyword: a view is writable
 // unless it is marked `const`, and a binding is reassignable unless it is declared with `const`.
-module tests:pointer_rules;
+// (module named by its path)
 
 struct Pt { x: i32; y: i32; }
 

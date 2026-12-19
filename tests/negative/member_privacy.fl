@@ -5,8 +5,6 @@
    stays private to the type's own code.
 */
 
-module tests:negative:member_privacy;
-
 pub class Token {
     id: i32;
     pub tag: i32;

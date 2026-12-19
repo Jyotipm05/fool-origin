@@ -1,5 +1,4 @@
 /* The middle of the chain: uses `base`, and is used by `main`, which does not import `base` itself. */
-module tests:programs:chain:middle;
 
 #import base;
 

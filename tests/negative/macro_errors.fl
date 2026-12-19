@@ -4,8 +4,6 @@
    what the template itself reports with `$error`.
 */
 
-module tests:negative:macro_errors;
-
 macro twice(x: expr) -> expr {
     $x * 2
 }

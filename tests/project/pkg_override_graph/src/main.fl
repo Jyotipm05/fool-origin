@@ -1,5 +1,3 @@
-module pk:override_graph;
-
 #import @pack:left:api;
 
 fn run() -> i32 { return left_value(); }

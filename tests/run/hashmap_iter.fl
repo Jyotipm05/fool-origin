@@ -5,8 +5,6 @@
 */
 // expect-exit: 0
 
-module tests:run:hashmap_iter;
-
 #import @std:core;
 
 var failures: i32 = 0;

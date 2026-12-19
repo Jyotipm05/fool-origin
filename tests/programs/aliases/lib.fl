@@ -1,7 +1,5 @@
 /* The module whose names the program imports under other names. */
 
-module tests:programs:aliases:lib;
-
 pub var limit: i32 = 7;
 
 pub struct Point {

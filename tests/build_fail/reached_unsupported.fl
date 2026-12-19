@@ -1,5 +1,4 @@
 // A build stops when `main` reaches a function the backend cannot emit yet: here a global with a computed initial value.
-module tests:build_fail:reached_unsupported;
 
 const COMPUTED: i32 = 2 + 3;
 

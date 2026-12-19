@@ -4,8 +4,6 @@
 // expect-exit: 55
 // expect-output: sum 45\nok\n
 
-module tests:run:loops;
-
 @extern("C", link_name = "putchar")
 fn put_char(c: i32) -> i32;
 

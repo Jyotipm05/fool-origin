@@ -3,8 +3,6 @@
    (`target: item`) and must produce `items` or `members`; the attribute needs a declaration after it; the position is checked.
 */
 
-module tests:negative:macro_attribute_errors;
-
 macro plain(x: expr) -> items {
     fn made() -> i32 { return $x; }
 }

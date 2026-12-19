@@ -1,5 +1,3 @@
-module tests:named_cast_syntax;
-
 fn run(count: i32) {
     // expect-error: Expected '<'
     var a = @static_cast(count);

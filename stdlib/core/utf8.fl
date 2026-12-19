@@ -1,4 +1,6 @@
-module core;
+#import panic;
+#import string;
+#import string_view;
 
 impl Utf8 {
     fn isValid(bytes: StringView) -> bool {

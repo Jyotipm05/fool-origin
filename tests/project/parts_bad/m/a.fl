@@ -1,5 +1,0 @@
-module m;
-
-#import [missing];
-
-pub fn a() -> i32 { return 1; }

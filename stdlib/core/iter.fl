@@ -1,4 +1,4 @@
-module core;
+#import panic;
 
 impl Iter<T> {
     fn over(data: *T, count: usize) -> Iter<T> {

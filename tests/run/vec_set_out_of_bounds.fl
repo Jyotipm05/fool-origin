@@ -3,8 +3,6 @@
 */
 // expect-abort: Vec::set: index out of bounds
 
-module tests:run:vec_set_out_of_bounds;
-
 #import @std:core;
 
 fn main() -> i32 {

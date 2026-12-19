@@ -1,5 +1,4 @@
 /* A module another module imports: a struct, a constant, a variable, and functions that use them. */
-module tests:programs:basic:util;
 
 pub struct Pair {
     pub a: i32;

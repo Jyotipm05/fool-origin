@@ -2,8 +2,6 @@
    A member says its visibility once: `pub` or `priv` (struct members are public unless `priv`, class members private unless `pub`).
 */
 
-module tests:negative:priv_syntax_errors;
-
 struct Both {
     pub priv x: i32;   // expect-error: a member has one of 'pub', 'pkg', 'mod' and 'priv', not two
     priv y: i32;

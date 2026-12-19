@@ -5,8 +5,6 @@
 */
 // expect-exit: 0
 
-module tests:programs:macros:main;
-
 #import lib;
 
 $constant_fn(forty_two, 42)

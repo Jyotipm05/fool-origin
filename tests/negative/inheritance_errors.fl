@@ -3,7 +3,6 @@
    base and cannot be declared; a derived object is not copied into a base one (a reference converts, `@slice` copies); the private
    `super` and the private fields of a base stay behind their class.
 */
-module tests:negative:inheritance_errors;
 
 class Animal {
     pub legs: i32;

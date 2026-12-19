@@ -1,5 +1,3 @@
-module sys;
-
 pub class Target {
     pub static fn isLinux() -> bool;
     pub static fn isWindows() -> bool;

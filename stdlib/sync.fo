@@ -1,0 +1,4 @@
+// The module '@std:sync': it re-exports every module of the folder sync/, so '#import @std:sync;' sees all their
+// public names. Import one of them ('#import @std:sync:channel;') to take only that one.
+pub #import sync:channel;
+pub #import sync:mutex;

@@ -1,5 +1,3 @@
-module core;
-
 /*
    Typed access to the C heap: `T` objects, not bytes. `allocate` and `reallocate` take a count of objects and return a null
    pointer when the memory is not there or when `count * size_of<T>()` does not fit in an address. `release` gives a block back.

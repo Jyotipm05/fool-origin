@@ -1,5 +1,3 @@
-module core;
-
 /// Nominal contract for types supporting equality comparisons
 pub interface Equatable<T> {
     fn operator==(this &const self, other: &const T) -> bool;

@@ -5,8 +5,6 @@
 */
 // expect-exit: 0
 
-module tests:run:errors;
-
 #import @std:core;
 
 enum ParseError {

@@ -6,8 +6,6 @@
 // expect-exit: 3
 // expect-output: Hello, Fool!\nab:\there "quoted" \ A\nsecond line\n
 
-module tests:run:strings;
-
 @extern("C", link_name = "puts")
 fn puts(text: *const u8) -> i32;
 

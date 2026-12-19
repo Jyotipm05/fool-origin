@@ -1,5 +1,3 @@
-module main;
-
 @extern("C", link_name = "generated_value")
 fn generated_value() -> i32;
 

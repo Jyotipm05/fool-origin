@@ -1,4 +1,4 @@
-module net:http<FAST = 0>;
+#params FAST = 0;
 
 #import [impl];
 

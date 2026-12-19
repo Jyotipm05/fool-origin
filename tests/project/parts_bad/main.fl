@@ -1,4 +1,2 @@
-// No `module` line: this file is a module of its own, which has no parts.
-#import [x];
-
+// The other files of this project each show one error about parts.
 fn main() -> i32 { return 0; }

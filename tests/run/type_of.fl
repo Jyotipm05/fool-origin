@@ -5,8 +5,6 @@
 */
 // expect-exit: 0
 
-module tests:run:type_of;
-
 #import @std:core;
 
 class Pair {

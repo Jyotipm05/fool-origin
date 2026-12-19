@@ -4,8 +4,6 @@
 */
 // expect-exit: 0
 
-module tests:run:utf8;
-
 #import @std:core;
 
 fn main() -> i32 {

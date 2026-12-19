@@ -1,5 +1,4 @@
 // Borrow patterns that must be accepted (non-lexical lifetimes, disjoint fields, shared readers).
-module tests:borrow_valid;
 
 class Pair {
     pub left: i32;

@@ -1,5 +1,3 @@
-module tests:programs:shared:right;
-
 #import store;
 
 pub fn tap() -> i32 {

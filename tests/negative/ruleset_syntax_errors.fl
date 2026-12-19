@@ -1,7 +1,5 @@
 // A ruleset lists requirements on types; functions that types promise belong in an interface.
 
-module tests:negative:ruleset_syntax_errors;
-
 ruleset Printable<T> {
     fn print(this &const self); // expect-error: a ruleset lists requirements, not functions
 }

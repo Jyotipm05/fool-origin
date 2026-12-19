@@ -3,8 +3,6 @@
 // Implementation unit corresponding to examples/02_receivers_and_mutability.fo
 //
 
-module examples:receivers_and_mutability;
-
 #import @std:core;
 
 // 1. Explicit Immutable Receiver (Query / Read-only borrow)

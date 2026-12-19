@@ -1,5 +1,3 @@
-module ic:shapes;
-
 impl Shape for Square {
     fn area(this &const self) -> i64 { return self.side * self.side; }
 }

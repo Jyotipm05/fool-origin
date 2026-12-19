@@ -1,5 +1,3 @@
-module core;
-
 /*
    An owned, growable string of bytes (no terminating zero). The buffer, the length and the capacity are private: only these methods
    change them, so the text can never be read or written past the memory that was allocated for it. A string that never held a byte
@@ -7,6 +5,13 @@ module core;
    which the string owns; it gives the memory back when it is dropped. Written without arguments `String` is `String<Global>`.
    `asView` borrows the text as a `StringView`, which is valid until the string grows, clears or is dropped.
 */
+#import allocator;
+#import heap;
+#import interfaces;
+#import memory;
+#import panic;
+#import string_view;
+
 pub class String<A: Allocator = Global> {
     data: *char8;
     length: usize;

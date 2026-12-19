@@ -1,4 +1,9 @@
-module core;
+#import allocator;
+#import heap;
+#import interfaces;
+#import memory;
+#import panic;
+#import string_view;
 
 impl String<A> {
     ctor create() {

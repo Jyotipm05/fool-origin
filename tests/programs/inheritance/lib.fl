@@ -1,5 +1,3 @@
-module tests:programs:inheritance:lib;
-
 pub class Account {
     balance: i64;
     pub owner: i32;

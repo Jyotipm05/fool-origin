@@ -3,8 +3,6 @@
 */
 // expect-exit: 0
 
-module tests:run:parse;
-
 #import @std:core;
 
 fn u(text: StringView, want: u64) -> bool {

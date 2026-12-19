@@ -3,8 +3,6 @@
    holding exactly one Unicode scalar value.
 */
 
-module tests:negative:literal_errors;
-
 fn main() -> i32 {
     var a = "unknown escape \q";                // expect-error: unknown escape '\q'
     var b = "bad hex \xZZ";                     // expect-error: a bad \x escape (two hex digits follow)

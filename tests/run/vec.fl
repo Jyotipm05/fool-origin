@@ -4,8 +4,6 @@
 */
 // expect-exit: 0
 
-module tests:run:vec;
-
 @extern("C", link_name = "malloc")
 fn c_malloc(bytes: usize) -> *u8;
 

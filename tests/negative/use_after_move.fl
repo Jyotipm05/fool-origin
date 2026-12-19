@@ -1,5 +1,4 @@
 // A consuming receiver (`this self`) moves the value; using it afterwards is an error.
-module tests:use_after_move;
 
 class Handle {
     pub id: i32;

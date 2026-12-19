@@ -1,0 +1,15 @@
+#import util;
+#import @pack:shapes:area;
+
+fn run() -> i32 {
+    var hidden = leak(2);
+    var shape = newShape(3);
+    var cell = newCell(4);
+    return hidden.value + hidden.twice() + shape.rawSide() + cell.n + cell.get();
+}
+
+fn enums() -> i32 {
+    var k = kind();
+    var s = secret();
+    return k.rawSide() + s.code();
+}

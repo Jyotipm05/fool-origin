@@ -6,8 +6,6 @@
 // expect-exit: 0
 // expect-output: héllo €😀 😀|naïve ☃\nwords: 2, characters: 11\n
 
-module tests:programs:utf8_io:main;
-
 #import @std:core;
 #import @std:io;
 

@@ -1,5 +1,4 @@
 // A `pkg` macro of another package is not visible here.
-module app;
 
 #import @pack:shapes:area;
 

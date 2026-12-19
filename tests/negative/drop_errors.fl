@@ -4,8 +4,6 @@
    borrowed (store it in a variable first).
 */
 
-module tests:negative:drop_errors;
-
 class Guard {
     id: i32;
 

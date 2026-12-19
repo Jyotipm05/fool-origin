@@ -9,6 +9,7 @@
 
 module;
 
+#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <algorithm>
@@ -17,6 +18,7 @@ module;
 #include <map>
 #include <ranges>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -52,21 +54,103 @@ bool TargetConfig::os_matches(std::string_view value) const {
 
 bool TargetConfig::arch_matches(std::string_view value) const { return value == m_arch; }
 
-bool TargetConfig::file_suffix_applies(std::string_view suffix) const {
-    if (suffix == "linux" || suffix == "epoll") return m_os == "linux";
-    if (suffix == "darwin" || suffix == "kqueue") return m_os == "darwin";
-    if (suffix == "windows" || suffix == "iocp") return m_os == "windows";
-    if (suffix == "posix") return os_matches("posix");
-    if (suffix == "wasi") return m_os == "wasi";
-    if (suffix == "wasm") return m_arch == "wasm32";
-    return true; // not a platform suffix: the file is portable
+namespace {
+
+/// The `@target` keys of file names. An operating system or architecture matches when the target's is the same; `posix` / `unix`
+/// match every POSIX-like system; a backend matches the systems that have it.
+constexpr std::string_view FILE_OS_TARGETS[] = {"linux", "darwin", "windows", "wasi", "freebsd", "openbsd", "netbsd", "android"};
+constexpr std::string_view FILE_ARCH_TARGETS[] = {"x86_64", "aarch64", "arm", "i686", "riscv64", "wasm32"};
+constexpr std::string_view FILE_OTHER_TARGETS[] = {"posix", "unix", "epoll", "kqueue", "iocp", "wasm"};
+
+bool is_name_piece(std::string_view text) {
+    return !text.empty() && std::ranges::all_of(text, [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; });
+}
+
+} // namespace
+
+bool TargetConfig::is_file_target(std::string_view key) {
+    return std::ranges::find(FILE_OS_TARGETS, key) != std::end(FILE_OS_TARGETS) ||
+           std::ranges::find(FILE_ARCH_TARGETS, key) != std::end(FILE_ARCH_TARGETS) ||
+           std::ranges::find(FILE_OTHER_TARGETS, key) != std::end(FILE_OTHER_TARGETS);
+}
+
+std::string TargetConfig::file_target_list() {
+    std::string out;
+    const auto add = [&out](std::span<const std::string_view> keys) {
+        for (std::string_view key : keys) out += (out.empty() ? "" : ", ") + std::string(key);
+    };
+    add(FILE_OS_TARGETS);
+    add(FILE_OTHER_TARGETS);
+    add(FILE_ARCH_TARGETS);
+    return out;
+}
+
+bool TargetConfig::file_target_matches(std::string_view key) const {
+    if (key == "posix" || key == "unix") return os_matches("posix");
+    if (key == "epoll") return m_os == "linux" || m_os == "android";
+    if (key == "kqueue") return m_os == "darwin" || m_os == "freebsd" || m_os == "openbsd" || m_os == "netbsd";
+    if (key == "iocp") return m_os == "windows";
+    if (key == "wasm") return m_arch == "wasm32";
+    if (std::ranges::find(FILE_OS_TARGETS, key) != std::end(FILE_OS_TARGETS)) return m_os == key;
+    if (std::ranges::find(FILE_ARCH_TARGETS, key) != std::end(FILE_ARCH_TARGETS)) return m_arch == key;
+    return true;   // unknown: the file is loaded so that the file-name error is reported
 }
 
 bool TargetConfig::file_applies(const std::filesystem::path& path) const {
-    std::string stem = path.stem().string();
-    size_t underscore = stem.rfind('_');
-    if (underscore == std::string::npos) return true;
-    return file_suffix_applies(std::string_view(stem).substr(underscore + 1));
+    const SourceFileName name = parse_source_file_name(path);
+    return std::ranges::all_of(name.m_targets, [&](const std::string& key) { return file_target_matches(key); });
+}
+
+SourceFileName parse_source_file_name(const std::filesystem::path& path) {
+    SourceFileName out;
+    const std::string file = path.filename().string();
+    const std::string grammar = "a source file is named 'stem[.part][@target]...' plus '.fo', '.fl' or '.fex' (as in 'http.fl', "
+                                "'http.parse.fl', 'file@posix.fl')";
+    const std::string name = path.stem().string();
+    const size_t at = name.find('@');
+    const std::string base = name.substr(0, at);
+    const size_t dot = base.find('.');
+    out.m_stem = base.substr(0, dot);
+    if (dot != std::string::npos) out.m_part = base.substr(dot + 1);
+    if (at != std::string::npos) {
+        std::string_view rest = std::string_view(name).substr(at + 1);
+        for (;;) {
+            const size_t next = rest.find('@');
+            out.m_targets.emplace_back(rest.substr(0, next));
+            if (next == std::string_view::npos) break;
+            rest = rest.substr(next + 1);
+        }
+    }
+    if (!is_name_piece(out.m_stem) || (dot != std::string::npos && !is_name_piece(out.m_part))) {
+        const bool two_parts = out.m_part.find('.') != std::string::npos;
+        out.m_error = "'" + file + "' does not follow the file-name grammar" +
+                      (two_parts ? std::string(": a file has at most one part") : std::string()) + "; " + grammar;
+        return out;
+    }
+    std::set<std::string_view> seen;
+    for (const std::string& target : out.m_targets) {
+        if (target.empty()) {
+            out.m_error = "'" + file + "' has an empty '@target'; " + grammar;
+        } else if (!TargetConfig::is_file_target(target)) {
+            out.m_error = "'" + file + "': unknown target '@" + target + "' (known targets: " + TargetConfig::file_target_list() + ")";
+        } else if (!seen.insert(target).second) {
+            out.m_error = "'" + file + "' names the target '@" + target + "' twice";
+        }
+        if (!out.m_error.empty()) return out;
+    }
+    return out;
+}
+
+std::string old_platform_file_rename(const std::filesystem::path& path) {
+    const std::string stem = path.stem().string();
+    if (stem.find('@') != std::string::npos || stem.find('.') != std::string::npos) return {};
+    const size_t underscore = stem.rfind('_');
+    if (underscore == std::string::npos || underscore == 0) return {};
+    const std::string_view suffix = std::string_view(stem).substr(underscore + 1);
+    for (std::string_view platform : {"linux", "epoll", "darwin", "kqueue", "windows", "iocp", "posix", "wasi", "wasm"}) {
+        if (suffix == platform) return stem.substr(0, underscore) + "@" + std::string(suffix) + path.extension().string();
+    }
+    return {};
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -145,15 +229,9 @@ std::string type_to_string(const TypeNode* type) {
 }
 
 std::string unit_key(std::string_view file) {
-    std::filesystem::path path = std::filesystem::path(std::string(file)).lexically_normal();
+    const std::filesystem::path path = std::filesystem::path(std::string(file)).lexically_normal();
     std::string stem = path.stem().string();
-    const size_t underscore = stem.rfind('_');
-    if (underscore != std::string::npos) {
-        const std::string_view suffix = std::string_view(stem).substr(underscore + 1);
-        for (std::string_view platform : {"linux", "epoll", "darwin", "kqueue", "windows", "iocp", "posix", "wasi", "wasm"}) {
-            if (suffix == platform) { stem.resize(underscore); break; }
-        }
-    }
+    if (const size_t at = stem.find('@'); at != std::string::npos) stem.resize(at);
     return (path.parent_path() / stem).generic_string();
 }
 

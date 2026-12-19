@@ -1,8 +1,6 @@
 // A match on values needs a `_` arm (or a name that takes the rest); a pattern is a literal, not an expression; values and
 // variants cannot be mixed in one match.
 
-module tests:negative:match_values_errors;
-
 enum Kind { A, B }
 
 fn not_exhaustive(n: i32) -> i32 {

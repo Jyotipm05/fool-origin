@@ -2,7 +2,7 @@
    `try expr` lowers into a temporary, a match and an early return of the error; the cases below that cannot be lowered say why.
 */
 
-module tests:hir:try_errors;
+// (module named by its path)
 
 enum Result<T, E> {
     Ok(T),

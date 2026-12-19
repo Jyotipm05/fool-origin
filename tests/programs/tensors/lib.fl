@@ -3,8 +3,6 @@
    together with the type.
 */
 
-module tests:programs:tensors:lib;
-
 #import @std:core;
 
 pub class Tensor {

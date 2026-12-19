@@ -2,8 +2,6 @@
    Operators of classes and compound assignments are checked like the calls and assignments they stand for.
 */
 
-module tests:negative:operator_errors;
-
 struct Counter {
     value: i32;
 

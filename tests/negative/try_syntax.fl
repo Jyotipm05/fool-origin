@@ -1,7 +1,6 @@
 /*
    Syntax test: `T!E` is a type and `try` takes an expression.
 */
-module tests:negative:try_syntax;
 
 enum Result<T, E> {
     Ok(T),

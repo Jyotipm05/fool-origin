@@ -1,5 +1,3 @@
-module async;
-
 fn TaskHandle::cancel(this &self) {
     self.completed = true;
 }

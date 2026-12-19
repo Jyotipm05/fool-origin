@@ -5,8 +5,6 @@
 */
 // expect-exit: 67
 
-module tests:run:optionals;
-
 struct Settings {
     width: i32;
     height: i32?;

@@ -1,5 +1,3 @@
-module core;
-
 pub class StringView {
     pub bytes: *const char8;   /* the UTF-8 code units (any sequence of them: a plain "..." literal is not checked) */
     pub length: usize;

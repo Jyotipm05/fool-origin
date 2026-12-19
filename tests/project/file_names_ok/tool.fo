@@ -1,0 +1,4 @@
+// A unit with platform files: `tool@linux.fl` and `tool@windows.fl` each define what this interface declares, and only the
+// one whose target matches is compiled (the test runs with --target linux-x86_64; -v lists the skipped one).
+pub fn platform() -> i32;
+fn secret() -> i32;

@@ -1,5 +1,3 @@
-module app;
-
 #import util;
 #import @pack:shapes:area;
 

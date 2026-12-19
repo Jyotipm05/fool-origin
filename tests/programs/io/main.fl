@@ -11,8 +11,6 @@
 // expect-output: file: hello\nfile\n
 // expect-output: more\n
 
-module tests:programs:io:main;
-
 #import @std:core;
 #import @std:io;
 

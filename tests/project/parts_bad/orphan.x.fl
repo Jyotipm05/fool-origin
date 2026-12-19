@@ -1,0 +1,2 @@
+// A part file with no main unit beside it: there is no orphan.fo or orphan.fl.
+pub fn x() -> i32 { return 1; }

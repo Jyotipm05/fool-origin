@@ -1,6 +1,5 @@
 // What `const` forbids on pointers and references: writing through a read-only view, reassigning a `const` binding or
 // parameter, removing `const`, and anything below a read-only view.
-module tests:pointer_rules_negative;
 
 struct Pt { x: i32; y: i32; }
 struct Holder { p: *i32; q: *const i32; }

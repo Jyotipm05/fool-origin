@@ -6,8 +6,6 @@
 */
 // expect-exit: 0
 
-module tests:run:macros_const;
-
 #import @std:core;
 
 constx WIDTH: i32 = 8;

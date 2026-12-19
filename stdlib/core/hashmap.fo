@@ -1,5 +1,3 @@
-module core;
-
 /*
    A hash map from keys to values, with open addressing (linear probing) over a power-of-two number of slots. Three arrays share the
    slots: one byte of state each (empty, full, deleted), the keys and the values. Its three type parameters after the key and value
@@ -12,6 +10,12 @@ module core;
    There is no `for` loop over a collection yet: `nextSlot` walks the entries (`var s = map.nextSlot(0); while (s != map.slotCount())
    { ...map.keyAt(s)... s = map.nextSlot(s + 1); }`), in an order that is not the insertion order.
 */
+#import allocator;
+#import hash;
+#import heap;
+#import interfaces;
+#import panic;
+
 pub class HashMap<K: Hashable, V, H: Hasher = DefaultHasher, A: Allocator = Global> {
     control: *u8;       /* private: one byte per slot, 0 empty, 1 full, 2 deleted */
     keys: *K;

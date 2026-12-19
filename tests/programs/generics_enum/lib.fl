@@ -1,5 +1,3 @@
-module tests:programs:generics_enum:lib;
-
 pub enum Maybe<T> {
     Some(T),
     None,

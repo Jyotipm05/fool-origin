@@ -5,8 +5,6 @@
 */
 // expect-exit: 100
 
-module tests:run:closures;
-
 struct Handler {
     run: fn(i32) -> i32;
     weight: i32;

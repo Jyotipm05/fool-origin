@@ -1,5 +1,3 @@
-module tests:named_args;
-
 fn connect(host: i32, port: i32 = 80, retries: i32) -> i32 {
     return 0;
 }

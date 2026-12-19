@@ -5,7 +5,7 @@
    Expected output: optionals.expected
 */
 
-module tests:llvm:optionals;
+// (module named by its path)
 
 struct Settings {
     width: i32;

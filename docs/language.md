@@ -25,8 +25,17 @@ A `.fo` does not need a `.fl` (a pure interface module is valid) and a `.fl` doe
 same stem form a *unit*. A file may start with `module a:b:c;` (single colons, like an import path; `::` is only for names inside a
 module): units in any folders of the package that write the same line form one module. A unit with no `module` line is a module
 of its own, named by its import path, so a small program needs no `module` lines (see "Modules" in section 3). A file has at most
-one `module` line, and the `.fo` and `.fl` of a unit name the same module or none. Platform variants of a file are picked by
-the stem suffix: `memory_posix.fex`, `mutex_linux.fex`, `file_windows.fl`, `..._wasm`, `..._wasi`, `..._darwin`.
+one `module` line, and the `.fo` and `.fl` of a unit name the same module or none.
+
+File names follow one grammar, `stem [.part] [@target]...` plus `.fo`, `.fl` or `.fex`: `http.fl`, `http.parse.fl` (a part, see
+"Parts"), `mutex@linux.fex`, `memory@posix.fex`, `io@posix@x86_64.fl`. The stem and the part are letters, digits and `_`; a file
+has at most one part. A file with `@target`s is a platform file: it belongs to the unit of its stem (it sees the unit's private
+names and can define what the unit's `.fo` declares) and is compiled only when all its targets match (their order does not matter).
+The targets are the systems `linux`, `darwin`, `windows`, `wasi`, `freebsd`, `openbsd`, `netbsd`, `android`, the family `posix`
+(also `unix`), the backends `epoll` (Linux), `kqueue` (macOS, BSDs), `iocp` (Windows), `wasm`, and the architectures `x86_64`,
+`aarch64`, `arm`, `i686`, `riscv64`, `wasm32`. An unknown target, the same target twice, an empty piece or two parts is an error;
+`foolc -v` lists the platform files left out for the target, and an import whose files are all for other targets says so. The
+old style `file_posix.fl` is a warning that names the new name: such a file is now compiled for every target.
 
 ---
 
@@ -57,9 +66,9 @@ Statements end with `;`. Blocks are `{ ... }`.
 ## 3. Modules and imports
 
 ```fool
-module net:http<TLS = 0, PORT = 80>;      // optional template parameters with default values
+#params TLS = 0, PORT = 80;                // optional template parameters with default values (in the module's main file)
 
-#import @std:core;                         // everything public in the folder stdlib/core (the module std:core)
+#import @std:core;                         // the module stdlib/core.fo, which re-exports every module of stdlib/core/
 #import @src:net:http<TLS = 1>;            // override compile-time parameters at the import site
 #import {Counter, make} from store;        // only these names, from the file `store` next to this one
 pub #import @lib:shared:clock;             // import and re-export: importers of this file see it too
@@ -83,8 +92,9 @@ names inside a module and is not accepted in an import path or in a module name 
 The project root is the nearest folder above the file that holds a `fool.toml`, else the `-I` search root.
 
 - **What a path names.** A file name names one *unit*: `@std:core:vec` is `vec.fo`, `vec.fl` and any platform variant. If no
-  such file exists but a folder does, the path names every file directly inside it (not sub-folders): `@std:core` is all of
-  `stdlib/core/*`. A name that is both a file and a folder in one place (`util.fl` next to `util/`) is an error.
+  such file exists but a folder does, the path names every file directly inside it (not sub-folders); this folder form is going
+  away, so write a module that re-exports the folder instead. A name that is both a file and a folder in one place (`core.fo`
+  next to `core/`) names the file: `@std:core` is `stdlib/core.fo`, and `@std:core:vec` is inside the folder.
 - **Modules.** `module net:http;` puts a unit in the module `net:http`; every unit of the package that writes the same line is
   part of it, in any folder. A unit with **no `module` line is a module of its own**, named by its import path from the package's
   source root (`src/net/util.fl` is `net:util`; a loose file checked on its own is the module of its stem). So `app.fl` and
@@ -94,8 +104,9 @@ The project root is the nearest folder above the file that holds a `fool.toml`, 
   `Heap` from `heap.fl`, both `module core;`). A module cannot import itself; imports between modules may not form a cycle. Files
   named by an import that were not indexed from a search root are loaded from disk, and with a unit that has a `module` line, the
   other units of its package that write the same line.
-- **A module belongs to its package.** The `module` line is written without the package: `stdlib/core/vec.fo` says `module core;`
-  and is the module `std:core`, an installed package `shapes` writes `module area;` and is `shapes:area`. A line that repeats its
+- **A module belongs to its package.** Its name is its path inside the package, printed with the package: `stdlib/core/vec.fo` is
+  the module `std:core:vec`, `stdlib/core.fo` is `std:core`. A `module` line (still accepted for now) is written without the
+  package: an installed package `shapes` writes `module area;` and is `shapes:area`. A line that repeats its
   own package (`module shapes:area;` inside `shapes`, `module std:core;` inside the standard library) is an error, and a module of
   the project being built cannot be called `std:...`. Another package that writes `module area;` makes its own module, never
   joins `shapes:area`. Modules of the project being built print without a package; the package is `std`, the `[package] name` of
@@ -110,31 +121,35 @@ The project root is the nearest folder above the file that holds a `fool.toml`, 
   identifies a type by the name it was declared with, so two different types that share a name cannot yet live in one program even if
   one is aliased; aliases of namespaces and methods are not supported.
 - **`pub #import`** re-exports: whoever imports this file also gets what it imported, narrowed by `{...}` if given.
-- **Parts.** A named module can be split into parts that only its own files import:
+- **Parts.** A module can be split into parts, files named `stem.part` beside it, that only its own files import:
 
   ```fool
-  // net/http_parse.fl
-  module net:http[parse];      // the part `parse` of net:http
-  #import [lex];               // a part may import other parts of its module
+  // net/http.parse.fl          the part `parse` of the module net:http (net/http.fo, net/http.fl)
+  #import [lex];               // a part may import other parts of its module (net/http.lex.fl)
 
   // net/http.fl
-  module net:http;
   #import [parse];             // only files of net:http may import its parts
   pub #import {token_count} from [lex];   // re-exported: importers of net:http see token_count
   ```
 
   - A part sees only what it imports (other parts, other modules), not the module's other files; imports between parts may not
     form a cycle. A `mod` member of a part is visible in every file and part of the module.
-  - A part's file named by path from another module is an error (`'net:http_parse' is the part 'parse' of module 'net:http':
-    only files of that module may import it`); an import of the folder that holds it skips it.
-  - `#import [x];` needs a file with a `module` line (a file module has no parts) and a file that writes `module m[x];`. The part
-    name is one name: `[]` and `[a:b]` are errors.
+  - A part is imported only as `#import [x];` by its module's files: `#import net:http.parse;` is an error that says to import
+    `net:http`, and an import of the folder that holds it skips it.
+  - `#import [x];` in `http.fl` (or in another part, `http.lex.fl`) needs a file `http.x.fo` or `http.x.fl` in the same folder. A
+    part file with no main unit beside it (`http.parse.fl` without `http.fo` or `http.fl`) is an error. The part name is one name:
+    `[]` and `[a:b]` are errors. A part file has no `module` line: it belongs to the module of its main unit. (The older form, a
+    `module m[x];` line in any file, still works until `module` lines are removed.)
   - A part takes its module's template parameters and cannot write its own (`module m[p]<A = 1>;` is an error). Arguments given
     at an import of the module (`#import m<A = 2>;`) reach its parts: `--project` checks each set of arguments on the module and
     on its parts together, so the module sees the declarations its parts have with those arguments.
-- **Template parameters.** `module a:b<A = 0>;` gives the module parameters. Only one unit of a module writes them (its `.fo`
-  and `.fl` may both repeat the same list); a second unit that writes a list is an error. Template arguments (`<A = 1>`) at an
-  import need a path that names files of one module.
+- **Template parameters.** `#params A = 0, B = 1;` gives the module parameters, each a name with an optional default. It is
+  written once per module, at the top level of its main file: the `.fo` when the module has one, else the `.fl`. `#params` in
+  the `.fl` beside a `.fo`, in a part (`http.parse.fl`), in a platform file (`http@linux.fl`) or in a `.fex` is an error that
+  names the right file; so are a second `#params` in a file, `pub #params` (importers set the values, the module does not
+  export them), `#params` under `@if` or an attribute, and an empty `#params;`. (A file that still has a `module` line may write
+  the list there instead, `module a:b<A = 0>;`, until `module` lines are removed; only one unit of such a module writes it.)
+  Template arguments (`<A = 1>`) at an import need a path that names files of one module.
   - `--project` checks the module once with its default values and once more for each distinct set of arguments its importers
     give, so `@if` branches that only those values select are checked too.
   - `--build` compiles one copy of each module, with the arguments the program's imports give it (an import without arguments
@@ -431,7 +446,7 @@ pub class Counter { ... }
   (it is written `pkg`); declare it `pub` to use it from another package`. An import is re-exported only by `pub #import`;
   `pkg #import` and `mod #import` are errors.
 - **Privacy unit.** Files with the same name stem form one unit and see each other's private declarations:
-  `store.fo`, `store.fl` and `store_linux.fex` (a platform suffix does not change the stem). A different stem is a
+  `store.fo`, `store.fl` and `store@linux.fex` (a platform suffix does not change the stem). A different stem is a
   different file, even inside the same module.
 - **Interface and definition.** `pub` on a declaration covers its definition: `pub fn make() -> Counter;` in `store.fo`
   makes the `fn make() -> Counter { ... }` in `store.fl` public; you do not repeat it.
@@ -444,14 +459,25 @@ pub class Counter { ... }
 
   A member has one of these keywords; the one that restates the default (`priv` in a class, `pub` in a struct) is accepted and
   changes nothing. A private member is usable anywhere in **its type's file unit**: the type's own code and any other code of
-  `store.fo`, `store.fl` and `store_linux.fex`, free functions included (`fn value_of(t: &const Token) -> i32 { return t.id; }`
+  `store.fo`, `store.fl` and `store@linux.fex`, free functions included (`fn value_of(t: &const Token) -> i32 { return t.id; }`
   in `store.fl` is fine). Outside the unit it needs a `#friend` (below), and a derived type in another unit reaches its base's
   private members only through the base's public methods. The check follows any path to the member (`a.b.id`, `make().id`,
   `(*p).id`). The base field `super` is always private to the type's own code, and a type with constructors or a destructor is
   built with a `{ ... }` literal only by its own code.
 - `pub` on the type (`pub class`, `pub struct`) only lets other files name it; it does not change its members' visibility. This
-  is unlike `pub namespace`, which makes every member public (next section).
-  Enum variants follow their enum; the functions of an interface or blueprint follow it.
+  is unlike `pub namespace`, which makes every member public (next section). Enum variants follow their enum; the functions of
+  an interface or blueprint follow it.
+- **A member is never more visible than its type.** The keyword on a member is a ceiling the type's own keyword lowers: a `pub`
+  field or method of a `pkg class` is usable only inside the package, of a `mod class` only inside the module, and of a class
+  without `pub` only in its file unit, even when a `pub` function hands out a value of the type
+  (`field 'value' of 'Hidden' is visible only in its package, because the class 'Hidden' is written `pkg``). The methods of an
+  enum follow the same rule.
+- **`impl Interface for Type`.** The functions of the block are as visible as the interface: callable wherever the interface's name
+  is usable (a `pub interface`: everywhere; a `pkg interface`: in the package; a `mod interface`: in the module). A type can
+  therefore offer a narrow set of internal operations with a `pkg interface` and an `impl` of it, for a class, struct or enum.
+  The functions of the block are written without `pub` (`the functions of 'impl Interface for Type' are as visible as the
+  interface: remove 'pub'`). Using one out of reach says so: `method 'Shape::rawSide' keeps the promise of 'pkg interface
+  Internals' and is visible only in its package`.
 - A use of a private name from another unit is an error that names the file and points at the declaration
   (`function 'helper' is private to 'store.fo'; declare it `pub` to use it from another file`,
   `field 'id' of 'Token' is private to 'store.fo'; ...`, `field 'tag' of 'Token' is visible only in its module 'app:data'`).

@@ -1,7 +1,5 @@
 // Implicit conversions are lossless only; everything else needs an explicit cast.
 
-module tests:negative:type_mismatches;
-
 class Point {
     pub x: i32;
     pub y: i32;

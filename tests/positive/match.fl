@@ -1,6 +1,6 @@
 // `match` on an enum: arms name variants, bind the payload and may end with `_`.
 
-module tests:match_ok;
+// (module named by its path)
 
 enum Shape {
     Circle(f64),

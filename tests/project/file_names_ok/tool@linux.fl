@@ -1,0 +1,4 @@
+// A platform file belongs to its unit: it sees the unit's private `secret`.
+pub fn platform() -> i32 {
+    return secret() + 1;
+}

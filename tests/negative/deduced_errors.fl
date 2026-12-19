@@ -2,8 +2,6 @@
    The deduced receiver `this &auto self`: its result `&auto T` is read-only for a const object, and `self` is read-only inside.
 */
 
-module tests:negative:deduced_errors;
-
 class Cell {
     pub value: i32;
     pub cells: *i32;

@@ -1,9 +1,9 @@
-module core;
-
 /*
    The way out of a program that broke a rule (an index out of bounds, memory that cannot be had): the message goes to the error
    output and the process aborts. It never returns, so nothing goes on with bad state.
 */
+#import string_view;
+
 pub class Panic {
     pub static fn abort(message: StringView) -> !;
 }

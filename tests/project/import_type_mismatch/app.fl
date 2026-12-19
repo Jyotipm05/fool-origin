@@ -1,5 +1,3 @@
-module tests:app;
-
 #import geometry;
 
 fn run() -> i32 {

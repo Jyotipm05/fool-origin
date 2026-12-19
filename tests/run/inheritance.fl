@@ -8,8 +8,6 @@
 */
 // expect-exit: 0
 
-module tests:run:inheritance;
-
 var live: i32 = 0;
 var trail: i32 = 0;
 

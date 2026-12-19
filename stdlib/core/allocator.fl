@@ -1,5 +1,4 @@
-module core;
-
+#import interfaces;
 #import @std:core:sys:sys_heap;
 
 /* The most `malloc` aligns to without being asked. */

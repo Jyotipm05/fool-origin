@@ -1,5 +1,3 @@
-module area;
-
 pkg fn area_pkg() -> i32 {
     return 2;
 }

@@ -1,7 +1,6 @@
 /*
    Negative test: an `impl Interface for Type` is written once per module, and its declaration (`impl I for T;`) belongs in a .fo.
 */
-module tests:negative:impl_coherence_errors;
 
 interface Marker {
 }

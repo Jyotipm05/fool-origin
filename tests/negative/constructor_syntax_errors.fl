@@ -2,8 +2,6 @@
    The shape of constructors and destructors.
 */
 
-module tests:negative:constructor_syntax_errors;
-
 class Shape {
     sides: i32;
 

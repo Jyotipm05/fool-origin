@@ -2,8 +2,6 @@
    Using static members: a constant cannot be assigned, a name the type does not have is an error.
 */
 
-module tests:negative:static_use_errors;
-
 class Registry {
     id: i32;
 

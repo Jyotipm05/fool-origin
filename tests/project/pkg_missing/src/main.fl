@@ -1,5 +1,3 @@
-module pk:missing;
-
 #import @pack:remote:thing;
 #import @pack:nopath:thing;
 #import @pack:undeclared:thing;

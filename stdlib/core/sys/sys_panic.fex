@@ -1,5 +1,3 @@
-module core:sys;
-
 /* The C library's error output and abort: every hosted target and WASI have them. */
 
 @extern("C", link_name = "write")

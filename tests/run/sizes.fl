@@ -4,8 +4,6 @@
 */
 // expect-exit: 0
 
-module tests:run:sizes;
-
 struct Pair {
     small: i32;
     big: i64;

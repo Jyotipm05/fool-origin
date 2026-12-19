@@ -1,3 +1,3 @@
-module engine<FAST = 0>;
+#params FAST = 0;
 
 pub fn speed() -> i32 { return FAST; }

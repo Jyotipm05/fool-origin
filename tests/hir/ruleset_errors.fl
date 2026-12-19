@@ -1,6 +1,6 @@
 // Rulesets are checked when a generic is instantiated: each failure names the condition and the requirement that failed.
 
-module tests:hir:ruleset_errors;
+// (module named by its path)
 
 interface Shape {
     fn area(this &const self) -> i64;

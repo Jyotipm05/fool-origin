@@ -2,8 +2,6 @@
    An `impl` method must agree with the declaration on `&auto`: the result of a deduced method is written `&auto T` in both.
 */
 
-module tests:negative:deduced_mismatch;
-
 class Box {
     value: i32;
 

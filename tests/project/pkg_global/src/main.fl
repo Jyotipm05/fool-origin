@@ -1,5 +1,3 @@
-module pk:both;
-
 #import @pack:mathx:ops;            // found in the shared collection
 #import @pack:localtool:util;       // found in ./packages
 

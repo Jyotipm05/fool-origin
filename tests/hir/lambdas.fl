@@ -2,7 +2,7 @@
 // function of its own that lists its captured locals; a call through a function value is `callv`.
 // Expected output: lambdas.expected
 
-module tests:hir:lambdas;
+// (module named by its path)
 
 fn double_it(x: i32) -> i32 {
     return x * 2;

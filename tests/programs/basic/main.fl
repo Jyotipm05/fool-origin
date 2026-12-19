@@ -4,8 +4,6 @@
 */
 // expect-exit: 8
 
-module tests:programs:basic:main;
-
 #import util;
 
 fn main() -> i32 {

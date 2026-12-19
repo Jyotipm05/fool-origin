@@ -3,7 +3,6 @@
    `match` arm that names it, by the `match` when unnamed, with the variable when never matched, and is moved by `try`. Returns the number of
    mistakes found.
 */
-module tests:run:enum_drops;
 
 #import @std:core;
 

@@ -2,8 +2,6 @@
    A `pub` macro whose `$( ... )` runs a `constx fn` of the file that defines the macro: the importer does not need to see the function.
 */
 
-module tests:programs:constfn:lib;
-
 constx LIMIT: u32 = 1 << 20;
 
 constx fn bits_for(n: u32) -> u32 {

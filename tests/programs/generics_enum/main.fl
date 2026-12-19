@@ -4,8 +4,6 @@
 */
 // expect-exit: 15
 
-module tests:programs:generics_enum:main;
-
 #import lib;
 
 fn main() -> i32 {

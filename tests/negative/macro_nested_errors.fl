@@ -3,8 +3,6 @@
    needs a macro declared `for` it, and a `for` macro must take the braces.
 */
 
-module tests:negative:macro_nested_errors;
-
 class Grid {
     cells: i32;
 }

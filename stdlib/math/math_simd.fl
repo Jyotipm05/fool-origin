@@ -1,4 +1,3 @@
-module math;
 #import @std:math:sys:ffi;
 
 // Vectorized SIMD specialized branch monomorphization

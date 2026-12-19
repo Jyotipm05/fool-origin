@@ -1,4 +1,3 @@
-module core;
 #import @std:core:sys:intrinsics;
 
 fn Atomic<T>::new(initial: T) -> Atomic<T> {

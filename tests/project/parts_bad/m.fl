@@ -1,0 +1,5 @@
+// The module m; its parts are m.b.fl, m.c.fl and m.d.fl.
+
+#import [missing];
+
+pub fn a() -> i32 { return 1; }

@@ -115,6 +115,8 @@ ModuleAST* Parser::parse_module() {
         size_t before = m_cursor;
         if (check(TokenKind::KwModule)) {
             parse_module_header();
+        } else if (check(TokenKind::Hash) && current().m_raw_lexeme == "#params") {
+            parse_params_directive();
         } else if (check(TokenKind::KwImpl)) {
             parse_impl(module_ast);
         } else if (DeclNode* decl = parse_declaration()) {
@@ -158,17 +160,7 @@ void Parser::parse_module_header() {
         error_here("a part takes the template parameters of its module: write them on a plain 'module " + path + "<...>;' line");
     }
     if (match(TokenKind::Less)) {
-        while (!check(TokenKind::Greater) && !is_at_end()) {
-            Token pname = consume(TokenKind::Identifier, "Expected module parameter name");
-            if (pname.m_kind == TokenKind::Invalid) break;
-            ModuleParam param{pname.m_symbol_id, nullptr};
-            if (match(TokenKind::Equal)) {
-                param.m_default_value = parse_angle_expression();
-                if (param.m_default_value == nullptr) break;
-            }
-            params.push_back(param);
-            if (!match(TokenKind::Comma)) break;
-        }
+        params = parse_param_list(TokenKind::Greater);
         consume(TokenKind::Greater, "Expected '>' to close module parameter list");
         if (check(TokenKind::OpenBracket)) {
             error_here("a part takes the template parameters of its module: write 'module " + path + "[part];' without them");
@@ -188,8 +180,50 @@ void Parser::parse_module_header() {
     m_current_module->m_module_name = name;
     m_current_module->m_module_span = span_from(keyword.m_span.m_start);
     m_current_module->m_module_part = part;
-    if (part == INVALID_SYMBOL_ID) m_current_module->m_parameters = std::move(params);
+    if (part == INVALID_SYMBOL_ID && !params.empty()) {
+        if (!m_current_module->m_parameters.empty()) error(keyword.m_span, "this file's '#params' already gives the template parameters");
+        else m_current_module->m_parameters = std::move(params);
+    }
     m_current_module->m_module_sections.push_back(name);
+}
+
+std::vector<ModuleParam> Parser::parse_param_list(TokenKind close) {
+    std::vector<ModuleParam> params;
+    while (!check(close) && !is_at_end()) {
+        Token pname = consume(TokenKind::Identifier, "Expected module parameter name");
+        if (pname.m_kind == TokenKind::Invalid) break;
+        ModuleParam param{pname.m_symbol_id, nullptr};
+        if (match(TokenKind::Equal)) {
+            param.m_default_value = close == TokenKind::Greater ? parse_angle_expression() : parse_expression();
+            if (param.m_default_value == nullptr) break;
+        }
+        params.push_back(param);
+        if (!match(TokenKind::Comma)) break;
+    }
+    return params;
+}
+
+void Parser::parse_params_directive(bool record) {
+    const Token directive = advance();   // '#params'
+    std::vector<ModuleParam> params = parse_param_list(TokenKind::Semicolon);
+    consume(TokenKind::Semicolon, "Expected ';' after '#params'");
+    if (!record) return;
+    if (params.empty()) {
+        error(directive.m_span, "'#params' names no parameter: write 'NAME = default', e.g. '#params FAST = 0;'");
+        return;
+    }
+    if (m_seen_params) {
+        error(directive.m_span, "a file has one '#params': write all its parameters there ('#params A = 0, B = 1;')");
+        return;
+    }
+    m_seen_params = true;
+    if (!m_current_module->m_parameters.empty()) {
+        error(directive.m_span, "this file's 'module' line already gives template parameters: write them only in '#params'");
+        return;
+    }
+    m_current_module->m_parameters = std::move(params);
+    // Placement errors point here: the span of the module line, or of `#params` in a file that has none.
+    if (m_current_module->m_module_name == INVALID_SYMBOL_ID) m_current_module->m_module_span = span_from(directive.m_span.m_start);
 }
 
 SymbolID Parser::parse_part_name(const std::string& before) {
@@ -361,6 +395,13 @@ ImportDeclNode* Parser::parse_import() {
         return nullptr;
     }
     import_decl->m_module_path = StringInterner::get().intern(path);
+    if (check(TokenKind::Dot) && import_decl->m_root != ImportRoot::Part) {
+        // `#import net:http.parse;` names a part file: parts are imported only by their own module, as `#import [parse];`.
+        error_here("'" + path + "." + std::string(peek(1).m_raw_lexeme) + "' names a part of the module '" + path +
+                   "': only the module's own files import it, as '#import [" + std::string(peek(1).m_raw_lexeme) + "];'; import '" + path + "' instead");
+        synchronize_declaration();
+        return nullptr;
+    }
 
     if (match(TokenKind::Less)) {
         while (!check(TokenKind::Greater) && !is_at_end()) {
@@ -974,6 +1015,20 @@ DeclNode* Parser::parse_declaration() {
             error_here("Unexpected '" + describe(current()) + "' at declaration level");
             synchronize_declaration();
             return nullptr;
+        case TokenKind::Hash:
+            if (current().m_raw_lexeme == "#params") {
+                // The top level reads `#params` before this; here it follows `pub`, an attribute or an `@if`.
+                if (is_pub || is_pkg || is_mod) {
+                    error_here("'#params' takes no visibility: a module's parameters are set by its importers ('#import m<A = 1>;')");
+                } else {
+                    error_here("'#params' is written at the top level of a file, without '@if' or attributes");
+                }
+                parse_params_directive(false);
+                return nullptr;
+            }
+            error_here("Unexpected '" + describe(current()) + "' at declaration level");
+            synchronize_declaration();
+            return nullptr;
         default:
             error_here("Unexpected '" + describe(current()) + "' at declaration level");
             synchronize_declaration();
@@ -1367,7 +1422,7 @@ void Parser::parse_impl(ModuleAST* module_ast) {
             else attrs.push_back(parse_attribute());
         }
         if (check(TokenKind::KwPub)) {
-            error_here(promise != nullptr ? "the functions of 'impl Interface for Type' are public: remove 'pub'" : "visibility is declared in the class: remove 'pub' from a method of an 'impl'");
+            error_here(promise != nullptr ? "the functions of 'impl Interface for Type' are as visible as the interface: remove 'pub'" : "visibility is declared in the class: remove 'pub' from a method of an 'impl'");
             advance();
         }
         const bool is_static_fn = promise != nullptr && match(TokenKind::KwStatic);   // `static fn default() -> Self` of an interface

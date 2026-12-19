@@ -1,5 +1,3 @@
-module pk:conflict;
-
 #import @pack:left:api;
 #import @pack:right:api;
 

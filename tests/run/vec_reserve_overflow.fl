@@ -3,8 +3,6 @@
 */
 // expect-abort: Vec::reserve: the capacity overflows the address space
 
-module tests:run:vec_reserve_overflow;
-
 #import @std:core;
 
 fn main() -> i32 {

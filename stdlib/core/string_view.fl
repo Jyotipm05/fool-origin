@@ -1,5 +1,3 @@
-module core;
-
 impl StringView {
     fn fromRaw(raw: *const char8, len: usize) -> StringView {
         return StringView { bytes: raw, length: len };

@@ -1,4 +1,3 @@
-module io;
 #import @std:core;
 #import @std:io:sys:file;
 

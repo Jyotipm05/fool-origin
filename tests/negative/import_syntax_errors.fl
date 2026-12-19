@@ -1,5 +1,3 @@
-module tests:import_syntax_errors;
-
 // expect-error: write import paths with single ':' separators
 #import std::core;
 

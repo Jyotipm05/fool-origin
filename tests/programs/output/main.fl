@@ -7,8 +7,6 @@
 // expect-output: a1|a2|buffered text\nline one\nline two\ndone\n
 // expect-output: file: 1 -2 3\nx y\n
 
-module tests:programs:output:main;
-
 #import @std:core;
 #import @std:io;
 

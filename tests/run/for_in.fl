@@ -7,8 +7,6 @@
 */
 // expect-exit: 0
 
-module tests:run:for_in;
-
 #import @std:core;
 
 var failures: i32 = 0;

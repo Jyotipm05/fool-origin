@@ -1,5 +1,3 @@
-module imp_err:main;
-
 #import @pack:nothere:x;
 #import nowhere:file;
 #import :z:nothing;

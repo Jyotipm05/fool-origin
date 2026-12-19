@@ -4,8 +4,6 @@
 */
 // expect-exit: 86
 
-module tests:programs:generics:main;
-
 #import lib;
 #import mid;
 

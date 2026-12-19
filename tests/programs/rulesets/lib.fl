@@ -1,5 +1,3 @@
-module tests:programs:interfaces:lib;
-
 pub interface Fingerprint {
     fn hash(this &const self) -> u64;
 }

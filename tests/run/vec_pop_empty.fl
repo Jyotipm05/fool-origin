@@ -3,8 +3,6 @@
 */
 // expect-abort: Vec::pop: the vector is empty
 
-module tests:run:vec_pop_empty;
-
 #import @std:core;
 
 fn main() -> i32 {

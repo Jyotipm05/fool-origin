@@ -1,5 +1,3 @@
-module math;
-
 // Parameterized module blueprint (monomorphized at compile time into .flbmi)
 pub blueprint Math<SIMD: bool = false> {
     fn dotProduct(a: *const f32, b: *const f32, length: usize) -> f32;

@@ -3,8 +3,6 @@
    `private_double` is private to this file, and `use_helper` calls a macro of this file that its caller never imported.
 */
 
-module tests:programs:macros:lib;
-
 pub macro square(x: expr) -> expr {
     $x * $x
 }

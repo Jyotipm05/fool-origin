@@ -4,8 +4,6 @@
 */
 // expect-exit: 0
 
-module tests:run:import_one_unit;
-
 #import {Vec} from @std:core:vec;
 
 fn main() -> i32 {

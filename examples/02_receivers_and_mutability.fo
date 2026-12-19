@@ -3,8 +3,6 @@
 // Interface blueprint: classes, receiver declarations, and reference types.
 //
 
-module examples:receivers_and_mutability;
-
 #import @std:core;
 
 pub class ByteBuffer {

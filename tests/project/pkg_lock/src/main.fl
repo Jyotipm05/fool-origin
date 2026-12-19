@@ -1,5 +1,3 @@
-module pk:locked;
-
 #import @pack:shapes:area;
 
 fn run() -> i32 { return area(); }

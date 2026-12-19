@@ -4,7 +4,7 @@
    Expected output: lambdas.expected
 */
 
-module tests:mir:lambdas;
+// (module named by its path)
 
 fn double_it(x: i32) -> i32 {
     return x * 2;

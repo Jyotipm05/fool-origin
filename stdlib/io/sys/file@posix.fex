@@ -1,0 +1,16 @@
+#import ffi;
+
+@target(os = "posix")
+pub fn stdout_write(buf: *const char8, len: usize) {
+    c_write(1, @reinterpret_cast<*const u8>(buf), len);
+}
+
+@target(os = "posix")
+pub fn stderr_write(buf: *const char8, len: usize) {
+    c_write(2, @reinterpret_cast<*const u8>(buf), len);
+}
+
+@target(os = "posix")
+pub fn stdin_read(buf: *u8, len: usize) -> isize {
+    return c_read(0, buf, len);
+}

@@ -1,0 +1,3 @@
+pub fn platform() -> i32 {
+    return secret() + 2;
+}

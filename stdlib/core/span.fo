@@ -1,4 +1,4 @@
-module core;
+#import iter;
 
 pub class Span<T> {
     pub ptr: *T;
