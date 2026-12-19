@@ -21,7 +21,7 @@
 module;
 
 #include <algorithm>
-#include <cstdio>
+#include <format>
 #include <ranges>
 #include <string>
 #include <utility>
@@ -138,9 +138,7 @@ private:
         switch (e.m_kind) {
             case ExprKind::IntLit: return std::to_string(e.m_int) + ":" + type(e.m_type);
             case ExprKind::FloatLit: {
-                char buffer[64];
-                std::snprintf(buffer, sizeof buffer, "%g", e.m_float);
-                std::string text = buffer;
+                std::string text = std::format("{:g}", e.m_float);
                 if (text.find_first_of(".eEn") == std::string::npos) text += ".0";
                 return text + ":" + type(e.m_type);
             }

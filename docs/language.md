@@ -1582,6 +1582,37 @@ for instance directly in an `if` / `while` condition.
 `StringView`; reflection is `&field_count(T)`, `&type_name(x)` and `&is_serializable(T)`.
 `foolc --dump-reflection` prints what the checker derived.
 
+### Foreign functions and platform code
+
+`@extern("C")` calls a C function with the target's C calling convention, so what is true on one system is not true on
+another. These rules come from bugs the CI found on macOS that Linux never showed:
+
+- **Numbers from C headers differ between systems.** Flags such as `MAP_ANONYMOUS` (`0x20` on Linux, `0x1000` on macOS and the
+  BSDs) or `O_CREAT` (`0x40` on Linux, `0x200` on macOS) are not portable. Never write such a number inline in a `@posix` file:
+  declare a constant once per system and use its name.
+
+  ```fool
+  @target(os = "linux")
+  @target(os = "android")
+  const MAP_PRIVATE_ANON: i32 = 0x22;
+  @target(os = "darwin")
+  @target(os = "freebsd")
+  @target(os = "openbsd")
+  @target(os = "netbsd")
+  const MAP_PRIVATE_ANON: i32 = 0x1002;
+  ```
+
+  `os = "posix"` covers Linux, macOS and the BSDs: use it only for functions whose signature is the same everywhere (`read`,
+  `write`, `close`), never for a value. Look the numbers up in each system's own headers.
+- **No variadic C functions.** `@extern` has no `...`: every call passes arguments like a plain function. On Apple arm64 (and
+  some other ABIs) the arguments after `...` go on the stack, so declaring `open(path, flags, ...)` as `fn c_open(path, flags,
+  mode)` hands `open` a garbage mode there. Call a non-variadic function instead (`creat(path, mode)` to create a file; `open`
+  only without `O_CREAT`), or write a small C wrapper. `printf`-style formatting is not used at all: Fool writes through
+  `write(2)` (POSIX) and the console and file functions of Windows.
+- **Check every target you change.** `foolc --target darwin-aarch64 --project -I stdlib` (and `linux-x86_64`,
+  `windows-x86_64`, `wasm32-wasi`) checks the platform files of that target; `--emit-llvm` on a platform file shows which
+  constant each target got. Code that runs is only proven by the CI jobs (Linux, macOS, Windows; ASan and UBSan on Linux).
+
 ### Macros
 
 A declarative macro writes code from code. It is declared with `macro` and called with `$name(arguments)`; before the file is read as

@@ -65,6 +65,11 @@ P2 item "bounds on `impl Interface for Box<T>`".
 - **P1** Code generation for optionals in every position, `$serialize`, reflection intrinsics, and `deserialize`.
 - **P2** HIR for async functions, reflection intrinsics, and generic functions used as values.
 - **P2** Dynamic linking: `--shared`, `[link] kind = "shared"`, `@export` with a C ABI, loading libraries at run time.
+- **P3** Variadic `@extern` (`fn c_fcntl(fd: i32, cmd: i32, ...) -> i32;`), declared and called as variadic in LLVM so each ABI
+  passes the extra arguments its own way (Apple arm64 puts them on the stack). Extra arguments limited to integers, floats,
+  pointers and bools, with C's promotions; only on `@extern`, never on Fool functions. Not for `printf`-style formatting, which
+  Fool does not use. Until then, use a non-variadic function (`creat` instead of `open` with `O_CREAT`) or a C wrapper; see
+  "Foreign functions and platform code" in language.md.
 - **P3** Hot reloading on top of dynamic linking.
 
 ### Packages

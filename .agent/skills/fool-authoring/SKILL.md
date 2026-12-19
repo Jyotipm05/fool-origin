@@ -11,15 +11,15 @@ not generated yet (`$serialize` output, reflection values, async, droppable opti
 
 ## 1. Triad Checklist
 For a unit `<name>` (e.g. `stdlib/core/<name>`):
-1. **`<name>.fo`**: `module std:core;` (single colons), then `pub` declarations: classes and structs (fields + method signatures with
+1. **`<name>.fo`**: no `module` line (the path is the module name); `pub` declarations: classes and structs (fields + method signatures with
    explicit receivers), enums, interfaces, rulesets, constants, free-function signatures. No bodies.
    - Every interface the unit's types keep, declared as `impl Interface for Type;` (no block).
-2. **`<name>.fl`**: the same `module` line, never an import of its own `.fo`. Bodies as `fn Type::method(this &self, ...) { }`
+2. **`<name>.fl`**: never an import of its own `.fo` (the files of a unit see each other). Bodies as `fn Type::method(this &self, ...) { }`
    (prefer this over new `impl Type { }` blocks, which are planned for removal); interface promises in
    `impl Interface for Type { ... }`, one per pair, matching the `.fo` declaration.
    - **Orphan rule:** write `impl I for T` only in the package that declares `I` or `T`. The standard library owns the scalars, so
      `impl Hashable for i32` outside `stdlib/` is an error; wrap the scalar in your own type instead.
-3. **`<name>_<platform>.fex`** (only if needed): `@target(os = "...")`, `@extern("C", link_name = "...")`.
+3. **`<name>@<target>.fex`** (only if needed, e.g. `sys_mem@posix.fex`): `@target(os = "...")`, `@extern("C", link_name = "...")`.
 4. **Standard library only:** list the new unit in the folder's facade (`stdlib/core.fo`, `stdlib/io.fo`, ...) with `pub #import`;
    a test checks the lists. Member functions are camelCase.
 
@@ -40,8 +40,10 @@ For a unit `<name>` (e.g. `stdlib/core/<name>`):
 #import @std:core;                      // standard library facade
 #import @std:io;
 #import {Counter, make} from store;     // file next to this one, selected names
-#import name1<ASIO_IOURING_ON = 1>;     // module template arguments
+#import name1<ASIO_IOURING_ON = 1>;     // template arguments (the module declares `#params ASIO_IOURING_ON = 0;`)
+#import [parse];                        // a part of this file's own module (`<stem>.parse.fl`)
 ```
+- Import a module, never a folder; to expose a folder, write a facade `<folder>.fo` of `pub #import`s beside it.
 - Never import a unit's own `.fo` from its `.fl`.
 - Prefer import templates over configuration flags in code.
 
@@ -56,3 +58,10 @@ For a unit `<name>` (e.g. `stdlib/core/<name>`):
   own-line comment = next line). Runnable programs: `tests/run/` with `// expect-exit: N` / `// expect-output: text`;
   multi-module programs: `tests/programs/<name>/main.fl`. Golden dumps: `tests/{calls,types,hir,mir,llvm,reflection}/` with `.expected`.
 - New fixtures are picked up on the next CMake configure. Do not run cmake/ctest without permission.
+
+## 6. Platform Files Checklist
+For any `@posix` / `@linux` / `@darwin` / `@windows` file (rules: `.agent/rules/fool-language-rules.md` §12):
+1. Every C constant is a named `const`, one declaration per OS group (Linux/Android vs macOS/BSDs vs Windows), values taken
+   from that OS's headers.
+2. No variadic C function in an `@extern`: pick a fixed-argument alternative or a C wrapper.
+3. Check each target with `foolc --target <t> --project -I stdlib`; the macOS run is only proven by CI.

@@ -226,6 +226,15 @@ These are enforced in review; `.agent/rules/foolc-compiler-rules.md` is the auth
   `std::move(x)` in one call; compute values into locals first. Likewise do not keep a `const Type&` into the HIR type
   table across an `intern` call, because the table is a `std::vector` that can reallocate.
 - **The AST is immutable after parsing.** Passes keep their own side tables.
+- **Nothing a pass returns may point into the pass object or its stack.** `hir::lower` returns a module whose `ClassInfo`,
+  `GlobalInfo` and functions hold `const DeclNode*`; those must point into the arena (or a `static`), never into a member of
+  the lowering object, which is gone when the backend reads them (ASan: stack-use-after-return, fixed for the `where.absent`
+  struct).
+- **Never assign an object from something it owns.** `x = *x.m_pointee;` (a `StaticType` holding a `shared_ptr` to its inner
+  type) frees the source in the middle of the copy. Copy first: `x = StaticType(*x.m_pointee);`.
+- **No C formatting or C strings.** No `printf` / `snprintf` / `sprintf`: use `std::format`, and `std::format_to(
+  std::back_inserter(out), ...)` when appending to a string, so no temporary is built. A function that only reads text takes
+  `std::string_view`, not `const std::string&`.
 - **Do not build inside the repository tree.** Use a scratch copy.
 
 ---
@@ -337,6 +346,18 @@ borrow checker and for several `--target`s.
 ---
 
 ## 8. Build
+
+Platform notes (the CI in `.github/workflows/ci.yml` runs all of them):
+
+- **macOS with Homebrew's LLVM:** pass `-DCMAKE_OSX_SYSROOT="$(xcrun --show-sdk-path)"` (and set `SDKROOT`), or
+  `clang-scan-deps` fails on `'xlocale.h' file not found` while scanning modules.
+- **Sanitizers:** `cmake --preset asan` / `--preset ubsan` (Linux, macOS), then `ctest --preset asan`. Run them after changes
+  to lowering, the type checker's data structures or anything holding pointers between passes: an ordinary build often reads
+  freed memory without failing.
+- **The repository uses SHA-256 object IDs.** `actions/checkout` cannot fetch them; the workflow fetches the commit into a
+  `git init --object-format=sha256` repository itself. Keep that step when editing the workflow.
+- **Standard-library platform files:** see "Foreign functions and platform code" in `language.md` (per-OS constants, no
+  variadic C calls).
 
 Requirements: CMake 3.28+, Ninja, clang 18 or newer (C++23 modules need `clang-scan-deps`; pass
 `-DCMAKE_CXX_COMPILER_CLANG_SCAN_DEPS=` if CMake picks the wrong one). The only target is the `foolc` executable;

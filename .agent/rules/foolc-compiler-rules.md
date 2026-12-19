@@ -75,3 +75,18 @@ public:
 - Symptom: an "output differs" failure where expected and actual differ only in non-ASCII characters (seen in `programs/utf8_io`).
 - Diagnose by dumping the program's raw output bytes (`./prog < prog.stdin | od -An -tx1`): if the bytes are valid UTF-8, the bug is in the test harness, not the compiler or runtime.
 - Also read expectation sources with `file(STRINGS ... ENCODING UTF-8)`.
+
+## 7. Platform and Memory-Safety Pitfalls (found by CI)
+Details: `docs/source-structure.md` (§5 Conventions, §8 Build).
+- **No pointers from a pass's result into the pass.** Anything `hir::lower` (or another pass) returns must not point at a member
+  or local of the pass object: it is destroyed before the backend reads the result (ASan stack-use-after-return). Allocate in
+  the arena or use a `static`.
+- **No self-owned assignment.** `x = *x.m_pointee;` frees the source mid-copy when `x` owns it through a `shared_ptr`. Write
+  `x = StaticType(*x.m_pointee);` (copy first). Same for any `x = *x.child`.
+- **No C formatting.** No `printf`/`snprintf`/`sprintf`; use `std::format`, and `std::format_to(std::back_inserter(s), ...)`
+  when appending. Read-only text parameters take `std::string_view`.
+- **macOS builds** need `-DCMAKE_OSX_SYSROOT="$(xcrun --show-sdk-path)"` with Homebrew LLVM (else `xlocale.h` not found
+  during module scanning). **Sanitizers:** `cmake --preset asan|ubsan`; run them after changes to lowering or to data that
+  passes hold pointers into.
+- **CI checkout:** the repository uses SHA-256 object IDs, which `actions/checkout` cannot fetch; keep the manual
+  `git init --object-format=sha256` fetch step in `.github/workflows/ci.yml`. macOS runners: `macos-15` or newer.

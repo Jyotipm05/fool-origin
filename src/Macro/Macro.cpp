@@ -7,7 +7,8 @@ module;
 #include <algorithm>
 #include <cctype>
 #include <cmath>
-#include <cstdio>
+#include <format>
+#include <iterator>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -392,9 +393,7 @@ private:
                     case MacroValue::Kind::Int: text += std::to_string(value->m_int); break;
                     case MacroValue::Kind::Bool: text += value->m_bool ? "true" : "false"; break;
                     case MacroValue::Kind::Float: {
-                        char buffer[64];
-                        std::snprintf(buffer, sizeof buffer, "%.17g", value->m_float);
-                        text += buffer;
+                        std::format_to(std::back_inserter(text), "{:.17g}", value->m_float);
                         break;
                     }
                 }
@@ -747,9 +746,7 @@ private:
                             break;
                         }
                         case MacroValue::Kind::Float: {
-                            char buffer[64];
-                            std::snprintf(buffer, sizeof buffer, "%.17g", std::fabs(value->m_float));
-                            std::string text = buffer;
+                            std::string text = std::format("{:.17g}", std::fabs(value->m_float));
                             if (text.find_first_of(".eEni") == std::string::npos) text += ".0";   // keep it a float literal
                             if (value->m_float < 0) push(make_synthetic(TokenKind::Minus, "-", m_call));
                             push(make_synthetic(TokenKind::FloatLiteral, text, m_call));

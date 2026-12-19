@@ -60,7 +60,7 @@ public:
 
 ## 4. Planned Work
 - The class/interface/ownership redesign is `docs/roadmap.md` section 1b, phases A1–A6 (syntax, P1, before self-hosting), B1–B2
-  (vtables and virtual dispatch, P2), C (conversions, P2). A1 is done. Mark a phase done in the roadmap's table when it lands.
+  (vtables and virtual dispatch, P2), C (conversions, P2). A1 and A6 are done. Mark a phase done in the roadmap's table when it lands.
 
 ## 5. Command Execution Policy
 - Never run `cmake` or `ctest` without explicit user permission. Never build inside the repository tree.
@@ -73,3 +73,11 @@ public:
 - When a test fails only on Windows with garbled non-ASCII text, check the raw bytes the program writes before touching the compiler.
 - To run one case: `cmake -DFOOLC=<build>/bin/foolc -DSOURCE_DIR=<repo> -DBINARY_DIR=<build> -DCASES=<build>/test_cases/<group>.txt
   -DONLY='^<dir>/<case>$' -P tests/run_cases.cmake`.
+
+## 7. Before Finishing a Change
+- Grep your diff for `= *<same var>.m_` (self-owned assignment), `snprintf`/`printf`, and pointers to `this`'s members stored
+  in a returned result (`.agent/rules/foolc-compiler-rules.md` §7).
+- For changes to lowering, Sema data structures or the backend, ask to run (or let CI run) the `asan` / `ubsan` presets: an
+  ordinary build often reads freed memory without failing.
+- For changes to the generated code or the runtime, remember the targets the local machine does not run (macOS arm64, Linux):
+  the calling convention and C constants differ there.
