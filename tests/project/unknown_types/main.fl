@@ -3,8 +3,6 @@
    wherever a type is written. Type parameters of the function, the method and the class around are in scope.
 */
 
-module unknown_types;
-
 struct Box<T> {
     item: T;
     other: MissingField;

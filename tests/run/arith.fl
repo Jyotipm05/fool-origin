@@ -2,8 +2,6 @@
    Run test: integer and float arithmetic, comparisons and casts, checked through the exit status.
 */
 
-module tests:run:arith;
-
 fn check(ok: bool, code: i32) -> i32 {
     if (ok) {
         return 0;

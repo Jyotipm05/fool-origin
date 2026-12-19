@@ -5,8 +5,6 @@
 */
 // expect-exit: 0
 
-module tests:programs:aliases:main;
-
 #import {value, limit, Point, square, Color, untouched, origin} as {lib_value, lib_limit, Pt, sq, Colour} from lib;
 
 fn value() -> i32 {

@@ -1,5 +1,3 @@
-module tests:borrow_shared_then_mutable;
-
 fn use2(a: &const i32, b: &i32) {
     return;
 }

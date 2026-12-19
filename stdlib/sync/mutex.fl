@@ -1,4 +1,3 @@
-module sync;
 #import @std:sync:sys:ffi;
 
 fn Mutex<T>::create(value: T) -> Mutex<T> {

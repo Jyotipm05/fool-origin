@@ -1,4 +1,8 @@
-module core;
+#import allocator;
+#import heap;
+#import interfaces;
+#import iter;
+#import panic;
 
 impl Vec<T, A> {
     ctor create() {

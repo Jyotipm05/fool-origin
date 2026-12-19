@@ -1,3 +1,0 @@
-module net:http[parse];
-
-pub fn parse_status() -> i32 { return 2; }

@@ -1,0 +1,9 @@
+// Another module of the same package: the `pkg` type, its members and the methods of the `pkg interface` impl are all usable.
+
+#import store;
+
+fn run() -> i32 {
+    var meter = newMeter(3);
+    var s = newStore(4);
+    return meter.count + meter.read() + s.rawCount() + mode().rawCount();
+}

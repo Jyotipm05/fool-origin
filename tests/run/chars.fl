@@ -5,8 +5,6 @@
 */
 // expect-exit: 0
 
-module tests:run:chars;
-
 #import @std:core;
 
 fn is_digit(c: char8) -> bool {

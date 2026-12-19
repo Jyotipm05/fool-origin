@@ -131,7 +131,8 @@ tree can be checked under several configurations. (`active_branch` exposes which
 `namespace` is flattened here: its functions and constants are registered as `ns::name` (`find_namespace_function`,
 `find_function_from` walk outward from the namespace being checked), and the table also answers visibility
 (`is_accessible`: the declaration is `pub`, a twin declaration of the same function is, or both live in one privacy unit,
-`unit_key` = directory + file stem without a platform suffix).
+`unit_key` = directory + file stem and part, without the `@target`s). File names are read by `parse_source_file_name`
+(`stem[.part][@target]...`); `TargetConfig::file_applies` tests the `@target`s.
 
 **Pass 1 (`ModuleGraphPass1`).** Indexes files by their module. An `#import` is a *path* (`import_base`): it
 becomes a file-system location from the root (`@std`, `@src`, `@lib`, `@sup`, `@pack`, a drive, or the importing file's
@@ -141,10 +142,12 @@ line, found by reading only the `module` lines) and their imports followed. A fi
 file module (`file_module_name`: the import path from the package's source root). `place_in_module` prefixes the name with the
 package (`package_of`: `std`, a dependency's name; none for the projects being built), reports a line that repeats its package,
 and stamps the module on the file and its declarations (`assign_source_module`), in project mode and in file mode alike;
-`add_source_file` checks that a unit's files agree and that no `module` line takes a file module's name. A part
-(`module m[p];`, `ModuleAST::m_module_part`) is a module of its own in the graph, keyed `m[p]`, with its own table, so it sees
-only what it imports; `#import [p];` (`ImportRoot::Part`) is resolved by `resolve_part_import`, imports of a part's file from
-another module are refused, parts get their module's template parameters and instantiations (`main.cpp` checks a module's
+`add_source_file` checks the file name (grammar errors, the old `_posix` style warning, a part without a main unit), that a
+unit's files agree and that no `module` line takes a file module's name. Platform files whose targets do not match are recorded
+(`skipped_files`, printed by `foolc -v`). A part (a file `m.p.fl`, or the older `module m[p];` line, `ModuleAST::m_module_part`)
+is a module of its own in the graph, keyed `m[p]` (`main_unit_module` names `m`), with its own table, so it sees only what it
+imports; `#import [p];` (`ImportRoot::Part`) loads `m.p.*` beside the importing file and is resolved by `resolve_part_import`;
+the parser refuses `#import m.p;` from anywhere, parts get their module's template parameters and instantiations (`main.cpp` checks a module's
 instantiation against its parts' instantiation with the same key), and `SymbolTablePass0::is_own_module` treats `m` and
 `m[p]` as one module for `mod`. The modules' imports
 are the dependency edges, and the result

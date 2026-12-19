@@ -1,5 +1,0 @@
-module m[c];
-
-#import [d];
-
-pub fn c() -> i32 { return 3; }

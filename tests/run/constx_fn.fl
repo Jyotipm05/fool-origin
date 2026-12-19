@@ -4,8 +4,6 @@
 */
 // expect-exit: 0
 
-module tests:run:constx_fn;
-
 #import @std:core;
 
 constx fn square(x: i32) -> i32 {

@@ -1,6 +1,6 @@
 // `for (x in v)` over a `Vec`: the read-only forms never change an element, and `&x` needs a `Vec` that may be changed. Checked by
 // `--build` (single-file checking does not see the standard library's classes); every line below the marks is one error.
-module tests:build_fail:for_in_vec;
+// (module named by its path)
 
 #import @std:core;
 

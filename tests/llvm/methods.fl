@@ -4,7 +4,7 @@
    Expected output: methods.expected
 */
 
-module tests:llvm:methods;
+// (module named by its path)
 
 class Acc {
     pub total: i32;

@@ -1,0 +1,5 @@
+// The part 'b' of module 'm': its file name says so.
+
+#import [b];
+
+pub fn b() -> i32 { return 2; }

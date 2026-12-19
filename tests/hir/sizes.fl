@@ -1,7 +1,7 @@
 // HIR: `@size_of<T>()` and `@align_of<T>()` are `(size_of T)` and `(align_of T)`, of type usize; in the instance of a generic they name the argument.
 // Expected output: sizes.expected
 
-module tests:hir:sizes;
+// (module named by its path)
 
 struct Pair {
     small: i32;

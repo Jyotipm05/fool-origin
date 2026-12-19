@@ -3,8 +3,6 @@
    inside, and a method has its body there.
 */
 
-module tests:negative:impl_syntax_errors;
-
 class Counter {
     total: i32;
 

@@ -5,7 +5,7 @@
    Expected output: enums.expected
 */
 
-module tests:llvm:enums;
+// (module named by its path)
 
 enum Mode: u8 {
     Read = 2,

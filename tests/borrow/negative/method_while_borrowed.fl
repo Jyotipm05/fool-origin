@@ -1,5 +1,4 @@
 // A `this &self` method call needs exclusive access to the object.
-module tests:borrow_method_while_borrowed;
 
 class Counter {
     pub value: i32;

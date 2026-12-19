@@ -1,3 +1,1 @@
-module tests:main;
-
 #import lib<NOPE = 1>;

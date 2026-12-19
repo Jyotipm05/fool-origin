@@ -1,7 +1,6 @@
 /*
    Run test: `String!E`. The String payload is built, moved through `try` and dropped; the program exits with 0.
 */
-module tests:run:enum_drops_string;
 
 #import @std:core;
 

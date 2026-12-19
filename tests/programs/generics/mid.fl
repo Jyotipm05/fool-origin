@@ -1,5 +1,3 @@
-module tests:programs:generics:mid;
-
 #import lib;
 
 /* `twice<i32>` and `Box<i32>` are instantiated here and again in main: the program still links (instances are linkonce_odr). */

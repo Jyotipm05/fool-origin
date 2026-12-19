@@ -1,5 +1,3 @@
-module core;
-
 /*
    `Result<T, E>` is a value of type `T` (`Ok`) or an error of type `E` (`Err`); it is what `T!E` means in a type
    (`fn parse(text: StringView) -> i32!ParseError`). `try expr` unwraps it or returns the error to the caller (docs/language.md, "Errors").

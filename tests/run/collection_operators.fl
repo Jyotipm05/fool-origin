@@ -4,8 +4,6 @@
 */
 // expect-exit: 0
 
-module tests:run:collection_operators;
-
 #import @std:core;
 
 struct Scanner {

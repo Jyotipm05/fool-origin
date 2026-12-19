@@ -1,5 +1,4 @@
 // `const* T`, `const& T` and `this const& self` were the old spellings: `const` follows the `*` or `&` it makes read-only.
-module tests:const_view_old_syntax;
 
 // expect-error: 'const*' is not a type: write '*const T'
 fn a(p: const* i32) -> i32 { return 0; }

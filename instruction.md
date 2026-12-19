@@ -83,7 +83,7 @@ Provide a detailed specification covering the semantics, grammar, and runtime ch
 1. **Standard Library Design (`stdlib/`)**:
 
 * Plan out `stdlib/core/`, `stdlib/io/`, `stdlib/sync/`, `stdlib/async/`, `stdlib/net/`, `stdlib/math/`, and `stdlib/sys/` using the `.fo` / `.fl` / `.fex` file triad.
-* Platform switching via `ModuleGraph` file routing (`io_linux.fl` vs `io_windows.fl` vs `io_wasm.fl`) and Pass 0 `@target` pruning.
+* Platform switching via `ModuleGraph` file routing (`io@linux.fl` vs `io@windows.fl` vs `io@wasm.fl`) and Pass 0 `@target` pruning.
 
 ---
 

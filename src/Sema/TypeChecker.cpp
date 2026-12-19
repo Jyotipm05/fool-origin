@@ -335,10 +335,82 @@ namespace fool {
                " (or `mod` for this module), or write '#friend' for its file, to " + std::string(use) + " it here";
     }
 
+    namespace {
+        /// "class 'Shape'", "struct 'Point'", "enum 'Kind'": how a message names a type declaration.
+        std::string type_words(const DeclNode *type) {
+            if (const auto *cls = dynamic_cast<const ClassDeclNode *>(type)) return std::string(cls->m_is_struct ? "struct" : "class") + " '" + name_of(cls->m_name) + "'";
+            if (const auto *en = dynamic_cast<const EnumDeclNode *>(type)) return "enum '" + name_of(en->m_name) + "'";
+            return "type";
+        }
+
+        /// The bare name of a class, struct or enum declaration.
+        std::string type_name(const DeclNode *type) {
+            if (const auto *cls = dynamic_cast<const ClassDeclNode *>(type)) return name_of(cls->m_name);
+            if (const auto *en = dynamic_cast<const EnumDeclNode *>(type)) return name_of(en->m_name);
+            return {};
+        }
+    } // namespace
+
+    bool TypeCheckerPass2::is_limited_by_type(const DeclNode *type) const {
+        // `pkg class` and `mod class` (and a class without a mark, which is private to its unit): where the type cannot be used, neither
+        // can its `pub` members, even when a `pub` function hands out a value of it. Enums follow the same rule.
+        const std::string viewing = m_diag.current_file();
+        return type != nullptr && !viewing.empty() && !m_pass0.is_accessible(type, viewing);
+    }
+
+    std::string TypeCheckerPass2::type_limit_words(const DeclNode *type) const {
+        const std::string what = type_words(type);
+        if (m_pass0.is_package_visible(type)) return "visible only in its package, because the " + what + " is written `pkg`";
+        if (m_pass0.is_module_visible(type)) {
+            return "visible only in its module '" + name_of(type->m_module).substr(0, name_of(type->m_module).find('[')) + "', because the " + what +
+                   " is written `mod`";
+        }
+        return "private to '" + std::filesystem::path(std::string(type->m_file)).filename().string() + "', because the " + what + " is not `pub`";
+    }
+
+    std::string TypeCheckerPass2::type_limit_mark(const DeclNode *type) const {
+        return m_pass0.is_package_visible(type) ? "`pkg`" : m_pass0.is_module_visible(type) ? "`mod`" : "without `pub`";
+    }
+
+    bool TypeCheckerPass2::check_method_ceiling(const FunctionDeclNode *method, const DeclNode *type, const std::string &method_name,
+                                                const SourceSpan span, bool &settled) const {
+        settled = false;
+        // A member is never more visible than its type.
+        if (is_limited_by_type(type)) {
+            m_diag.error(span, "method '" + method_name + "' is " + type_limit_words(type) + ": a member is never more visible than its type");
+            note_declared_here(type->m_file, type->m_span, type_name(type), type_limit_mark(type));
+            return true;
+        }
+        // The functions of `impl Interface for Type` are as visible as the interface: callable wherever its name is.
+        if (method->m_implements == INVALID_SYMBOL_ID) return false;
+        settled = true;
+        const InterfaceDeclNode *interface = m_pass0.find_interface(method->m_implements);
+        if (interface == nullptr || m_pass0.is_accessible(interface, m_diag.current_file())) return false;
+        const std::string interface_name = name_of(method->m_implements);
+        if (m_pass0.is_package_visible(interface)) {
+            m_diag.error(span, "method '" + method_name + "' keeps the promise of 'pkg interface " + interface_name + "' and is visible only in its package");
+            note_declared_here(interface->m_file, interface->m_span, interface_name, "`pkg`");
+        } else if (m_pass0.is_module_visible(interface)) {
+            m_diag.error(span, "method '" + method_name + "' keeps the promise of 'mod interface " + interface_name + "' and is visible only in its module");
+            note_declared_here(interface->m_file, interface->m_span, interface_name, "`mod`");
+        } else {
+            m_diag.error(span, "method '" + method_name + "' keeps the promise of interface '" + interface_name + "', which is private to '" +
+                               std::filesystem::path(std::string(interface->m_file)).filename().string() + "'");
+            note_declared_here(interface->m_file, interface->m_span, interface_name);
+        }
+        return true;
+    }
+
     void TypeCheckerPass2::check_field_access(const ClassDeclNode *cls, const ParameterDecl &field,
                                               const SourceSpan span) const {
-        if (field.m_is_pub || cls->m_file.empty() || is_own_code(cls)) return;
+        if (cls->m_file.empty() || is_own_code(cls)) return;
         const std::string head = "field '" + name_of(field.m_name) + "' of '" + name_of(cls->m_name) + "'";
+        if (field.m_is_pub) {
+            if (!is_limited_by_type(cls)) return;
+            m_diag.error(span, head + " is " + type_limit_words(cls) + ": a member is never more visible than its type");
+            note_declared_here(cls->m_file, cls->m_span, type_name(cls), type_limit_mark(cls));
+            return;
+        }
         if (name_of(field.m_name) == "super") {   // the base: only the type's own code, whatever the file
             m_diag.error(span, head + " is private to " + (cls->m_is_struct ? "struct" : "class") + " '" + name_of(cls->m_name) +
                                "': outside its own code the base is reached only by converting to the base type");
@@ -362,13 +434,22 @@ namespace fool {
                                                const SourceSpan span) const {
         // Methods written in a class body are public only with `pub`; those of an interface or blueprint follow it.
         if (m_pass0.find_interface(owner) != nullptr || m_pass0.find_blueprint(owner) != nullptr) return;
+        const std::string method_name = name_of(owner) + "::" + name_of(method->m_name);
         const ClassDeclNode *cls = m_pass0.find_class(owner);
         if (cls == nullptr) {
-            check_access(method, span, "method", name_of(owner) + "::" + name_of(method->m_name));
+            // An enum's methods follow the same two rules as a class's before their own mark.
+            bool settled = false;
+            if (const EnumDeclNode *en = m_pass0.find_enum(owner); en != nullptr && !method->m_file.empty()) {
+                if (check_method_ceiling(method, en, method_name, span, settled) || settled) return;
+            }
+            check_access(method, span, "method", method_name);
             return;
         }
         // Like a field: without `pub` a method is private to its class's file unit (and the units that `#friend` it).
-        if (method->m_file.empty() || m_pass0.is_public(method) || sees_private_members(cls)) return;
+        if (method->m_file.empty() || sees_private_members(cls)) return;
+        bool settled = false;
+        if (check_method_ceiling(method, cls, method_name, span, settled) || settled) return;
+        if (m_pass0.is_public(method)) return;
         // `mod` is written on the declaration in the class body; an `impl` definition of it follows it.
         const bool is_mod = method->m_is_mod || std::ranges::any_of(cls->m_methods, [&](const FunctionDeclNode *declared) {
             return declared->m_name == method->m_name && declared->m_is_mod;
@@ -378,7 +459,7 @@ namespace fool {
             return declared->m_name == method->m_name && declared->m_is_pkg;
         });
         if (is_pkg && m_pass0.is_own_package(cls->m_module)) return;
-        const std::string name = name_of(owner) + "::" + name_of(method->m_name);
+        const std::string &name = method_name;
         if (is_pkg) {
             m_diag.error(span, "method '" + name + "' is visible only in its package (it is written `pkg`)");
         } else if (is_mod) {

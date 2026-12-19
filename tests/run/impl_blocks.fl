@@ -6,8 +6,6 @@
 */
 // expect-exit: 0
 
-module tests:run:impl_blocks;
-
 #import @std:core;
 
 class Counter {

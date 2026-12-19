@@ -3,8 +3,6 @@
    must give a bool.
 */
 
-module tests:negative:macro_const_errors;
-
 fn runtime(x: i32) -> i32 {
     return x + 1;
 }

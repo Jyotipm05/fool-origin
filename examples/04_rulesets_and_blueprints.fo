@@ -3,8 +3,6 @@
 // Interface blueprint: nominal capability bounds (interface) and templates (blueprint).
 //
 
-module examples:rulesets_and_blueprints;
-
 // Nominal capability contract (concept / trait equivalent, no class inheritance)
 pub interface Equatable<T> {
     fn equals(this &const self, other: &const T) -> bool;

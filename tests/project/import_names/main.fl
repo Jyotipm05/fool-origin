@@ -1,5 +1,3 @@
-module imp_names:main;
-
 #import {nothing} from math;
 #import {hidden} from math;
 #import {add} from math;

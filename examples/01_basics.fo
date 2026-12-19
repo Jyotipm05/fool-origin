@@ -3,8 +3,6 @@
 // Interface blueprint for basic Fool bindings and functions.
 //
 
-module examples:basics;
-
 pub constx BUFFER_CAPACITY: usize = 4096;
 pub constx MAX_WORKERS: i32 = 8;
 pub constx PI: f64 = 3.1415926535;

@@ -1,5 +1,3 @@
-module tests:match_errors;
-
 enum Shape {
     Circle(f64),
     Rect(f64, f64),

@@ -1,0 +1,6 @@
+// Parts of one module may not import each other in a cycle.
+// The part 'd' of module 'm': its file name says so.
+
+#import [c];
+
+pub fn d() -> i32 { return 4; }

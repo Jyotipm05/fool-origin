@@ -1,0 +1,8 @@
+// A part sees only what it imports: here another part of the same module.
+// The part 'parse' of module 'net:http': its file name says so.
+
+#import [lex];
+
+pub fn parse_status() -> i32 {
+    return token_count() * 10;
+}

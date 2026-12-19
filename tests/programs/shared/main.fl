@@ -4,8 +4,6 @@
 */
 // expect-exit: 80
 
-module tests:programs:shared:main;
-
 #import left;
 #import right;
 #import store;

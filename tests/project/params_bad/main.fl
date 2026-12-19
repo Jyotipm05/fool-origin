@@ -1,0 +1,3 @@
+#import engine;
+
+fn main() -> i32 { return speed(); }

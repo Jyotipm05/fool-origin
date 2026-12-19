@@ -1,7 +1,6 @@
 /*
    Negative test: `impl Interface for Type` must keep the whole promise of the interface: every function, with its receiver, parameters and result.
 */
-module tests:negative:impl_ruleset_errors;
 
 interface Shape {
     fn area(this &const self) -> i64;

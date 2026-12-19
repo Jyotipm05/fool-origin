@@ -3,8 +3,6 @@
 // Demonstrates Fool middle and trailing default parameters with named arguments.
 //
 
-module examples:middle_defaults;
-
 #import @std:core;
 
 // Fool allows default expressions in ANY parameter slot, including middle positions

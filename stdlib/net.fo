@@ -1,0 +1,3 @@
+// The module '@std:net': it re-exports every module of the folder net/, so '#import @std:net;' sees all their
+// public names. Import one of them ('#import @std:net:socket;') to take only that one.
+pub #import net:socket;

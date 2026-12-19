@@ -3,8 +3,6 @@
    arithmetic. A literal that cannot be one code unit, or one scalar value, is an error where the type is written.
 */
 
-module tests:negative:char_errors;
-
 fn takes_char(c: char) -> i32 { return 0; }
 fn takes_unit(c: char8) -> i32 { return 0; }
 

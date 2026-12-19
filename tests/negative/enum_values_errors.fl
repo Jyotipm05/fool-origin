@@ -1,5 +1,3 @@
-module tests:enum_values_errors;
-
 constx WIDE = 300;
 
 enum Dup: u8 {

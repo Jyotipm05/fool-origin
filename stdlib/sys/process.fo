@@ -1,4 +1,3 @@
-module sys;
 #import @std:core;
 
 pub class Process {

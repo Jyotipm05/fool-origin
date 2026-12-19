@@ -1,0 +1,8 @@
+// `#params` gives a module its template parameters: once, at the top level, without visibility.
+#params FAST = 0, LEVEL = 1;
+#params MORE = 2;                 // expect-error: a file has one '#params'
+pub #params OTHER = 3;            // expect-error: '#params' takes no visibility
+@if (FAST == 1) #params X = 1;    // expect-error: '#params' is written at the top level of a file
+#params;                          // expect-error: '#params' names no parameter
+
+fn main() -> i32 { return 0; }

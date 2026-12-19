@@ -3,8 +3,6 @@
 */
 // expect-exit: 0
 
-module tests:programs:constfn:main;
-
 #import @std:core;
 #import lib;
 

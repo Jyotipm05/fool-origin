@@ -4,8 +4,6 @@
 */
 // expect-exit: 47
 
-module tests:programs:chain:main;
-
 #import middle;
 
 fn main() -> i32 {

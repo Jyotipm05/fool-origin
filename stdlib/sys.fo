@@ -1,0 +1,4 @@
+// The module '@std:sys': it re-exports every module of the folder sys/, so '#import @std:sys;' sees all their
+// public names. Import one of them ('#import @std:sys:process;') to take only that one.
+pub #import sys:process;
+pub #import sys:target;

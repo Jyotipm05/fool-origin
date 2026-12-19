@@ -3,8 +3,6 @@
    an error (Circle), one with its block is fine (Square).
 */
 
-module ic:shapes;
-
 pub interface Shape {
     fn area(this &const self) -> i64;
 }

@@ -1,0 +1,7 @@
+@target(os = "wasi")
+@extern("wasi_snapshot_preview1", link_name = "fd_write")
+pub fn wasi_fd_write(fd: i32, iovs: *const void, iovs_len: usize, nwritten:*usize) -> i32;
+
+@target(os = "wasi")
+@extern("wasi_snapshot_preview1", link_name = "fd_read")
+pub fn wasi_fd_read(fd: i32, iovs: *const void, iovs_len: usize, nread: *usize) -> i32;

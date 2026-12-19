@@ -1,5 +1,3 @@
-module tests:programs:function_values:lib;
-
 var calls: i32 = 0;
 
 pub fn square(x: i32) -> i32 {

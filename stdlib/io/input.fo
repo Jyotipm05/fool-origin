@@ -1,4 +1,4 @@
-module io;
+#import file;
 #import @std:core;
 
 enum InputSource {

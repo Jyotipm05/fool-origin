@@ -1,0 +1,5 @@
+// `util` names the file util.fl even though a folder util/ sits beside it: a path names a unit before a folder.
+#import util;
+#import util:inner;
+
+fn main() -> i32 { return from_file() + from_folder(); }

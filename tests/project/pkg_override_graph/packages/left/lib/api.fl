@@ -1,5 +1,3 @@
-module api;
-
 #import @pack:shapes:area;
 
 pub fn left_value() -> i32 { return area() + 1; }

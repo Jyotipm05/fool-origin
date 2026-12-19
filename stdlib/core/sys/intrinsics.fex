@@ -1,5 +1,3 @@
-module core:sys;
-
 @extern("llvm", link_name = "llvm.atomic.load")
 pub fn atomic_load(ptr: *const void, order: i32) -> usize;
 

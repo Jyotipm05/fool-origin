@@ -1,0 +1,13 @@
+/* The same leak with a `mod` class: another module of this package cannot use its members either. */
+
+mod class Cell {
+    pub n: i32;
+
+    pub fn get(this &const self) -> i32 {
+        return self.n;
+    }
+}
+
+pub fn newCell(n: i32) -> Cell {
+    return Cell { n: n };
+}

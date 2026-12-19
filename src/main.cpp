@@ -72,6 +72,7 @@ struct Options {
     bool m_show_packages{false};
     fool::ResolveOptions m_resolve;   ///< --locked, --update-lock
     bool m_quiet{false};
+    bool m_verbose{false};                 ///< `-v`: also list the platform files left out for the target
     bool m_check_borrow{false};
     bool m_warn_shadow{false};
     bool m_werror{false};
@@ -394,6 +395,7 @@ void print_usage() {
         "  --bmi-selftest         run the built-in cache checks (SHA-256, codec, corruption, disk); extra\n"
         "                         files given on the command line are used as codec samples\n"
         "  -q, --quiet            suppress the summary line\n"
+        "  -v, --verbose          list the platform files (name@target.fl) left out for the target\n"
         "  -h, --help             show this help\n"
         "\n"
         "Files containing '// expect-error: <text>' comments are checked in test mode: the run\n"
@@ -433,6 +435,13 @@ bool parse_target(std::string_view text, fool::TargetConfig& out) {
     std::string arch(text.substr(dash + 1));
     out = fool::TargetConfig(os, arch, pointer_width_for(arch));
     return true;
+}
+
+/// `-v`: the platform files the target left out, so that no file is dropped without a trace.
+void print_skipped_files(const fool::ModuleGraphPass1& graph, const fool::TargetConfig& target) {
+    for (const std::string& file : graph.skipped_files()) {
+        std::cout << "foolc: skipped '" << file << "': its @targets do not match " << target.to_string() << "\n";
+    }
 }
 
 bool read_file(const fs::path& path, std::string& out) {
@@ -728,6 +737,7 @@ int run_project_mode(const Options& options) {
     graph_ok = graph.expand_macros() && graph_ok;
     if (options.m_expand) std::cout << graph.expanded_sources();
     graph_ok = graph.sort_topological() && graph_ok;
+    if (options.m_verbose) print_skipped_files(graph, options.m_target);
     if (!graph_ok) {
         std::cerr << "foolc: module graph has errors; skipping semantic checks\n";
         return 1;
@@ -868,6 +878,7 @@ int run_build_mode(Options& options) {
     graph_ok = graph.expand_macros() && graph_ok;
     if (options.m_expand) std::cout << graph.expanded_sources();
     graph_ok = graph.sort_topological() && graph_ok;
+    if (options.m_verbose) print_skipped_files(graph, options.m_target);
     if (!graph_ok) {
         std::cerr << "foolc: module graph has errors; skipping semantic checks\n";
         return 1;
@@ -1030,6 +1041,8 @@ int run_compiler(const int argc, char** argv) {
             options.m_bmi_selftest = true;
         } else if (arg == "--check-borrow") {
             options.m_check_borrow = true;
+        } else if (arg == "-v" || arg == "--verbose") {
+            options.m_verbose = true;
         } else if (arg == "-q" || arg == "--quiet") {
             options.m_quiet = true;
         } else if (!arg.empty() && arg[0] == '-') {

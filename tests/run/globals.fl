@@ -4,8 +4,6 @@
 */
 // expect-exit: 78
 
-module tests:run:globals;
-
 const BASE: i32 = 40;
 const SHIFT: i32 = -3;
 const HALF: f64 = 0.5;

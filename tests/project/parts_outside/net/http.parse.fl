@@ -1,0 +1,3 @@
+// The part 'parse' of module 'net:http': its file name says so.
+
+pub fn parse_status() -> i32 { return 2; }

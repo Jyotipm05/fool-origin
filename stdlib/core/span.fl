@@ -1,4 +1,4 @@
-module core;
+#import iter;
 
 impl Span<T> {
     fn iter() -> Iter<T> {

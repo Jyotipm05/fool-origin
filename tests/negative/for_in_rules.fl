@@ -5,8 +5,6 @@
    `&x` needs an `iter()` giving `&T`, on a collection that may be changed.
 */
 
-module tests:negative:for_in_rules;
-
 /* The walks: a struct, so its fields are public and the collections below can build it. */
 struct Walk {
     left: i32;

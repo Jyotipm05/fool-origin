@@ -4,8 +4,6 @@
    are not re-exported.
 */
 
-module tests:negative:visibility_syntax;
-
 mod fn helper() -> i32 { return 2; }
 pkg fn shared() -> i32 { return 3; }
 pub pkg fn twice() -> i32 { return 4; }           // expect-error: a declaration has one of 'pub', 'pkg' and 'mod', not two

@@ -4,8 +4,6 @@
 */
 // expect-exit: 0
 
-module tests:run:static_members;
-
 class Registry {
     id: i32;
 

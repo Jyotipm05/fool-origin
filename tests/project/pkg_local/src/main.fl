@@ -1,5 +1,3 @@
-module pk:app;
-
 #import @pack:shapes:area;          // packages/shapes/lib/area
 
 fn run() -> i32 {

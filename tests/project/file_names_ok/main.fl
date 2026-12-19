@@ -1,0 +1,6 @@
+#import tool;
+#import extra;
+
+fn main() -> i32 {
+    return platform() + extra();
+}

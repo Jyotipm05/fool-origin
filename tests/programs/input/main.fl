@@ -7,8 +7,6 @@
 // expect-output: 3 -4 18446744073709551615 25\nhello|world|[the rest of this line][][last]\n
 // expect-output: text: 12+30=42 end=true\nfile: 6000 bytes, 1000 lines\n
 
-module tests:programs:input:main;
-
 #import @std:core;
 #import @std:io;
 

@@ -3,8 +3,6 @@
    Its own types can implement any interface it sees (Token), and its own interfaces can be implemented for any type (Named for u8).
 */
 
-module ic:main;
-
 #import @std:core;
 #import shapes;
 

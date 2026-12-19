@@ -3,8 +3,6 @@
    that has constructors, and a destructor is never called by hand.
 */
 
-module tests:negative:constructor_errors;
-
 class Gauge {
     pub low: i32;
     pub high: i32;

@@ -1,5 +1,3 @@
-module sync;
-
 pub class Channel<T> {
     pub capacity: usize;
 

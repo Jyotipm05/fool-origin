@@ -1,5 +1,4 @@
 // Sibling scopes reusing a name do not shadow each other, so no warning is expected.
-module tests:no_shadow;
 
 fn run() -> i32 {
     var sum = 0;

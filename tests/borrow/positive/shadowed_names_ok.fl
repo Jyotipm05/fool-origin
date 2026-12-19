@@ -1,5 +1,4 @@
 // A variable that shadows another one is tracked separately by the borrow checker.
-module tests:borrow_shadowed_names;
 
 fn touch(a: &i32) {
     return;

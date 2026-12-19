@@ -1,6 +1,5 @@
-// Interface of a module whose implementation (store.fl) and platform overlay (store_linux.fex) share one privacy unit:
+// Interface of a module whose implementation (store.fl) and platform overlay (store@linux.fex) share one privacy unit:
 // they can use the private declarations below; other files cannot.
-module vis:store;
 
 pub class Counter {
     pub n: i32;
@@ -8,7 +7,7 @@ pub class Counter {
 
     pub fn bump(this &self);
     fn hidden(this &self) -> i32;
-    pub static fn start(secret: i32) -> Counter;   // `secret` is private to this file unit (store.fo, store.fl, store_linux.fex)
+    pub static fn start(secret: i32) -> Counter;   // `secret` is private to this file unit (store.fo, store.fl, store@linux.fex)
 }
 
 pub fn make() -> Counter;

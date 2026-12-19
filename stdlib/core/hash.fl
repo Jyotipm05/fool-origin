@@ -1,4 +1,4 @@
-module core;
+#import interfaces;
 
 impl Hasher for DefaultHasher {
     static fn start() -> DefaultHasher {

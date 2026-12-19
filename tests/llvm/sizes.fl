@@ -4,7 +4,7 @@
    Expected output: sizes.expected
 */
 
-module tests:llvm:sizes;
+// (module named by its path)
 
 struct Pair {
     small: i32;

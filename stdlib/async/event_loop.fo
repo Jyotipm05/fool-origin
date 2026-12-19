@@ -1,5 +1,3 @@
-module async;
-
 pub class EventLoop {
     pub loop_fd: i32;
 

@@ -5,8 +5,6 @@
 */
 // expect-exit: 74
 
-module tests:programs:function_values:main;
-
 #import lib;
 
 fn bump(x: i64) -> i64 { return x + 5; }

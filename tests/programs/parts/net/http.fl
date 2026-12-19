@@ -1,5 +1,4 @@
 // The module's own file: it sees its parts only through `#import [part];`.
-module net:http;
 
 #import [parse];
 #import {Status, make_status} from [lex];

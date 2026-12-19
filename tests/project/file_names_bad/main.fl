@@ -1,0 +1,3 @@
+#import old_posix;
+
+fn main() -> i32 { return o(); }

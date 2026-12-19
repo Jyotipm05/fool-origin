@@ -1,0 +1,18 @@
+// The module '@std:core': it re-exports every module of the folder core/, so '#import @std:core;' sees all their
+// public names. Import one of them ('#import @std:core:allocator;') to take only that one.
+pub #import core:allocator;
+pub #import core:atomic;
+pub #import core:hash;
+pub #import core:hashmap;
+pub #import core:heap;
+pub #import core:interfaces;
+pub #import core:iter;
+pub #import core:memory;
+pub #import core:panic;
+pub #import core:parse;
+pub #import core:result;
+pub #import core:span;
+pub #import core:string;
+pub #import core:string_view;
+pub #import core:utf8;
+pub #import core:vec;

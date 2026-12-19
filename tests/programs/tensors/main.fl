@@ -5,8 +5,6 @@
 */
 // expect-exit: 0
 
-module tests:programs:tensors:main;
-
 #import @std:core;
 #import lib;
 

@@ -4,8 +4,6 @@
 */
 // expect-exit: 0
 
-module tests:programs:vec:main;
-
 #import @std:core;
 
 struct Pair {

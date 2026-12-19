@@ -1,5 +1,3 @@
-module tests:borrow_lambda_body;
-
 fn touch(a: &i32) {
     return;
 }

@@ -38,6 +38,7 @@ class Parser {
     DiagnosticEngine& m_diag;
     ModuleAST* m_current_module{nullptr};
     SymbolID m_current_section{INVALID_SYMBOL_ID}; ///< Module named by the latest 'module' line
+    bool m_seen_params{false};                     ///< the file has had its `#params`
     SymbolID m_current_namespace{INVALID_SYMBOL_ID}; ///< Qualified name of the `namespace` being parsed (`a::b`), INVALID outside one
     bool m_namespace_pub{false};                   ///< Some enclosing `namespace` is `pub`: its members are public
     bool m_namespace_pkg{false};                   ///< ... is `pkg`: its members are visible in the package
@@ -154,6 +155,11 @@ private:
     DeclNode* parse_declaration();
     AttributeNode parse_attribute();
     void parse_module_header();
+    /// `#params A = 0, B = 1;`: the module's template parameters, written once in its main unit.
+    /// `record` false: an already reported misplaced `#params`, read only to skip it.
+    void parse_params_directive(bool record = true);
+    /// `NAME [= default], ...` up to `close` (not consumed): `>` after a `module` line, `;` after `#params`.
+    std::vector<ModuleParam> parse_param_list(TokenKind close);
     /// `[name]` after a module name or `#import`: the name of a part (one identifier). `before` is what precedes it, for messages.
     SymbolID parse_part_name(const std::string& before);
     ImportDeclNode* parse_import();

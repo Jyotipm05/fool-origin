@@ -1,5 +1,3 @@
-module core;
-
 /*
    Iteration. `for (x in v)` asks `v` for an iterator and loops while `hasNext()` is true, taking the element `next()` gives, a
    reference to it. A collection offers up to two:
@@ -12,6 +10,8 @@ module core;
 */
 
 /* The default walk: `next()` is a reference to the element that can change it. */
+#import panic;
+
 pub class Iter<T> {
     data: *T;
     index: usize;

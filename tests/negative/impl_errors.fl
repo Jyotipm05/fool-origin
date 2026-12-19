@@ -3,8 +3,6 @@
    written must be the declared one.
 */
 
-module tests:negative:impl_errors;
-
 class Counter {
     total: i32;
 

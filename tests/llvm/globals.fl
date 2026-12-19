@@ -5,7 +5,7 @@
    Expected output: globals.expected
 */
 
-module tests:llvm:globals;
+// (module named by its path)
 
 const MAX: i32 = 100;
 const OFFSET: i32 = -5;

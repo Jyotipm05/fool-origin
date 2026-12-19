@@ -4,8 +4,6 @@
 */
 // expect-exit: 0
 
-module tests:run:bitwise_not;
-
 fn align_up(offset: usize, align: usize) -> usize {
     return (offset + align - 1) & !(align - 1);
 }

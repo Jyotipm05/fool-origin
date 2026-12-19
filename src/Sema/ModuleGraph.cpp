@@ -122,9 +122,9 @@ void ModuleGraphPass1::index_search_paths() {
                 continue;
             }
             FileRole role;
-            if (entry.is_regular_file() && role_for_extension(entry.path(), role) && m_target.file_applies(entry.path())) {
-                files.push_back(entry.path());
-            }
+            if (!entry.is_regular_file() || !role_for_extension(entry.path(), role)) continue;
+            if (m_target.file_applies(entry.path())) files.push_back(entry.path());
+            else m_skipped_files.insert(entry.path().generic_string());
         }
     }
     std::ranges::sort(files);
@@ -142,6 +142,24 @@ void ModuleGraphPass1::add_source_file(const std::filesystem::path& path) {
     }
 
     if (!m_loaded.insert(folder_key(path)).second) return; // already indexed (however the path is written)
+
+    const SourceFileName file_name = parse_source_file_name(path);
+    if (!file_name.m_error.empty()) {
+        m_diag.set_current_file(path.string());
+        m_diag.error(SourceSpan{}, file_name.m_error);
+        return;
+    }
+    if (const std::string renamed = old_platform_file_rename(path); !renamed.empty()) {
+        m_diag.set_current_file(path.string());
+        m_diag.warning(SourceSpan{}, "platform files are marked with '@': rename '" + path.filename().string() + "' to '" + renamed +
+                                     "' to compile it only for that target (as it is named, it is compiled for every target)");
+    }
+    if (!file_name.m_part.empty() && !has_main_unit(path, file_name.m_stem)) {
+        m_diag.set_current_file(path.string());
+        m_diag.error(SourceSpan{}, "'" + path.filename().string() + "' is the part '" + file_name.m_part + "' of a module '" + file_name.m_stem +
+                                   "', but this folder has no '" + file_name.m_stem + ".fo' or '" + file_name.m_stem + ".fl'");
+        return;
+    }
 
     std::ifstream in(path, std::ios::binary);
     if (!in) {
@@ -214,6 +232,25 @@ void ModuleGraphPass1::add_source_file(const std::filesystem::path& path) {
     ModuleNode& node = m_modules[module_name];
     node.m_name = module_id;
     node.m_files.push_back(ModuleFile{path, role, ast});
+    if (!ast->m_parameters.empty() && !named) {
+        // `#params` is written once per module, in its main unit: the `.fo` when there is one, else the `.fl`.
+        const std::string file = path.filename().string();
+        std::string main_file = file_name.m_stem + ".fo";
+        std::error_code ec;
+        if (!std::filesystem::exists(path.parent_path() / main_file, ec)) main_file = file_name.m_stem + ".fl";
+        std::string problem;
+        if (!file_name.m_part.empty()) {
+            problem = "'" + file + "' is a part: a part takes the template parameters of its module";
+        } else if (!file_name.m_targets.empty()) {
+            problem = "'" + file + "' is a platform file: the parameters are the same for every target";
+        } else if (file != main_file) {
+            problem = "'" + file + "' is not the module's main file";
+        }
+        if (!problem.empty()) {
+            m_diag.error(ast->m_module_span, problem + "; write '#params' once, in '" + main_file + "'");
+            return;
+        }
+    }
     if (!ast->m_parameters.empty()) {
         if (node.m_parameters.empty()) {
             node.m_parameters = ast->m_parameters;
@@ -231,6 +268,18 @@ void ModuleGraphPass1::add_source_file(const std::filesystem::path& path) {
             }
         }
     }
+}
+
+bool ModuleGraphPass1::has_main_unit(const std::filesystem::path& part_file, const std::string& stem) const {
+    std::error_code ec;
+    const std::filesystem::path dir = part_file.parent_path().empty() ? std::filesystem::path(".") : part_file.parent_path();
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        FileRole role;
+        if (!entry.is_regular_file(ec) || !role_for_extension(entry.path(), role)) continue;
+        const SourceFileName name = parse_source_file_name(entry.path());
+        if (name.m_error.empty() && name.m_part.empty() && name.m_stem == stem) return true;
+    }
+    return false;
 }
 
 std::filesystem::path ModuleGraphPass1::find_manifest_dir(const std::filesystem::path& start) const {
@@ -299,6 +348,26 @@ std::optional<std::filesystem::path> inside(const std::filesystem::path& dir, co
     if (relative == ".") return std::filesystem::path{};
     if (*relative.begin() == "..") return std::nullopt;
     return relative;
+}
+
+
+/// The name a file's `module` line declares (`module net:http;` -> `net:http`), read without parsing the file: the line comes
+/// before any declaration. Empty when the file has none.
+std::string declared_module_line(const std::filesystem::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    std::string line;
+    while (std::getline(in, line)) {
+        size_t i = line.find_first_not_of(" \t\r\xEF\xBB\xBF");
+        if (i == std::string::npos || line.compare(i, 2, "//") == 0) continue;
+        if (line.compare(i, 1, "#") == 0 || line.compare(i, 1, "@") == 0) continue;   // imports and attributes may come first
+        if (line.compare(i, 7, "module ") != 0) return {};
+        i = line.find_first_not_of(' ', i + 7);
+        if (i == std::string::npos) return {};
+        size_t end = i;
+        while (end < line.size() && (std::isalnum(static_cast<unsigned char>(line[end])) || line[end] == '_' || line[end] == ':')) ++end;
+        return line.substr(i, end - i);
+    }
+    return {};
 }
 
 } // namespace
@@ -370,8 +439,8 @@ std::string ModuleGraphPass1::file_module_name(const std::filesystem::path& file
     if (const auto relative = inside(dir, package_of(file).m_source_root)) {
         for (const fs::path& segment : *relative) name += name_segment(segment.string()) + ":";
     }
-    // The unit's stem, without the platform suffix: `store_linux.fex` belongs to the unit `store`.
-    return name + name_segment(fs::path(unit_key(file.string())).filename().string());
+    // The stem, without a part or `@target`s: `store@linux.fex` belongs to the module `store`, `http.parse.fl` to `http`.
+    return name + name_segment(parse_source_file_name(file).m_stem);
 }
 
 std::string ModuleGraphPass1::place_in_module(ModuleAST* ast, const std::filesystem::path& path, bool* named) const {
@@ -392,10 +461,38 @@ std::string ModuleGraphPass1::place_in_module(ModuleAST* ast, const std::filesys
         }
     }
     // A part is a module of its own in the graph, keyed `net:http[parse]`; `mod` and part imports treat it as `net:http`.
-    if (ast->m_module_part != INVALID_SYMBOL_ID) declared += "[" + std::string(text_of(ast->m_module_part)) + "]";
+    const std::string name_part = parse_source_file_name(path).m_part;
+    if (!name_part.empty()) {
+        if (has_line) {
+            m_diag.error(ast->m_module_span, "'" + path.filename().string() + "' is a part by its name: its module is '" +
+                                             file_module_name(path) + "', from its path; remove the 'module' line");
+        }
+        declared = main_unit_module(path) + "[" + name_part + "]";
+    } else if (ast->m_module_part != INVALID_SYMBOL_ID) {
+        declared += "[" + std::string(text_of(ast->m_module_part)) + "]";
+    }
     const std::string full = package.m_local ? declared : package.m_name + ":" + declared;
     assign_source_module(ast, StringInterner::get().intern(full));
     return full;
+}
+
+std::string ModuleGraphPass1::main_unit_module(const std::filesystem::path& part_file) const {
+    // Until `module` lines are gone, the main unit may still name its module with one: the part follows it.
+    const std::string stem = parse_source_file_name(part_file).m_stem;
+    std::error_code ec;
+    const std::filesystem::path dir = part_file.parent_path().empty() ? std::filesystem::path(".") : part_file.parent_path();
+    std::vector<std::filesystem::path> mains;
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        FileRole role;
+        if (!entry.is_regular_file(ec) || !role_for_extension(entry.path(), role)) continue;
+        const SourceFileName name = parse_source_file_name(entry.path());
+        if (name.m_error.empty() && name.m_part.empty() && name.m_stem == stem) mains.push_back(entry.path());
+    }
+    std::ranges::sort(mains);
+    for (const std::filesystem::path& main : mains) {
+        if (std::string line = declared_module_line(main); !line.empty()) return line;
+    }
+    return file_module_name(part_file);
 }
 
 std::vector<std::filesystem::path> ModuleGraphPass1::workspace_projects() const {
@@ -557,8 +654,12 @@ bool ModuleGraphPass1::load_from_disk(const std::filesystem::path& base) {
         if (!fs::is_directory(dir.empty() ? fs::path(".") : dir, ec)) return;
         for (const auto& entry : fs::directory_iterator(dir.empty() ? fs::path(".") : dir, ec)) {
             FileRole role;
-            if (!entry.is_regular_file(ec) || !role_for_extension(entry.path(), role) || !m_target.file_applies(entry.path())) continue;
+            if (!entry.is_regular_file(ec) || !role_for_extension(entry.path(), role)) continue;
             if (by_unit && unit_key(entry.path().string()) != key) continue;
+            if (!m_target.file_applies(entry.path())) {
+                m_skipped_files.insert(entry.path().generic_string());
+                continue;
+            }
             found.push_back(entry.path());
         }
     };
@@ -570,28 +671,6 @@ bool ModuleGraphPass1::load_from_disk(const std::filesystem::path& base) {
     return !found.empty();
 }
 
-namespace {
-
-/// The name a file's `module` line declares (`module net:http;` -> `net:http`), read without parsing the file: the line comes
-/// before any declaration. Empty when the file has none.
-std::string declared_module_line(const std::filesystem::path& file) {
-    std::ifstream in(file, std::ios::binary);
-    std::string line;
-    while (std::getline(in, line)) {
-        size_t i = line.find_first_not_of(" \t\r\xEF\xBB\xBF");
-        if (i == std::string::npos || line.compare(i, 2, "//") == 0) continue;
-        if (line.compare(i, 1, "#") == 0 || line.compare(i, 1, "@") == 0) continue;   // imports and attributes may come first
-        if (line.compare(i, 7, "module ") != 0) return {};
-        i = line.find_first_not_of(' ', i + 7);
-        if (i == std::string::npos) return {};
-        size_t end = i;
-        while (end < line.size() && (std::isalnum(static_cast<unsigned char>(line[end])) || line[end] == '_' || line[end] == ':')) ++end;
-        return line.substr(i, end - i);
-    }
-    return {};
-}
-
-} // namespace
 
 void ModuleGraphPass1::load_module_units(const std::filesystem::path& file) {
     namespace fs = std::filesystem;
@@ -682,7 +761,14 @@ bool ModuleGraphPass1::resolve_imports() {
         std::vector<ImportDeclNode*> imports;
         collect_imports(m_files[i].m_ast->m_declarations, imports);
         for (ImportDeclNode* imp : imports) {
-            if (imp->m_root == ImportRoot::Part) continue;   // a part of a loaded module is loaded with it
+            if (imp->m_root == ImportRoot::Part) {
+                // `#import [parse];` in `net/http.fl` (or in another part, `net/http.lex.fl`): the files `net/http.parse.*`.
+                const SourceFileName name = parse_source_file_name(from);
+                if (name.m_stem.empty() || imp->m_segments.empty()) continue;
+                const std::filesystem::path base = from.lexically_normal().parent_path() / (name.m_stem + "." + std::string(text_of(imp->m_segments.front())));
+                if (match_files(base).empty()) load_from_disk(base);
+                continue;
+            }
             std::string ignored;
             const std::filesystem::path base = import_base(*imp, from, ignored);
             if (base.empty() || !match_files(base).empty()) continue;
@@ -712,21 +798,17 @@ bool ModuleGraphPass1::resolve_imports() {
                 }
                 const std::vector<size_t> matched = match_files(base);
                 if (matched.empty()) {
+                    const auto skipped = std::ranges::find_if(m_skipped_files, [&](const std::string& file) { return unit_key(file) == base.generic_string(); });
+                    if (skipped != m_skipped_files.end()) {
+                        m_diag.error(imp->m_span, "unresolved import '" + spelled + "': its files are for other targets ('" +
+                                                  std::filesystem::path(*skipped).filename().string() + "' does not match " + target.to_string() + ")");
+                        continue;
+                    }
                     m_diag.error(imp->m_span, "unresolved import '" + spelled + "': no file or folder '" + base.generic_string() +
                                               "' (looked for .fo, .fl and .fex files)");
                     continue;
                 }
-                {
-                    // A path names a unit (file stem) or a folder: one name may not be both in the same place.
-                    std::error_code ec;
-                    const std::string key = base.generic_string();
-                    const bool names_unit = std::ranges::any_of(matched, [&](size_t index) { return unit_key(m_files[index].m_path.string()) == key; });
-                    if (names_unit && std::filesystem::is_directory(base, ec)) {
-                        m_diag.error(imp->m_span, "import '" + spelled + "' is ambiguous: '" + base.generic_string() + "' is both a file (" +
-                                                  base.filename().string() + ".fo/.fl/.fex) and a folder; rename one of them");
-                        continue;
-                    }
-                }
+                // A path names a unit (file stem) before a folder: `core` is `core.fo` even beside a folder `core/` (`match_files`).
 
                 // The modules the named files belong to, and which files of each the import covers.
                 std::map<std::string, std::set<std::string>> by_module;
@@ -841,19 +923,15 @@ void ModuleGraphPass1::resolve_part_import(ImportDeclNode& imp, const std::strin
                                            std::set<std::string>& dependencies) {
     const std::string part(text_of(imp.m_segments.front()));
     const std::string owner(owner_of(module_name));
-    // A file module has no parts: its name is its path, so only a `module` line can make a module with parts.
-    if (owner == module_name && !m_named_modules.contains(module_name)) {
-        m_diag.error(imp.m_span, "'#import " + spelled + "' imports a part of this file's own module, but this file has no 'module' line; "
-                                 "parts belong to a module named by one ('module name;')");
-        return;
-    }
     const std::string target = owner + "[" + part + "]";
     if (target == module_name) {
         m_diag.error(imp.m_span, "part '" + part + "' of module '" + owner + "' imports itself");
         return;
     }
     if (!m_modules.contains(target)) {
-        m_diag.error(imp.m_span, "module '" + owner + "' has no part '" + part + "' (no file writes 'module " + owner + "[" + part + "];')");
+        const std::string stem = parse_source_file_name(std::filesystem::path(std::string(m_diag.current_file()))).m_stem;
+        m_diag.error(imp.m_span, "module '" + owner + "' has no part '" + part + "' (no file '" + stem + "." + part + ".fo' or '" + stem + "." +
+                                 part + ".fl' beside this one)");
         return;
     }
     if (!imp.m_template_args.empty()) {

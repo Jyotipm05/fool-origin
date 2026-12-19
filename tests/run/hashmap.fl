@@ -7,8 +7,6 @@
 */
 // expect-exit: 0
 
-module tests:run:hashmap;
-
 #import @std:core;
 
 var live: i32 = 0;

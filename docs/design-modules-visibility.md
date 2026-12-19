@@ -1,7 +1,10 @@
 # Design note: modules, visibility and platform files
 
-Status: **accepted; D1 revised; steps 1a′ and 1a″ implemented** (2026-12-18). Step 1a was first built as "module = folder"; the same day
-D1 was changed back to declared module names (below), and step 1a′ replaced the folder version. [language.md](language.md)
+Status: **accepted; D1 and D3 revised a second time on 2026-12-19, partly built.** Built so far: declared module names and
+partitions (steps 1a′, 1a″, 2026-12-18), `pkg` and top-level `mod` (1b), 1c, and 2a, the file-name grammar, `@` platform files
+and dot-named parts (2026-12-19, §13), `#params` (2b, §14), and the standard library as one module per unit (2c, §15). The 2026-12-19 revision
+replaces declared names with "a module is its path", partitions with dot-named part files, platform suffixes with an `@` marker,
+and the `module` line with `#params`; step 2 of §5 builds it. §7 to §11 record how the superseded versions were built. [language.md](language.md)
 describes what `foolc` does today; this note is the plan for the rest. When a part lands, move its rules into `language.md` and
 mark it done here.
 
@@ -39,55 +42,65 @@ it. Four concrete problems follow:
 
 ## 2. Decisions
 
-### D1. Declared modules, file modules and partitions (revised)
+### D1. A module is its path; parts are dot-named files (revised 2026-12-19)
 
-The first version of D1 made a module a folder. It was built and then reversed: a folder that holds several small programs, or
-a loose `app.fl` next to `util.fl`, became one module, so `#import util;` turned into a self-import and simple programs needed
-`module` lines or folders to work. The revised rule keeps names chosen by the programmer, as in C++, and keeps the parts of the
-folder version that solved problems 2 and 3.
+History: the first D1 made a module a folder (step 1a); the second let a `module` line name a module anywhere in the package
+(steps 1a′ and 1a″). The second version needed a search of the whole package to find a module's files, which is the problem
+C++ modules hand to the build system, and it did not work for loose files compiled on their own. This version ties the module
+to its file name, as Rust, Go, Zig, Odin and Gleam do, so finding a module means listing one folder.
 
-- **A unit** is still the files of one folder that share a stem (D3 says what the stem is); private visibility covers a unit.
-- **File modules.** A unit with no `module` line is a module of its own. Its name is its import path from the package root
-  (`net/util.fl` is `net:util`). Simple programs write no `module` line at all: every file is a module and `#import util;` imports
-  the file next to it.
-- **Named modules.** `module net:http;` puts the unit in the module `net:http`. Units in any folders of the same package that write
-  the same name form one module, and see each other's `pub`, `pkg` and `mod` names without imports and in any order (what
-  `HashMap` and `MapIter` need). A unit's `.fo` and `.fl` name the same module or none; a file has at most one `module` line. A
-  named module whose name is also the name of a file module of the package (`module net:util;` while `net/util.fl` has no line)
-  is an error.
-- **Names belong to a package.** The `module` line is written without the package; the full identity is (package, name). From
-  another package the module is reached through the package prefix the language already has: `@pack:shapes:...` for an installed
-  package, `@std:...` for the standard library, so `stdlib/core/vec.fo` writes `module core;` and is the module `std:core`. A
-  package that writes `module net:http;` makes its own module, never someone else's (problem 3 is closed). The project being
-  built, with or without `fool.toml`, is the local package: its modules print without a prefix.
-- **Partitions.** A named module can be split into parts that only its own files may import:
+- **File names follow one grammar**, checked strictly:
 
-  ```fool
-  // net/http_parse.fl
-  module net:http[parse];      // a part of net:http, called parse
-
-  // net/http.fl
-  module net:http;
-  #import [parse];             // only files of net:http may write this
-  pub #import [parse];         // ...and this re-exports the part's pub names to the module's importers
-
-  // anywhere else
-  #import net:http;            // the module; a part's file cannot be imported from outside
+  ```text
+  stem [.part] [@target]...  .fo | .fl | .fex
+  http.fo   http.fl   http.parse.fl   event_loop@epoll.fl   http.parse@linux@x86_64.fl
   ```
 
-  - A part sees only what it imports: other parts (`#import [lex];`) and other modules. It does not see the module's other
-    files, so a part never depends on the files that import it.
-  - The imports between parts of one module are acyclic. `mod` covers the parts too; private still means the unit.
-  - Template parameters are written on a plain `module` line of the module (`module net:http<TLS = 0>;`), never on a part; parts
-    see them, with the arguments an import of the module gives (§10).
-  - The part name is one identifier; `[a:b]` and `[]` are errors.
-- **Imports stay paths.** A path names a unit or a folder; `#import` brings the `pub` names of the files it names, as today.
-  Naming a part's file from outside its module is an error that says which module to import instead.
-- **A file and a folder with the same name** in one directory (`core.fo` beside `core/`) stays an error, and facade files such as
-  `stdlib/core.fo` stay deleted (problem 2).
-- **Across modules** the import graph stays acyclic; the compiler orders modules topologically as now. LLVM symbols are
-  `<package>:<module>.<function>` for other packages and `<module>.<function>` for the local package, so two packages with a
-  module `util` do not collide.
+  The stem and the part are identifiers (letters, digits, `_`). There is at most one part, and it comes before any target. Any
+  other shape (two parts, an empty piece, an unknown target) is an error that shows this grammar.
+- **A unit** is the files of one folder with the same stem and part: `http.fo`, `http.fl` and `http@linux.fl` are the unit `http`;
+  `http.parse.fl` and `http.parse@windows.fl` are the unit `http.parse`. Private visibility covers a unit, as before.
+- **A module** is a unit without a part, together with its parts. Its name is its import path from the package source root:
+  `src/net/http.fl` is `net:http`. No file writes its module's name: **there is no `module` line.** Identity stays (package,
+  name), printed as before (`std:core`, `@pack:shapes:area`, no prefix for the local package).
+- **Parts.** `net/http.parse.fl` is the part `parse` of `net:http`. Only the module's own files import it:
+
+  ```fool
+  // net/http.fl
+  #import [parse];             // the part net/http.parse.*
+  pub #import [parse];         // ...or re-export its pub names to the module's importers
+
+  // anywhere else
+  #import net:http;            // the module; a part cannot be imported from outside
+  ```
+
+  - A part sees only what it imports: other parts (`#import [lex];`) and other modules. The imports between parts are acyclic.
+  - `mod` covers the parts; private still means the unit.
+  - Parts take the module's template parameters and the arguments an import of the module gives.
+  - A part file with no main unit beside it (`http.parse.fl` without any `http.*`) is an error.
+- **Imports name units, never folders.** `#import net:http;` lists the folder `net/` and takes the `http.*` files that apply to the
+  target. A folder is only a piece of a path, so `core.fo` beside a folder `core/` is no longer ambiguous: `#import core;` is the
+  file and `#import core:vec;` is inside the folder. To offer many modules under one import, write a module that re-exports them
+  (`net.fo`: `pub #import net:http; pub #import net:tls;`).
+- **No search.** Finding a module lists one folder, the same in file mode and in project mode.
+- **Template parameters** are written with a directive in the module's main unit:
+
+  ```fool
+  // engine.fo (or engine.fl when the module has no .fo)
+  #params FAST = 0, LEVEL = 1;
+  ```
+
+  - Compile-time integers with defaults, as before; code tests them with `@if (FAST == 1)`.
+  - Written once per module: in the main unit's `.fo` when it has one, else in its `.fl`. `#params` in a part, a platform file or
+    a second file of the unit is an error, and so is `pub #params`.
+  - Importers are unchanged: `#import engine<FAST = 1>;`. Instantiations, `--project` checking each one and `--build` choosing
+    one set per program stay as built (§10).
+- **Across modules** the import graph stays acyclic and symbol names stay `<package>:<module>.<function>` /
+  `<module>.<function>`.
+- **Migration, for one release:** a `module` line is an error that gives the name the path already gives and says to move any
+  template parameters to `#params`; a `module m[p];` line says to rename the file to `m.p.fl`.
+- **Editors** fold a module's files under it: the VS Code extension ships `explorer.fileNesting.patterns` (`http.fo` nests
+  `http.*`, `http@*`), with the same patterns documented for JetBrains IDEs.
 
 ### D2. Four visibility levels, all decided by location
 
@@ -105,20 +118,26 @@ folder version that solved problems 2 and 3.
   functions of the type. That changes: they get the visibility of the interface. An `impl` of a `pkg interface` gives the type
   methods that only code of the package can call. D5 depends on this rule.
 
-### D3. Platform variants are marked with a dot qualifier
+### D3. Platform variants are marked with `@` (revised 2026-12-19)
 
 ```text
-tool.fo   tool.fl   tool.linux.fl   tool.epoll.fex   my_wasm.fo
+tool.fo   tool.fl   tool@linux.fl   tool@epoll.fex   http.parse@windows.fl   my_wasm.fo
 ```
 
-- The **stem** is the file name up to the first `.`; `_` is always an ordinary part of a name (`my_wasm.fo` is the unit `my_wasm`,
-  `math_simd.fl` is the unit `math_simd`).
-- What stands between the stem and the extension is a **qualifier**. It must be a known target key (an operating system such as
-  `linux`, `windows`, `darwin`, `wasi`, the family `posix`, or a backend such as `epoll`, `kqueue`, `iocp`, `wasm`); an unknown
-  qualifier is an error that lists the known ones.
-- A qualified file acts as if its whole content were under the matching `@target(...)`, so `tool.linux.fl` is read only when
-  building for Linux. `@target` inside a file keeps working for finer choices.
-- `unit_key` then needs no word list: it cuts at the first `.`.
+- The dot belongs to parts (D1), so a platform takes its own marker. Reserving platform words for the dot would forbid a part
+  named `wasm`, and every new target would break code that already used its name.
+- Each `@target` must be a known target key (an operating system such as `linux`, `windows`, `darwin`, `wasi`, the family
+  `posix`, an architecture, or a backend such as `epoll`, `kqueue`, `iocp`, `wasm`); an unknown one is an error that lists the
+  known ones. Several targets must all match (`tool@linux@x86_64.fl`); their order does not matter; the same one twice is an error.
+- A platform file belongs to its unit (it can define what the unit's `.fo` declares, and it sees the unit's private names) and
+  acts as if its whole content were under the matching `@target(...)`. `@target` inside a file keeps working for finer choices.
+- `@` also appears in versioned package folders (`shapes@1.4.0`), but only on folders under `packages/`; a source file named
+  `area@1.4.0.fl` gets the unknown-target error.
+- Verbose output lists the platform files skipped for the current target, so a file is never dropped without a trace (the
+  trap of Go's `_windows.go` suffix).
+- `unit_key` cuts at the first `@`: no word list. For one release the old `_linux` / `_posix` / ... suffixes are a **warning**
+  that names the new file name (`file_posix.fl` → `file@posix.fl`), and the file is compiled for every target. A warning, not an
+  error, because `my_wasm.fo` is a valid name for an ordinary file.
 
 ### D4. `String` and `StringView`
 
@@ -134,8 +153,8 @@ tool.fo   tool.fl   tool.linux.fl   tool.epoll.fex   my_wasm.fo
 
   The orphan rule already allows this (an `impl` may be written in any module of the interface's package or the type's, and both
   are in `std`), so it needs no new language rule.
-- Under D1 both units declare the module `std:core` (`module core;`) and could refer to each other freely. The standard library does not rely on
-  that for these two: the one-way direction keeps the code readable whichever way the folders are split later.
+- How `string` and `string_view` are arranged depends on the stdlib reshaping of §5 step 2c (separate modules, or parts of
+  `core`). Either way the dependency runs one way, so `string` imports `string_view` and never the reverse.
 - **Rejected:** allowing import cycles between `.fo` files of different modules when they only name each other's types. It
   complicates build order and incremental builds, and D1 plus the interface cover its uses.
 
@@ -167,7 +186,12 @@ impl StoreInternals for Store { fn rawCount(this &const self) -> usize { return 
 - Compiler: `grant_covers` and `check_friend_grants` in `Sema/ModuleGraph.cpp`, the friend tracking in `Sema/SymbolTable.cpp`
   (`FriendAccess`, `m_friends`), the friend and grant nodes in the AST, parser and `.flbmi` codec, and the grants stored per module.
 - `unit_key`'s platform word list (D3).
-- Facade files `stdlib/*.fo` that only `pub #import` their folder (D1), and the test that checks their lists.
+- From the 2026-12-19 revision of D1: the `module` line (with a migration error for one release), the package scan
+  (`load_module_units`, `m_module_lines`, `declared_module_line` in `Sema/ModuleGraph.cpp`), named modules across folders and their
+  checks (`m_named_modules`, `m_file_modules`, `m_unit_modules`), folder imports, and the error for a file and a folder with the
+  same name.
+- Facade files `stdlib/*.fo` that only `pub #import` their folder were deleted in step 1a; under the revised D1 each stdlib folder
+  gets an ordinary re-export module instead (§5, step 2).
 - Tests: `tests/project/friend_ok`, `friend_grants`, `friend_private`, and the friend and grant lines of
   `tests/negative/visibility_syntax.fl` and `tests/negative/member_privacy.fl`. Each is replaced by a `pkg` / `pkg interface`
   case (positive and negative). Nothing in `stdlib/` or `examples/` uses `#friend`.
@@ -180,32 +204,50 @@ impl StoreInternals for Store { fn rawCount(this &const self) -> usize { return 
   designed here.
 - **Module names across packages.** A module name means something only inside its package; there is no way to add a unit to
   another package's module.
-- **One module per file** in `stdlib/core`, which is one module `std:core` so that its types may refer to each other. Fine-grained
-  imports stay possible by naming a unit (`@std:core:vec`), but ordering and cycle checks are per module.
+- **Modules spread across folders.** A module is one stem in one folder plus its parts. Code spread across folders is several
+  modules: they share internals through `pkg` and are offered under one import by a re-export module.
+- **Renaming a module renames files.** The file name is the module name, so a rename is mechanical; a later
+  `foolc --rename-module` can move the files and rewrite the imports (not designed here).
+- **A folder of parts.** Letting a folder `http/` hold the parts of `http.fl` was considered and rejected: it brings back the
+  ambiguity between a file and a folder of the same name.
 
 ## 5. Order of work
 
-1. **D1 + D2**, in three patches, each building and passing the suite on its own:
-   - **1a. Module = folder. Built, then superseded** by the revised D1 (§7 and §8 record what it changed).
-   - **1a′. Declared modules, file modules, package-owned names. Done** (§9). Replace the folder-derived name with: the declared name, or
-     the import path for a unit with no line; identity (package, name). Keep from 1a: one `module` line per file, the file/folder
-     error, the deleted facades, `std:core` and each `sys/` folder as one module (their lines become `module core;`,
-     `module io:sys;`, ...). Undo from 1a: the folder-mismatch error, loading a unit's whole folder, the fixture moves into
-     `X/X.fl` folders and the per-example folders (each example is again a file module or names its module).
-   - **1a″. Partitions. Done** (§10). `module m[part];`, `#import [part];`, `pub #import [part];`, the outside-import error, cycle check
-     between parts; lexer/parser, `ModuleAST`, codec, `ModuleGraphPass1`.
-   - **1b. `pkg` and top-level `mod`. Done** (§11). Lexer keyword, `DeclNode` field, parser, codec, `is_accessible` / `check_access`.
-   - **1c. `impl` visibility follows the interface.**
-2. **D5:** remove `#friend` / `#grant`; rewrite the friend tests as `pkg interface` cases.
-3. **D3:** dot qualifiers; rename `stdlib` platform files (`event_loop_epoll.fl` → `event_loop.epoll.fl`, `file_posix.fl` →
-   `file.posix.fl`, and so on) and give a clear error for the old `_suffix` form for one release.
+1. **D1 + D2 (first and second versions)**:
+   - **1a. Module = folder. Built, then superseded** (§7 and §8).
+   - **1a′. Declared modules, file modules, package-owned names. Built** (§9), **superseded by the 2026-12-19 D1**, except the
+     package identity (package of a file, display prefixes, the local package), which stays.
+   - **1a″. Partitions. Built** (§10), **superseded by dot-named parts**; the part graph nodes, the outside-import error, the
+     cycle check and template arguments reaching parts stay, found by file name instead of a `module` line.
+   - **1b. `pkg` and top-level `mod`. Done** (§11).
+   - **1c. `impl` visibility follows the interface; a member is never more visible than its type. Done** (§12).
+2. **D1 and D3 as revised on 2026-12-19**, building and passing the suite at each sub-step:
+   - **2a. File names, `@` platform files, dot-named parts. Done** (§13): the grammar and its errors; units keyed by stem and part;
+     `@target` platform files with the `-v` listing; the stdlib's platform files renamed; parts found as `stem.part.*`; the
+     `_suffix` warning. Not done here, because the standard library still needs them: imports naming units only and the removal
+     of the package scan, folder imports and the file/folder error. They move to 2e.
+   - **2b. `#params`. Done** (§14): the directive, its syntax errors and its placement errors; fixtures and the example moved
+     from `module m<...>;` to `#params`. The migration errors for `module` lines (including `module m[p];`) move to 2e: the
+     standard library still names its modules with them until 2c reshapes it.
+   - **2c. Standard library and tests. Done** (§15). Reshape each stdlib folder that is one module today (`core` and the others writing `module X;`):
+     either one module per unit sharing internals through `pkg`, or `core.fo` with parts. Check first that the units of `core` can
+     be ordered without cycles. Give each folder a re-export module (`stdlib/core.fo`) so `#import @std:core;` keeps working (53
+     test and example files use that form). Move test fixtures off `module` lines and folder imports.
+   - **2d. Editors.** The file-nesting patterns, and the grammars for `#params` and file names.
+   - **2e. Imports name units only; no `module` line.** Once 2c has given each stdlib folder a re-export module and moved the
+     fixtures off folder imports and `module` lines: remove folder imports, `load_module_units` (the package scan), the
+     file/folder ambiguity error and `m_module_lines`, and turn a `module` line into the migration error (it gives the name the
+     path already gives, says to move parameters to `#params`, and for `module m[p];` to rename the file `m.p.fl`).
+3. **D5:** remove `#friend` / `#grant`; rewrite the friend tests as `pkg interface` cases.
 4. **D4:** `IntoString` for `StringView` in `stdlib/core`.
 
 Each step updates `language.md`, `source-structure.md`, the editor grammars where syntax changes, and the tests in the same patch.
 
 ## 6. Answers to the open questions
 
-These were open when the note was accepted; the answers below are the defaults step 1 implements.
+These were open when the note was accepted; the answers below are the defaults step 1 implements. The 2026-12-19 revision
+replaces the answers about what a `module` line says, several qualifiers (now several `@target`s) and where template parameters
+are written (now `#params`); the answers about the package of a file and the name of a file module still hold.
 
 - **Package of a file.** `std` for the standard library, `[package] name` from `fool.toml` (with `-` read as `_`) for an
   installed package, the folder of a package under `packages/` or a collection otherwise. The project being built is the local
@@ -315,3 +357,82 @@ Counted on 2026-12-18 (456 `.fo` / `.fl` / `.fex` files under `stdlib/`, `exampl
 - Tests: `tests/project/pkg_vis_ok` (functions, a namespace, a struct field and macros at each level, and `pkg` inside an installed
   package), `pkg_vis_bad` (a `mod` function from another module, a `pkg` and a `mod` function of another package),
   `pkg_vis_macro` (a `pkg` macro of another package), and `tests/negative/visibility_syntax.fl` (two keywords, `pkg #import`).
+
+## 12. How step 1c was done
+
+- `TypeCheckerPass2::check_method_access` takes the methods of an `impl Interface for Type` block (`FunctionDeclNode::m_implements`)
+  out of the "is it `pub`" test, which the parser used to answer with `m_is_pub = true` for them. Such a method is usable wherever
+  `SymbolTablePass0::is_accessible(interface, viewing_file)` says the interface is, so the rule covers `pub`, `pkg`, `mod` and an
+  unmarked interface (private to its unit) with one test. The errors say `keeps the promise of 'pkg interface X'`.
+- `is_limited_by_type(cls)` (type not accessible from the viewing file) is checked first, in `check_field_access` for `pub` fields
+  (before, `pub` fields returned at once) and in `check_method_access` for every method that is not the type's own unit's. That
+  closes the leak through a `pub` function that returns a `pkg` / `mod` type. A type's own code and its file unit still see
+  everything.
+- The parser is unchanged: an `impl Interface for Type` method still carries `m_is_pub`, which other passes read (exported symbols);
+  only the access check ignores it.
+- Tests: `tests/project/pkg_type_ok` (a `pkg class` with `pub` members, a `pkg interface` impl, used from another module of the
+  package) and `pkg_type_bad` (an installed package leaks a `pkg class` and a `pkg interface` impl; a `mod class` is leaked to another
+  module of the package: five errors).
+- Enums (added after review): an enum's methods follow both rules too. `check_method_access` sends an enum owner through the same
+  `check_method_ceiling` as a class before the method's own mark, and the type checker, which binds method calls only on class
+  receivers, now runs the access check for a method called on an enum value (`TypeCheckerExpr.cpp`). The parser error for `pub`
+  in an `impl` says the functions "are as visible as the interface". `pkg_type_ok` and `pkg_type_bad` gained enum cases (seven
+  errors in all).
+
+## 13. How step 2a was done
+
+- `parse_source_file_name` (`Sema/SymbolTable.cpp`) reads `stem[.part][@target]...`; `TargetConfig::is_file_target`,
+  `file_target_matches` and `file_applies` replace the old suffix list. `unit_key` cuts at the first `@`, so `http.parse.fl` is the
+  unit `http.parse` and `store@linux.fex` the unit `store`. Known targets: the systems `linux darwin windows wasi freebsd openbsd
+  netbsd android`, `posix` / `unix`, the backends `epoll kqueue iocp wasm`, the architectures `x86_64 aarch64 arm i686 riscv64
+  wasm32`. An unknown target still makes `file_applies` true, so the file is loaded and its name error is reported.
+- `ModuleGraphPass1::add_source_file` reports a name that breaks the grammar (and skips the file), warns on the old `_posix` style
+  (`old_platform_file_rename`), and reports a part file with no main unit beside it (`has_main_unit`). The folder scans record
+  the platform files they leave out (`skipped_files`); `foolc -v` prints them, and an import whose files are all left out says
+  "its files are for other targets".
+- A part is a file `m.p.*`: `place_in_module` names it `m[p]`, where `m` is its main unit's module (`main_unit_module`: the
+  `module` line of `m.fo` / `m.fl` while those lines exist, else the path). `#import [p];` loads `m.p.*` beside the importing file
+  (in `resolve_imports`); a file module may now have parts. The parser refuses `#import net:http.parse;` with a message that says
+  to import `net:http`. A `module` line in a dot-named file is an error.
+- The stdlib's 27 platform files and `tests/project/vis_ok/store@linux.fex` were renamed to the `@` form.
+- Tests: the part fixtures moved to dot-named files (`tests/programs/parts`, `template_args`, `tests/project/parts_*`;
+  `parts_bad` is now `m.fl` with `m.b.fl` / `m.c.fl` / `m.d.fl` and an orphan part); new `tests/project/file_names_ok` (a unit with
+  `@linux` / `@windows` files and a two-target file, checked for linux with `-v` and for windows) and `file_names_bad` (two parts,
+  unknown target, repeated target, the old-style warning).
+
+## 14. How step 2b was done
+
+- The lexer already makes `#params` a `Hash` token; `Parser::parse_module` reads it at the top level (`parse_params_directive`),
+  sharing `parse_param_list` with the `module` line. The list goes to `ModuleAST::m_parameters`, and in a file without a `module`
+  line `m_module_span` points at the directive, so the codec (unchanged, `BMI_FORMAT_VERSION` 1) carries both. Syntax errors: an
+  empty list, a second `#params` in the file, a `module` line and `#params` both giving parameters, `pub` / `pkg` / `mod #params`,
+  and `#params` after an attribute or `@if` (read by `parse_declaration`, which skips it without recording it).
+- `ModuleGraphPass1::add_source_file` checks the place of `#params` in a file without a `module` line: the module's main file is
+  `stem.fo` when it exists, else `stem.fl`; a part, a platform file or any other file gets an error naming that main file.
+  Files with a `module` line keep the old rules until 2e.
+- Moved to `#params`: `tests/programs/template_args`, `tests/build_fail/template_conflict`, `tests/project/ok` (in `engine.fo`
+  only), `bad_template`, `parts_args`, `parts_args_error`, and `examples/07_import_templates.fo`. `module_params_twice` keeps its
+  `module` lines (it tests two units of one named module) until 2e.
+- Tests: `tests/negative/params_syntax.fl` and `tests/project/params_bad` (a second file, a part and a platform file).
+
+## 15. How step 2c was done
+
+- Checked first: a rough graph of which `core` unit uses which other unit's types and free functions has no cycle, and no method
+  or `impl` is written outside its type's unit. The stdlib had no `mod`, `pkg`, `#friend` or `#grant`, so every name one unit
+  used from another was already `pub`.
+- Each stdlib unit is now a module of its own, named by its path (`std:core:vec`, `std:io:sys:ffi`): the 83 `module` lines are
+  gone, and each unit imports the units it uses (`#import interfaces;`; `io/sys/file@*.fex` imports `ffi`). Order in `core`:
+  `interfaces`, `string_view` and `heap` first; `allocator`, `hash`, `memory`, `panic`, `parse`, `iter`; then `string`, `span`,
+  `vec`, `hashmap`; `utf8` last.
+- Each folder has a re-export module beside it (`stdlib/core.fo`, `io.fo`, `async.fo`, `math.fo`, `net.fo`, `sync.fo`, `sys.fo`)
+  that writes `pub #import core:vec;` and so on for each unit, so `#import @std:core;` keeps working and now names a file.
+- A path that names both a unit and a folder names the unit: the file/folder ambiguity error is gone (the fixture
+  `module_ambiguous` became the positive `unit_and_folder`). Folder imports still work until 2e.
+- About 360 fixture and example files moved off `module` lines (done in four parallel batches, each checked with the commands
+  CMake uses, then the whole suite together). Where a golden file or regex quotes line numbers, the line became the comment
+  `// (module named by its path)`; the 12 `tests/llvm` goldens changed only in module names (`tests:llvm:x.f` -> `x.f`); six
+  `CMakeLists.txt` regexes moved up a line or two; `tests/project/vis_private/other.fl` now imports `lib`.
+- Still on `module` lines, for 2e: the fixtures that test them (`tests/negative/module_*.fl`, `named_module_ok`, `unit_split`,
+  `module_clash`, `module_params_twice`, `pkg_module_prefix`), which become migration-error tests or go; `friend_ok`,
+  `friend_grants`, `friend_private`, which D5 deletes; and `pkg_vis_ok`, whose `util_extra.fl` shows `mod` across two files of
+  one module and must be rewritten with a part (`util.extra.fl`).

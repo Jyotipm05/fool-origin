@@ -4,8 +4,6 @@
 */
 // expect-exit: 9
 
-module tests:run:unreached_unsupported;
-
 const COMPUTED: i32 = 2 + 3;
 
 fn not_yet() -> i32 {

@@ -1,3 +1,1 @@
-module core_value;
-
 pub fn inner_value() -> i32 { return 41; }

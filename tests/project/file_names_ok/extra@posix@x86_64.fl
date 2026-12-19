@@ -1,0 +1,4 @@
+// Several targets must all match; their order does not matter.
+pub fn extra() -> i32 {
+    return 1;
+}

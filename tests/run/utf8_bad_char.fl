@@ -3,8 +3,6 @@
 */
 // expect-abort: Utf8String::pushChar: not a Unicode scalar value
 
-module tests:run:utf8_bad_char;
-
 #import @std:core;
 
 fn main() -> i32 {

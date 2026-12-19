@@ -1,5 +1,3 @@
-module tests:const_casts_invalid;
-
 // expect-error: does not fit
 constx TOO_BIG: u8 = @static_cast<u8>(256);
 // expect-error: does not fit

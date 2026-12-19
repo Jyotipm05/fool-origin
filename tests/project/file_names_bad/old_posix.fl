@@ -1,0 +1,2 @@
+// The old platform style: a warning, and the file is compiled for every target.
+pub fn o() -> i32 { return 1; }

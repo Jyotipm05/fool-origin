@@ -1,5 +1,3 @@
-module math;
-
 // Default scalar branch monomorphization
 fn Math<SIMD = false>::dotProduct(a: *const f32, b: *const f32, length: usize) -> f32 {
     var sum: f32 = 0.0;

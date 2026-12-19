@@ -1,5 +1,3 @@
-module core;
-
 /*
    Numbers read from text. Each function takes the whole text (no spaces around it) and tells whether it was a number that fits
    the type; `out` is only written on success.
@@ -10,6 +8,8 @@ module core;
              exponent is within 22 of the decimal point; beyond that it can be off by a unit in the last place. A value too large for
              f64 becomes infinity.
 */
+#import string_view;
+
 pub class Parse {
     pub static fn toU64(text: StringView, out: &u64) -> bool;
     pub static fn toI64(text: StringView, out: &i64) -> bool;

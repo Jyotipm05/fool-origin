@@ -1,6 +1,6 @@
 // Optional types: `T?`, `null`, and narrowing by checks.
 
-module tests:positive:optionals;
+// (module named by its path)
 
 class Entity {
     pub id: i32;

@@ -1,5 +1,4 @@
-module core;
-
+#import string_view;
 #import @std:core:sys:sys_panic;
 
 impl Panic {

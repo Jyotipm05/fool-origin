@@ -1,5 +1,4 @@
 /* The bottom of a chain of imports: a class with methods, and a counter that every layer above reaches. */
-module tests:programs:chain:base;
 
 pub class Acc {
     total: i32;

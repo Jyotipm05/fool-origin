@@ -4,7 +4,7 @@
    Expected output: generic_enum.expected
 */
 
-module tests:mir:generic_enum;
+// (module named by its path)
 
 enum Option<T> {
     Some(T),

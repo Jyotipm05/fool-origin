@@ -1,4 +1,4 @@
-module core;
+#import interfaces;
 
 pub class RawMemory {
     pub static fn copy(dest: *u8, src: *const u8, bytes: usize);

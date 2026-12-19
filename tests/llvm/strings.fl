@@ -5,7 +5,7 @@
    Expected output: strings.expected
 */
 
-module tests:llvm:strings;
+// (module named by its path)
 
 @extern("C", link_name = "puts")
 fn puts(text: *const u8) -> i32;

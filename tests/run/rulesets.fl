@@ -7,8 +7,6 @@
 */
 // expect-exit: 0
 
-module tests:run:rulesets;
-
 #import @std:core;
 
 interface Shape {

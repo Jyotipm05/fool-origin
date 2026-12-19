@@ -1,0 +1,5 @@
+// The module '@std:async': it re-exports every module of the folder async/, so '#import @std:async;' sees all their
+// public names. Import one of them ('#import @std:async:event_loop;') to take only that one.
+pub #import async:event_loop;
+pub #import async:future;
+pub #import async:task;

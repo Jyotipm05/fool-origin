@@ -224,24 +224,31 @@ if (BUILD_TESTING)
     add_project_test(foolc_project_unresolved unresolved "unresolved import" "project;negative")
     add_project_test(foolc_project_bad_template bad_template "has no template parameter" "project;negative")
     # Modules: a unit with no `module` line is a module of its own; units that write the same `module` line form one module,
-    # in any folders; a `module` line may not take a file module's name; a unit's files are in one module; a name may not be
-    # both a file and a folder; only one unit of a module writes its template parameters.
+    # in any folders; a `module` line may not take a file module's name; a unit's files are in one module; a name that is
+    # both a file and a folder names the file; only one unit of a module writes its template parameters.
     add_project_test(foolc_project_file_modules file_modules "2 module.s. from 2 file.s.*, 0 error" "project;positive")
     add_project_test(foolc_project_named_module_ok named_module_ok "2 module.s. from 3 file.s.*, 0 error" "project;positive")
     add_project_test(foolc_project_module_clash module_clash "module 'util' is named by the 'module' line of '[^']*other.fl' and is also the module of '[^']*util.fl'" "project;negative")
     add_project_test(foolc_project_unit_split unit_split "the files of one unit are in one module: this file is in '(data|store)', but 'data' is already in '(store|data)'" "project;negative")
-    add_project_test(foolc_project_module_ambiguous module_ambiguous "import 'util' is ambiguous: .* is both a file .* and a folder" "project;negative")
+    add_project_test(foolc_project_unit_and_folder unit_and_folder "3 module.s. from 3 file.s.*, 0 error" "project;positive")
     add_project_test(foolc_project_module_params_twice module_params_twice "module 'shared' already has template parameters" "project;negative")
     # Parts: `module m[part];` files are imported only by files of `m`, with `#import [part];`; a part sees only what it imports.
-    add_project_test(foolc_project_parts_outside parts_outside "'net:http_parse' is the part 'parse' of module 'net:http': only files of that module may import it" "project;negative")
-    add_project_test(foolc_project_parts_file_module parts_bad "'#import \\[x\\]' imports a part of this file's own module, but this file has no 'module' line" "project;negative")
+    add_project_test(foolc_project_parts_outside parts_outside "'net:http.parse' names a part of the module 'net:http': only the module's own files import it, as '#import \\[parse\\];'" "project;negative")
+    add_project_test(foolc_project_parts_orphan parts_bad "'orphan.x.fl' is the part 'x' of a module 'orphan', but this folder has no 'orphan.fo' or 'orphan.fl'" "project;negative")
     add_project_test(foolc_project_parts_missing parts_bad "module 'm' has no part 'missing'" "project;negative")
     add_project_test(foolc_project_parts_self parts_bad "part 'b' of module 'm' imports itself" "project;negative")
     add_project_test(foolc_project_parts_cycle parts_bad "circular module dependency: m\\[(c|d)\\] -> m\\[(d|c)\\] -> m\\[(c|d)\\]" "project;negative")
     add_project_test(foolc_project_parts_mod parts_mod "field 'code' of 'Status' is visible only in its module 'net:http' \\(it is written `mod`\\)" "project;negative")
-    add_project_test(foolc_project_parts_isolated parts_mod "http_kinds.fl:[0-9]+:[0-9]+: error: call to undeclared function 'base'" "project;negative")
+    add_project_test(foolc_project_parts_isolated parts_mod "http.kinds.fl:[0-9]+:[0-9]+: error: call to undeclared function 'base'" "project;negative")
+    # File names: `stem[.part][@target]...`. Only the platform files whose targets all match are compiled, `-v` lists the others,
+    # and an import whose files are all for other targets says so. Bad names are errors; the old `_posix` style is a warning.
+    add_foolc_run_test(foolc_project_file_names_ok file_names_ok "skipped '[^']*tool@windows.fl': its @targets do not match linux-x86_64.*3 module.s. from 5 file.s.*, 0 error" "project;positive" --target linux-x86_64 -v)
+    add_foolc_run_test(foolc_project_file_names_target file_names_ok "unresolved import 'extra': its files are for other targets .'extra@posix@x86_64.fl' does not match windows-x86_64" "project;negative" --target windows-x86_64)
+    add_foolc_run_test(foolc_project_file_names_bad file_names_bad "'a.b.c.fl' does not follow the file-name grammar: a file has at most one part.*'m@mars.fl': unknown target '@mars' .known targets: linux, .*rename 'old_posix.fl' to 'old@posix.fl'.*'t@linux@linux.fl' names the target '@linux' twice" "project;negative" --target linux-x86_64)
+    # `#params` is written once per module, in its main unit (.fo, else .fl): not in a second file, a part or a platform file.
+    add_foolc_run_test(foolc_project_params_bad params_bad "'engine.fl' is not the module's main file; write '#params' once, in 'engine.fo'.*'engine.inner.fl' is a part: a part takes the template parameters of its module.*'engine@linux.fl' is a platform file: the parameters are the same for every target" "project;negative" --target linux-x86_64)
     add_project_test(foolc_project_parts_args parts_args "3 module.s. from 3 file.s. for [^ ]+ .2 instantiation.s.., 0 error" "project;positive")
-    add_project_test(foolc_project_parts_args_error parts_args_error "http_impl.fl:6:12: error: .*not_declared.*note: errors above occurred in instantiation 'net:http<FAST=1>@[^']*' .in its part 'net:http\\[impl\\]'" "project;negative")
+    add_project_test(foolc_project_parts_args_error parts_args_error "http.impl.fl:6:12: error: .*not_declared.*note: errors above occurred in instantiation 'net:http<FAST=1>@[^']*' .in its part 'net:http\\[impl\\]'" "project;negative")
     # An interface (.fo) without an implementation file (.fl) is valid; calls across the import are still type-checked.
     add_project_test(foolc_project_interface_only interface_only "2 module.s. from 2 file.s.*, 0 error" "project;positive")
     add_project_test(foolc_project_import_type_mismatch import_type_mismatch
@@ -293,7 +300,7 @@ if (BUILD_TESTING)
     add_project_test(foolc_project_impl_orphan impl_coherence "main.fl:[0-9]+:[0-9]+: error: 'impl Default for i32' must be written in the package of the interface 'Default' [(]the standard library[)] or of the type 'i32' [(]the standard library[)], not in this program" "project;negative")
     add_project_test(foolc_project_import_missing_name import_names "'nothing' is not declared in 'math'" "project;negative")
     add_project_test(foolc_project_import_private_name import_names "'hidden' is private to 'math.fl'" "project;negative")
-    add_project_test(foolc_project_import_not_selected import_names "main.fl:8:[0-9]+: error: .*'mul'" "project;negative")
+    add_project_test(foolc_project_import_not_selected import_names "main.fl:6:[0-9]+: error: .*'mul'" "project;negative")
     add_project_test(foolc_project_import_reexport_narrowed import_names "reexport.fl:[0-9]+:[0-9]+: error: .*'whisper'" "project;negative")
     add_project_test(foolc_project_import_no_package import_errors "package 'nothere' is not installed" "project;negative")
     add_project_test(foolc_project_import_no_file import_errors "unresolved import 'nowhere:file': no file or folder '[^']*nowhere/file'" "project;negative")
@@ -313,13 +320,16 @@ if (BUILD_TESTING)
     # `pkg` names are visible in every module of their package (also inside an installed package), `mod` names in every file
     # of their module; both hold for functions, namespaces, fields and macros.
     add_package_test(foolc_pkg_vis_ok pkg_vis_ok "checked 4 module.s. from 5 file.s.*, 0 error" "project;packages;positive")
-    add_package_test(foolc_pkg_vis_bad pkg_vis_bad "main.fl:7:12: error: function 'util_mod' is visible only in its module 'util' .it is written `mod`.*main.fl:7:25: error: function 'area_pkg' is visible only in its package .it is written `pkg`.; declare it `pub` to use it from another package.*main.fl:7:38: error: function 'area_mod' is visible only in its module 'shapes:area'.*3 error" "project;packages;negative")
-    add_package_test(foolc_pkg_vis_macro pkg_vis_macro "main.fl:7:12: error: unknown macro '.area_twice' .*`pkg` in a module of this package" "project;packages;negative")
+    add_package_test(foolc_pkg_vis_bad pkg_vis_bad "3 error.*main.fl:5:12: error: function 'util_mod' is visible only in its module 'util' .it is written `mod`.*main.fl:5:25: error: function 'area_pkg' is visible only in its package .it is written `pkg`.; declare it `pub` to use it from another package.*main.fl:5:38: error: function 'area_mod' is visible only in its module 'shapes:area'" "project;packages;negative")
+    add_package_test(foolc_pkg_vis_macro pkg_vis_macro "main.fl:6:12: error: unknown macro '.area_twice' .*`pkg` in a module of this package" "project;packages;negative")
+    # A member is never more visible than its type; the functions of an `impl` of a `pkg` interface are package-only (classes and enums).
+    add_package_test(foolc_pkg_type_ok pkg_type_ok "checked 2 module.s. from 2 file.s.*, 0 error" "project;packages;positive")
+    add_package_test(foolc_pkg_type_bad pkg_type_bad "7 error.*main.fl:8:12: error: field 'value' of 'Hidden' is visible only in its package, because the class 'Hidden' is written `pkg`.*main.fl:8:27: error: method 'Hidden::twice' is visible only in its package.*main.fl:8:44: error: method 'Shape::rawSide' keeps the promise of 'pkg interface Internals' and is visible only in its package.*main.fl:8:62: error: field 'n' of 'Cell' is visible only in its module 'util', because the class 'Cell' is written `mod`.*main.fl:8:71: error: method 'Cell::get' is visible only in its module 'util'.*main.fl:14:12: error: method 'Kind::rawSide' keeps the promise of 'pkg interface Internals'.*main.fl:14:26: error: method 'Secret::code' is visible only in its package, because the enum 'Secret' is written `pkg`" "project;packages;negative")
     add_package_test(foolc_pkg_global pkg_global "collections:.*pkg_global/collection.*mathx 2 -> tests/project/pkg_global/collection/mathx.*localtool [*] -> tests/project/pkg_global/packages/localtool.*checked 3 module.s. from 3 file.s.*, 0 error" "project;packages;positive")
     add_package_test(foolc_pkg_override pkg_override "tools -> tests/project/pkg_override/checkout/tools.*checked 2 module.s. from 2 file.s.*, 0 error" "project;packages;positive")
     add_package_test(foolc_pkg_chain pkg_chain "outer 1 -> tests/project/pkg_chain/packages/outer.*checked 3 module.s. from 3 file.s.*, 0 error" "project;packages;positive")
     add_package_test(foolc_pkg_renamed_folders pkg_folders "project renamed-folders .*src: source, lib: vendor.*checked 3 module.s. from 3 file.s.*, 0 error" "project;packages;positive")
-    add_package_test(foolc_pkg_version pkg_version "main.fl:3:1: error: unresolved import '@pack:shapes:area': package 'shapes' 1.2.0 in '[^']*packages/shapes' does not satisfy the required version '2'" "project;packages;negative")
+    add_package_test(foolc_pkg_version pkg_version "main.fl:1:1: error: unresolved import '@pack:shapes:area': package 'shapes' 1.2.0 in '[^']*packages/shapes' does not satisfy the required version '2'" "project;packages;negative")
     add_package_test(foolc_pkg_git_source pkg_missing "package 'remote' is not installed .expected in '[^']*packages/remote'; also looked in '[^']*shared-one/remote', '[^']*shared-two/remote'.; its git source 'https://example.com/remote.git' needs the package manager" "project;packages;negative")
     add_package_test(foolc_pkg_bad_path pkg_missing "dependency 'nopath' points to '[^']*does/not/exist', which is not a folder" "project;packages;negative")
     add_package_test(foolc_pkg_undeclared pkg_missing "package 'undeclared' is not installed" "project;packages;negative")
@@ -341,7 +351,7 @@ if (BUILD_TESTING)
     # A diamond that needs backtracking: left 1.1.0 wants shapes 2 but right wants 1.x, so left falls back to 1.0.0.
     add_package_test(foolc_pkg_diamond pkg_diamond "left 1.0.0 -> tests/project/pkg_diamond/packages/left@1.0.0 .installed.*right 1.0.0 -> .*shapes 1.4.0 -> tests/project/pkg_diamond/packages/shapes@1.4.0 .installed.*checked 4 module.s. from 4 file.s.*, 0 error" "project;packages;positive" --update-lock --locked)
     add_package_test(foolc_pkg_conflict pkg_conflict "fool.toml:5:8: error: no version of package 'shapes' satisfies every dependant.    conflict-app -> left 1.0.0 requires shapes '\\^1.2'.    conflict-app -> right 1.0.0 requires shapes '2'.  installed: 2.0.0 in '[^']*shapes@2.0.0', 1.4.0 in '[^']*shapes@1.4.0'" "project;packages;negative" --locked)
-    add_package_test(foolc_pkg_conflict_import pkg_conflict "api.fl:3:1: error: unresolved import '@pack:shapes:area': no version of package 'shapes' satisfies every dependant" "project;packages;negative" --locked)
+    add_package_test(foolc_pkg_conflict_import pkg_conflict "api.fl:1:1: error: unresolved import '@pack:shapes:area': no version of package 'shapes' satisfies every dependant" "project;packages;negative" --locked)
     # fool.lock pins shapes 1.2.0 although 1.5.0 is installed; a pin that is no longer installed is stale.
     add_package_test(foolc_pkg_lock_reuse pkg_lock "shapes 1.2.0 -> tests/project/pkg_lock/packages/shapes@1.2.0 .installed, locked.*, 0 error" "project;packages;positive" --locked)
     add_package_test(foolc_pkg_lock_stale pkg_lock_stale "fool.lock:1:1: error: fool.lock is out of date" "project;packages;negative" --locked)

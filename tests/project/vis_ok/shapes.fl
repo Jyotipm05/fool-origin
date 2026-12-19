@@ -1,5 +1,3 @@
-module vis:shapes;
-
 // Everything in a `pub namespace` is public; a plain namespace keeps its members private to this file.
 pub namespace geo {
     constx UNIT: i32 = 1;

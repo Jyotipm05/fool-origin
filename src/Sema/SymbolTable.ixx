@@ -64,9 +64,13 @@ struct TargetConfig {
     /// 'posix' / 'unix' match every POSIX-like OS; any other value must match exactly.
     [[nodiscard]] bool os_matches(std::string_view value) const;
     [[nodiscard]] bool arch_matches(std::string_view value) const;
-    /// Does a platform-specific file (stem suffix such as `linux`, `windows`, `epoll`) apply to this target?
-    [[nodiscard]] bool file_suffix_applies(std::string_view suffix) const;
-    /// Does this file apply to the target, judging by its platform suffix (`mutex_linux.fex`)?
+    /// Is `key` a target a file name may write after `@` (`linux`, `posix`, `x86_64`, `epoll`, ...)?
+    [[nodiscard]] static bool is_file_target(std::string_view key);
+    /// The known `@target` keys, comma-separated, for messages.
+    [[nodiscard]] static std::string file_target_list();
+    /// Does the `@target` `key` match this target? (An unknown key matches: the file-name error reports it.)
+    [[nodiscard]] bool file_target_matches(std::string_view key) const;
+    /// Does this file apply to the target: do all the `@target`s of its name match (`mutex@linux.fex`, `io@posix@x86_64.fl`)?
     [[nodiscard]] bool file_applies(const std::filesystem::path& path) const;
     /// Canonical triple-like text, e.g. `linux-x86_64`.
     [[nodiscard]] std::string to_string() const { return m_os + "-" + m_arch; }
@@ -206,8 +210,20 @@ std::string type_to_string(const TypeNode* type);
 /// An expression as source-like text (`(a + b)`, `x.len()`): how `@type_of(...)` appears in a type's text.
 std::string expression_to_string(const ExprNode* expr);
 
-/// The privacy unit of a source file: directory plus stem, without a platform suffix. `a/mutex.fo`, `a/mutex.fl` and
-/// `a/mutex_linux.fex` all give `a/mutex`, so they see each other's private declarations.
+/// A source file name read by the grammar `stem [.part] [@target]... .fo|.fl|.fex` (`http.parse@linux.fl`).
+struct SourceFileName {
+    std::string m_stem;                    ///< `http`
+    std::string m_part;                    ///< `parse`; empty when the file is not a part
+    std::vector<std::string> m_targets;    ///< `linux`, in the order written
+    std::string m_error;                   ///< why the name breaks the grammar; empty when it does not
+};
+/// Reads a file name by the grammar (an unknown or repeated `@target` is an error too).
+SourceFileName parse_source_file_name(const std::filesystem::path& path);
+/// For a name in the old platform style (`file_posix.fl`), the name it now needs (`file@posix.fl`); empty otherwise.
+std::string old_platform_file_rename(const std::filesystem::path& path);
+
+/// The privacy unit of a source file: directory, stem and part, without the `@target`s. `a/mutex.fo`, `a/mutex.fl` and
+/// `a/mutex@linux.fex` all give `a/mutex`, so they see each other's private declarations; `a/mutex.lock.fl` gives `a/mutex.lock`.
 std::string unit_key(std::string_view file);
 
 /// Records the defining file on every declaration of `module` (including inside top-level @if blocks)
@@ -507,6 +523,7 @@ class ModuleGraphPass1 {
     std::map<std::string, std::filesystem::path> m_named_modules;   ///< modules named by a `module` line -> the first file naming it
     std::map<SymbolID, std::string> m_module_packages;     ///< module -> `ModulePackage::m_key` of its files, for `pkg`
     std::map<std::string, std::vector<std::pair<std::filesystem::path, std::string>>> m_module_lines;   ///< package source root -> its files' `module` lines (read on demand)
+    std::set<std::string> m_skipped_files;                 ///< platform files whose `@target`s do not match the target
     size_t m_indexed_files{0};
     BMICacheManager* m_cache{nullptr};   ///< optional `.flbmi` cache used instead of re-parsing unchanged files
 
@@ -529,6 +546,8 @@ public:
 
     // 3. Member functions LAST at the bottom
     void add_search_path(const std::filesystem::path& path);
+    /// The platform files left out because their `@target`s do not match (for `--verbose`).
+    [[nodiscard]] const std::set<std::string>& skipped_files() const { return m_skipped_files; }
     /// Adds a project that is compiled but not indexed (the project of the `--build` entry): its dependencies are resolved with
     /// those of the search roots' projects. Call before anything resolves packages.
     void add_project(const std::filesystem::path& dir);
@@ -596,6 +615,10 @@ private:
     /// The module of a unit without a `module` line: its import path from the package's source root, folders and stem
     /// (`src/net/util.fl` is `net:util`), without the package.
     [[nodiscard]] std::string file_module_name(const std::filesystem::path& file) const;
+    /// The module a part file belongs to: its main unit's (the `module` line of `http.fo` / `http.fl` if one has it, else the path).
+    [[nodiscard]] std::string main_unit_module(const std::filesystem::path& part_file) const;
+    /// Is there a unit `stem` (no part) beside `part_file`, the module a part file belongs to?
+    [[nodiscard]] bool has_main_unit(const std::filesystem::path& part_file, const std::string& stem) const;
     /// The nearest folder holding `fool.toml` at or above `dir`, written the way `dir` is (empty when there is none).
     [[nodiscard]] std::filesystem::path find_manifest_dir(const std::filesystem::path& dir) const;
     /// The projects behind the search paths, then those added with add_project, each once.
@@ -776,6 +799,16 @@ private:
     void check_type_access(const TypeNode* type, SourceSpan span, const ClassDeclNode* generics_of = nullptr) const;
     void note_declared_here(std::string_view file, SourceSpan span, const std::string& name, std::string_view how = "without `pub`") const;
     void check_field_access(const ClassDeclNode* cls, const ParameterDecl& field, SourceSpan span) const;
+    /// True where the type (a class, struct or enum) itself cannot be used (a `pkg` / `mod` type seen from outside, an unmarked one
+    /// from another unit): its members are then unusable too, whatever their own marks.
+    [[nodiscard]] bool is_limited_by_type(const DeclNode* type) const;
+    [[nodiscard]] std::string type_limit_words(const DeclNode* type) const;
+    [[nodiscard]] std::string type_limit_mark(const DeclNode* type) const;
+    /// The rules every method of a class, struct or enum follows before its own mark: not more visible than its type, and a function
+    /// of `impl Interface for Type` as visible as the interface. Reports and returns true when one of them refuses the use; sets
+    /// `settled` when a rule allowed it and the method's own mark must not be checked.
+    bool check_method_ceiling(const FunctionDeclNode* method, const DeclNode* type, const std::string& method_name, SourceSpan span,
+                              bool& settled) const;
     void check_method_access(const FunctionDeclNode* method, SymbolID owner, SourceSpan span) const;
     /// The own code of `cls`: its methods, constructors and destructor (in the class body or any `impl` of it), the lambdas inside
     /// them and the initializers of its statics. Only there are its members without `pub` usable.

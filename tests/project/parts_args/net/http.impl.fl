@@ -1,0 +1,11 @@
+// A part writes no parameters: it takes FAST from `module net:http<FAST = 0>;`, with the importer's value.
+// The part 'impl' of module 'net:http': its file name says so.
+
+@if (FAST == 1)
+pub fn fast_only() -> i32 {
+    return 2;
+}
+
+pub fn slow() -> i32 {
+    return 1;
+}

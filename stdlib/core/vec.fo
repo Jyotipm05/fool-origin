@@ -1,11 +1,15 @@
-module core;
-
 /*
    A growable array. `data` points at `capacity` slots of which the first `length` hold values; a vector that never held a value owns
    no memory (`capacity` is 0). The memory comes from the vector's allocator `A` (the C heap, `Global`, unless another is named:
    `Vec<i32, ArenaAllocator>`), which the vector owns; it gives the memory back (after dropping the elements) when it is dropped.
    `create` and `withCapacity` need an `A` that has `default()`; `withAllocator` takes the allocator to use.
 */
+#import allocator;
+#import heap;
+#import interfaces;
+#import iter;
+#import panic;
+
 pub class Vec<T, A: Allocator = Global> {
     data: *T;           /* private: only the methods below touch the buffer, its length and its capacity */
     length: usize;

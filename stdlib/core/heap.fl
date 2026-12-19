@@ -1,5 +1,3 @@
-module core;
-
 #import @std:core:sys:sys_heap;
 
 impl Heap<T> {

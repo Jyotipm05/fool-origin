@@ -1,4 +1,8 @@
-module core;
+#import allocator;
+#import hash;
+#import heap;
+#import interfaces;
+#import panic;
 
 impl HashMap<K, V, H, A> {
     ctor create() {

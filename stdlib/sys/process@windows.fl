@@ -1,0 +1,15 @@
+@target(os = "windows")
+@extern("C", link_name = "ExitProcess")
+fn c_ExitProcess(code: u32) -> !;
+
+fn Process::exit(code: i32) -> ! {
+    c_ExitProcess(code as u32);
+}
+
+fn Process::argsCount() -> usize {
+    return 1;
+}
+
+fn Process::getArg(index: usize) -> StringView {
+    return StringView::fromRaw("fool_app.exe", 12);
+}
