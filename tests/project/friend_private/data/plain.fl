@@ -1,6 +1,0 @@
-module fp:data;
-
-// Same module, another unit, no `#friend`: the private members are closed, the `mod` ones open.
-fn plain(t: &const Token, p: Pair) -> i32 {
-    return t.id + t.secret() + p.left + helper() + t.tag + t.label();
-}

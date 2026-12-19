@@ -29,10 +29,11 @@ visibility and members never more visible than their type, for classes, structs 
    (platform files renamed to `file@posix.fl` and so on, a re-export module per stdlib folder, `core` split into modules or
    parts) and add the editor file-nesting patterns. Sub-steps 2a to 2e are in §5 of the design note. **2a, 2b and 2c are
    done** (file-name grammar, `@target` platform files and `foolc -v`, dot-named parts; `#params`; every stdlib unit its own
-   module with a re-export module per folder, fixtures off `module` lines). Next is 2d (editors: file nesting, grammars for
-   `#params` and file names), then 2e (imports name units only; remove folder imports, the package scan and `module` lines with
-   migration errors; rewrite `pkg_vis_ok` with a part; the list is in §15 of the design note).
-2. **P1 · Remove `#friend` and `#grant` (D5).** Syntax (all forms and the `pub #friend` / `pub #grant` errors); compiler
+   module with a re-export module per folder, fixtures off `module` lines). 2d and 2e are done too (editor file nesting, `#params`
+   in the grammars; imports name units only, a `module` line is a migration error, the package scan is gone; §16, §17 of the
+   design note). Step 2 is finished.
+2. **P1 · Remove `#friend` and `#grant` (D5).** The old friend fixtures (`friend_ok`, `friend_grants`, `friend_private`) were removed in 2e
+   because they needed declared modules; take the cases from commit 98c31b2 for the `pkg interface` tests. Syntax (all forms and the `pub #friend` / `pub #grant` errors); compiler
    (`grant_covers`, `check_friend_grants` in `Sema/ModuleGraph.cpp`, `FriendAccess` / `m_friends` / `friend_sees` in
    `Sema/SymbolTable.cpp`, the AST nodes, parser, `.flbmi` codec, the grants stored per module). Replace the tests
    `tests/project/friend_ok`, `friend_grants`, `friend_private` and the friend/grant lines of `tests/negative/visibility_syntax.fl`

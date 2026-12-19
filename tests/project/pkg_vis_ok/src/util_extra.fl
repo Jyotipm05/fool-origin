@@ -1,6 +1,0 @@
-// Another unit of module `util`: it sees the `mod` names of `util.fl`.
-module util;
-
-fn extra() -> i32 {
-    return util_mod() + $one();
-}

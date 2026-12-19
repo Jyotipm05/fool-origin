@@ -497,10 +497,10 @@ struct ModulePackage {
  * @class ModuleGraphPass1
  * @brief Pass 1 Module Graph: indexes source files by the module they belong to, resolves
  *        imports (including template arguments), and produces a topological compilation order.
- * @details A file's `module net:http;` line names its module; units of any folders of one package that name the same module form
- *          it. A unit with no `module` line is a module of its own, named by its import path (`file_module_name`). A module
- *          belongs to its package: other packages' modules are `<package>:<name>` (`std:core`), the local package's are `<name>`.
- *          Units (same stem) are the privacy boundary inside a module.
+ * @details A unit (the files of one folder with one stem) is a module, named by its import path from its package's source root
+ *          (`file_module_name`: `src/net/http.fl` is `net:http`); its parts (`http.parse.fl`) are modules keyed `net:http[parse]`.
+ *          A module belongs to its package: other packages' modules are `<package>:<name>` (`std:core:vec`), the local package's
+ *          are `<name>`. Imports name units, never folders, so finding a module lists one folder.
  */
 class ModuleGraphPass1 {
     // 1. Member variables FIRST on top with 'm_' prefix
@@ -518,11 +518,7 @@ class ModuleGraphPass1 {
     mutable std::map<std::string, Manifest> m_manifests;   ///< `fool.toml` / `overwrite.toml` of each project folder, loaded on first use
     ResolveOptions m_resolve_options;                      ///< `--locked`, `--update-lock`
     mutable std::optional<Resolution> m_resolution;        ///< the packages' versions for the workspace, resolved on first use
-    std::map<std::string, std::string> m_unit_modules;     ///< unit (`unit_key`) -> its module, so a unit's files agree
-    std::map<std::string, std::filesystem::path> m_file_modules;    ///< modules of units without a `module` line -> one of their files
-    std::map<std::string, std::filesystem::path> m_named_modules;   ///< modules named by a `module` line -> the first file naming it
     std::map<SymbolID, std::string> m_module_packages;     ///< module -> `ModulePackage::m_key` of its files, for `pkg`
-    std::map<std::string, std::vector<std::pair<std::filesystem::path, std::string>>> m_module_lines;   ///< package source root -> its files' `module` lines (read on demand)
     std::set<std::string> m_skipped_files;                 ///< platform files whose `@target`s do not match the target
     size_t m_indexed_files{0};
     BMICacheManager* m_cache{nullptr};   ///< optional `.flbmi` cache used instead of re-parsing unchanged files
@@ -555,12 +551,11 @@ public:
     void set_cache(BMICacheManager* cache) { m_cache = cache; }
     /// Parses every source file below the search paths that applies to the target.
     void index_search_paths();
-    /// Parses one file and registers it under its module (its `module` line, else its own file module).
+    /// Parses one file and registers it under its module (named by its path).
     void add_source_file(const std::filesystem::path& path);
-    /// Puts a parsed file in its module: the name its `module` line declares, or its file-module name, prefixed with the package
-    /// unless the package is local. Reports a line that repeats its own package's name, records the module on the file and its
-    /// declarations (`assign_source_module`), and returns the full name; `named` says whether a `module` line chose it.
-    std::string place_in_module(ModuleAST* ast, const std::filesystem::path& path, bool* named = nullptr) const;
+    /// Puts a parsed file in its module: its path's name (with `[part]` for a part file), prefixed with the package unless the
+    /// package is local; records the module on the file and its declarations (`assign_source_module`) and returns the full name.
+    std::string place_in_module(ModuleAST* ast, const std::filesystem::path& path) const;
     /// How `fool.lock` is treated when the packages are resolved (before `index_search_paths`).
     void set_resolve_options(const ResolveOptions& options) { m_resolve_options = options; }
     /// Where `@std:` points (default `stdlib`).
@@ -604,9 +599,6 @@ private:
     bool load_from_disk(const std::filesystem::path& base);
     /// `#import [part];` in a file of `module_name`: the part `owner[part]` of the same module, which must exist.
     void resolve_part_import(ImportDeclNode& imp, const std::string& module_name, const std::string& spelled, std::set<std::string>& dependencies);
-    /// After a unit with a `module` line was loaded from disk: loads the other units of its package that write the same line,
-    /// since a named module's units use each other without imports.
-    void load_module_units(const std::filesystem::path& file);
     /// The project root for a file: the folder with `fool.toml` above it, else the search root holding it.
     [[nodiscard]] std::filesystem::path project_root(const std::filesystem::path& file) const;
     /// The package of a file: `std` under the standard library root; the package folder in the project's `packages` folder or a
@@ -615,8 +607,6 @@ private:
     /// The module of a unit without a `module` line: its import path from the package's source root, folders and stem
     /// (`src/net/util.fl` is `net:util`), without the package.
     [[nodiscard]] std::string file_module_name(const std::filesystem::path& file) const;
-    /// The module a part file belongs to: its main unit's (the `module` line of `http.fo` / `http.fl` if one has it, else the path).
-    [[nodiscard]] std::string main_unit_module(const std::filesystem::path& part_file) const;
     /// Is there a unit `stem` (no part) beside `part_file`, the module a part file belongs to?
     [[nodiscard]] bool has_main_unit(const std::filesystem::path& part_file, const std::string& stem) const;
     /// The nearest folder holding `fool.toml` at or above `dir`, written the way `dir` is (empty when there is none).

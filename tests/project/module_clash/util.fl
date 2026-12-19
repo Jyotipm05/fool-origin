@@ -1,2 +1,0 @@
-// No `module` line: this unit is the module `util`.
-pub fn plain() -> i32 { return 1; }

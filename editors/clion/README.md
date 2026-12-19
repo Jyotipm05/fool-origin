@@ -6,8 +6,8 @@ This directory contains the official **TextMate Bundle** providing complete synt
 
 ## Features
 
-- **File Associations**: Automatic detection of `.fo` (Fool interface modules), `.fl` (Fool implementation modules), and `.fex` (Fool executable units).
-- **Directives & Module Templates**: Highlighting for `#import`, `@if`, `@elif`, `@else`, `@target`, `@inline`, `@align_as`, and `def(...)`.
+- **File Associations**: Automatic detection of `.fo` (interfaces), `.fl` (implementations) and `.fex` (platform overlays and foreign bindings). A module is named by its path, so files carry no `module` line; parts are `stem.part.fl` and platform files `stem@target.fl`.
+- **Directives & Module Templates**: Highlighting for `#import`, `#params`, `#friend`, `#grant`, `@if`, `@elif`, `@else`, `@target`, `@inline`, `@align_as`, and `def(...)`.
 - **Receiver Method Syntax**: Specialized highlighting for `this &const self`, `this &self`, and `this self`.
 - **Transitive Immutability**: Full highlighting for `const` (strict transitive immutability) and `constx` (compile-time constant expressions).
 - **Comments & Toggle**: Automatic line comment (`//`) and block comment (`/* ... */`) support with CLion's `Ctrl+/` / `Cmd+/` shortcut.
@@ -59,6 +59,19 @@ If a file was previously opened as plain text before installing the bundle:
 1. Right-click the file in the editor or project tree.
 2. If needed, go to **Settings** -> **Editor** -> **File Types**.
 3. Under **Recognized File Types**, ensure `TextMate` has registered `*.fo`, `*.fl`, and `*.fex` (or remove them from "Text" if previously registered as plain text).
+
+---
+
+## File Nesting in the Project View
+
+A Fool module is several files: `http.fo`, `http.fl`, platform files (`http@linux.fl`) and parts (`http.parse.fl`). JetBrains IDEs
+nest files by fixed suffixes only, so they can fold the `.fl` and `.fex` under the `.fo` and the platform files you use, but not
+parts. In the Project view, open the gear menu -> **File Nesting...** and add:
+
+| Parent file suffix | Child file suffixes |
+| :--- | :--- |
+| `.fo` | `.fl; .fex; @linux.fl; @windows.fl; @darwin.fl; @posix.fl; @wasi.fl; @wasm.fl; @linux.fex; @windows.fex; @posix.fex` |
+| `.fl` | `.fex; @linux.fl; @windows.fl; @darwin.fl; @posix.fl; @wasi.fl; @wasm.fl` |
 
 ---
 

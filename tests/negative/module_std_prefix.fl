@@ -1,4 +1,0 @@
-// 'std' is the standard library's package: a module of the project being built cannot take that name.
-module std:mine;   // expect-error: 'std' names the standard library
-
-fn main() -> i32 { return 0; }

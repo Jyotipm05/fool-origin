@@ -1,11 +1,18 @@
 {
-  "Module Declaration": {
-    "prefix": "module",
+  "Module Parameters": {
+    "prefix": "params",
     "body": [
-      "module ${1:std}:${2:subsystem};",
+      "#params ${1:FAST} = ${2:0};",
       ""
     ],
-    "description": "Declare a Fool module identifier"
+    "description": "Template parameters of this module, written once in its main file (.fo, else .fl); importers set them with #import m<FAST = 1>;"
+  },
+  "Part Import": {
+    "prefix": "import_part",
+    "body": [
+      "#import [${1:part}];"
+    ],
+    "description": "Import a part of this module: the file <stem>.<part>.fl beside this one"
   },
   "Module Import": {
     "prefix": "import",

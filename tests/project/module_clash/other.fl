@@ -1,3 +1,0 @@
-module util;   // the same name as the file module of util.fl
-
-pub fn named() -> i32 { return 2; }

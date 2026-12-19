@@ -39,7 +39,7 @@ Fool replaces legacy C/C++ header files and monolithic source translation units 
 | Extension | Role | Contents | Invariants |
 | :--- | :--- | :--- | :--- |
 | **`.fo`** | **Interface Blueprint** | Declarations, nominal `interface` contracts, `ruleset` conditions, `class` memory layouts, `blueprint` templates, and public function signatures. | **Zero executable bodies**. Cached as Binary Module Interfaces (`.flbmi`, see below). |
-| **`.fl`** | **Implementation Unit** | Pure Fool algorithmic logic, method bodies, and state machine step transitions. | Declares `module <name>;`. **Never self-imports its companion `.fo`**. External `#import` allowed. |
+| **`.fl`** | **Implementation Unit** | Pure Fool algorithmic logic, method bodies, and state machine step transitions. | Named by its path (no `module` line). **Never self-imports its companion `.fo`**. External `#import` allowed. |
 | **`.fex`** | **External / Platform Overlay** | Foreign ABI bindings (`@extern("C")`, `@extern("llvm")`), kernel syscalls, and target-specific overrides. | Gated by `@target(os = "...", arch = "...")`. Merged in Pass 0. |
 
 Declarations are private to their file unless written `pub` (files sharing a name stem, such as `store.fo`, `store.fl` and

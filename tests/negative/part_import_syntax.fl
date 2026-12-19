@@ -1,0 +1,5 @@
+// A part is imported as `#import [name];`: one name in brackets.
+#import [];      // expect-error: names no part
+#import [a:b];   // expect-error: a part name is one name, not a path
+
+fn main() -> i32 { return 0; }

@@ -1,0 +1,8 @@
+// A part of `util`: its `mod` names are visible in every file and part of the module that imports it.
+mod fn util_mod() -> i32 {
+    return 1;
+}
+
+mod macro one() -> expr {
+    1
+}

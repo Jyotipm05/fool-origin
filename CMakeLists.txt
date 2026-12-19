@@ -223,15 +223,11 @@ if (BUILD_TESTING)
     add_project_test(foolc_project_cycle cycle "circular module dependency" "project;negative")
     add_project_test(foolc_project_unresolved unresolved "unresolved import" "project;negative")
     add_project_test(foolc_project_bad_template bad_template "has no template parameter" "project;negative")
-    # Modules: a unit with no `module` line is a module of its own; units that write the same `module` line form one module,
-    # in any folders; a `module` line may not take a file module's name; a unit's files are in one module; a name that is
-    # both a file and a folder names the file; only one unit of a module writes its template parameters.
+    # Modules: each unit (one stem in one folder) is a module named by its path; a name that is both a file and a folder
+    # names the file, and an import of a folder is an error that says to import a module of it or write a re-export module.
     add_project_test(foolc_project_file_modules file_modules "2 module.s. from 2 file.s.*, 0 error" "project;positive")
-    add_project_test(foolc_project_named_module_ok named_module_ok "2 module.s. from 3 file.s.*, 0 error" "project;positive")
-    add_project_test(foolc_project_module_clash module_clash "module 'util' is named by the 'module' line of '[^']*other.fl' and is also the module of '[^']*util.fl'" "project;negative")
-    add_project_test(foolc_project_unit_split unit_split "the files of one unit are in one module: this file is in '(data|store)', but 'data' is already in '(store|data)'" "project;negative")
+    add_project_test(foolc_project_folder_import folder_import "unresolved import 'tools': '[^']*tools' is a folder, and an import names a file; import one of its modules .'tools:name'., or write 'tools.fo' beside the folder" "project;negative")
     add_project_test(foolc_project_unit_and_folder unit_and_folder "3 module.s. from 3 file.s.*, 0 error" "project;positive")
-    add_project_test(foolc_project_module_params_twice module_params_twice "module 'shared' already has template parameters" "project;negative")
     # Parts: `module m[part];` files are imported only by files of `m`, with `#import [part];`; a part sees only what it imports.
     add_project_test(foolc_project_parts_outside parts_outside "'net:http.parse' names a part of the module 'net:http': only the module's own files import it, as '#import \\[parse\\];'" "project;negative")
     add_project_test(foolc_project_parts_orphan parts_bad "'orphan.x.fl' is the part 'x' of a module 'orphan', but this folder has no 'orphan.fo' or 'orphan.fl'" "project;negative")
@@ -276,21 +272,6 @@ if (BUILD_TESTING)
     add_project_test(foolc_project_vis_private_namespace vis_private "function 'closed_ns::g' is private to 'lib.fo'" "project;negative")
     add_project_test(foolc_project_vis_note vis_private "note: 'internal_helper' is declared here without `pub`" "project;negative")
 
-    # Member privacy per file unit, `mod` members, `#friend` (same module freely, other modules by the owner's `#grant`).
-    add_project_test(foolc_project_friend_ok friend_ok "3 module.s. from 6 file.s.*, 0 error" "project;positive")
-    add_foolc_run_test(foolc_project_friend_ok_bmi friend_ok "3 module.s. from 6 file.s.*, 0 error" "project;positive" --bmi-roundtrip)
-    add_project_test(foolc_project_friend_private_field friend_private "plain.fl:5:12: error: field 'id' of 'Token' is private to 'store.fo'" "project;negative")
-    add_project_test(foolc_project_friend_private_method friend_private "plain.fl:5:19: error: method 'Token::secret' is private to 'store.fo'" "project;negative")
-    add_project_test(foolc_project_friend_private_struct friend_private "plain.fl:5:32: error: field 'left' of 'Pair' is private to 'store.fo'; remove `priv`" "project;negative")
-    add_project_test(foolc_project_friend_narrowed friend_private "narrow.fl:8:19: error: field 'left' of 'Pair' is private" "project;negative")
-    add_project_test(foolc_project_friend_unknown_name friend_private "narrow.fl:5:1: error: 'Nope' is not declared in 'store'" "project;negative")
-    add_project_test(foolc_project_friend_plain_import friend_private "use.fl:8:22: error: field 'id' of 'Token' is private to 'store.fo'" "project;negative")
-    add_project_test(foolc_project_mod_field friend_private "use.fl:8:29: error: field 'tag' of 'Token' is visible only in its module 'fp:data'" "project;negative")
-    add_project_test(foolc_project_mod_method friend_private "use.fl:8:37: error: method 'Token::label' is visible only in its module 'fp:data'" "project;negative")
-    add_project_test(foolc_project_friend_no_grant friend_grants "'store.fo' does not grant friend access to module 'fg:other'" "project;negative")
-    add_project_test(foolc_project_friend_grant_narrow friend_grants "'store.fo' grants module 'fg:tools' friend access only to .Token.; write '#friend .Token. from" "project;negative")
-    add_project_test(foolc_project_friend_grant_name friend_grants "'store.fo' does not grant module 'fg:tools' friend access to 'helper'" "project;negative")
-    add_project_test(foolc_project_friend_reexport friend_grants "'#friend' cannot be re-exported" "project;negative")
 
     # Path imports: roots (@src, @lib, @sup, @std, relative), `{a, b} from`, `pub #import`, files loaded on demand.
     add_project_test(foolc_project_import_forms import_forms "checked [0-9]+ module.s. from [0-9]+ file.s. for linux-x86_64 .0 instantiation.s.., 0 error" "project;positive")
@@ -303,8 +284,8 @@ if (BUILD_TESTING)
     add_project_test(foolc_project_import_not_selected import_names "main.fl:6:[0-9]+: error: .*'mul'" "project;negative")
     add_project_test(foolc_project_import_reexport_narrowed import_names "reexport.fl:[0-9]+:[0-9]+: error: .*'whisper'" "project;negative")
     add_project_test(foolc_project_import_no_package import_errors "package 'nothere' is not installed" "project;negative")
-    add_project_test(foolc_project_import_no_file import_errors "unresolved import 'nowhere:file': no file or folder '[^']*nowhere/file'" "project;negative")
-    add_project_test(foolc_project_import_drive import_errors "unresolved import ':z:nothing': no file or folder 'Z:/nothing'" "project;negative")
+    add_project_test(foolc_project_import_no_file import_errors "unresolved import 'nowhere:file': no file '[^']*nowhere/file.fo', '.fl' or '.fex'" "project;negative")
+    add_project_test(foolc_project_import_drive import_errors "unresolved import ':z:nothing': no file 'Z:/nothing.fo', '.fl' or '.fex'" "project;negative")
     fool_group_test(project project positive negative)
 
     # 3. fool.toml / overwrite.toml: package lookup in the project's `packages` folder and in shared collections.
@@ -315,11 +296,9 @@ if (BUILD_TESTING)
     fool_case(packages ok "toml selftest" @FOOLC@ --toml-selftest EXTRA "toml selftest: ok .*manifest selftest: ok")
     # Only what is imported is loaded: the unused package next to `shapes` has a syntax error and is never read.
     add_package_test(foolc_pkg_local pkg_local "project geometry-app 0.3.0.*shapes 1 -> tests/project/pkg_local/packages/shapes.*checked 2 module.s. from 2 file.s.*, 0 error" "project;packages;positive")
-    # A package's `module` lines are written without the package: `module shapes:area;` in the package `shapes` is an error.
-    add_package_test(foolc_pkg_module_prefix pkg_module_prefix "a 'module' line is written without its package: write 'module area;'" "project;packages;negative")
     # `pkg` names are visible in every module of their package (also inside an installed package), `mod` names in every file
     # of their module; both hold for functions, namespaces, fields and macros.
-    add_package_test(foolc_pkg_vis_ok pkg_vis_ok "checked 4 module.s. from 5 file.s.*, 0 error" "project;packages;positive")
+    add_package_test(foolc_pkg_vis_ok pkg_vis_ok "checked 6 module.s. from 6 file.s.*, 0 error" "project;packages;positive")
     add_package_test(foolc_pkg_vis_bad pkg_vis_bad "3 error.*main.fl:5:12: error: function 'util_mod' is visible only in its module 'util' .it is written `mod`.*main.fl:5:25: error: function 'area_pkg' is visible only in its package .it is written `pkg`.; declare it `pub` to use it from another package.*main.fl:5:38: error: function 'area_mod' is visible only in its module 'shapes:area'" "project;packages;negative")
     add_package_test(foolc_pkg_vis_macro pkg_vis_macro "main.fl:6:12: error: unknown macro '.area_twice' .*`pkg` in a module of this package" "project;packages;negative")
     # A member is never more visible than its type; the functions of an `impl` of a `pkg` interface are package-only (classes and enums).

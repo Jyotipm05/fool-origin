@@ -2,7 +2,7 @@
 
 Status: **accepted; D1 and D3 revised a second time on 2026-12-19, partly built.** Built so far: declared module names and
 partitions (steps 1a′, 1a″, 2026-12-18), `pkg` and top-level `mod` (1b), 1c, and 2a, the file-name grammar, `@` platform files
-and dot-named parts (2026-12-19, §13), `#params` (2b, §14), and the standard library as one module per unit (2c, §15). The 2026-12-19 revision
+and dot-named parts (2026-12-19, §13), `#params` (2b, §14), the standard library as one module per unit (2c, §15), editor support (2d, §16), and imports that name units only, with `module` lines gone (2e, §17). The 2026-12-19 revision
 replaces declared names with "a module is its path", partitions with dot-named part files, platform suffixes with an `@` marker,
 and the `module` line with `#params`; step 2 of §5 builds it. §7 to §11 record how the superseded versions were built. [language.md](language.md)
 describes what `foolc` does today; this note is the plan for the rest. When a part lands, move its rules into `language.md` and
@@ -233,8 +233,9 @@ impl StoreInternals for Store { fn rawCount(this &const self) -> usize { return 
      either one module per unit sharing internals through `pkg`, or `core.fo` with parts. Check first that the units of `core` can
      be ordered without cycles. Give each folder a re-export module (`stdlib/core.fo`) so `#import @std:core;` keeps working (53
      test and example files use that form). Move test fixtures off `module` lines and folder imports.
-   - **2d. Editors.** The file-nesting patterns, and the grammars for `#params` and file names.
-   - **2e. Imports name units only; no `module` line.** Once 2c has given each stdlib folder a re-export module and moved the
+   - **2d. Editors. Done** (§16): the file-nesting patterns, and `#params` in the grammars. (File names need nothing in a
+     grammar: the extensions are unchanged.)
+   - **2e. Imports name units only; no `module` line. Done** (§17). Once 2c has given each stdlib folder a re-export module and moved the
      fixtures off folder imports and `module` lines: remove folder imports, `load_module_units` (the package scan), the
      file/folder ambiguity error and `m_module_lines`, and turn a `module` line into the migration error (it gives the name the
      path already gives, says to move parameters to `#params`, and for `module m[p];` to rename the file `m.p.fl`).
@@ -436,3 +437,40 @@ Counted on 2026-12-18 (456 `.fo` / `.fl` / `.fex` files under `stdlib/`, `exampl
   `module_clash`, `module_params_twice`, `pkg_module_prefix`), which become migration-error tests or go; `friend_ok`,
   `friend_grants`, `friend_private`, which D5 deletes; and `pkg_vis_ok`, whose `util_extra.fl` shows `mod` across two files of
   one module and must be rewritten with a part (`util.extra.fl`).
+
+## 16. How step 2d was done
+
+- VS Code: `package.json` contributes `explorer.fileNesting.patterns`, so `http.fo` folds `http.fl`, `http.fex`, the parts
+  (`http.*.f*`) and the platform files (`http@*.f*`), and `http.fl` does the same when there is no `.fo`. New snippets `params`
+  (`#params NAME = 0;`) and `import_part` (`#import [part];`) replace the `module` snippet.
+- Grammars (VS Code JSON, the JetBrains bundle's JSON and plist): the directive rule is `(?<![\w#])#(import|friend|grant|params)\b`.
+  The old `\b#import\b` never matched, because `\b` needs a word character before the `#`. The plist also had a broken entity
+  (`&const amp;` for `&amp;const`) that made it invalid XML; fixed.
+- JetBrains IDEs nest by fixed suffixes only, so `editors/clion/README.md` documents a File Nesting rule for `.fl`, `.fex` and the
+  common `@target` files; parts are not folded there.
+- The packaged `fool-vscode-0.1.0.vsix` and `Fool.tmbundle.zip` (in `editors/` and the repository root) were rebuilt with
+  `build_vsix.py` and `package_clion.py`. They had not been rebuilt since earlier grammar changes (`pkg`, `mod`).
+- The plist is generated from the bundle's JSON by `package_clion.py`, so the rebuild also brought it level with the JSON
+  grammar (it had been missing the macro rules); all three grammars now match. After 2e the JetBrains README says files carry
+  no `module` line.
+
+## 17. How step 2e was done
+
+- Parser: `parse_module_header` still reads a `module` line (path, `[part]`, `<params>`) but only to report it: "'module' lines
+  are gone: a file's module is named by its path, so remove 'module X;'", adding "write its parameters as '#params A = ...;' in
+  the module's main file" for `<...>` and "a part is a file named '<module>.p.fl'" for `[p]`. `ModuleAST::m_module_part` is no
+  longer set.
+- Module graph: `place_in_module` names a file by its path only (plus `[part]` for a part file); gone are
+  `main_unit_module`, `declared_module_line`, `load_module_units` and `m_module_lines` (the package scan), and the checks
+  `m_named_modules` / `m_file_modules` / `m_unit_modules`. `match_files` and `load_from_disk` look at one unit in one folder; an
+  import of a folder says to import one of its modules or to write a re-export module beside it.
+- Macros: a `mod` macro in a part is now visible to the module's other files and parts that import the part (an import of a
+  part resolved with no unit filter, and the part counts as the same module). `pkg_vis_ok` found this when rewritten.
+- Tests: `module_line.fl` (the three migration messages), `part_import_syntax.fl`, `folder_import`; `pkg_vis_ok` uses the
+  parts `util.base.fl` and `util.extra.fl` instead of a second unit with the same `module` line. The BMI selftest samples and
+  `tests/limits` sources lost their `module` lines. Removed, because they tested only `module`-line rules:
+  `tests/negative/module_{name_double_colon,part_params,part_syntax,second_line,std_prefix}.fl`, `named_module_ok`,
+  `module_clash`, `unit_split`, `module_params_twice`, `pkg_module_prefix`.
+- Also removed: `friend_ok`, `friend_grants`, `friend_private` (and their 14 CMake cases). They depended on several units sharing
+  one declared module (`fr:data`), which no longer exists, and `#friend` / `#grant` go in D5. D5 should take its cases from
+  these fixtures in commit 98c31b2 when it writes the `pkg interface` replacements.

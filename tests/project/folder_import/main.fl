@@ -1,0 +1,4 @@
+// `tools` is a folder: an import names a file, so this is an error that says what to write.
+#import tools;
+
+fn main() -> i32 { return 0; }
