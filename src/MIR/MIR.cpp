@@ -28,7 +28,7 @@
 module;
 
 #include <algorithm>
-#include <cstdio>
+#include <format>
 #include <string>
 #include <utility>
 #include <vector>
@@ -134,9 +134,7 @@ private:
             case OperandKind::Unit: return "()";
             case OperandKind::Int: return std::to_string(operand.m_int) + ":" + type(operand.m_type);
             case OperandKind::Float: {
-                char buffer[64];
-                std::snprintf(buffer, sizeof buffer, "%g", operand.m_float);
-                std::string text = buffer;
+                std::string text = std::format("{:g}", operand.m_float);
                 if (text.find_first_of(".eEn") == std::string::npos) text += ".0";
                 return text + ":" + type(operand.m_type);
             }

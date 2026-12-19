@@ -12,7 +12,9 @@ module;
 #include <algorithm>
 #include <bit>
 #include <cstdint>
-#include <cstdio>
+#include <format>
+#include <iterator>
+#include <string_view>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -43,13 +45,11 @@ struct Unsupported : std::runtime_error {
 };
 
 /// A name in quotes, with the characters LLVM needs escaped: `@"main.identity<i32>"`.
-std::string quoted(const std::string& text) {
+std::string quoted(std::string_view text) {   // read only: a literal or a slice needs no std::string
     std::string out = "\"";
     for (const unsigned char c : text) {
         if (c == '"' || c == '\\' || c < 0x20 || c >= 0x7f) {
-            char escape[8];
-            std::snprintf(escape, sizeof escape, "\\%02X", static_cast<unsigned>(c));
-            out += escape;
+            std::format_to(std::back_inserter(out), "\\{:02X}", static_cast<unsigned>(c));   // appended in place, no temporary
         } else {
             out += static_cast<char>(c);
         }
@@ -69,9 +69,7 @@ std::string decode_string(std::string_view literal) {
 /// LLVM spells a floating-point constant as the hex of its double-precision bits (a `float` constant is first rounded to float).
 std::string float_constant(double value, unsigned bits) {
     if (bits == 32) value = static_cast<double>(static_cast<float>(value));
-    char text[32];
-    std::snprintf(text, sizeof text, "0x%016llX", static_cast<unsigned long long>(std::bit_cast<uint64_t>(value)));
-    return text;
+    return std::format("0x{:016X}", std::bit_cast<uint64_t>(value));
 }
 
 bool has_attribute(const FunctionDeclNode* fn, const char* name) {
@@ -290,9 +288,7 @@ private:
             if (c >= 0x20 && c < 0x7f && c != '"' && c != '\\') {
                 encoded += static_cast<char>(c);
             } else {
-                char escape[8];
-                std::snprintf(escape, sizeof escape, "\\%02X", static_cast<unsigned>(c));
-                encoded += escape;
+                std::format_to(std::back_inserter(encoded), "\\{:02X}", static_cast<unsigned>(c));
             }
         }
         m_string_defs.push_back("@.str." + std::to_string(index) + " = private unnamed_addr constant [" + std::to_string(bytes.size() + 1) +

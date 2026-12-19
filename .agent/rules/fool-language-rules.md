@@ -9,21 +9,30 @@ disagree, they win: fix this file.
   function and method signatures. **No function bodies.** A `.fo` alone is a valid module.
 - **`.fl` (implementation)**: bodies. Never imports its own `.fo`.
 - **`.fex` (overlay)**: `@extern("C")` / `@extern("llvm")` bindings and platform code, gated by `@target(os = ..., arch = ...)`.
-- Every file starts with `module a:b:c;` (single colons; `::` is only for names *inside* a module). Platform variants are picked by
-  stem suffix: `_linux`, `_posix`, `_windows`, `_darwin`, `_wasm`, `_wasi`.
-- Imports name **files by path**: `#import @std:core;`, `#import @src:net:http<TLS = 1>;`, `#import {A, b} from store;`,
-  `#import {A} as {B} from store;`, `pub #import ...;` (re-export). Roots: `@std`, `@src`, `@lib`, `@sup`, `@pack:name`, or a path next
-  to the file. No self-imports, no cycles.
-- Module templates replace `#define` configuration: `module m<FLAG = 1>;` + `@if def(FLAG) && (FLAG == 1) { ... }`, overridden at
-  the import site with `#import m<FLAG = 0>;`.
+- **A module is its path; there is no `module` line** (writing one is an error that says to delete it). `src/net/util.fl` is the
+  module `net:util` (single colons; `::` is only for names *inside* a module). Two files side by side are two modules.
+- **Platform variants** are named `stem@target.ext`: `file@posix.fl`, `sys_mem@windows.fex`, `ffi@wasi.fex` (targets: `posix`,
+  `linux`, `darwin`, `windows`, `wasm`, `wasi`, ...). Only the variants matching the build target are read.
+- **Parts** split one module into several files: `http.parse.fl` beside `http.fl` is the part `parse` of `http`, imported only
+  by that module's own files with `#import [parse];`. A `mod` member of a part is visible in every file and part of the module.
+- **Imports name units, never folders**: `#import @std:core;` (the facade `stdlib/core.fo`, which `pub #import`s each module of
+  `stdlib/core/`), `#import @src:net:http<TLS = 1>;`, `#import {A, b} from store;`, `#import {A} as {B} from store;`,
+  `pub #import ...;` (re-export). Roots: `@std`, `@src`, `@lib`, `@sup` (the folder above), `@pack:name`, `[part]`, or a module
+  next to the file. Importing a folder is an error: import one of its modules or write a facade `name.fo` beside it. No
+  self-imports, no cycles.
+- **Template parameters** replace `#define` configuration: `#params FLAG = 1;` once, at the top level of the module's main file
+  (the `.fo`, else the `.fl`), then `@if def(FLAG) && (FLAG == 1) { ... }`; importers override with `#import m<FLAG = 0>;`.
+  Parts take their module's parameters and cannot declare their own.
 
 ## 2. Visibility
-- Top-level declarations are private to their **file unit** (`x.fo` + `x.fl` + `x_<platform>.fex`) unless `pub`.
-- Class members are private unless `pub`; struct members are public unless `priv`; `mod` opens a member to its whole module.
+- Four levels for top-level declarations (functions, constants, globals, types, namespaces, macros), one per declaration:
+  nothing = its **file unit** (files with the same stem: `x.fo` + `x.fl` + `x@<target>.fex`), `mod` = every file and part of its
+  module, `pkg` = every module of its package, `pub` = every importer. `pub pkg` is an error; `pkg #import` / `mod #import` too.
+- Class members are private unless marked; struct members are public unless `priv`. A member is never more visible than its type.
   A private member is usable anywhere in its type's file unit.
-- `#friend path;` opens another unit's private declarations: freely inside a module, across modules only where the owner wrote
-  `#grant module;` or `#grant {Type} to module;`. Prefer `pub` APIs; keep `#friend` for tests and tightly coupled helpers.
-- `pub namespace n { ... }` makes everything in it public. Types inside namespaces are not supported yet.
+- To share internals inside a package, write the members `pkg`, or offer a narrow set of operations through a **`pkg interface`**
+  and an `impl` of it: its functions are callable wherever the interface's name is usable.
+- **`#friend` and `#grant` are removed** (an error that points to `pkg` and `pkg interface`). Do not write them.
 
 ## 3. Mutability and Views
 - **There is no `mut` keyword.** Mutable is the default; `const` restricts.
@@ -43,8 +52,10 @@ disagree, they win: fix this file.
   or grouped in `impl Type { fn method(...) { } }` (an `impl` method takes its receiver and `static` from the declaration).
 - **Single inheritance**: `class Dog: Animal`. The base is at offset 0 and is the private field `super`
   (`self.super = Animal::make(4);` in a constructor). `&Dog` → `&Animal` converts implicitly; base → derived is an error.
-  **Dispatch is static** (there is no `virtual` yet). A same-named derived method shadows the base one
-  (`self.super.describe()` still reaches it). Implicit slicing (`var a: Animal = dog;`) is an error; use `&dog` or
+  **Dispatch is still static**, but methods state what they will mean: `virtual` (only in a class without a base), `override`
+  (a derived method with a virtual one's name; `override final` ends the chain) and `shadow` (a derived method that hides a
+  non-virtual base one) are written before `fn` and checked; a function without a receiver takes none of them. The base method
+  stays reachable as `self.super.describe()`. Implicit slicing (`var a: Animal = dog;`) is an error; use `&dog` or
   `@slice<Animal>(dog)` (only for bases without a destructor).
 - Generics are monomorphized: `fn id<T>(x: T) -> T`, `class Box<T>`, `enum Option<T>`, defaults `class H<T, A = Plain>`. The checker
   treats type parameters as unknown; conditions are checked at instantiation. No constant generic arguments yet.
@@ -115,6 +126,19 @@ disagree, they win: fix this file.
   unnamed primary `ctor` + `super(...)`, `copy` / `move` with `ctor copy` explicit unless marked `@implicit`, `@pinned`, `ctor from`
   explicit unless `@implicit`, removal of `impl Type { }` blocks).
   None of it is accepted syntax until `docs/language.md` describes it: never write it in `stdlib/`, `tests/` or `examples/`.
-  Only phase A1 is done (`impl I for T;` declarations and the orphan rule).
+  Done so far: A1 (`impl I for T;` declarations and the orphan rule) and A6 (the `virtual` / `override` / `shadow` / `final`
+  modifiers, checked; calls stay static until B2).
 - To keep the coming migration small, new code should define methods as `fn Type::method(...)` rather than in new `impl Type { }`
   blocks. `impl Interface for Type` stays.
+
+## 12. Platform Code and C Calls
+Details and examples: `docs/language.md`, "Foreign functions and platform code".
+- **Never write a C header number inline** (`mmap` / `open` / `fcntl` flags, errno values, struct sizes). They differ between
+  Linux and macOS / the BSDs (`MAP_ANONYMOUS` 0x20 vs 0x1000, `O_CREAT` 0x40 vs 0x200). Declare a named constant once per OS with
+  `@target(os = "linux")` / `@target(os = "darwin")` (plus the BSDs) and use the name. `os = "posix"` is for identical
+  signatures only, never for values.
+- **No variadic C functions** (`printf`, `open` with a mode, `fcntl`, `ioctl`, `execl`): `@extern` has no `...`, and on Apple
+  arm64 the variadic arguments go on the stack, so a plain-function call passes garbage. Use a non-variadic function (`creat`,
+  `open` without `O_CREAT`) or a C wrapper. Never use C formatting: write text through `write(2)` / the Windows console API.
+- After touching a platform file, check every target: `foolc --target <t> --project -I stdlib` for `linux-x86_64`,
+  `darwin-aarch64`, `windows-x86_64` and `wasm32-wasi`; `--emit-llvm` shows the constant each target got. Only CI runs macOS.
