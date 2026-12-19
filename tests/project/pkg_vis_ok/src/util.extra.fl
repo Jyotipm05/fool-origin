@@ -1,0 +1,6 @@
+// Another part of `util`: it sees the `mod` names of the part `base`.
+#import [base];
+
+mod fn extra() -> i32 {
+    return util_mod() + $one();
+}

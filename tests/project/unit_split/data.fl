@@ -1,2 +1,0 @@
-// No `module` line, while data.fo names `store`.
-pub fn count() -> i32 { return 1; }

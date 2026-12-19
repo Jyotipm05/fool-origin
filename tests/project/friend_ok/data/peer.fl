@@ -1,9 +1,0 @@
-module fr:data;
-
-// Another unit of the same module: `#friend` opens store's private declarations, no grant needed.
-#friend store;
-
-pub fn peer_sum(t: &const Token) -> i32 {
-    var h: Hidden = Hidden { value: helper() };
-    return t.id + t.secret() + h.value;
-}

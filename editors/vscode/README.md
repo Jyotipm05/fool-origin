@@ -24,6 +24,12 @@ Official syntax highlighting, code snippets, and IntelliSense configuration for 
   - `interface`, `ruleset`, `blueprint`, `class`
   - `target`, `extern`, `constx`
 
+## File nesting
+
+A Fool module is several files: `http.fo`, `http.fl`, its platform files (`http@linux.fl`) and its parts (`http.parse.fl`). The
+extension sets `explorer.fileNesting.patterns` so the Explorer folds them under `http.fo` (or under `http.fl` when there is no
+`.fo`). Nesting itself is switched on by `explorer.fileNesting.enabled`; override the patterns in your settings to change them.
+
 ## Installation
 
 Install directly from the generated `.vsix` file:

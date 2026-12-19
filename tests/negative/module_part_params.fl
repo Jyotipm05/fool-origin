@@ -1,4 +1,0 @@
-// A part takes the template parameters of its module.
-module negative[p]<A = 1>;   // expect-error: a part takes the template parameters of its module
-
-fn main() -> i32 { return 0; }

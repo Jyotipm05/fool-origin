@@ -145,46 +145,32 @@ std::string Parser::parse_module_path() {
 }
 
 void Parser::parse_module_header() {
+    // `module` lines are gone: a file's module is its path (`net/http.fl` is `net:http`). The line is read only to say what to
+    // write instead, and is otherwise ignored.
     const Token keyword = current();
     advance(); // 'module'
-    std::string path = parse_module_path();
-    SymbolID name = path.empty() ? INVALID_SYMBOL_ID : StringInterner::get().intern(path);
-
-    // `module net:http[parse];`: the file is a part of `net:http` that only the module's own files may import.
-    SymbolID part = INVALID_SYMBOL_ID;
-    if (check(TokenKind::OpenBracket)) part = parse_part_name("module " + path);
-
-    std::vector<ModuleParam> params;
-    const bool has_params = check(TokenKind::Less);
-    if (has_params && part != INVALID_SYMBOL_ID) {
-        error_here("a part takes the template parameters of its module: write them on a plain 'module " + path + "<...>;' line");
+    const std::string path = parse_module_path();
+    std::string part;
+    if (check(TokenKind::OpenBracket)) {
+        const SymbolID id = parse_part_name("module " + path);
+        if (id != INVALID_SYMBOL_ID) part = std::string(StringInterner::get().resolve(id));
     }
+    std::vector<ModuleParam> params;
     if (match(TokenKind::Less)) {
         params = parse_param_list(TokenKind::Greater);
         consume(TokenKind::Greater, "Expected '>' to close module parameter list");
-        if (check(TokenKind::OpenBracket)) {
-            error_here("a part takes the template parameters of its module: write 'module " + path + "[part];' without them");
-            parse_part_name("module " + path);
-        }
     }
     consume(TokenKind::Semicolon, "Expected ';' after module declaration");
 
-    if (name == INVALID_SYMBOL_ID) return;
-    if (m_current_module->m_module_name != INVALID_SYMBOL_ID) {
-        // A module is a folder: a file belongs to exactly one, so a second `module` line cannot switch to another.
-        error(keyword.m_span, "a file belongs to one module: this file already declared 'module " +
-                              std::string(StringInterner::get().resolve(m_current_module->m_module_name)) + ";'");
-        return;
+    std::string message = "'module' lines are gone: a file's module is named by its path, so remove 'module " + path +
+                          (part.empty() ? "" : "[" + part + "]") + (params.empty() ? "" : "<...>") + ";'";
+    if (!part.empty()) message += "; a part is a file named '<module>." + part + ".fl' beside its module's files";
+    if (!params.empty()) {
+        message += "; write its parameters as '#params " +
+                   join(params, ", ", [](const ModuleParam& param) { return std::string(StringInterner::get().resolve(param.m_name)) + " = ..."; }) +
+                   ";' in the module's main file (its .fo, else its .fl)";
     }
-    m_current_section = name;
-    m_current_module->m_module_name = name;
-    m_current_module->m_module_span = span_from(keyword.m_span.m_start);
-    m_current_module->m_module_part = part;
-    if (part == INVALID_SYMBOL_ID && !params.empty()) {
-        if (!m_current_module->m_parameters.empty()) error(keyword.m_span, "this file's '#params' already gives the template parameters");
-        else m_current_module->m_parameters = std::move(params);
-    }
-    m_current_module->m_module_sections.push_back(name);
+    error(keyword.m_span, message);
 }
 
 std::vector<ModuleParam> Parser::parse_param_list(TokenKind close) {

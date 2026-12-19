@@ -63,7 +63,7 @@
       "patterns": [
         {
           "name": "keyword.control.import.fool",
-          "match": "\\b#import\\b"
+          "match": "(?<![\\w#])#(import|friend|grant|params)\\b"
         },
         {
           "name": "keyword.control.directive.if.fool",

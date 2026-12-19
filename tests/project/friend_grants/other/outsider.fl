@@ -1,3 +1,0 @@
-module fg:other;
-
-#friend @sup:data:store;

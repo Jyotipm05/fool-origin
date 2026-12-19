@@ -1,0 +1,6 @@
+// `module` lines are gone: a file's module is named by its path. Each old form is an error that says what to write instead.
+module tests:old;               // expect-error: 'module' lines are gone: a file's module is named by its path, so remove 'module tests:old;'
+module engine<FAST = 0>;        // expect-error: write its parameters as '#params FAST = ...;' in the module's main file
+module net:http[parse];         // expect-error: a part is a file named '<module>.parse.fl' beside its module's files
+
+fn main() -> i32 { return 0; }

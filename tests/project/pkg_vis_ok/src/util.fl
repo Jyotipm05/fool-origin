@@ -1,11 +1,9 @@
-module util;
+// The module `util`: this file and its parts `util.base.fl` and `util.extra.fl` see each other's `mod` names.
+#import [base];
+#import [extra];
 
 pkg fn util_pkg() -> i32 {
-    return util_mod() + 1;
-}
-
-mod fn util_mod() -> i32 {
-    return 1;
+    return util_mod() + extra();
 }
 
 pkg namespace geo {
@@ -18,8 +16,4 @@ pub struct Box {
 
 pkg macro triple(x: expr) -> expr {
     $x * 3
-}
-
-mod macro one() -> expr {
-    1
 }

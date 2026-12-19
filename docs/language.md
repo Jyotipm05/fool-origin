@@ -18,14 +18,13 @@ A module is spread over up to three kinds of file, each with a fixed job:
 | Extension | Role | May contain |
 | :--- | :--- | :--- |
 | `.fo` | interface | declarations only: constants, `class` / `struct` / `enum` / `interface` / `ruleset` / `blueprint` definitions, function and method signatures. No function bodies. |
-| `.fl` | implementation | function and method bodies. Declares `module <name>;` and never imports its own `.fo`. |
+| `.fl` | implementation | function and method bodies. Never imports its own `.fo`. |
 | `.fex` | overlay | foreign and platform-specific bindings, gated by `@target(...)`. |
 
 A `.fo` does not need a `.fl` (a pure interface module is valid) and a `.fl` does not need a `.fo`. Files of one folder with the
-same stem form a *unit*. A file may start with `module a:b:c;` (single colons, like an import path; `::` is only for names inside a
-module): units in any folders of the package that write the same line form one module. A unit with no `module` line is a module
-of its own, named by its import path, so a small program needs no `module` lines (see "Modules" in section 3). A file has at most
-one `module` line, and the `.fo` and `.fl` of a unit name the same module or none.
+same stem form a *unit*, and each unit is a module named by its path (see "Modules" in section 3). There is no `module` line:
+one is an error that says what to write instead (remove it; move `<A = 0>` to `#params A = 0;`; rename a `module m[p];` file
+`m.p.fl`).
 
 File names follow one grammar, `stem [.part] [@target]...` plus `.fo`, `.fl` or `.fex`: `http.fl`, `http.parse.fl` (a part, see
 "Parts"), `mutex@linux.fex`, `memory@posix.fex`, `io@posix@x86_64.fl`. The stem and the part are letters, digits and `_`; a file
@@ -76,7 +75,7 @@ pub #import @lib:shared:clock;             // import and re-export: importers of
 ```
 
 An import names **files by path**. Segments are separated by single colons (`a:b:c` is the file `a/b/c`); `::` is for
-names inside a module and is not accepted in an import path or in a module name (`module a::b;` is an error).
+names inside a module and is not accepted in an import path.
 
 | Path starts with | Meaning |
 | :--- | :--- |
@@ -91,25 +90,20 @@ names inside a module and is not accepted in an import path or in a module name 
 
 The project root is the nearest folder above the file that holds a `fool.toml`, else the `-I` search root.
 
-- **What a path names.** A file name names one *unit*: `@std:core:vec` is `vec.fo`, `vec.fl` and any platform variant. If no
-  such file exists but a folder does, the path names every file directly inside it (not sub-folders); this folder form is going
-  away, so write a module that re-exports the folder instead. A name that is both a file and a folder in one place (`core.fo`
-  next to `core/`) names the file: `@std:core` is `stdlib/core.fo`, and `@std:core:vec` is inside the folder.
-- **Modules.** `module net:http;` puts a unit in the module `net:http`; every unit of the package that writes the same line is
-  part of it, in any folder. A unit with **no `module` line is a module of its own**, named by its import path from the package's
-  source root (`src/net/util.fl` is `net:util`; a loose file checked on its own is the module of its stem). So `app.fl` and
-  `util.fl` side by side are two modules and `app.fl` writes `#import util;`. A `module` line may not take the name of such a
-  file module (`module 'util' is named by the 'module' line of 'other.fl' and is also the module of 'util.fl'`).
-- **Inside a module** files see each other's `pub` declarations without importing anything, in any order (`string.fl` uses
-  `Heap` from `heap.fl`, both `module core;`). A module cannot import itself; imports between modules may not form a cycle. Files
-  named by an import that were not indexed from a search root are loaded from disk, and with a unit that has a `module` line, the
-  other units of its package that write the same line.
+- **What a path names.** A path names one *unit*: `@std:core:vec` is `vec.fo`, `vec.fl` and any platform variant. It never names
+  a folder: `#import tools;` where `tools/` is a folder is an error that says to import one of its modules (`tools:hammer`) or to
+  write `tools.fo` beside the folder that re-exports them (`pub #import tools:hammer;`), as the standard library does
+  (`stdlib/core.fo`). A name that is both a file and a folder in one place (`core.fo` next to `core/`) names the file. Finding a
+  module lists one folder; nothing else is searched.
+- **Modules.** Each unit is a module, named by its import path from the package's source root (`src/net/util.fl` is `net:util`;
+  a loose file checked on its own is the module of its stem). So `app.fl` and `util.fl` side by side are two modules and `app.fl`
+  writes `#import util;`. A module that needs several files splits into parts (below).
+- **Inside a module** the `.fo`, `.fl` and platform files see each other's declarations without importing anything, in any
+  order. A module cannot import itself; imports between modules may not form a cycle. Files named by an import that were not
+  indexed from a search root are loaded from disk.
 - **A module belongs to its package.** Its name is its path inside the package, printed with the package: `stdlib/core/vec.fo` is
-  the module `std:core:vec`, `stdlib/core.fo` is `std:core`. A `module` line (still accepted for now) is written without the
-  package: an installed package `shapes` writes `module area;` and is `shapes:area`. A line that repeats its
-  own package (`module shapes:area;` inside `shapes`, `module std:core;` inside the standard library) is an error, and a module of
-  the project being built cannot be called `std:...`. Another package that writes `module area;` makes its own module, never
-  joins `shapes:area`. Modules of the project being built print without a package; the package is `std`, the `[package] name` of
+  the module `std:core:vec`, `stdlib/core.fo` is `std:core`, and `area.fl` in an installed package `shapes` is `shapes:area`.
+  Modules of the project being built print without a package; the package is `std`, the `[package] name` of
   a dependency's `fool.toml` (`-` becomes `_`), or the folder of an installed package (`packages/shapes@1.4.0` is `shapes`).
 - **What it brings in.** The `pub` declarations of exactly those files (plus the private ones, which then fail with a
   "private" error when used). Names are used unqualified, or with the last path segment in front (`store::make()`).
@@ -135,20 +129,18 @@ The project root is the nearest folder above the file that holds a `fool.toml`, 
   - A part sees only what it imports (other parts, other modules), not the module's other files; imports between parts may not
     form a cycle. A `mod` member of a part is visible in every file and part of the module.
   - A part is imported only as `#import [x];` by its module's files: `#import net:http.parse;` is an error that says to import
-    `net:http`, and an import of the folder that holds it skips it.
+    `net:http`.
   - `#import [x];` in `http.fl` (or in another part, `http.lex.fl`) needs a file `http.x.fo` or `http.x.fl` in the same folder. A
     part file with no main unit beside it (`http.parse.fl` without `http.fo` or `http.fl`) is an error. The part name is one name:
-    `[]` and `[a:b]` are errors. A part file has no `module` line: it belongs to the module of its main unit. (The older form, a
-    `module m[x];` line in any file, still works until `module` lines are removed.)
-  - A part takes its module's template parameters and cannot write its own (`module m[p]<A = 1>;` is an error). Arguments given
+    `[]` and `[a:b]` are errors. A part belongs to the module of its main unit.
+  - A part takes its module's template parameters and cannot write its own `#params`. Arguments given
     at an import of the module (`#import m<A = 2>;`) reach its parts: `--project` checks each set of arguments on the module and
     on its parts together, so the module sees the declarations its parts have with those arguments.
 - **Template parameters.** `#params A = 0, B = 1;` gives the module parameters, each a name with an optional default. It is
   written once per module, at the top level of its main file: the `.fo` when the module has one, else the `.fl`. `#params` in
   the `.fl` beside a `.fo`, in a part (`http.parse.fl`), in a platform file (`http@linux.fl`) or in a `.fex` is an error that
   names the right file; so are a second `#params` in a file, `pub #params` (importers set the values, the module does not
-  export them), `#params` under `@if` or an attribute, and an empty `#params;`. (A file that still has a `module` line may write
-  the list there instead, `module a:b<A = 0>;`, until `module` lines are removed; only one unit of such a module writes it.)
+  export them), `#params` under `@if` or an attribute, and an empty `#params;`.
   Template arguments (`<A = 1>`) at an import need a path that names files of one module.
   - `--project` checks the module once with its default values and once more for each distinct set of arguments its importers
     give, so `@if` branches that only those values select are checked too.

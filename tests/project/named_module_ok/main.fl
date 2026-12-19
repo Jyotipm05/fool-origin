@@ -1,6 +1,0 @@
-// `a:x` is a unit of the module `shared`, whose other unit is in another folder.
-#import a:x;
-
-fn main() -> i32 {
-    return twice_base();
-}

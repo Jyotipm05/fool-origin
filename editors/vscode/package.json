@@ -39,11 +39,16 @@
         "language": "fool",
         "path": "./snippets/fool.json"
       }
-    ]
+    ],
+    "configurationDefaults": {
+      "explorer.fileNesting.patterns": {
+        "*.fo": "${capture}.fl, ${capture}.fex, ${capture}.*.fo, ${capture}.*.fl, ${capture}.*.fex, ${capture}@*.fo, ${capture}@*.fl, ${capture}@*.fex",
+        "*.fl": "${capture}.fex, ${capture}.*.fo, ${capture}.*.fl, ${capture}.*.fex, ${capture}@*.fo, ${capture}@*.fl, ${capture}@*.fex"
+      }
+    }
   },
   "repository": {
     "type": "git",
     "url": "https://github.com/fool-origin/fool"
   }
 }
-
