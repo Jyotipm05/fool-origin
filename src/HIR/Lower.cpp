@@ -188,7 +188,6 @@ class Lowerer final : public DropHost {
     int m_type_of_depth{0};                          ///< `@type_of` inside `@type_of`: a type that names itself is cut off
     std::map<std::pair<const RulesetDeclNode*, std::vector<TypeId>>, std::string> m_ruleset_results;   ///< "" = met, else why not
     std::set<std::pair<const RulesetDeclNode*, std::vector<TypeId>>> m_ruleset_checking;              ///< being checked (a ruleset that uses itself)
-    ClassDeclNode m_absent_decl;                     ///< the empty struct a field takes in an instance that does not meet its `where` (no bytes)
 
     /// Looks names up and reads checker results in another module for the duration of a scope: a generic that was declared
     /// there is lowered as that module wrote it, whichever module asked for the instance.
@@ -254,6 +253,7 @@ public:
 
     // 3. Member functions
     void run() {
+        std::vector<const VarDeclNode*> own_globals;   // this module's globals, in declaration order: their run-time initial values
         for (const DeclNode* decl : m_pass0->active_declarations()) {
             if (const auto* fn = dynamic_cast<const FunctionDeclNode*>(decl)) {
                 if (fn->m_has_body) add_function(fn, fn->m_owner != INVALID_SYMBOL_ID ? m_pass0->find_class(fn->m_owner) : nullptr);
@@ -265,6 +265,7 @@ public:
                     if (member->m_type == nullptr) continue;
                     try {
                         register_global(member, global_key(member), lower_type(member->m_type));
+                        own_globals.push_back(member);
                     } catch (const NotLowerable&) {
                     }
                 }
@@ -273,11 +274,13 @@ public:
                 if (var->m_type != nullptr) {
                     try {
                         register_global(var, global_key(var), lower_type(var->m_type));
+                        own_globals.push_back(var);
                     } catch (const NotLowerable&) {   // a type the backend cannot describe: the functions that use the variable fail
                     }
                 }
             }
         }
+        lower_global_initializers(own_globals);
         // Instantiations requested by the code above, and by the instantiations themselves, in request order.
         for (size_t i = 0; i < m_queue.size(); ++i) {
             const Instantiation instantiation = m_queue[i];   // copied: lowering may request more and move the queue
@@ -1534,6 +1537,44 @@ private:
         m_pending.clear();
     }
 
+    /// `__init_globals`: assigns this module's globals whose initial value is not a literal, in declaration order. The backend
+    /// runs it before `main` (after the modules this one imports); until then those globals hold zeros.
+    void lower_global_initializers(const std::vector<const VarDeclNode*>& own) {
+        std::vector<const VarDeclNode*> runtime;
+        for (const VarDeclNode* decl : own) {
+            const GlobalInfo* info = m_module.find_global(global_key(decl));
+            if (info != nullptr && info->m_runtime_init && info->m_problem.empty() && decl->m_initializer != nullptr) runtime.push_back(decl);
+        }
+        if (runtime.empty()) return;
+        Function fn;
+        fn.m_name = GLOBAL_INIT_FUNCTION;
+        fn.m_reason_span = runtime.front()->m_span;
+        m_module.m_functions.push_back(std::move(fn));
+        m_fn = &m_module.m_functions.back();
+        m_retypes.clear();
+        lower_attempts(Bindings{}, [&] {
+            m_fn->m_return = void_type();
+            push_scope();
+            for (const VarDeclNode* decl : runtime) {
+                const GlobalInfo* info = m_module.find_global(global_key(decl));
+                ExprPtr place = node(ExprKind::Global, info->m_type, decl->m_span);
+                place->m_name = info->m_name;
+                ExprPtr value = lower_expr(decl->m_initializer, info->m_type);
+                ExprPtr assign = node(ExprKind::Assign, void_type(), decl->m_span);
+                assign->m_operands.push_back(std::move(place));
+                assign->m_operands.push_back(std::move(value));
+                Stmt statement = make_stmt(StmtKind::Expr, decl->m_span);
+                statement.m_expr = std::move(assign);
+                m_fn->m_body.push_back(std::move(statement));
+            }
+            pop_scope();
+        });
+        if (m_fn->m_lowered) run_drops();
+        m_fn = nullptr;
+        for (size_t i = 0; i < m_pending.size(); ++i) lower_pending_lambda(m_pending[i]);
+        m_pending.clear();
+    }
+
     /// Inserts the destructor calls of the function just lowered and checks its moves.
     void run_drops() {
         try {
@@ -2580,7 +2621,7 @@ private:
             // A `constx` has its value from the compile-time evaluator (`constx LIMIT: i32 = SIZE * 2;`): that is what is stored.
             const auto evaluated = global->m_kind == BindingKind::Constx ? m_pass0->definitions().find(key) : m_pass0->definitions().end();
             if (evaluated == m_pass0->definitions().end() || !set_evaluated_value(info, evaluated->second, type)) {
-                info.m_problem = "an initial value that is not a literal";
+                info.m_runtime_init = true;   // folded when it can be, else computed before `main` (lower_global_initializers)
             }
         } else if (global->m_initializer != nullptr) {
             try {
@@ -2597,7 +2638,7 @@ private:
                     case ExprKind::StrLit:
                     case ExprKind::NullLit:
                         if (negate && (value->m_kind == ExprKind::BoolLit || value->m_kind == ExprKind::StrLit || value->m_kind == ExprKind::NullLit)) {
-                            info.m_problem = "an initial value that is not a literal";
+                            info.m_runtime_init = true;
                             break;
                         }
                         info.m_has_value = true;
@@ -2607,7 +2648,7 @@ private:
                         info.m_float = negate ? -value->m_float : value->m_float;
                         info.m_text = value->m_text;
                         break;
-                    default: info.m_problem = "an initial value that is not a literal"; break;
+                    default: info.m_runtime_init = true; break;
                 }
             } catch (const NotLowerable& problem) {
                 info.m_problem = problem.m_reason;
@@ -2896,11 +2937,15 @@ private:
     /// The type of a field that an instance leaves out: an empty struct, which takes no bytes.
     [[nodiscard]] TypeId absent_type() {
         const SymbolID name = StringInterner::get().intern("where.absent");
-        if (m_absent_decl.m_name == INVALID_SYMBOL_ID) {
-            m_absent_decl.m_name = name;
-            m_absent_decl.m_is_struct = true;
-        }
-        register_class(&m_absent_decl, name, {});
+        // The HIR module keeps a pointer to this declaration and outlives the lowering (the backend reads it), so it lives for
+        // the whole run; it is the same for every module.
+        static ClassDeclNode absent = [name] {
+            ClassDeclNode decl;
+            decl.m_name = name;
+            decl.m_is_struct = true;
+            return decl;
+        }();
+        register_class(&absent, name, {});
         return named(name);
     }
 

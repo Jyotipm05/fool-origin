@@ -52,7 +52,7 @@ class Dog: Animal {
 
     pub ctor puppy(this &out self, id: i32);
     pub fn tails(this &const self) -> i32;
-    pub fn describe(this &const self) -> i32;      /* shadows Animal::describe */
+    pub shadow fn describe(this &const self) -> i32;      /* hides Animal::describe */
     pub fn base_describe(this &const self) -> i32;
     dtor(this &self);
 }

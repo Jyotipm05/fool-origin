@@ -1,0 +1,34 @@
+// `virtual` / `override` / `shadow` / `final` written the way section 1b of the roadmap describes; checked only, dispatch is static.
+class Shape {
+    pub virtual fn area(this &const self) -> i32;
+    pub fn name(this &const self) -> i32;
+    pub static fn create() -> i32;
+}
+
+class Square: Shape {
+    pub override fn area(this &const self) -> i32;
+    pub shadow fn name(this &const self) -> i32;
+    pub static fn create() -> i32;                     // static: reached as Square::create, no modifier needed
+}
+
+class Tile: Square {
+    pub override final fn area(this &const self) -> i32;
+}
+
+impl Shape {
+    fn area() -> i32 { return 0; }
+    fn name() -> i32 { return 1; }
+    fn create() -> i32 { return 2; }
+}
+
+impl Square {
+    fn area() -> i32 { return 4; }
+    fn name() -> i32 { return 5; }
+    fn create() -> i32 { return 6; }
+}
+
+impl Tile {
+    fn area() -> i32 { return 9; }
+}
+
+fn main() -> i32 { return Shape::create() + Square::create(); }

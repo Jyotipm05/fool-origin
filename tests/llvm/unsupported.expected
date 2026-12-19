@@ -1,7 +1,8 @@
 ; ModuleID = 'unsupported'
 source_filename = "unsupported"
 ; not emitted: call: a class, enum or function value passed to or returned from the C function 'sort_with' (the C layout is not implemented yet)
-; not emitted: limit: the global 'LIMIT': an initial value that is not a literal
+
+@"unsupported.LIMIT" = global i32 zeroinitializer
 
 define internal i32 @"unsupported.call.lambda.0"(ptr %env, i32 %p0, i32 %p1) {
 entry:
@@ -20,6 +21,14 @@ bb0:
   ret i32 %t3
 }
 
+define i32 @"unsupported.limit"() {
+entry:
+  br label %bb0
+bb0:
+  %t0 = load i32, ptr @"unsupported.LIMIT"
+  ret i32 %t0
+}
+
 define i32 @"unsupported.fine"(i32 %p0) {
 entry:
   %l0 = alloca i32
@@ -34,3 +43,14 @@ bb0:
   ret i32 %t2
 }
 
+define void @"unsupported.__init_globals"() {
+entry:
+  br label %bb0
+bb0:
+  %t0 = add i32 2, 3
+  store i32 %t0, ptr @"unsupported.LIMIT"
+  ret void
+}
+
+
+@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 1000, ptr @"unsupported.__init_globals", ptr null }]

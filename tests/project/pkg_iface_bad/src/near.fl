@@ -1,0 +1,5 @@
+// A plain module of this package, imported by main.
+
+pub fn near() -> i32 {
+    return 1;
+}

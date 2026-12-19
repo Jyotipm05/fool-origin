@@ -1,0 +1,37 @@
+/*
+   Negative test: `virtual` / `override` / `shadow` / `final` are checked only (dispatch is still static). A method with the name of a
+   base method says what it means; `virtual` starts at the root of a hierarchy; structs and functions without a receiver take none.
+*/
+
+class Shape {
+    pub virtual fn area(this &const self) -> i32;
+    pub fn name(this &const self) -> i32;
+    pub virtual fn sides(this &const self) -> i32;
+    pub static fn create() -> i32;
+}
+
+class Square: Shape {
+    pub fn area(this &const self) -> i32;              // expect-error: overrides the virtual 'Shape::area': write 'override'
+    pub fn name(this &const self) -> i32;              // expect-error: hides 'Shape::name', which is not virtual: write 'shadow'
+    pub override final fn sides(this &const self) -> i32;
+    pub virtual fn corners(this &const self) -> i32;   // expect-error: 'virtual' may only be introduced in a class without a base class
+    pub static fn create() -> i32;
+}
+
+class Tiny: Square {
+    pub override fn sides(this &const self) -> i32;    // expect-error: 'Square::sides' is 'final'
+    pub shadow fn missing(this &const self) -> i32;    // expect-error: is marked 'shadow' but no base class
+    pub override fn name(this &const self) -> i32;     // expect-error: is not virtual, so there is nothing to override
+}
+
+class Odd {
+    pub final fn f(this &const self) -> i32;           // expect-error: 'final' ends a chain of overrides
+    pub virtual override fn g(this &const self) -> i32; // expect-error: 'override' keeps the method virtual
+}
+
+struct Plain {
+    x: i32;
+    virtual fn h(this &const self) -> i32;             // expect-error: a struct has no vtable
+}
+
+fn main() -> i32 { return 0; }

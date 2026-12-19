@@ -73,23 +73,6 @@ void collect_imports(const std::vector<DeclNode*>& decls, std::vector<ImportDecl
     }
 }
 
-/// `#grant` module `pattern` covers `module`: `a:b` itself, `a:*` every module below `a`, `*` any module.
-bool grant_covers(std::string_view pattern, std::string_view module) {
-    if (pattern == "*") return true;
-    if (pattern.size() >= 2 && pattern.ends_with(":*")) return module.starts_with(pattern.substr(0, pattern.size() - 1));
-    return pattern == module;
-}
-
-void collect_grants(const std::vector<DeclNode*>& decls, std::vector<const GrantDeclNode*>& out) {
-    for (const DeclNode* decl : decls) {
-        if (const auto* grant = dynamic_cast<const GrantDeclNode*>(decl)) {
-            out.push_back(grant);
-        } else if (const auto* block = dynamic_cast<const ConditionalDeclBlock*>(decl)) {
-            for (const ConditionalDeclBranch& branch : block->m_branches) collect_grants(branch.m_declarations, out);
-        }
-    }
-}
-
 } // namespace
 
 ModuleGraphPass1::ModuleGraphPass1(Arena& arena, DiagnosticEngine& diag, TargetConfig target)
@@ -587,49 +570,6 @@ bool ModuleGraphPass1::load_from_disk(const std::filesystem::path& base) {
 }
 
 
-void ModuleGraphPass1::check_friend_grants(const ImportDeclNode& imp, const std::string& spelled, const std::string& importer,
-                                           const std::string& owner, const std::set<std::string>& units) {
-    // A unit of another module is befriended only if it grants it: `#grant importer;` (all), `#grant {a, b} to importer;` (some).
-    const auto module = m_modules.find(owner);
-    if (module == m_modules.end()) return;
-    for (const std::string& unit : units) {
-        std::vector<const GrantDeclNode*> grants;
-        std::string shown;
-        for (const ModuleFile& file : module->second.m_files) {
-            if (unit_key(file.m_path.string()) != unit) continue;
-            collect_grants(file.m_ast->m_declarations, grants);
-            if (shown.empty() || file.m_role == FileRole::Interface) shown = file.m_path.filename().string();
-        }
-        bool whole = false;
-        std::set<SymbolID> some;
-        for (const GrantDeclNode* grant : grants) {
-            const bool covers = std::ranges::any_of(grant->m_modules, [&](SymbolID pattern) { return grant_covers(text_of(pattern), importer); });
-            if (!covers) continue;
-            if (grant->m_names.empty()) whole = true;
-            some.insert(grant->m_names.begin(), grant->m_names.end());
-        }
-        if (whole) continue;
-        if (some.empty()) {
-            m_diag.error(imp.m_span, "'" + shown + "' does not grant friend access to module '" + importer + "'; it needs '#grant " + importer +
-                                     ";', or use '#import " + spelled + ";' for its public names");
-            continue;
-        }
-        std::string granted;
-        for (SymbolID name : some) granted += (granted.empty() ? "" : ", ") + std::string(text_of(name));
-        if (!imp.m_selective) {
-            m_diag.error(imp.m_span, "'" + shown + "' grants module '" + importer + "' friend access only to {" + granted + "}; write '#friend {" +
-                                     granted + "} from " + spelled + ";'");
-            continue;
-        }
-        for (SymbolID name : imp.m_names) {
-            if (!some.contains(name)) {
-                m_diag.error(imp.m_span, "'" + shown + "' does not grant module '" + importer + "' friend access to '" + std::string(text_of(name)) +
-                                         "' (it grants {" + granted + "})");
-            }
-        }
-    }
-}
-
 const ResolvedImport* ModuleGraphPass1::resolved_import(const ImportDeclNode* decl) const {
     auto it = m_resolved.find(decl);
     return it == m_resolved.end() ? nullptr : &it->second;
@@ -725,16 +665,11 @@ bool ModuleGraphPass1::resolve_imports() {
 
                 ResolvedImport resolved;
                 for (auto& [name, units] : by_module) {
-                    if (name == module_name) {
-                        // `#friend` of a unit of this module: its names are already visible, only its private ones are opened.
-                        if (imp->m_friend) resolved.m_friend_units = std::move(units);
-                        continue;
-                    }
-                    if (imp->m_friend) check_friend_grants(*imp, spelled, module_name, name, units);
+                    if (name == module_name) continue;   // files of this module: their names are already visible
                     resolved.m_targets.push_back(ResolvedImportTarget{StringInterner::get().intern(name), std::move(units)});
                     dependencies.insert(name);
                 }
-                if (resolved.m_targets.empty() && resolved.m_friend_units.empty()) {
+                if (resolved.m_targets.empty()) {
                     m_diag.error(imp->m_span, "module '" + module_name + "' imports itself ('" + spelled + "' names only its own files)");
                     continue;
                 }

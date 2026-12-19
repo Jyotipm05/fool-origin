@@ -452,7 +452,7 @@ pub class Counter { ... }
   A member has one of these keywords; the one that restates the default (`priv` in a class, `pub` in a struct) is accepted and
   changes nothing. A private member is usable anywhere in **its type's file unit**: the type's own code and any other code of
   `store.fo`, `store.fl` and `store@linux.fex`, free functions included (`fn value_of(t: &const Token) -> i32 { return t.id; }`
-  in `store.fl` is fine). Outside the unit it needs a `#friend` (below), and a derived type in another unit reaches its base's
+  in `store.fl` is fine). Outside the unit it is closed (write it `mod` or `pkg`, or offer it through a `pkg interface`), and a derived type in another unit reaches its base's
   private members only through the base's public methods. The check follows any path to the member (`a.b.id`, `make().id`,
   `(*p).id`). The base field `super` is always private to the type's own code, and a type with constructors or a destructor is
   built with a `{ ... }` literal only by its own code.
@@ -473,35 +473,6 @@ pub class Counter { ... }
 - A use of a private name from another unit is an error that names the file and points at the declaration
   (`function 'helper' is private to 'store.fo'; declare it `pub` to use it from another file`,
   `field 'id' of 'Token' is private to 'store.fo'; ...`, `field 'tag' of 'Token' is visible only in its module 'app:data'`).
-
-#### Friends: `#friend` and `#grant`
-
-`#friend` is an `#import` that also opens the **private declarations** of the units it names, to the whole unit that writes it
-(its `.fo`, `.fl` and `.fex`): private functions, constants and types, and the private members of their types.
-
-```fool
-#friend store;                          // every private declaration of store (a unit of this module: nothing else to say)
-#friend {Token, helper} from store;     // only these: Token's private members, the private function helper
-```
-
-- **Same module:** any unit may befriend any other unit of its module. Their names are already visible, so the directive only
-  opens the private ones. `#friend {a, b} from path` names declarations of that unit (`'x' is not declared in 'path'`).
-- **Another module:** the owner must allow it, in any file of the befriended unit, with `#grant`:
-
-  ```fool
-  // store.fo   (module app:data)
-  #grant tests:data;                    // the module tests:data may befriend this unit
-  #grant tests:*;                       // every module below tests (`*` alone: any module)
-  #grant {Token} to tools:inspect;      // that module may see only Token's private members
-  ```
-
-  Without a grant that covers the importing module, `#friend` is an error (`'store.fo' does not grant friend access to module
-  'tools:other'`). When the grants give it only some names, the `#friend` must select them (`#friend {Token} from ...;`), and
-  every name it selects must be granted.
-- `#friend` is not passed on: `pub #friend` is an error (use `pub #import` to re-export names), and a friend of a friend gets
-  nothing. `pub #grant` is an error too. Grants are stored in the module's `.flbmi`, so they are checked against cached modules.
-- A selective `#friend` also narrows what it imports, like `#import {a} from`; add a plain `#import` for the public names you
-  need besides (`#import {make_token} from @sup:data:store;`).
 
 ### Namespaces
 
@@ -561,8 +532,9 @@ and sockets work with `u8` (`Span<u8>`, `Vec<u8>`, `File::read`), and text with 
 `asCStr() -> *const char8`); `@reinterpret_cast` moves between them where bytes become text.
 
 A type name must name something: a primitive, a class, struct, enum, interface, ruleset or blueprint of this module or an imported one, or
-a type parameter in scope. Anything else is `unknown type 'Name'`. (Checking one file on its own, `foolc file.fl`, cannot see the
-types of its imports and of its same-stem `.fo` file, so this error is reported in project mode: `foolc --project`, `--build`.)
+a type parameter in scope. Anything else is `unknown type 'Name'`. (Checking one file on its own, `foolc file.fl`, loads what it imports and
+its unit's `.fo` / `.fl`, as `--build` does. A file with no imports, and a platform file for another target (`ffi@darwin.fex`
+checked for linux), are checked alone, and this error then waits for `foolc --project` or `--build`.)
 
 ### Views: pointers and references
 
@@ -649,7 +621,16 @@ A class can have one base class: `class Dog: Animal { tail: i32; }`, and a gener
   Member privacy applies as usual: `d.legs` needs `pub legs` in `Animal`, even inside `Dog`'s methods.
 - The base is the private field `super` of the derived class (it is declared by `: Animal` and cannot be declared by hand). A constructor
   builds it, `self.super = Animal::make(4, id);`, and the usual rule applies that every field is set. A method that has the same name as a
-  base method *shadows* it, and `self.super.describe()` still reaches the base version. Outside the derived class's own code the base is
+  base method *shadows* it and says so, `pub shadow fn describe(...)`, and `self.super.describe()` still reaches the base version.
+- **`virtual`, `override`, `shadow`, `final`** are written before `fn` of a method in a class body. They are checked, but
+  calls stay static until virtual dispatch exists (roadmap B2), so code already says what it will mean:
+  - `virtual` opens a method to overriding, only in a class without a base (where the vptr will sit at offset 0);
+  - a derived method with the name of a virtual one writes `override` (it stays virtual; `override final` ends the chain), and
+    `virtual` there is an error;
+  - a derived method with the name of a non-virtual one writes `shadow`; an `override` or a missing `shadow` is an error;
+  - nothing may override or hide a `final` method; `shadow` and `override` with nothing to hide or override are errors;
+  - structs take none of them (no vtable) except `shadow`, and functions without a receiver take none (a derived class may
+    reuse a base's static function name: `Square::create` and `Shape::create`). Outside the derived class's own code the base is
   not reachable by name, only through the conversions below.
 - Calls are **static**: the method of the type the compiler sees runs. A `&Animal` that refers to a `Dog` calls `Animal::describe`, not
   `Dog::describe` (there is no virtual dispatch yet; an interface is how a function picks the implementation of a type at its call site).
@@ -974,7 +955,7 @@ A member either belongs to the *objects* of a type or to the *type itself*, and 
 
 A function without a receiver must be written `static fn`, and a `static fn` must not have one, so the two kinds are told apart
 by reading the first words of the declaration. A static variable is a module-level variable that is named inside the type: it
-needs a literal or `constx` initial value like any module-level variable, it is `pub` or private to the file unit like any
+takes any initial value like any module-level variable (a computed one is set before `main`, see below), it is `pub` or private to the file unit like any
 member, it can be assigned (`Counter::created += 1`) unless it is `const` / `constx`, and it is not allowed in a generic type
 (there would have to be one per instantiation). Inside an `impl` block a method writes neither `static` nor a receiver: both come
 from the declaration. The long form `fn Type::name(...)` follows the declaration as well.
@@ -1304,8 +1285,7 @@ for (x: &const auto in v) { ... } // the same, spelled with the type
 - `break` and `continue` work as in every loop. The iterator points into the collection: adding or removing elements while
   looping over it is a mistake the compiler does not catch yet.
 - Not yet: ranges (`a..b`), a ruleset (`Iterable`) that names the protocol, and iterator adaptors (`map`, `filter`, `enumerate`).
-- Single-file checking (`foolc file.fl` without `--build` or `--project`) does not see the classes of imported modules, so the
-  rules above are reported for a `Vec` or `Span` only when the program is built or checked as a project.
+- Single-file checking (`foolc file.fl`) loads the modules the file imports, so these rules are reported there too.
 
 ### Errors
 
@@ -1721,7 +1701,10 @@ missed error is possible but a wrong one should not be.
 - **Code generation beyond the first step.** `foolc --build` already compiles programs made of integers, floats, bools, pointers, classes,
   structs, enums with `match`, optionals, string literals, control flow and calls through LLVM IR and clang (README, "LLVM backend").
   Globals with literal values, `constx` constants (stored with the value the compiler folded) and calls between modules work (a
-  program of several modules builds from its entry file); other computed global values are not emitted yet. Lambdas and function values are (see "Lambdas and captures").
+  program of several modules builds from its entry file). A `var` or `const` with any other initial value (`var LIMIT: i32 =
+  BASE + 1;`, `const AREA: i32 = square(SIDE);`) is computed before `main` by its module's `__init_globals`, in declaration
+  order, after the globals of the modules it imports (`@llvm.global_ctors`); until then it holds zeros, and a computed `const`
+  is an ordinary (writable) LLVM global. Lambdas and function values are (see "Lambdas and captures").
 - **More of ownership.** A droppable value cannot be held in an optional (`Token?`) yet, cannot be moved out of
   a field (no partial moves), cannot be a temporary that is borrowed (`make().peek()`), and a lambda cannot capture it by move; a
   closure borrows what it captures. Loop conditions and `&&` / `||` operands cannot move a droppable variable. `Vec<T>::get` of a

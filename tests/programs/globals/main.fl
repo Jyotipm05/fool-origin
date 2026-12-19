@@ -1,0 +1,11 @@
+// expect-exit: 42
+// `main.fl`'s computed globals read `config`'s, so `config` must be initialized first.
+#import config;
+
+var bonus: i32 = total * 2 + AREA;        // (9 + 3) * 2 + 9 = 33
+const LOCAL: i32 = -SIDE + bonus - 21;   // -3 + 33 - 21 = 9
+
+fn main() -> i32 {
+    total = total + LOCAL - 12;          // 12 + 9 - 12 = 9
+    return bonus + total;                // 33 + 9 = 42
+}

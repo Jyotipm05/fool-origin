@@ -35,6 +35,7 @@ struct EmitOptions {
     // 1. Member variables FIRST
     std::string m_module_name{"main"};    ///< prefix of every Fool symbol (`<module>.<function>`) when a declaration names no module
     std::string m_target_triple;          ///< written as `target triple` when not empty; otherwise clang uses the host's
+    int m_init_priority{1000};            ///< `@llvm.global_ctors` priority of `__init_globals` (lower runs first; 0-100 are reserved)
 };
 
 /// A function the backend could not emit, and why.
@@ -60,6 +61,7 @@ struct EmitResult {
     size_t m_emitted{0};                      ///< how many Fool functions are in the IR
     std::vector<EmittedFunction> m_functions; ///< the emitted functions with their callees: what a build follows from `main`
     std::string m_main_symbol;                ///< the Fool `main` that the C entry point calls (empty without one)
+    std::string m_init_symbol;                ///< `<module>.__init_globals` when the module has run-time global initial values
     std::vector<std::string> m_problems;      ///< inconsistencies (an extern declared twice with different types, an unsupported entry type)
 };
 

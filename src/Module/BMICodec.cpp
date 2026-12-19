@@ -46,7 +46,7 @@ enum Tag : uint8_t {
     // statements
     StmtReturn = 1, StmtExpr, StmtDecl, StmtBlock, StmtIf, StmtWhile, StmtFor, StmtBreak, StmtContinue, StmtConditional, StmtMatch,
     // declarations
-    DeclCondBlock = 1, DeclImport, DeclVar, DeclFunction, DeclInterface, DeclClass, DeclBlueprint, DeclEnum, DeclNamespace, DeclImpl, DeclRuleset, DeclGrant
+    DeclCondBlock = 1, DeclImport, DeclVar, DeclFunction, DeclInterface, DeclClass, DeclBlueprint, DeclEnum, DeclNamespace, DeclImpl, DeclRuleset
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -353,7 +353,6 @@ private:
         else if (dynamic_cast<const BlueprintDeclNode*>(d)) tag = DeclBlueprint;
         else if (dynamic_cast<const EnumDeclNode*>(d)) tag = DeclEnum;
         else if (dynamic_cast<const NamespaceDeclNode*>(d)) tag = DeclNamespace;
-        else if (dynamic_cast<const GrantDeclNode*>(d)) tag = DeclGrant;
         if (tag == 0) { fail(); return; }
 
         u8(tag);
@@ -392,15 +391,6 @@ private:
             for (SymbolID s : n->m_names) sym(s);
             count(n->m_template_args.size());
             for (const ImportArg& a : n->m_template_args) { sym(a.m_name); expr(a.m_value); span(a.m_span); }
-            boolean(n->m_friend);
-            break;
-        }
-        case DeclGrant: {
-            const auto* n = static_cast<const GrantDeclNode*>(d);
-            count(n->m_modules.size());
-            for (SymbolID s : n->m_modules) sym(s);
-            count(n->m_names.size());
-            for (SymbolID s : n->m_names) sym(s);
             break;
         }
         case DeclVar: {
@@ -412,7 +402,10 @@ private:
             const auto* n = static_cast<const FunctionDeclNode*>(d);
             sym(n->m_name); sym(n->m_owner); generic_args(n->m_owner_args); generic_params(n->m_type_params);
             sym(n->m_implements); generic_args(n->m_implements_args);
-            boolean(n->m_is_async); boolean(n->m_has_body); boolean(n->m_is_constx);
+            // bit 0: async; bits 1..4: `virtual` / `override` / `shadow` / `final` (a file written before them holds 0 or 1 here)
+            u8(static_cast<uint8_t>((n->m_is_async ? 1u : 0u) | (n->m_is_virtual ? 2u : 0u) | (n->m_is_override ? 4u : 0u) |
+                                    (n->m_is_shadow ? 8u : 0u) | (n->m_is_final ? 16u : 0u)));
+            boolean(n->m_has_body); boolean(n->m_is_constx);
             boolean(n->m_is_ctor); boolean(n->m_is_dtor); sym(n->m_ctor_self);
             u8(static_cast<uint8_t>(n->m_receiver.m_kind)); sym(n->m_receiver.m_self_name);
             parameters(n->m_params);
@@ -1024,7 +1017,6 @@ private:
         case DeclBlueprint: d = m_arena.create<BlueprintDeclNode>(); break;
         case DeclEnum: d = m_arena.create<EnumDeclNode>(); break;
         case DeclNamespace: d = m_arena.create<NamespaceDeclNode>(); break;
-        case DeclGrant: d = m_arena.create<GrantDeclNode>(); break;
         default: fail(); return nullptr;
         }
 
@@ -1078,13 +1070,6 @@ private:
                 a.m_span = span();
                 n->m_template_args.push_back(a);
             }
-            n->m_friend = boolean();
-            break;
-        }
-        case DeclGrant: {
-            auto* n = static_cast<GrantDeclNode*>(d);
-            for (uint32_t i = 0, modules = count(4); i < modules && m_ok; ++i) n->m_modules.push_back(sym());
-            for (uint32_t i = 0, names = count(4); i < names && m_ok; ++i) n->m_names.push_back(sym());
             break;
         }
         case DeclVar: {
@@ -1104,7 +1089,15 @@ private:
             n->m_type_params = generic_params();
             n->m_implements = sym();
             n->m_implements_args = generic_args();
-            n->m_is_async = boolean();
+            {
+                const uint8_t flags = u8();
+                if (flags > 31) fail();
+                n->m_is_async = (flags & 1u) != 0;
+                n->m_is_virtual = (flags & 2u) != 0;
+                n->m_is_override = (flags & 4u) != 0;
+                n->m_is_shadow = (flags & 8u) != 0;
+                n->m_is_final = (flags & 16u) != 0;
+            }
             n->m_has_body = boolean();
             n->m_is_constx = boolean();
             n->m_is_ctor = boolean();

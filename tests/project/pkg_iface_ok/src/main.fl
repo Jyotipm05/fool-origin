@@ -1,0 +1,7 @@
+#import store;
+#import inspect;
+
+fn run() -> i32 {
+    var t = makeToken(4);
+    return inspect() + t.secret() + t.label();
+}

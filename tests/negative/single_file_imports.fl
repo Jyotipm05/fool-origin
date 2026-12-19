@@ -1,0 +1,19 @@
+// Single-file checking (`foolc file.fl`) loads the modules a file imports, as `--build` does: calls on the standard library's
+// classes are checked, and the loops over a read-only `Vec` are reported without `--build`.
+
+#import @std:core;
+
+fn total(values: &const Vec<i32>) -> i32 {
+    var sum: i32 = 0;
+    for (&const x in values) { sum = sum + *x; }
+    for (&x in values) { }                        // expect-error: cannot loop with '&x' over 'Vec'
+    return sum;
+}
+
+fn main() -> i32 {
+    var v = Vec<i32>::create();
+    v << 1 << 2;
+    v.nosuch();                                   // expect-error: nosuch
+    for (&const x in v) { *x = 9; }               // expect-error: cannot assign through 'x'
+    return total(&v);
+}

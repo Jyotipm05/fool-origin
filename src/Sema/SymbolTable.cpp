@@ -661,7 +661,7 @@ void SymbolTablePass0::check_selective_imports() const {
                     continue;
                 }
                 exists = true;
-                if (hit_decl == nullptr || decl->m_friend || table.is_accessible(hit_decl, decl->m_file)) { usable = true; break; }
+                if (hit_decl == nullptr || table.is_accessible(hit_decl, decl->m_file)) { usable = true; break; }
                 private_hit = hit_decl;
             }
             const std::string spelled(text_of(name));
@@ -971,56 +971,7 @@ bool SymbolTablePass0::is_accessible(const DeclNode* decl, std::string_view view
     if (unit_key(decl->m_file) == unit_key(viewing_file)) return true;
     if (is_module_visible(decl) && is_own_module(decl->m_module)) return true;
     if (is_package_visible(decl) && is_own_package(decl->m_module)) return true;
-    // The name a `#friend {a, b}` selects: a function or constant by its own name, a method or static by its type's.
-    SymbolID name = INVALID_SYMBOL_ID;
-    if (const auto* fn = dynamic_cast<const FunctionDeclNode*>(decl)) name = fn->m_owner != INVALID_SYMBOL_ID ? fn->m_owner : fn->m_name;
-    else if (const auto* var = dynamic_cast<const VarDeclNode*>(decl)) name = var->m_name;
-    else if (const auto* cls = dynamic_cast<const ClassDeclNode*>(decl)) name = cls->m_name;
-    else if (const auto* en = dynamic_cast<const EnumDeclNode*>(decl)) name = en->m_name;
-    else if (const auto* interface = dynamic_cast<const InterfaceDeclNode*>(decl)) name = interface->m_name;
-    else if (const auto* ruleset = dynamic_cast<const RulesetDeclNode*>(decl)) name = ruleset->m_name;
-    else if (const auto* blueprint = dynamic_cast<const BlueprintDeclNode*>(decl)) name = blueprint->m_name;
-    if (friend_sees(decl->m_file, name, viewing_file)) return true;
-    if (const auto* var = dynamic_cast<const VarDeclNode*>(decl); var != nullptr && var->m_namespace != INVALID_SYMBOL_ID) {
-        // `Class::count`, a static of a type: selected by the type's name too.
-        return friend_sees(decl->m_file, StringInterner::get().intern(std::string(last_segment(text_of(var->m_namespace)))), viewing_file);
-    }
     return false;
-}
-
-void SymbolTablePass0::add_friend(const ImportDeclNode* decl, std::set<std::string> units, const bool own_module) {
-    if (decl == nullptr || units.empty()) return;
-    m_friends.push_back(FriendAccess{decl, unit_key(decl->m_file), std::move(units), own_module});
-}
-
-bool SymbolTablePass0::friend_sees(const std::string_view declared_in, const SymbolID name, const std::string_view viewing_file) const {
-    if (m_friends.empty() || declared_in.empty() || viewing_file.empty()) return false;
-    const std::string viewer = unit_key(viewing_file);
-    const std::string owner = unit_key(declared_in);
-    for (const FriendAccess& access : m_friends) {
-        if (access.m_viewer != viewer || !access.m_units.contains(owner)) continue;
-        if (!access.m_decl->m_selective || std::ranges::contains(access.m_decl->m_names, name)) return true;
-    }
-    return false;
-}
-
-void SymbolTablePass0::check_friend_names() const {
-    for (const FriendAccess& access : m_friends) {
-        if (!access.m_own_module || !access.m_decl->m_selective) continue;
-        const std::string saved = m_diag.current_file();
-        m_diag.set_current_file(std::string(access.m_decl->m_file));
-        for (SymbolID name : access.m_decl->m_names) {
-            const auto in_units = [&](const DeclNode* decl) { return decl != nullptr && access.m_units.contains(unit_key(decl->m_file)); };
-            bool found = in_units(find_local_class(name)) || in_units(find_local_enum(name)) || in_units(find_local_interface(name)) ||
-                         in_units(find_local_ruleset(name)) || in_units(find_local_blueprint(name)) || in_units(find_local_global(name));
-            if (const auto fn = m_functions.find(name); !found && fn != m_functions.end()) found = std::ranges::any_of(fn->second, in_units);
-            if (!found) {
-                m_diag.error(access.m_decl->m_span, "'" + std::string(text_of(name)) + "' is not declared in '" +
-                                                    std::string(text_of(access.m_decl->m_module_path)) + "'");
-            }
-        }
-        m_diag.set_current_file(saved);
-    }
 }
 
 } // namespace fool

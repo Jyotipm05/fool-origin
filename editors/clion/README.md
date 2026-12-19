@@ -7,7 +7,7 @@ This directory contains the official **TextMate Bundle** providing complete synt
 ## Features
 
 - **File Associations**: Automatic detection of `.fo` (interfaces), `.fl` (implementations) and `.fex` (platform overlays and foreign bindings). A module is named by its path, so files carry no `module` line; parts are `stem.part.fl` and platform files `stem@target.fl`.
-- **Directives & Module Templates**: Highlighting for `#import`, `#params`, `#friend`, `#grant`, `@if`, `@elif`, `@else`, `@target`, `@inline`, `@align_as`, and `def(...)`.
+- **Directives & Module Templates**: Highlighting for `#import`, `#params`, `@if`, `@elif`, `@else`, `@target`, `@inline`, `@align_as`, and `def(...)`.
 - **Receiver Method Syntax**: Specialized highlighting for `this &const self`, `this &self`, and `this self`.
 - **Transitive Immutability**: Full highlighting for `const` (strict transitive immutability) and `constx` (compile-time constant expressions).
 - **Comments & Toggle**: Automatic line comment (`//`) and block comment (`/* ... */`) support with CLion's `Ctrl+/` / `Cmd+/` shortcut.

@@ -252,7 +252,7 @@ void TypeCheckerPass2::check_slice(const IntrinsicCallExpr* intrinsic) {
     const StaticType target = static_type_of(intrinsic->m_type);
     StaticType given = infer_type(intrinsic->m_args.front());
     if (!given.known() || target.m_kind != StaticType::Kind::Named) return;
-    if (given.is_view() && given.m_pointee) given = *given.m_pointee;   // a reference to a derived object is read through
+    if (given.is_view() && given.m_pointee) given = StaticType(*given.m_pointee);   // a reference to a derived object is read through
     if (given.m_kind != StaticType::Kind::Named) return;
     if (given.m_name == target.m_name) return;
     int depth = 0;
@@ -602,7 +602,7 @@ const ClassDeclNode* TypeCheckerPass2::receiver_class(const ExprNode* expr) {
     }
     if (const CallExpr* call = find_operator_call(expr)) return receiver_class(call);   // `(v << 1) << 2`: the class `operator<<` returns
     StaticType type = infer_type(expr);
-    while (type.is_view() && type.m_pointee) type = *type.m_pointee;
+    while (type.is_view() && type.m_pointee) type = StaticType(*type.m_pointee);
     return type.m_kind == StaticType::Kind::Named ? m_pass0.find_class(type.m_name) : nullptr;
 }
 
@@ -752,7 +752,7 @@ void TypeCheckerPass2::check_call(const CallExpr* call) {
                 // An enum receiver: its methods come from `impl` blocks. Only their visibility is checked here (an `impl` of a `pkg`
                 // interface, a `pkg` / `mod` enum handed out by a `pub` function).
                 StaticType object_type = infer_type(member->m_object);
-                while (object_type.is_view() && object_type.m_pointee) object_type = *object_type.m_pointee;
+                while (object_type.is_view() && object_type.m_pointee) object_type = StaticType(*object_type.m_pointee);
                 if (object_type.m_kind == StaticType::Kind::Named && m_pass0.find_enum(object_type.m_name) != nullptr) {
                     if (const FunctionDeclNode* method = m_pass0.find_method(object_type.m_name, member->m_member)) {
                         check_method_access(method, object_type.m_name, member->m_span);

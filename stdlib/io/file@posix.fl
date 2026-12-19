@@ -1,16 +1,30 @@
 #import @std:core;
 #import @std:io:sys:ffi;
 
+// `open(path, flags, ...)` is variadic: on Apple arm64 its mode argument is read from the stack, and Fool calls it like a plain
+// function, so the mode would be garbage. A file is therefore created with `creat(path, mode)` (not variadic), and `open` is
+// called only without O_CREAT, where the mode is not read. O_WRONLY | O_APPEND differs between Linux (1 | 0x400) and macOS /
+// the BSDs (1 | 0x8).
+@target(os = "linux")
+@target(os = "android")
+const OPEN_APPEND_EXISTING: i32 = 1025;
+@target(os = "darwin")
+@target(os = "freebsd")
+@target(os = "openbsd")
+@target(os = "netbsd")
+const OPEN_APPEND_EXISTING: i32 = 9;
+
 impl File {
     fn open(path: StringView, mode: FileMode) -> File {
-        var flags = 0;
-        if mode == FileMode::Read { flags = 0; }
-        if mode == FileMode::Write { flags = 577; } // O_WRONLY | O_CREAT | O_TRUNC
-        if mode == FileMode::Append { flags = 1089; } // O_WRONLY | O_CREAT | O_APPEND
-
         /* The system wants a path that ends in a zero; a view of a longer text does not. */
         var native: String = String::fromView(path);
-        var fd = ffi::c_open(native.asCStr(), flags, 438 /* 0666 */);
+        var fd: i32 = -1;
+        if mode == FileMode::Read { fd = ffi::c_open(native.asCStr(), 0, 0); }   // O_RDONLY
+        if mode == FileMode::Write { fd = ffi::c_creat(native.asCStr(), 438); }   // 0666, truncated
+        if mode == FileMode::Append {
+            fd = ffi::c_open(native.asCStr(), OPEN_APPEND_EXISTING, 0);
+            if fd < 0 { fd = ffi::c_creat(native.asCStr(), 438); }   // a new file: empty, so writing appends
+        }
         return File { handle: fd as i64, opened: (fd >= 0) };
     }
 

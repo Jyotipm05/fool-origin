@@ -672,28 +672,12 @@ public:
     std::vector<SymbolID> m_names;               ///< the names in braces
     std::vector<SymbolID> m_aliases;             ///< `as {x, y}`: the name the file uses for m_names[i]; INVALID where there is none (m_aliases[i] is always present)
     std::vector<ImportArg> m_template_args;
-    bool m_friend{false};                        ///< `#friend`: the importing unit also sees the private declarations of the named units
 
     // 2. Constructors
     ImportDeclNode() = default;
     explicit ImportDeclNode(SymbolID path) : m_module_path(path) {}
     ImportDeclNode(SymbolID path, std::vector<ImportArg> args)
         : m_module_path(path), m_template_args(std::move(args)) {}
-};
-
-/**
- * @class GrantDeclNode
- * @brief `#grant tests:data;`, `#grant tests:*, tools:inspect;`, `#grant {Token} to tools:inspect;`: the modules that may
- *        `#friend` the file unit this is written in (any module may already befriend a unit of its own module).
- */
-class GrantDeclNode : public DeclNode {
-public:
-    // 1. Member variables
-    std::vector<SymbolID> m_modules;   ///< module names as written; a last segment `*` covers every module below (`tests:*`), `*` alone any
-    std::vector<SymbolID> m_names;     ///< `{a, b} to`: only these declarations of the unit (and the members of these types); empty means all
-
-    // 2. Constructors
-    GrantDeclNode() = default;
 };
 
 /**
@@ -754,6 +738,10 @@ public:
     SymbolID m_implements{INVALID_SYMBOL_ID};   ///< the interface of `impl Interface for Owner { fn name(...) }` that this function is a part of
     std::vector<GenericArg> m_implements_args;  ///< `impl Equatable<Pt> for Pt`: the interface's type arguments
     bool m_is_async{false};                     ///< Lowers to a poll-based state machine
+    bool m_is_virtual{false};                   ///< `virtual fn` in a class body: opts into run-time dispatch (checked only, no code yet)
+    bool m_is_override{false};                  ///< `override fn`: overrides a `virtual` method of a base class
+    bool m_is_shadow{false};                    ///< `shadow fn`: hides a non-virtual method of a base class on purpose
+    bool m_is_final{false};                     ///< `override final fn`: ends the chain of overrides
     bool m_is_constx{false};                    ///< `constx fn`: an ordinary function that may also run inside the compiler (constant expressions, macros)
     bool m_has_body{false};                     ///< false for interface declarations ending in ';'
     bool m_is_ctor{false};                      ///< `ctor name(this &out self, ...)`: builds a value of the owner, the result type is the owner

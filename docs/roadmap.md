@@ -4,53 +4,10 @@ What is still to build, what to improve, how to depend less on other languages w
 for Fool to compile itself. Section 10 of [language.md](language.md) ("What does not exist yet") and the status table in the
 README stay the source of truth for what works today; this file is the plan.
 
-The planned redesign of modules, visibility, platform files and `#friend` is in
+The redesign of modules, visibility and platform files (built; `String`/`StringView`, D4, is left) is recorded in
 [design-modules-visibility.md](design-modules-visibility.md).
 
 Priorities: **P1** blocks real programs or self-hosting, **P2** is needed for a usable language, **P3** can wait.
-
----
-
-## 0. Next up (most urgent)
-
-Finish the modules and visibility redesign before anything else in this file, in this order. The decisions (D1 to D5), what each
-step removes and how the finished steps were built are in [design-modules-visibility.md](design-modules-visibility.md): read its
-§2, §3 and §5, and §9 to §12 for how the earlier steps were built.
-
-Already built: package identity for modules, declared module names and partitions (1a′, 1a″; both now superseded, see item 2),
-template arguments reaching parts and `--build` compiling each module with the arguments the program's imports give it; `pkg`
-and top-level `mod` on declarations, members, namespaces and macros (1b); `impl` methods that follow their interface's
-visibility and members never more visible than their type, for classes, structs and enums (1c).
-
-1. **P1 · Modules are paths, parts are dot-named files, platforms use `@` (D1 and D3 as revised on 2026-12-19).** File names
-   follow `stem[.part][@target]*.fo|.fl|.fex`; a module is a unit without a part plus its parts, named by its path; parts are
-   `http.parse.fl`, imported with `#import [parse];`; imports name units, never folders; nothing scans the package; there is no
-   `module` line, and template parameters are `#params FAST = 0;` in the module's main unit. Then reshape the standard library
-   (platform files renamed to `file@posix.fl` and so on, a re-export module per stdlib folder, `core` split into modules or
-   parts) and add the editor file-nesting patterns. Sub-steps 2a to 2e are in §5 of the design note. **2a, 2b and 2c are
-   done** (file-name grammar, `@target` platform files and `foolc -v`, dot-named parts; `#params`; every stdlib unit its own
-   module with a re-export module per folder, fixtures off `module` lines). 2d and 2e are done too (editor file nesting, `#params`
-   in the grammars; imports name units only, a `module` line is a migration error, the package scan is gone; §16, §17 of the
-   design note). Step 2 is finished.
-2. **P1 · Remove `#friend` and `#grant` (D5).** The old friend fixtures (`friend_ok`, `friend_grants`, `friend_private`) were removed in 2e
-   because they needed declared modules; take the cases from commit 98c31b2 for the `pkg interface` tests. Syntax (all forms and the `pub #friend` / `pub #grant` errors); compiler
-   (`grant_covers`, `check_friend_grants` in `Sema/ModuleGraph.cpp`, `FriendAccess` / `m_friends` / `friend_sees` in
-   `Sema/SymbolTable.cpp`, the AST nodes, parser, `.flbmi` codec, the grants stored per module). Replace the tests
-   `tests/project/friend_ok`, `friend_grants`, `friend_private` and the friend/grant lines of `tests/negative/visibility_syntax.fl`
-   and `member_privacy.fl` with `pkg` / `pkg interface` cases (positive and negative). Remove the "Friends" section of
-   `language.md` §3. Error messages that still suggest `#friend` (for example `private_member_advice` in
-   `Sema/TypeChecker.cpp`) must point to `mod`, `pkg` or a `pkg interface` instead.
-3. **P2 · `String` and `StringView` (D4).** `String::asView()` is the main conversion and `String::fromView(view)` builds one;
-   `string` uses `string_view`, never the reverse. Add `pub interface IntoString { fn toString(this &const self) -> String; }`
-   in the `string` unit with `impl IntoString for StringView;` so `view.toString()` works.
-
-Each step updates `language.md`, `source-structure.md`, the editor grammars (`editors/vscode`, `editors/clion`) when syntax
-changes, the design note's §5 (mark it done) and a "How step N was done" section, and passes the whole test suite.
-
-Recorded for later, not planned: `foolc --rename-module` (move a module's files and rewrite its imports). Recorded limits:
-`--build` compiles one copy of each module, so two imports asking for different template
-arguments are an error (one copy per argument set needs per-instance symbol names); private access from another package is
-not possible (a test-only `@testable #import` could be added later, not designed).
 
 Working notes: build with `cmake --build build/release-LLVM --target foolc` and run the suite with `ctest` in that folder
 (`-R foolc_project --output-on-failure` for one group; failing case names are in `Testing/Temporary/LastTest.log`). Run `foolc`
@@ -62,6 +19,9 @@ from the repository root, since `@std:` resolves against `--std-root` (default `
 ## 1. Language features
 
 ### Types and generics
+- **P2** `String` and `StringView` (D4 in [design-modules-visibility.md](design-modules-visibility.md)). `String::asView()` is the main conversion and `String::fromView(view)` builds one;
+   `string` uses `string_view`, never the reverse. Add `pub interface IntoString { fn toString(this &const self) -> String; }`
+   in the `string` unit with `impl IntoString for StringView;` so `view.toString()` works.
 - **P1** Check generic bodies once against their bounds, instead of only when instantiated; the checker still treats generic
   parameters as unknown types.
 - **P1** Generics across modules in the LLVM backend (instantiating a generic defined in another module).
@@ -99,7 +59,9 @@ P2 item "bounds on `impl Interface for Box<T>`".
   by default.
 
 ### Code generation gaps
-- **P1** Computed (non-literal) global initializers.
+- **Done:** computed (non-literal) global initializers: each module's `__init_globals` (HIR `lower_global_initializers`) runs
+  before `main` through `@llvm.global_ctors`, with a priority from the build order so imported modules come first (tests
+  `tests/run/global_initializers.fl`, `tests/programs/globals`). Left: folding them at compile time where `ConstEval` can.
 - **P1** Code generation for optionals in every position, `$serialize`, reflection intrinsics, and `deserialize`.
 - **P2** HIR for async functions, reflection intrinsics, and generic functions used as values.
 - **P2** Dynamic linking: `--shared`, `[link] kind = "shared"`, `@export` with a C ABI, loading libraries at run time.
@@ -109,6 +71,10 @@ P2 item "bounds on `impl Interface for Box<T>`".
 - **P2** A package manager: download (`git = "..."`, a registry later), verify, install into `name@version` folders.
 - **P2** Pre-release versions (`1.0.0-beta`) and `||` alternatives in requirements.
 - **P2** Restrict what a dependency's `[link] args` and `fool:link-arg` lines may pass to the linker (today: anything).
+- Recorded for later, not planned: `foolc --rename-module` (move a module's files and rewrite its imports). Recorded limits:
+  `--build` compiles one copy of each module, so two imports asking for different template
+  arguments are an error (one copy per argument set needs per-instance symbol names); private access from another package is
+  not possible (a test-only `@testable #import` could be added later, not designed).
 
 ---
 
@@ -164,7 +130,7 @@ self-hosted compiler is built on enums and `match`, not on class hierarchies.
 | **A3. Remove `impl Type { }`** | P1 | A `foolc --migrate` rewrite to `fn Type::m`, one release with a deprecation warning, then an error. 94 blocks in 51 files of `stdlib/`, `tests/` and `examples/`. Update the editor grammars. |
 | **A4. Constructors** | P1 | Unnamed primary `ctor` and `Type(...)`, `super(...)`; migrate the `self.super = ...` uses. |
 | **A5. `copy` / `move`** | P1 | The keywords, the "owning values copy or move explicitly unless `@implicit ctor copy`" rule, `ctor copy` (and `= default` / `= delete`), `@pinned`; decide the last-use rule. Touches `CtorChecker.cpp`, the move tracking in Pass 2, `HIR/Drops.cpp`. |
-| **A6. `override` / `shadow` / `virtual` as checks** | P1 | Parsed and checked only (no code generation), so code written now already says what it means. |
+| **A6. `override` / `shadow` / `virtual` as checks** | P1 | **Done:** parsed and checked only (`check_dispatch_modifiers` in `TypeChecker.cpp`; tests `dispatch_modifiers.fl` in `tests/positive` and `tests/negative`), plus `final`; stored in the BMI's async flag byte. |
 | **B1. Interface dispatch** | P2 | Fat pointers and vtables in HIR, MIR and LLVM; `&I` / `*I` views; the run-time test behind `@dynamic_cast`; interface default methods; conditional conformance `impl<T> I for Box<T> where I<T>`. |
 | **B2. Virtual dispatch** | P2 | vptr layout, virtual `dtor`, `@slice` resetting the vptr; then `Box<Base>` owning a derived value. |
 | **C. Conversions** | P2 | Overloading by argument type (moved up from P3), `ctor from`, `@implicit`, one-hop and ambiguity checks, `From<T>` through `ctor from`. |
@@ -174,13 +140,16 @@ self-hosted compiler is built on enums and `match`, not on class hierarchies.
 ## 2. Compiler and tooling improvements
 
 ### Correctness and safety
-- **P1** CI on GitHub Actions: Windows (clang + MSVC target), Linux, macOS. The POSIX paths (`run_with_stack` with pthreads,
-  `run_process` with fork/execve) have never been compiled.
-- **P1** Sanitizer presets (ASan, UBSan) in `CMakePresets.json`, run in CI.
+- **P1** CI on GitHub Actions: written (`.github/workflows/ci.yml`: Windows clang + MSVC target, Linux, macOS; clang 19,
+  Ninja, ctest). Left: a first green run; the POSIX paths (`run_with_stack` with pthreads, `run_process` with fork/execve)
+  are only compiled once it runs.
+- **P1** Sanitizer presets: `asan` and `ubsan` configure/build/test presets in `CMakePresets.json`, run by the Linux CI job.
+  Left: a first green run, fixing whatever they report.
 - **P2** Fuzzing the lexer, parser, TOML reader and `.flbmi` decoder (libFuzzer); the nesting limit and BOM fixes came from
   malformed-input testing.
-- **P1** Single-file checking (`foolc file.fl`) does not see the classes of imported modules: calls on a `Vec` or `String`
-  (`s.nosuch()`, a `this &self` method on a `&const` view, `&x` over a read-only `Vec`) are only reported by `--build` / `--project`.
+- **Done:** single-file checking (`foolc file.fl`) loads the modules a file imports and its unit's `.fo` / `.fl`, as `--build`
+  does (`check_file_with_imports` in `main.cpp`; test `tests/negative/single_file_imports.fl`). A platform file for another
+  target is still checked alone.
 - **P2** A test for the BMI codec depth limit (`MAX_DEPTH` 1000): files nested deeper are simply not cached.
 
 ### Code health

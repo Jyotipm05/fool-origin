@@ -1,0 +1,9 @@
+// Another package: neither the private, the `pkg` members nor the `pkg interface` methods of `Token`.
+
+#import near;
+#import @pack:store:store;
+
+fn run() -> i32 {
+    var t = makeToken(2);
+    return t.shown + t.id + t.tag + t.label() + t.secret() + helper();
+}

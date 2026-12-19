@@ -155,6 +155,16 @@ public:
         if (!m_externs.empty()) out += "\n";
         out += functions;
         for (const auto& [symbol, definition] : m_thunks) out += definition;
+        // The module's run-time global initializers run before `main`: a lower priority runs first, and the build gives each
+        // module a priority after those of the modules it imports.
+        const auto init = std::ranges::find(m_module.m_functions, std::string(hir::GLOBAL_INIT_FUNCTION), &mir::Function::m_name);
+        if (init != m_module.m_functions.end()) {
+            m_result.m_init_symbol = raw_symbol(nullptr, init->m_name);
+            if (init->m_lowered && std::ranges::none_of(m_result.m_skipped, [&](const SkippedFunction& skipped) { return skipped.m_symbol == m_result.m_init_symbol; })) {
+                out += "\n@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 " +
+                       std::to_string(m_options.m_init_priority) + ", ptr @" + quoted(m_result.m_init_symbol) + ", ptr null }]\n";
+            }
+        }
         m_result.m_ir = std::move(out);
         return std::move(m_result);
     }
@@ -371,7 +381,7 @@ private:
         const std::string spelled = type(info->m_type);   // an unsupported type stops the function here
         const std::string symbol = "@" + quoted(qualified(info->m_decl, key));
         if (is_foreign(info->m_decl)) {
-            m_foreign_globals[symbol] = symbol + " = external " + (info->m_constant ? "constant " : "global ") + spelled;
+            m_foreign_globals[symbol] = symbol + " = external " + (info->m_constant && !info->m_runtime_init ? "constant " : "global ") + spelled;
         }
         return symbol;
     }
@@ -410,7 +420,8 @@ private:
                 }
                 initial = value(operand);
             }
-            out += "@" + quoted(qualified(info.m_decl, info.m_name)) + " = " + (info.m_constant ? "constant " : "global ") + spelled + " " + initial + "\n";
+            // A `const` computed before `main` is written once by `__init_globals`, so it cannot be an LLVM constant.
+            out += "@" + quoted(qualified(info.m_decl, info.m_name)) + " = " + (info.m_constant && !info.m_runtime_init ? "constant " : "global ") + spelled + " " + initial + "\n";
         }
         return out;
     }

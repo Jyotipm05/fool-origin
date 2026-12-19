@@ -254,7 +254,7 @@ void TypeCheckerPass2::check_reflection_intrinsic(const IntrinsicCallExpr* intri
     StaticType subject = intrinsic_subject(arg);
     if (!subject.known()) return;
     if (name == "field_count") {
-        while ((subject.is_view() || subject.is_optional()) && subject.m_pointee) subject = *subject.m_pointee; // look through views and optionals
+        while ((subject.is_view() || subject.is_optional()) && subject.m_pointee) subject = StaticType(*subject.m_pointee); // look through views and optionals
         if (!subject.known()) return;
         const bool is_class = subject.m_kind == StaticType::Kind::Named && m_pass0.find_class(subject.m_name) != nullptr;
         const bool is_enum = subject.m_kind == StaticType::Kind::Named && m_pass0.find_enum(subject.m_name) != nullptr;

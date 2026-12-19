@@ -1,7 +1,7 @@
 /*
    Member privacy and the file unit. A class's members are private unless written `pub`; a struct's are public unless written
    `priv`. A private member is usable anywhere in the type's file unit (its `.fo`, `.fl` and `.fex`), free functions included,
-   and outside it only through `#friend` (see tests/project/friend_*). `pub` on the type does not change that. The base `super`
+   and nowhere else (a `pkg` member or a `pkg interface` opens it; see tests/project/pkg_iface_*). `pub` on the type does not change that. The base `super`
    stays private to the type's own code.
 */
 

@@ -163,8 +163,6 @@ private:
     /// `[name]` after a module name or `#import`: the name of a part (one identifier). `before` is what precedes it, for messages.
     SymbolID parse_part_name(const std::string& before);
     ImportDeclNode* parse_import();
-    /// `#grant module, other:*;` or `#grant {a, b} to module;`
-    GrantDeclNode* parse_grant();
     /// Parses `[@root:]a:b:c` into `imp` and returns it as written; empty after a reported error.
     std::string parse_import_path(ImportDeclNode& imp);
     std::string parse_module_path();
