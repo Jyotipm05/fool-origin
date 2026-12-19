@@ -1,0 +1,36 @@
+/* The `pkg` members and the `pkg interface` impl of an installed package: closed to the packages that use it. */
+
+pkg interface TokenInternals {
+    fn secret(this &const self) -> i32;
+}
+
+pub class Token {
+    id: i32;
+    pkg tag: i32;
+    pub shown: i32;
+
+    pub ctor make(this &out self, id: i32) {
+        self.id = id;
+        self.tag = id * 2;
+        self.shown = 1;
+    }
+
+    pkg fn label(this &const self) -> i32 {
+        return self.tag;
+    }
+}
+
+impl TokenInternals for Token {
+    fn secret(this &const self) -> i32 {
+        return self.id + 1;
+    }
+}
+
+pub fn makeToken(id: i32) -> Token {
+    return Token::make(id);
+}
+
+pkg fn helper() -> i32 {
+    return 3;
+}
+

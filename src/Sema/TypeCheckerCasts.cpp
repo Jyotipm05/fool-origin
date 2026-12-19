@@ -303,7 +303,7 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
     }
     if (const auto* member = dynamic_cast<const MemberExpr*>(expr)) {
         StaticType base = infer_type(member->m_object);
-        while (base.is_view() && base.m_pointee) base = *base.m_pointee;
+        while (base.is_view() && base.m_pointee) base = StaticType(*base.m_pointee);
         if (base.m_kind != Kind::Named) return {};
         const ClassDeclNode* cls = m_pass0.find_class(base.m_name);
         if (cls == nullptr || !cls->m_type_params.empty()) return {};
@@ -764,7 +764,7 @@ void TypeCheckerPass2::check_named_cast(const CastExpr* cast) {
                  (target.m_pointee ? describe(*target.m_pointee) : std::string("T")) + "' and let it convert implicitly");
             return;
         }
-        if (target.m_pointee) target = *target.m_pointee;
+        if (target.m_pointee) target = StaticType(*target.m_pointee);
     }
     if (source.is_optional() || source.m_kind == Kind::Null) {
         fail(name + " can not convert '" + describe(source) + "'; " +

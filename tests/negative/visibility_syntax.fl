@@ -1,7 +1,6 @@
 /*
-   Where `mod`, `pkg`, `#friend` and `#grant` may be written. A declaration or member has one visibility keyword: `mod` (every file
-   of the module), `pkg` (every module of the package) or `pub`. An import is re-exported only with `pub`; `#friend` and `#grant`
-   are not re-exported.
+   Where `mod` and `pkg` may be written. A declaration or member has one visibility keyword: `mod` (every file
+   of the module), `pkg` (every module of the package) or `pub`. An import is re-exported only with `pub`.
 */
 
 mod fn helper() -> i32 { return 2; }
@@ -16,10 +15,6 @@ struct Mixed {
     pkg mod d: i32;                               // expect-error: a member has one of 'pub', 'pkg', 'mod' and 'priv', not two
     pkg e: i32;
 }
-
-pub #grant tests:*;                               // expect-error: 'pub' cannot be applied to '#grant'
-#grant { } to tests:other;                        // expect-error: '#grant { }' names nothing
-#grant {Mixed} tests:other;                       // expect-error: Expected 'to' and the modules after the granted names
 
 fn main() -> i32 {
     return 0;

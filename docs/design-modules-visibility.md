@@ -2,7 +2,7 @@
 
 Status: **accepted; D1 and D3 revised a second time on 2026-12-19, partly built.** Built so far: declared module names and
 partitions (steps 1a′, 1a″, 2026-12-18), `pkg` and top-level `mod` (1b), 1c, and 2a, the file-name grammar, `@` platform files
-and dot-named parts (2026-12-19, §13), `#params` (2b, §14), the standard library as one module per unit (2c, §15), editor support (2d, §16), and imports that name units only, with `module` lines gone (2e, §17). The 2026-12-19 revision
+and dot-named parts (2026-12-19, §13), `#params` (2b, §14), the standard library as one module per unit (2c, §15), editor support (2d, §16), imports that name units only, with `module` lines gone (2e, §17), and the removal of `#friend` / `#grant` (D5, §18). The 2026-12-19 revision
 replaces declared names with "a module is its path", partitions with dot-named part files, platform suffixes with an `@` marker,
 and the `module` line with `#params`; step 2 of §5 builds it. §7 to §11 record how the superseded versions were built. [language.md](language.md)
 describes what `foolc` does today; this note is the plan for the rest. When a part lands, move its rules into `language.md` and
@@ -239,7 +239,7 @@ impl StoreInternals for Store { fn rawCount(this &const self) -> usize { return 
      fixtures off folder imports and `module` lines: remove folder imports, `load_module_units` (the package scan), the
      file/folder ambiguity error and `m_module_lines`, and turn a `module` line into the migration error (it gives the name the
      path already gives, says to move parameters to `#params`, and for `module m[p];` to rename the file `m.p.fl`).
-3. **D5:** remove `#friend` / `#grant`; rewrite the friend tests as `pkg interface` cases.
+3. **D5:** remove `#friend` / `#grant`; rewrite the friend tests as `pkg interface` cases. **Done** (§18).
 4. **D4:** `IntoString` for `StringView` in `stdlib/core`.
 
 Each step updates `language.md`, `source-structure.md`, the editor grammars where syntax changes, and the tests in the same patch.
@@ -474,3 +474,16 @@ Counted on 2026-12-18 (456 `.fo` / `.fl` / `.fex` files under `stdlib/`, `exampl
 - Also removed: `friend_ok`, `friend_grants`, `friend_private` (and their 14 CMake cases). They depended on several units sharing
   one declared module (`fr:data`), which no longer exists, and `#friend` / `#grant` go in D5. D5 should take its cases from
   these fixtures in commit 98c31b2 when it writes the `pkg interface` replacements.
+
+## 18. How D5 was done
+
+- Syntax: `#friend` and `#grant` (every form, with or without `pub`) are parse errors: "'#friend' is removed" and "'#grant' is
+  removed", pointing to `mod`, `pkg` or a `pkg interface`. The compiler side (grants, friend access, the AST nodes and the
+  `.flbmi` grant records) was removed in `src/`.
+- Tests: `tests/negative/friend_removed.fl` (the two errors); the friend/grant lines left `visibility_syntax.fl` and
+  `member_privacy.fl`. The cases of `friend_ok` / `friend_private` (commit 98c31b2) became `tests/project/pkg_iface_ok` (a `pkg`
+  field, a `pkg` method, a `pkg` function and a `pkg interface` impl used from another module of the package; private members
+  used by their own file) and `pkg_iface_bad` (the same type in an installed package: its private member, `pkg` members,
+  `pkg interface` method and `pkg` function are each an error in the app).
+- Docs and editors: the "Friends" section of `language.md` §3 is gone; the grammars of `editors/vscode` and `editors/clion` no
+  longer highlight `#friend` / `#grant`.

@@ -1,0 +1,7 @@
+// Globals whose initial values are computed: they are set before `main`, in declaration order, by this module's
+// `__init_globals`, which runs before that of any module importing this one.
+pub fn square(x: i32) -> i32 { return x * x; }
+
+pub const SIDE: i32 = 3;
+pub const AREA: i32 = square(SIDE);      // a `const` computed at run time
+pub var total: i32 = AREA + SIDE;        // reads a global set just before it

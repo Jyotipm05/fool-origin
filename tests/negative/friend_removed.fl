@@ -1,0 +1,10 @@
+/*
+   D5: `#friend` and `#grant` are removed. A `pkg` member or a `pkg interface` opens a type to the other modules of its package.
+*/
+
+#friend tests:other;                              // expect-error: '#friend' is removed
+#grant tests:*;                                   // expect-error: '#grant' is removed
+
+fn main() -> i32 {
+    return 0;
+}

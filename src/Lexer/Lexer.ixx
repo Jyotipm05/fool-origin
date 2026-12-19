@@ -77,8 +77,8 @@ enum class TokenKind : uint16_t {
     // Directives & Punctuation
     Hash,            ///< '#' directive prefix
     HashImport,      ///< '#import' module import directive
-    HashFriend,      ///< '#friend' an import that also sees the private declarations of the named units
-    HashGrant,       ///< '#grant' lets other modules '#friend' this unit
+    HashFriend,      ///< '#friend': removed (D5); lexed only to report it
+    HashGrant,       ///< '#grant': removed (D5); lexed only to report it
     Question,        ///< '?' optional type suffix
     At,              ///< '@' compile-time attribute directive marker
     Dollar,          ///< '$' derive-style directive marker ($serialize)

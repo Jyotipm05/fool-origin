@@ -1,0 +1,8 @@
+// Another module of the package: the `pkg` members and the `pkg interface` methods, no `#friend` needed.
+
+#import store;
+
+pub fn inspect() -> i32 {
+    var t = makeToken(5);
+    return t.tag + t.label() + t.secret() + t.shown + helper();
+}

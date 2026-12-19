@@ -1,0 +1,12 @@
+// expect-exit: 63
+// Module-level `var` and `const` whose initial value is not a literal are computed before `main`, in declaration order.
+fn twice(x: i32) -> i32 { return x * 2; }
+const BASE: i32 = 20;
+var LIMIT: i32 = BASE + 1;
+const DOUBLED: i32 = twice(LIMIT);
+var ready: bool = LIMIT > BASE;
+
+fn main() -> i32 {
+    if (!ready) { return 1; }
+    return LIMIT + DOUBLED;
+}

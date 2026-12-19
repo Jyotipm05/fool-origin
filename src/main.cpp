@@ -176,11 +176,13 @@ std::string build_mir(const fool::TypeCheckerPass2& checker, const fool::SymbolT
 
 /// HIR -> MIR -> LLVM IR for the checked module. A verifier failure is a compiler bug and is reported as an error.
 fool::llvm::EmitResult emit_llvm(const fool::TypeCheckerPass2& checker, const fool::SymbolTablePass0& pass0, fool::DiagnosticEngine& diag,
-                                 const std::string& module_name, std::span<const fool::hir::ModuleContext> imported = {}) {
+                                 const std::string& module_name, std::span<const fool::hir::ModuleContext> imported = {},
+                                 int init_priority = 1000) {
     const fool::mir::Module module = fool::mir::lower(lower_checked(checker, pass0, diag, imported));
     for (const std::string& problem : fool::mir::verify(module)) diag.error(fool::SourceSpan{}, "internal error: invalid MIR: " + problem);
     fool::llvm::EmitOptions emit_options;
     emit_options.m_module_name = module_name;
+    emit_options.m_init_priority = init_priority;
     return fool::llvm::emit(module, emit_options);
 }
 
@@ -197,6 +199,13 @@ std::vector<std::string> unreachable_problems(const std::vector<ModuleIR>& modul
     std::vector<std::string> pending{main_symbol};
     std::vector<std::string> not_emitted;
     std::vector<std::string> undefined;
+    // Each module's run-time global initializers run before `main`: they and what they call must be emitted too.
+    for (const ModuleIR& module : modules) {
+        const std::string& init = module.m_result.m_init_symbol;
+        if (init.empty() || !seen.insert(init).second) continue;
+        if (const auto it = skipped.find(init); it != skipped.end()) not_emitted.push_back("\n  " + init + ": " + it->second->m_reason);
+        else pending.push_back(init);
+    }
     while (!pending.empty()) {
         const std::string symbol = pending.back();
         pending.pop_back();
@@ -457,8 +466,23 @@ bool read_file(const fs::path& path, std::string& out) {
 // File mode
 // ---------------------------------------------------------------------------------------------
 
-/// Lex, parse, prune and check one file on its own. Imports are not resolved in this mode, so
-/// checks that need symbols from other files are skipped rather than guessed.
+/// Whether a file imports anything (also inside top-level `@if` blocks).
+bool has_imports(const std::vector<fool::DeclNode*>& decls) {
+    for (fool::DeclNode* decl : decls) {
+        if (dynamic_cast<fool::ImportDeclNode*>(decl) != nullptr) return true;
+        if (auto* block = dynamic_cast<fool::ConditionalDeclBlock*>(decl)) {
+            for (const fool::ConditionalDeclBranch& branch : block->m_branches) {
+                if (has_imports(branch.m_declarations)) return true;
+            }
+        }
+    }
+    return false;
+}
+
+void check_file_with_imports(const fs::path& path, fool::DiagnosticEngine& diag, const Options& options);
+
+/// Lex, parse, prune and check one file on its own. A file that imports is checked as `--build` loads it: with the modules
+/// it imports (and its `.fo`/`.fl` partner), so calls on their classes are checked too.
 void check_single_file(const fs::path& path, const std::string& source, const fool::TargetConfig& target,
                        fool::DiagnosticEngine& diag, const Options& options) {
     diag.set_current_file(path.string());
@@ -491,6 +515,12 @@ void check_single_file(const fs::path& path, const std::string& source, const fo
         graph.place_in_module(module, path);
     }
     if (diag.has_errors()) return; // do not run semantic checks on a broken tree
+    // A platform file for another target (`ffi@darwin.fex` checked for linux) is checked alone: its target-gated externs are
+    // pruned, so with its imports loaded its calls would look undeclared.
+    if (has_imports(module->m_declarations) && target.file_applies(path)) {
+        check_file_with_imports(path, diag, options);
+        return;
+    }
 
     fool::SymbolTablePass0 pass0(target, diag);
     pass0.define_parameters(module->m_parameters);
@@ -667,12 +697,9 @@ check_module_group(const fool::ModuleGraphPass1& graph, const fool::ModuleNode& 
         for (const fool::ResolvedImportTarget& target_module : resolved->m_targets) {
             auto it = built.find(target_module.m_module);
             table->add_import(imp, target_module.m_module, it != built.end() ? it->second->m_table.get() : nullptr, target_module.m_units);
-            if (imp->m_friend) table->add_friend(imp, target_module.m_units, false);
         }
-        if (imp->m_friend) table->add_friend(imp, resolved->m_friend_units, true);
     }
     table->check_selective_imports();
-    table->check_friend_names();
     auto checked = std::make_unique<CheckedModule>();
     checked->m_checker = std::make_unique<fool::TypeCheckerPass2>(*table, diag);
     fool::TypeCheckerPass2& checker = *checked->m_checker;
@@ -708,7 +735,8 @@ check_module_group(const fool::ModuleGraphPass1& graph, const fool::ModuleNode& 
     }
     if (options.m_ir_sink != nullptr && !diag.has_errors()) {
         std::string name(fool::StringInterner::get().resolve(node.m_name));
-        fool::llvm::EmitResult result = emit_llvm(checker, *table, diag, name, imported);
+        // Modules arrive in build order, so a module's global initializers run after those of the modules it imports.
+        fool::llvm::EmitResult result = emit_llvm(checker, *table, diag, name, imported, 1000 + static_cast<int>(options.m_ir_sink->size()));
         if (!diag.has_errors()) options.m_ir_sink->push_back({std::move(name), std::move(result)});
     }
     if (options.m_emit_llvm && !diag.has_errors()) {
@@ -719,6 +747,69 @@ check_module_group(const fool::ModuleGraphPass1& graph, const fool::ModuleNode& 
     }
     checked->m_table = std::move(table);
     return checked;
+}
+
+/// `foolc file.fl` for a file that imports: the file's module is loaded with everything it imports, as `--build` does (without
+/// its build steps), the imported modules are checked first, then the file's module with the options asked for.
+void check_file_with_imports(const fs::path& path, fool::DiagnosticEngine& diag, const Options& options) {
+    fool::Arena arena;
+    fool::ModuleGraphPass1 graph(arena, diag, options.m_target);
+    for (const fs::path& root : options.m_roots) graph.add_search_path(root);
+    graph.set_cache(options.m_cache.get());
+    graph.set_std_root(options.m_std_root);
+    graph.set_resolve_options(options.m_resolve);
+    {
+        std::error_code ignored;
+        graph.add_project(graph.project_dir_of(fs::absolute(path, ignored).parent_path()));
+    }
+    graph.index_search_paths();
+    // The unit's main files (`file.fo`, `file.fl` for `file@posix.fl`); a part (`m.p.fl`) is checked without them.
+    if (const fool::SourceFileName name = fool::parse_source_file_name(path); name.m_error.empty() && name.m_part.empty()) {
+        for (const char* extension : {".fo", ".fl"}) {
+            const fs::path partner = path.parent_path() / (name.m_stem + extension);
+            std::error_code ignored;
+            if (!fs::equivalent(partner, path, ignored) && fs::exists(partner, ignored)) graph.add_source_file(partner);
+        }
+    }
+    graph.add_source_file(path);
+    bool graph_ok = !diag.has_errors();
+    graph_ok = graph.resolve_imports() && graph_ok;
+    graph_ok = graph.expand_macros() && graph_ok;
+    graph_ok = graph.sort_topological() && graph_ok;
+    if (!graph_ok) return;
+
+    const fool::ModuleNode* entry_module = nullptr;
+    for (fool::SymbolID id : graph.get_compilation_order()) {
+        for (const fool::ModuleFile& file : graph.get_module(id)->m_files) {
+            std::error_code ignored;
+            if (fs::equivalent(file.m_path, path, ignored)) entry_module = graph.get_module(id);
+        }
+    }
+    if (entry_module == nullptr) return;
+    std::set<fool::SymbolID> needed{entry_module->m_name};
+    std::vector<fool::SymbolID> pending{entry_module->m_name};
+    while (!pending.empty()) {
+        const fool::ModuleNode* node = graph.get_module(pending.back());
+        pending.pop_back();
+        for (fool::SymbolID dependency : node->m_dependencies) {
+            if (needed.insert(dependency).second) pending.push_back(dependency);
+        }
+    }
+
+    // The imported modules are only checked: what was asked for (dumps, IR) is printed for the file's own module.
+    Options quiet = options;
+    quiet.m_dump_calls = quiet.m_dump_types = quiet.m_dump_reflection = false;
+    quiet.m_dump_hir = quiet.m_dump_mir = quiet.m_emit_llvm = false;
+    quiet.m_ir_sink = nullptr;
+    std::vector<std::unique_ptr<CheckedModule>> owned;
+    std::unordered_map<fool::SymbolID, const CheckedModule*> built;
+    for (fool::SymbolID id : graph.get_compilation_order()) {
+        if (!needed.contains(id)) continue;
+        const bool is_entry = id == entry_module->m_name;
+        owned.push_back(check_module_group(graph, *graph.get_module(id), {}, options.m_target, diag, is_entry ? options : quiet, built));
+        built[id] = owned.back().get();
+        if (diag.has_errors()) return;
+    }
 }
 
 int run_project_mode(const Options& options) {

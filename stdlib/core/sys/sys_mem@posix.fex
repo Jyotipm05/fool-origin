@@ -8,9 +8,19 @@ fn c_mmap(addr: *void, length: usize, prot: i32, flags: i32, fd: i32, offset: i6
 @extern("C", link_name = "munmap")
 fn c_munmap(addr: *u8, length: usize) -> i32;
 
+// MAP_PRIVATE | MAP_ANONYMOUS: the numbers differ between Linux (0x02 | 0x20) and macOS / the BSDs (0x0002 | 0x1000).
+@target(os = "linux")
+@target(os = "android")
+const MAP_PRIVATE_ANON: i32 = 0x22;
+@target(os = "darwin")
+@target(os = "freebsd")
+@target(os = "openbsd")
+@target(os = "netbsd")
+const MAP_PRIVATE_ANON: i32 = 0x1002;
+
 pub fn os_alloc_pages(bytes: usize) -> *u8 {
-    // PROT_READ | PROT_WRITE (3), MAP_PRIVATE | MAP_ANONYMOUS (0x22)
-    return c_mmap(0 as*void, bytes, 3, 0x22, -1, 0);
+    // PROT_READ | PROT_WRITE (3)
+    return c_mmap(0 as*void, bytes, 3, MAP_PRIVATE_ANON, -1, 0);
 }
 
 pub fn os_free_pages(ptr: *u8, bytes: usize) {

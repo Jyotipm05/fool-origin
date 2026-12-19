@@ -200,7 +200,8 @@ struct ClassInfo {
 };
 
 /// A module-level `var`, `const` or `constx` that some lowered code reads or writes. The backend defines it with its initial value,
-/// which HIR keeps only when it is a literal (a number, a bool, a string, `null`, or a negated number): m_problem says why not.
+/// which HIR keeps when it is a literal (a number, a bool, a string, `null`, or a negated number) or folds to one. Any other initial
+/// value is computed at run time, before `main`, by the module's `__init_globals` function (m_runtime_init).
 struct GlobalInfo {
     // 1. Member variables
     SymbolID m_name{INVALID_SYMBOL_ID};          ///< the key HIR expressions use: `LIMIT`, or `ns::LIMIT` inside a namespace
@@ -213,8 +214,12 @@ struct GlobalInfo {
     int64_t m_int{0};
     double m_float{0.0};
     std::string m_text;
-    std::string m_problem;                       ///< why the initial value is not known (empty when it is, or when there is none)
+    bool m_runtime_init{false};                  ///< the initial value is computed before `main` (stored zeros until then)
+    std::string m_problem;                       ///< why the global cannot be defined (empty when it can)
 };
+
+/// The name of the function, without a declaration, that computes a module's run-time global initial values in dependency order.
+inline constexpr const char* GLOBAL_INIT_FUNCTION = "__init_globals";
 
 /// One variant of an enum and the types of its payload (empty for `Mode::Read`).
 struct EnumVariantInfo {

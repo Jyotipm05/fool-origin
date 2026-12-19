@@ -1,9 +1,11 @@
-// A build stops when `main` reaches a function the backend cannot emit yet: here a global with a computed initial value.
+// A build stops when `main` reaches a function the backend cannot emit yet: here a lambda passed to a C function.
 
-const COMPUTED: i32 = 2 + 3;
+@extern("C", link_name = "qsort_like")
+fn sort_with(compare: fn(i32, i32) -> i32);
 
 fn not_yet() -> i32 {
-    return COMPUTED;
+    sort_with((a: i32, b: i32) -> i32 { return a - b; });
+    return 5;
 }
 
 fn helper() -> i32 {

@@ -300,8 +300,7 @@ void Parser::collect_import_aliases() {
     // Types and `::` paths are written with the alias in this file, and every other part of the compiler knows them by the name
     // they were declared with: rename them here, where the syntax says that a name is a type or a path.
     for (size_t i = 0; i + 1 < m_tokens.size(); ++i) {
-        if ((m_tokens[i].m_kind != TokenKind::HashImport && m_tokens[i].m_kind != TokenKind::HashFriend) ||
-            m_tokens[i + 1].m_kind != TokenKind::OpenBrace) continue;
+        if (m_tokens[i].m_kind != TokenKind::HashImport || m_tokens[i + 1].m_kind != TokenKind::OpenBrace) continue;
         std::vector<SymbolID> names;
         size_t at = i + 2;
         for (; at < m_tokens.size() && m_tokens[at].m_kind != TokenKind::CloseBrace; ++at) {
@@ -325,9 +324,8 @@ SymbolID Parser::unaliased(SymbolID name) const {
 }
 
 ImportDeclNode* Parser::parse_import() {
-    const bool is_friend = advance().m_kind == TokenKind::HashFriend; // '#import' or '#friend'
+    advance(); // '#import'
     auto* import_decl = m_arena.create<ImportDeclNode>();
-    import_decl->m_friend = is_friend;
     if (match(TokenKind::OpenBrace)) {
         // `{a, b} from path`
         import_decl->m_selective = true;
@@ -340,7 +338,7 @@ ImportDeclNode* Parser::parse_import() {
             if (!match(TokenKind::Comma)) break;
         }
         consume(TokenKind::CloseBrace, "Expected '}' after the imported names");
-        if (import_decl->m_names.empty()) error_here(std::string(is_friend ? "'#friend { }'" : "'#import { }'") + " names nothing to import");
+        if (import_decl->m_names.empty()) error_here("'#import { }' names nothing to import");
         import_decl->m_aliases.assign(import_decl->m_names.size(), INVALID_SYMBOL_ID);
         if (match(TokenKind::KwAs)) {
             // `as {x, y}`: the first aliases rename the first names; names without an alias keep theirs
@@ -405,53 +403,8 @@ ImportDeclNode* Parser::parse_import() {
         }
         consume(TokenKind::Greater, "Expected '>' to close import template arguments");
     }
-    consume(TokenKind::Semicolon, is_friend ? "Expected ';' after #friend" : "Expected ';' after #import");
+    consume(TokenKind::Semicolon, "Expected ';' after #import");
     return import_decl;
-}
-
-GrantDeclNode* Parser::parse_grant() {
-    advance(); // '#grant'
-    auto* grant = m_arena.create<GrantDeclNode>();
-    if (match(TokenKind::OpenBrace)) {
-        while (!check(TokenKind::CloseBrace) && !is_at_end()) {
-            if (!is_name_token(current())) {
-                error_here("Expected a name to grant, found '" + describe(current()) + "'");
-                break;
-            }
-            grant->m_names.push_back(StringInterner::get().intern(std::string(advance().m_raw_lexeme)));
-            if (!match(TokenKind::Comma)) break;
-        }
-        consume(TokenKind::CloseBrace, "Expected '}' after the granted names");
-        if (grant->m_names.empty()) error_here("'#grant { }' names nothing");
-        if (check(TokenKind::Identifier) && current().m_raw_lexeme == "to") {
-            advance();
-        } else {
-            error_here("Expected 'to' and the modules after the granted names");
-        }
-    }
-    // The modules: `a:b`, `a:*` (every module below `a`) or `*` (any module), separated by commas.
-    while (!is_at_end()) {
-        std::string name;
-        while (true) {
-            if (check(TokenKind::Star)) {
-                advance();
-                name += "*";
-                break;
-            }
-            if (!is_name_token(current())) {
-                error_here("Expected a module name to grant to, found '" + describe(current()) + "'");
-                synchronize_declaration();
-                return nullptr;
-            }
-            name += std::string(advance().m_raw_lexeme);
-            if (!match(TokenKind::Colon)) break;
-            name += ":";
-        }
-        grant->m_modules.push_back(StringInterner::get().intern(name));
-        if (!match(TokenKind::Comma)) break;
-    }
-    consume(TokenKind::Semicolon, "Expected ';' after #grant");
-    return grant;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -901,7 +854,7 @@ DeclNode* Parser::parse_declaration() {
             advance();
         }
         if (check(TokenKind::KwModule)) error_here("'" + keyword + "' cannot be applied to 'module'");
-        if (!is_pub && (check(TokenKind::HashImport) || check(TokenKind::HashFriend) || check(TokenKind::HashGrant))) {
+        if (!is_pub && check(TokenKind::HashImport)) {
             error_here("'" + keyword + "' cannot be applied to '" + describe(current()) + "'; write 'pub #import' to pass imported names on");
             is_pkg = is_mod = false;
         }
@@ -919,15 +872,14 @@ DeclNode* Parser::parse_declaration() {
             decl = parse_import();
             break;
         case TokenKind::HashFriend:
-            if (is_pub) error_here("'#friend' cannot be re-exported: write 'pub #import' to pass the names on");
-            decl = parse_import();
-            is_pub = false;
-            break;
-        case TokenKind::HashGrant:
-            if (is_pub) error_here("'pub' cannot be applied to '#grant'");
-            decl = parse_grant();
-            is_pub = false;
-            break;
+        case TokenKind::HashGrant: {
+            // Removed (D5): one error, and the directive is skipped to its ';' so nothing else is reported for it.
+            error_here("'" + std::string(current().m_raw_lexeme) +
+                       "' is removed: share members with `pkg` (visible in the package) or a `pkg interface`");
+            while (!is_at_end() && !check(TokenKind::Semicolon)) advance();
+            match(TokenKind::Semicolon);
+            return nullptr;
+        }
         case TokenKind::KwNamespace:
             advance();
             decl = parse_namespace(is_pub, is_pkg, is_mod);
@@ -1759,9 +1711,26 @@ ClassDeclNode* Parser::parse_class(bool is_struct) {
         const bool is_pub = wrote_pub || (is_struct && !wrote_priv && !wrote_mod && !wrote_pkg);
         const bool is_mod = wrote_mod;
         const bool is_pkg = wrote_pkg;
+        // `virtual` / `override` / `shadow` / `final` before `fn` (contextual words: a field may still be named `virtual`)
+        bool wrote_virtual = false, wrote_override = false, wrote_shadow = false, wrote_final = false;
+        const auto is_dispatch_word = [&]() {
+            return (check_identifier("virtual") || check_identifier("override") || check_identifier("shadow") || check_identifier("final")) &&
+                   peek().m_kind != TokenKind::Colon && peek().m_kind != TokenKind::OpenParen;
+        };
+        while (is_dispatch_word()) {
+            const std::string word(StringInterner::get().resolve(current().m_symbol_id));
+            bool& flag = word == "virtual" ? wrote_virtual : word == "override" ? wrote_override : word == "shadow" ? wrote_shadow : wrote_final;
+            if (flag) error_here("'" + word + "' is written twice");
+            flag = true;
+            advance();
+        }
+        const bool wrote_dispatch = wrote_virtual || wrote_override || wrote_shadow || wrote_final;
         const bool is_static = match(TokenKind::KwStatic);
         bool is_async = check(TokenKind::KwAsync);
         if (is_async) advance();
+        if (wrote_dispatch && (is_static || !check(TokenKind::KwFn))) {
+            error_here("'virtual', 'override', 'shadow' and 'final' apply to a method: write them right before 'fn' of a method with a receiver");
+        }
         if (is_static && (check(TokenKind::KwVar) || check(TokenKind::KwConst) || check(TokenKind::KwConstx))) {
             // `static var count: i64 = 0;` is a variable of the type: a module-level variable that is reached as `Class::count`.
             if (VarDeclNode* var = parse_var_decl()) {
@@ -1795,6 +1764,10 @@ ClassDeclNode* Parser::parse_class(bool is_struct) {
                 fn->m_is_pub = is_pub;
                 fn->m_is_mod = is_mod;
                 fn->m_is_pkg = is_pkg;
+                fn->m_is_virtual = wrote_virtual;
+                fn->m_is_override = wrote_override;
+                fn->m_is_shadow = wrote_shadow;
+                fn->m_is_final = wrote_final;
                 // The receiver tells a method from a static function; `static` makes the second kind easy to see.
                 if (is_static && fn->m_receiver.m_kind != ReceiverKind::None) {
                     error(fn->m_span, "a 'static fn' has no receiver: remove 'static' or the 'this' parameter of '" + std::string(StringInterner::get().resolve(fn->m_name)) + "'");

@@ -322,17 +322,17 @@ namespace fool {
 
     bool TypeCheckerPass2::sees_private_members(const ClassDeclNode *cls) const {
         // A private member (a class's without `pub`, a struct's written `priv`) is usable in the type's file unit (its `.fo`, `.fl` and
-        // `.fex`) and in the units that `#friend` it. `pub` on the type itself does not change that, unlike `pub namespace`.
+        // `.fex`). `pub` on the type itself does not change that, unlike `pub namespace`.
         if (cls == nullptr || cls->m_file.empty() || is_own_code(cls)) return true;
         const std::string viewing = m_diag.current_file();
         if (viewing.empty() || unit_key(cls->m_file) == unit_key(viewing)) return true;
-        return m_pass0.friend_sees(cls->m_file, cls->m_name, viewing);
+        return false;
     }
 
     std::string TypeCheckerPass2::private_member_advice(const ClassDeclNode *cls, const std::string_view use) const {
         const std::string file = std::filesystem::path(std::string(cls->m_file)).filename().string();
         return " is private to '" + file + "'; " + (cls->m_is_struct ? "remove `priv`" : std::string("declare it `pub` inside the class")) +
-               " (or `mod` for this module), or write '#friend' for its file, to " + std::string(use) + " it here";
+               " (or `mod` for this module, `pkg` for its package), or share it through a `pkg interface`, to " + std::string(use) + " it here";
     }
 
     namespace {
@@ -445,7 +445,7 @@ namespace fool {
             check_access(method, span, "method", method_name);
             return;
         }
-        // Like a field: without `pub` a method is private to its class's file unit (and the units that `#friend` it).
+        // Like a field: without `pub` a method is private to its class's file unit.
         if (method->m_file.empty() || sees_private_members(cls)) return;
         bool settled = false;
         if (check_method_ceiling(method, cls, method_name, span, settled) || settled) return;
@@ -745,12 +745,85 @@ namespace fool {
         }
     }
 
+    /// `virtual` / `override` / `shadow` / `final` (section 1b): checked only, dispatch is still static. A method that has the name of a
+    /// method of a base class says what it means: `override` for a virtual one, `shadow` for a non-virtual one; `virtual` starts at the
+    /// root of a hierarchy, where the vptr can sit at offset 0.
+    void TypeCheckerPass2::check_dispatch_modifiers(const ClassDeclNode *cls) const {
+        const std::string owner = name_of(cls->m_name);
+        for (const FunctionDeclNode *method: cls->m_methods) {
+            if (method->m_is_ctor || method->m_is_dtor) continue;
+            const std::string name = name_of(method->m_name);
+            const bool has_receiver = method->m_receiver.m_kind != ReceiverKind::None;
+            const bool any = method->m_is_virtual || method->m_is_override || method->m_is_shadow || method->m_is_final;
+            if (any && cls->m_is_struct && !method->m_is_shadow) {
+                m_diag.error(method->m_span, "'" + name + "': a struct has no vtable, so its methods cannot be 'virtual', 'override' or 'final' (use a class)");
+                continue;
+            }
+            if (method->m_is_virtual && method->m_is_override) {
+                m_diag.error(method->m_span, "'" + name + "': 'override' keeps the method virtual, remove 'virtual'");
+                continue;
+            }
+            if (method->m_is_shadow && (method->m_is_virtual || method->m_is_override || method->m_is_final)) {
+                m_diag.error(method->m_span, "'" + name + "': 'shadow' hides a non-virtual method and cannot be combined with 'virtual', 'override' or 'final'");
+                continue;
+            }
+            if (method->m_is_final && !method->m_is_override) {
+                m_diag.error(method->m_span, "'" + name + "': 'final' ends a chain of overrides, write 'override final'");
+                continue;
+            }
+            // Static functions (no receiver) are reached by `Type::name`, so a derived class may reuse a base's name freely.
+            if (!has_receiver) {
+                if (any) m_diag.error(method->m_span, "'" + name + "' has no receiver: 'virtual', 'override', 'shadow' and 'final' apply to methods");
+                continue;
+            }
+            // the nearest method of the same name in the chain of base classes
+            const FunctionDeclNode *inherited = nullptr;
+            const ClassDeclNode *holder = nullptr;
+            const ClassDeclNode *walk = m_pass0.base_class(cls);
+            for (int depth = 0; walk != nullptr && walk != cls && inherited == nullptr && depth < 64; ++depth) {
+                for (const FunctionDeclNode *candidate: walk->m_methods) {
+                    if (candidate->m_name == method->m_name && !candidate->m_is_ctor && !candidate->m_is_dtor &&
+                        candidate->m_receiver.m_kind != ReceiverKind::None) {
+                        inherited = candidate;
+                        holder = walk;
+                        break;
+                    }
+                }
+                walk = m_pass0.base_class(walk);
+            }
+            if (inherited == nullptr) {
+                if (method->m_is_override) m_diag.error(method->m_span, "'" + name + "' is marked 'override' but no base class of '" + owner + "' has a virtual method '" + name + "'");
+                else if (method->m_is_shadow) m_diag.error(method->m_span, "'" + name + "' is marked 'shadow' but no base class of '" + owner + "' has a method '" + name + "' to hide");
+                else if (method->m_is_virtual && cls->m_base != nullptr) {
+                    m_diag.error(method->m_span, "'virtual' may only be introduced in a class without a base class (the vptr sits at offset 0, so '&" + owner +
+                                                 "' to a base stays free); '" + name + "' is in '" + owner + "', which derives from a class");
+                }
+                continue;
+            }
+            const std::string where = name_of(holder->m_name) + "::" + name;
+            const bool inherited_has_receiver = inherited->m_receiver.m_kind != ReceiverKind::None;
+            const bool inherited_virtual = inherited->m_is_virtual || inherited->m_is_override;
+            if (inherited->m_is_final) {
+                m_diag.error(method->m_span, "'" + where + "' is 'final': '" + owner + "' cannot override or hide it");
+            } else if (inherited_virtual && has_receiver && inherited_has_receiver) {
+                if (method->m_is_shadow) m_diag.error(method->m_span, "'" + where + "' is virtual: it is overridden, not shadowed, write 'override'");
+                else if (method->m_is_virtual) m_diag.error(method->m_span, "'" + where + "' is already virtual: write 'override', not 'virtual'");
+                else if (!method->m_is_override) m_diag.error(method->m_span, "'" + name + "' overrides the virtual '" + where + "': write 'override'");
+            } else {
+                if (method->m_is_override) m_diag.error(method->m_span, "'" + where + "' is not virtual, so there is nothing to override (write 'shadow' to hide it)");
+                else if (method->m_is_virtual) m_diag.error(method->m_span, "'" + name + "' hides the non-virtual '" + where + "': write 'shadow' ('virtual' starts only at the root of a hierarchy)");
+                else if (!method->m_is_shadow) m_diag.error(method->m_span, "'" + name + "' hides '" + where + "', which is not virtual: write 'shadow'");
+            }
+        }
+    }
+
     void TypeCheckerPass2::check_type_declarations() const {
         for (DeclNode *decl: m_pass0.active_declarations()) {
             use_file(m_diag, decl);
             if (const auto *cls = dynamic_cast<ClassDeclNode *>(decl)) {
                 std::set<SymbolID> fields;
                 if (cls->m_base != nullptr) check_base_class(cls);
+                check_dispatch_modifiers(cls);
                 for (const ParameterDecl &field: cls->m_fields) {
                     check_type_access(field.m_type, field.m_span, cls);
                     if (field.m_name == StringInterner::get().intern("super") && (cls->m_base == nullptr || &field != &cls->m_fields.front())) {

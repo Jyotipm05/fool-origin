@@ -1,0 +1,124 @@
+# Builds foolc and runs ctest on Windows (clang, MSVC target), Linux and macOS, plus ASan and UBSan builds on Linux.
+# foolc does not link LLVM libraries; clang (>= 17, with clang-scan-deps for C++ modules) builds it, and the run/programs
+# test groups need a clang at test time to link the programs foolc emits.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  LLVM_VERSION: "19"
+
+jobs:
+  linux:
+    name: Linux (clang ${{ matrix.preset }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [default, asan, ubsan]
+    steps:
+      # The repository uses SHA-256 object IDs, and actions/checkout always creates a SHA-1 repository, so it cannot fetch the
+      # commit. Fetch it into a SHA-256 repository instead (the token goes in a header, not into .git/config).
+      - name: Checkout (SHA-256 repository)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          AUTH="$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch --no-tags --depth=1 origin "${{ github.sha }}"
+          git checkout --detach FETCH_HEAD
+      - name: Install LLVM, Ninja and CMake
+        run: |
+          wget -qO llvm.sh https://apt.llvm.org/llvm.sh
+          sudo bash llvm.sh "$LLVM_VERSION"
+          sudo apt-get install -y ninja-build clang-tools-"$LLVM_VERSION"
+          pip install --user "cmake>=3.28"
+          # The tests look for `clang` on PATH.
+          sudo ln -sf "/usr/bin/clang-$LLVM_VERSION" /usr/local/bin/clang
+          sudo ln -sf "/usr/bin/clang++-$LLVM_VERSION" /usr/local/bin/clang++
+          sudo ln -sf "/usr/bin/clang-scan-deps-$LLVM_VERSION" /usr/local/bin/clang-scan-deps
+      - name: Configure
+        run: cmake --preset ${{ matrix.preset }} -DCMAKE_CXX_COMPILER=clang++
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+      - name: Test
+        run: ctest --preset ${{ matrix.preset }}
+
+  macos:
+    name: macOS (clang)
+    runs-on: macos-15
+    steps:
+      # The repository uses SHA-256 object IDs, and actions/checkout always creates a SHA-1 repository, so it cannot fetch the
+      # commit. Fetch it into a SHA-256 repository instead (the token goes in a header, not into .git/config).
+      - name: Checkout (SHA-256 repository)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          AUTH="$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch --no-tags --depth=1 origin "${{ github.sha }}"
+          git checkout --detach FETCH_HEAD
+      - name: Install LLVM, Ninja and CMake
+        run: |
+          brew install llvm@"$LLVM_VERSION" ninja cmake
+          LLVM_PREFIX="$(brew --prefix llvm@"$LLVM_VERSION")"
+          echo "$LLVM_PREFIX/bin" >> "$GITHUB_PATH"
+          echo "LLVM_PREFIX=$LLVM_PREFIX" >> "$GITHUB_ENV"
+          # Homebrew's clang (and clang-scan-deps, which CMake runs for C++ modules) does not find the macOS SDK by itself:
+          # without it libc++ fails on 'xlocale.h'. CMAKE_OSX_SYSROOT adds -isysroot to every command; SDKROOT covers the rest.
+          echo "SDKROOT=$(xcrun --show-sdk-path)" >> "$GITHUB_ENV"
+      - name: Configure
+        run: |
+          cmake --preset default -DCMAKE_CXX_COMPILER="$LLVM_PREFIX/bin/clang++" -DCMAKE_OSX_SYSROOT="$SDKROOT" \
+            -DCMAKE_EXE_LINKER_FLAGS="-L$LLVM_PREFIX/lib/c++ -Wl,-rpath,$LLVM_PREFIX/lib/c++"
+      - name: Build
+        run: cmake --build --preset default
+      - name: Test
+        run: ctest --preset default
+
+  windows:
+    name: Windows (clang, MSVC target)
+    runs-on: windows-2022
+    steps:
+      # The repository uses SHA-256 object IDs, and actions/checkout always creates a SHA-1 repository, so it cannot fetch the
+      # commit. Fetch it into a SHA-256 repository instead (the token goes in a header, not into .git/config).
+      - name: Checkout (SHA-256 repository)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          AUTH="$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch --no-tags --depth=1 origin "${{ github.sha }}"
+          git checkout --detach FETCH_HEAD
+      - name: Set up the MSVC environment (headers, libraries, link.exe)
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Install LLVM and Ninja
+        shell: pwsh
+        run: |
+          choco install llvm --version=19.1.7 -y --no-progress --allow-downgrade
+          choco install ninja -y --no-progress
+          "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Configure
+        shell: pwsh
+        run: cmake --preset default -DCMAKE_CXX_COMPILER=clang++
+      - name: Build
+        shell: pwsh
+        run: cmake --build --preset default
+      - name: Test
+        shell: pwsh
+        run: ctest --preset default
