@@ -953,7 +953,7 @@ namespace fool {
     }
 
     /// Coherence of `impl Interface for Type` (roadmap section 1b, phase A1):
-    /// - `impl I for T;` (the promise) is written in a `.fo` and an `impl I for T { ... }` block (the functions) in a `.fl`;
+    /// - `impl I for T;` (the promise) is written in a `.fo`; the `impl I for T { ... }` block (the functions) in the `.fo` or a `.fl`;
     /// - every declaration has its block in the module, and a module writes each block and each declaration once;
     /// - orphan rule: the `impl` is in the package that declares the interface or the type (the standard library owns the scalars),
     ///   so two packages can never give the same type two different promises of one interface.
@@ -966,8 +966,6 @@ namespace fool {
 
             if (impl->m_is_declaration && !impl->m_file.empty() && !has_extension(*impl, ".fo")) {
                 m_diag.error(impl->m_span, "'impl " + pair + ";' declares the promise in a .fo; in a .fl write the block 'impl " + pair + " { ... }'");
-            } else if (!impl->m_is_declaration && has_extension(*impl, ".fo")) {
-                m_diag.error(impl->m_span, "the block of 'impl " + pair + "' has function bodies, which belong in the .fl; the .fo declares it as 'impl " + pair + ";'");
             }
 
             auto &seen = impl->m_is_declaration ? declarations : blocks;

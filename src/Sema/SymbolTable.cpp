@@ -407,6 +407,7 @@ bool SymbolTablePass0::select_branch_conditions(const std::vector<ExprNode*>& co
 void SymbolTablePass0::collect_declarations(const ModuleAST* module, SymbolID section) {
     if (section != INVALID_SYMBOL_ID) m_own_module = section;
     m_files.push_back(module);
+    if (module->m_prefix != INVALID_SYMBOL_ID) m_module_prefix = module->m_prefix;   // only the main `.fo` keeps one (module graph)
     for (const MacroDef& macro : module->m_macros) m_macros[macro.m_name].push_back(&macro);
     for (DeclNode* decl : module->m_declarations) {
         collect_one(decl, section);
@@ -596,14 +597,25 @@ void SymbolTablePass0::add_import(const ImportDeclNode* decl, SymbolID module, c
     imp.m_table = table;
     imp.m_decl = decl;
     imp.m_alias = decl->m_segments.empty() ? INVALID_SYMBOL_ID : decl->m_segments.back();
-    // Another package is reached through its prefix (`shapes::area`), and so is any import written `as p`; `{a} from` and
-    // `* from` bring names in without one. The standard library stays unqualified until its prelude exists.
-    const SymbolID chosen = decl->m_prefix != INVALID_SYMBOL_ID ? decl->m_prefix : prefix;
-    if (chosen != INVALID_SYMBOL_ID) {
+    // The prefix code writes before the import's names: the import's own `as p`; else the package prefix of another package
+    // followed by the module's `#prefix` (`shapes::geometry`), either alone, or none. A module adds no prefix of its own
+    // without `#prefix` (not even its name). `{a} from` and `* from` bring names in without one. The standard library keeps
+    // its names unqualified (and its modules still answer to their last path segment).
+    const std::string_view target = text_of(module);
+    const bool standard_library = decl->m_prefix == INVALID_SYMBOL_ID && (target == "std" || target.starts_with("std:"));
+    if (!standard_library) {
+        SymbolID chosen = decl->m_prefix;
+        if (chosen == INVALID_SYMBOL_ID) {
+            const SymbolID own = table != nullptr ? table->module_prefix() : INVALID_SYMBOL_ID;
+            if (prefix != INVALID_SYMBOL_ID && own != INVALID_SYMBOL_ID) {
+                chosen = StringInterner::get().intern(std::string(text_of(prefix)) + "::" + std::string(text_of(own)));
+            } else {
+                chosen = prefix != INVALID_SYMBOL_ID ? prefix : own;
+            }
+        }
         imp.m_alias = chosen;
-        const bool standard_library = decl->m_prefix == INVALID_SYMBOL_ID && text_of(prefix) == "std";
-        imp.m_strict_alias = !standard_library;
-        imp.m_qualified_only = !standard_library && !decl->m_selective && !decl->m_star;
+        imp.m_strict_alias = true;
+        imp.m_qualified_only = chosen != INVALID_SYMBOL_ID && !decl->m_selective && !decl->m_star;
     }
     imp.m_units = std::move(units);
     imp.m_selective = decl->m_selective;
@@ -704,6 +716,27 @@ bool alias_matches(const ImportedModule& imp, std::string_view alias_text) {
     if (imp.m_strict_alias) return false;
     const std::string_view full = text_of(imp.m_name);
     return full == alias_text || last_segment(full) == alias_text;
+}
+
+/// How many leading segments of `path` are the import's prefix (`shapes::geometry::area` -> 2); 0 when they are not, or
+/// when nothing would be left after them.
+size_t prefix_length(const ImportedModule& imp, const std::vector<SymbolID>& path) {
+    if (imp.m_alias != INVALID_SYMBOL_ID) {
+        const std::string_view alias = text_of(imp.m_alias);
+        size_t count = 0, at = 0;
+        bool same = true;
+        while (same) {
+            const size_t end = alias.find("::", at);
+            const std::string_view part = alias.substr(at, end == std::string_view::npos ? std::string_view::npos : end - at);
+            same = count < path.size() && text_of(path[count]) == part;
+            ++count;
+            if (end == std::string_view::npos) break;
+            at = end + 2;
+        }
+        if (same && count < path.size()) return count;
+    }
+    if (!imp.m_strict_alias && path.size() >= 2 && alias_matches(imp, text_of(path[0]))) return 1;
+    return 0;
 }
 
 } // namespace
@@ -850,9 +883,8 @@ void SymbolTablePass0::resolve_type_paths() const {
             const DeclNode* decl = nullptr;
             if (type->m_path.size() >= 2) {
                 // `shapes::Point`: the type of the import reached through that prefix
-                const std::string_view prefix = text_of(type->m_path.front());
                 for (const ImportedModule& imp : m_views) {
-                    if (imp.m_table == nullptr || !alias_matches(imp, prefix)) continue;
+                    if (imp.m_table == nullptr || prefix_length(imp, type->m_path) + 1 != type->m_path.size()) continue;
                     decl = imp.m_table->find_local_class(name);
                     if (decl == nullptr) decl = imp.m_table->find_local_enum(name);
                     if (decl != nullptr && imp.admits(name, decl, true)) break;
@@ -934,6 +966,8 @@ bool SymbolTablePass0::is_import_alias(SymbolID alias) const {
     const std::string_view alias_text = text_of(alias);
     for (const ImportedModule& imp : m_views) {
         if (alias_matches(imp, alias_text)) return true;
+        // the first segment of a longer prefix (`shapes` of `shapes::geometry`)
+        if (imp.m_alias != INVALID_SYMBOL_ID && text_of(imp.m_alias).starts_with(std::string(alias_text) + "::")) return true;
     }
     return false;
 }
@@ -976,9 +1010,16 @@ FunctionDeclNode* SymbolTablePass0::find_namespace_function(const std::vector<Sy
             if (imp.admits(joined, fn)) return fn;
         }
     }
-    if (path.size() >= 3) {
-        // `alias::ns::f`: the first segment names an import, the rest is qualified inside it.
-        return find_function_in_import(path[0], join_path(path, 1));
+    // `prefix::f`, `prefix::ns::f`: the leading segments are an import's prefix, the rest is qualified inside it.
+    for (const ImportedModule& imp : m_views) {
+        const size_t skip = imp.m_table != nullptr ? prefix_length(imp, path) : 0;
+        if (skip == 0) continue;
+        const SymbolID rest = join_path(path, skip);
+        auto it = imp.m_table->m_functions.find(rest);
+        if (it == imp.m_table->m_functions.end()) continue;
+        for (FunctionDeclNode* fn : it->second) {
+            if (imp.admits(rest, fn, true)) return fn;
+        }
     }
     return nullptr;
 }
@@ -999,10 +1040,10 @@ VarDeclNode* SymbolTablePass0::find_namespace_global(const std::vector<SymbolID>
         if (imp.m_table == nullptr) continue;
         if (VarDeclNode* found = in_table(*imp.m_table, joined, &imp)) return found;
     }
-    const std::string_view alias_text = text_of(path[0]);
     for (const ImportedModule& imp : m_views) {
-        if (imp.m_table == nullptr || !alias_matches(imp, alias_text)) continue;
-        if (VarDeclNode* found = in_table(*imp.m_table, join_path(path, 1), &imp, true)) return found;
+        const size_t skip = imp.m_table != nullptr ? prefix_length(imp, path) : 0;
+        if (skip == 0) continue;
+        if (VarDeclNode* found = in_table(*imp.m_table, join_path(path, skip), &imp, true)) return found;
     }
     return nullptr;
 }

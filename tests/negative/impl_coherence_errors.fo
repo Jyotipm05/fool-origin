@@ -1,0 +1,17 @@
+/*
+   Negative test: an `impl Interface for Type` is written once per module (a declaration written in a .fl: tests/project/impl_decl_in_fl).
+*/
+
+interface Marker {
+}
+
+class Square {
+    side: i64;
+}
+
+impl Marker for Square {
+}
+
+impl Marker for Square {        // expect-error: 'impl Marker for Square' is written twice in this module
+}
+

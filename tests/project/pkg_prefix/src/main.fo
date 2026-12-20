@@ -3,6 +3,9 @@
 #import @pack:shapes:area as box;           // box:: in this file
 #import {rect} from @pack:shapes:area;      // rect, without a prefix
 #import * from @pack:geokit:vec;           // every `pub` name, without a prefix
+#import @pack:shapes:solid;                 // `#prefix cube;` there: sh::cube::
+#import geo;                                // `#prefix geometry;` there
+#import measure;                            // the same prefix
 
 struct Point { z: i32; }                   // not gk::Point
 
@@ -10,5 +13,7 @@ fn main() -> i32 {
     var p: gk::Point = gk::Point { x: 2, y: 3 };
     var local = Point { z: 1 };
     var o = origin();
-    return gk::sum(p) + sum(o) + sh::square(2) + box::square(1) + rect(1, 2) + local.z;
+    return gk::sum(p) + sum(o) + sh::square(2) + box::square(1) + rect(1, 2) + local.z
+         + gk::edge::length(p) + gk::edge::UNIT + gk::edge::deep::twice(1)
+         + sh::cube::volume(1) + geometry::area(1, 1) + geometry::perimeter(1, 1);
 }

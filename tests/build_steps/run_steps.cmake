@@ -29,7 +29,7 @@ file(WRITE "${PROJECT}/fool.toml" "${MANIFEST}")
 
 # Runs `foolc --build` on the project; sets BUILD_RC and BUILD_LOG (stdout and stderr).
 function(build)
-    execute_process(COMMAND "${FOOLC}" --build --clang "${CLANG}" ${ARGN} "${PROJECT}/src/main.fl" -o "${EXE}"
+    execute_process(COMMAND "${FOOLC}" --build --clang "${CLANG}" ${ARGN} "${PROJECT}/src/main.fo" -o "${EXE}"
                     WORKING_DIRECTORY "${PROJECT}"
                     OUTPUT_VARIABLE OUT ERROR_VARIABLE ERR RESULT_VARIABLE RC ENCODING UTF-8)
     set(BUILD_RC "${RC}" PARENT_SCOPE)

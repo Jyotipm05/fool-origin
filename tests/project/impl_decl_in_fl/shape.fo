@@ -1,0 +1,9 @@
+pub interface Marker {
+}
+
+pub class Square {
+    side: i64;
+}
+
+impl Marker for Square {
+}
