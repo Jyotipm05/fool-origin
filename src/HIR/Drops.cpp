@@ -110,7 +110,7 @@ struct DropPass::Impl {
         const Type shape = m_module.m_types.get(type);   // a copy: asking the host may intern more types
         DropKind result = DropKind::None;
         if (shape.m_kind == TypeKind::Optional) {
-            if (kind_of(shape.m_inner) != DropKind::None) result = DropKind::Unsupported;
+            result = kind_of(shape.m_inner);   // `Token?` is dropped with its flag: the value only when there is one
         } else if (shape.m_kind == TypeKind::Named) {
             if (m_in_progress.contains(type)) return DropKind::None;
             m_in_progress.insert(type);
@@ -375,6 +375,10 @@ private:
             case ExprKind::Global:
                 if (value && kind(e.m_type) == DropKind::Needs) error(e.m_span, "a global that needs dropping cannot be moved out");
                 return;
+            case ExprKind::Unwrap:
+                // Looking at the value of an optional (a receiver, a field) borrows it; using it as a value takes the whole optional.
+                eval(*e.m_operands[0], value && kind(e.m_type) == DropKind::Needs);
+                return;
             case ExprKind::Field:
                 eval(*e.m_operands[0], false);
                 if (value && kind(e.m_type) == DropKind::Needs) {
@@ -408,6 +412,10 @@ private:
                 eval(*e.m_operands[1], true);
                 return;
             case ExprKind::Binary:
+                if ((e.m_op == TokenKind::EqualEqual || e.m_op == TokenKind::ExclaimEqual) && e.m_operands[1]->m_kind == ExprKind::NullLit) {
+                    eval(*e.m_operands[0], false);   // `a != null` only looks at the flag
+                    return;
+                }
                 if (e.m_op == TokenKind::AmpAmp || e.m_op == TokenKind::PipePipe) {
                     eval(*e.m_operands[0], true);
                     ++m_conditional;
@@ -472,7 +480,24 @@ private:
     }
 
     void glue(std::vector<Stmt>& out, const std::function<ExprPtr()>& place, TypeId type, SourceSpan span) {
-        if (const Type shape = m_module.m_types.get(type); shape.m_kind == TypeKind::Named) {
+        if (const Type shape = m_module.m_types.get(type); shape.m_kind == TypeKind::Optional) {
+            // `if (place != null) { drop the value }`: the value is copied to a temporary that is dropped (the optional is dead after this).
+            if (kind(type) != DropKind::Needs) return;
+            ExprPtr test = make(ExprKind::Binary, simple(TypeKind::Bool), span);
+            test->m_op = TokenKind::ExclaimEqual;
+            test->m_operands.push_back(place());
+            test->m_operands.push_back(make(ExprKind::NullLit, type, span));
+            Stmt branch = make_stmt(StmtKind::If, span);
+            branch.m_expr = std::move(test);
+            const TypeId inner = shape.m_inner;
+            const LocalId value = new_temp(inner);
+            ExprPtr unwrap = make(ExprKind::Unwrap, inner, span);
+            unwrap->m_operands.push_back(place());
+            branch.m_body.push_back(let_stmt(value, std::move(unwrap), span));
+            glue(branch.m_body, [&, value]() { return local_expr(value, span); }, inner, span);
+            out.push_back(std::move(branch));
+            return;
+        } else if (shape.m_kind == TypeKind::Named) {
             if (const EnumInfo* en = m_module.find_enum(shape.m_name)) {
                 if (kind(type) == DropKind::Needs) enum_glue(out, place, *en, span);
                 return;

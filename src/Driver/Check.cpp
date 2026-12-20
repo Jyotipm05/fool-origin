@@ -1,0 +1,356 @@
+//
+// Split out of main.cpp.
+//
+
+/**
+ * @file Check.cpp
+ * @brief The per-module pipeline of every mode (check, drop pass, HIR, MIR, LLVM IR) and the debug dumps.
+ */
+
+module;
+
+#include <algorithm>
+#include <filesystem>
+#include <iostream>
+#include <memory>
+#include <optional>
+#include <ranges>
+#include <set>
+#include <span>
+#include <string>
+#include <system_error>
+#include <unordered_map>
+#include <vector>
+
+module fool.driver.check;
+
+import fool.common;
+import fool.diagnostics;
+import fool.ast;
+import fool.parser;
+import fool.macros;
+import fool.sema;
+import fool.modgraph;
+import fool.borrow;
+import fool.hir;
+import fool.mir;
+import fool.llvm;
+import fool.bmi;
+import fool.driver.options;
+
+namespace fool::driver {
+
+namespace {
+
+namespace fs = std::filesystem;
+
+/// Prints every call whose arguments were bound: parameters in ABI order, each filled by the argument
+/// at the given source position or by the parameter's default.
+void dump_resolved_calls(const fool::TypeCheckerPass2& checker) {
+    auto& interner = fool::StringInterner::get();
+    for (const fool::ResolvedCall& call : checker.resolved_calls()) {
+        const auto& start = call.m_call->m_span.m_start;
+        std::cout << "call " << call.m_display << " (" << start.m_line << ":" << start.m_column << "):";
+        if (call.m_receiver != nullptr) std::cout << " self=receiver";
+        for (const auto& [slot, param] : std::views::zip(call.m_slots, call.m_callee->m_params)) {
+            std::cout << ' ' << interner.resolve(param.m_name) << '=';
+            if (slot.m_is_default) std::cout << "default";
+            else std::cout << "arg" << slot.m_source_index;
+        }
+        std::cout << '\n';
+    }
+}
+
+/// Prints the inferred type of every checked expression, in source order: `line:col-endcol kind type`
+/// (`?` when the type could not be inferred).
+void dump_expression_types(const fool::TypeCheckerPass2& checker) {
+    struct Entry { const fool::ExprNode* m_expr; const fool::StaticType* m_type; };
+    std::vector<Entry> entries;
+    for (const auto& [expr, type] : checker.expression_types()) entries.push_back({expr, &type});
+    std::ranges::sort(entries, [](const Entry& a, const Entry& b) {
+        const auto& sa = a.m_expr->m_span;
+        const auto& sb = b.m_expr->m_span;
+        if (sa.m_start.m_offset != sb.m_start.m_offset) return sa.m_start.m_offset < sb.m_start.m_offset;
+        return sa.m_end.m_offset > sb.m_end.m_offset; // enclosing expression first
+    });
+    auto kind_of = [](const fool::ExprNode* e) -> const char* {
+        if (dynamic_cast<const fool::IntegerLiteralExpr*>(e)) return "int";
+        if (dynamic_cast<const fool::FloatLiteralExpr*>(e)) return "float";
+        if (dynamic_cast<const fool::StringLiteralExpr*>(e)) return "string";
+        if (dynamic_cast<const fool::BooleanLiteralExpr*>(e)) return "bool";
+        if (dynamic_cast<const fool::NullLiteralExpr*>(e)) return "null";
+        if (dynamic_cast<const fool::LambdaExpr*>(e)) return "lambda";
+        if (dynamic_cast<const fool::MatchExpr*>(e)) return "match";
+        if (dynamic_cast<const fool::IdentifierExpr*>(e)) return "ident";
+        if (dynamic_cast<const fool::PathExpr*>(e)) return "path";
+        if (dynamic_cast<const fool::UnaryExpr*>(e)) return "unary";
+        if (dynamic_cast<const fool::BinaryExpr*>(e)) return "binary";
+        if (dynamic_cast<const fool::CastExpr*>(e)) return "cast";
+        if (dynamic_cast<const fool::MemberExpr*>(e)) return "member";
+        if (dynamic_cast<const fool::IndexExpr*>(e)) return "index";
+        if (dynamic_cast<const fool::CallExpr*>(e)) return "call";
+        if (dynamic_cast<const fool::IntrinsicCallExpr*>(e)) return "intrinsic";
+        return "struct";
+    };
+    for (const Entry& entry : entries) {
+        const auto& span = entry.m_expr->m_span;
+        std::cout << span.m_start.m_line << ':' << span.m_start.m_column << '-';
+        if (span.m_end.m_line != span.m_start.m_line) std::cout << span.m_end.m_line << ':';
+        std::cout << span.m_end.m_column << ' ' << kind_of(entry.m_expr) << ' '
+                  << (entry.m_type->known() ? checker.type_text(*entry.m_type) : std::string("?")) << '\n';
+    }
+}
+
+/// HIR for the checked module; the errors the drop pass found in the program (use after move, ...) become diagnostics.
+fool::hir::Module lower_checked(const fool::TypeCheckerPass2& checker, const fool::SymbolTablePass0& pass0, fool::DiagnosticEngine& diag,
+                                std::span<const fool::hir::ModuleContext> imported = {}) {
+    fool::hir::Module module = fool::hir::lower_module(checker, pass0, imported);
+    for (const fool::hir::Diagnostic& error : module.m_errors) diag.error(error.m_span, error.m_message);
+    return module;
+}
+
+/// HIR -> MIR for the checked module, verified: a verifier failure is a compiler bug and is reported as an error.
+std::string build_mir(const fool::TypeCheckerPass2& checker, const fool::SymbolTablePass0& pass0, fool::DiagnosticEngine& diag,
+                      std::span<const fool::hir::ModuleContext> imported = {}) {
+    const fool::mir::Module module = fool::mir::lower(lower_checked(checker, pass0, diag, imported));
+    for (const std::string& problem : fool::mir::verify(module)) diag.error(fool::SourceSpan{}, "internal error: invalid MIR: " + problem);
+    return fool::mir::dump(module);
+}
+
+/// HIR -> MIR -> LLVM IR for the checked module. A verifier failure is a compiler bug and is reported as an error.
+fool::llvm::EmitResult emit_llvm(const fool::TypeCheckerPass2& checker, const fool::SymbolTablePass0& pass0, fool::DiagnosticEngine& diag,
+                                 const std::string& module_name, std::span<const fool::hir::ModuleContext> imported = {},
+                                 int init_priority = 1000) {
+    const fool::mir::Module module = fool::mir::lower(lower_checked(checker, pass0, diag, imported));
+    for (const std::string& problem : fool::mir::verify(module)) diag.error(fool::SourceSpan{}, "internal error: invalid MIR: " + problem);
+    fool::llvm::EmitOptions emit_options;
+    emit_options.m_module_name = module_name;
+    emit_options.m_init_priority = init_priority;
+    return fool::llvm::emit(module, emit_options);
+}
+
+/// Whether a file imports anything (also inside top-level `@if` blocks).
+bool has_imports(const std::vector<fool::DeclNode*>& decls) {
+    for (fool::DeclNode* decl : decls) {
+        if (dynamic_cast<fool::ImportDeclNode*>(decl) != nullptr) return true;
+        if (auto* block = dynamic_cast<fool::ConditionalDeclBlock*>(decl)) {
+            for (const fool::ConditionalDeclBranch& branch : block->m_branches) {
+                if (has_imports(branch.m_declarations)) return true;
+            }
+        }
+    }
+    return false;
+}
+
+/// `foolc file.fl` for a file that imports: the file's module is loaded with everything it imports, as `--build` does (without
+/// its build steps), the imported modules are checked first, then the file's module with the options asked for.
+void check_file_with_imports(const fs::path& path, fool::DiagnosticEngine& diag, const Options& options) {
+    fool::Arena arena;
+    fool::ModuleGraphPass1 graph(arena, diag, options.m_target);
+    for (const fs::path& root : options.m_roots) graph.add_search_path(root);
+    graph.set_cache(options.m_cache.get());
+    graph.set_std_root(options.m_std_root);
+    graph.set_resolve_options(options.m_resolve);
+    {
+        std::error_code ignored;
+        graph.add_project(graph.project_dir_of(fs::absolute(path, ignored).parent_path()));
+    }
+    graph.index_search_paths();
+    // The unit's main files (`file.fo`, `file.fl` for `file@posix.fl`); a part (`m.p.fl`) is checked without them.
+    if (const fool::SourceFileName name = fool::parse_source_file_name(path); name.m_error.empty() && name.m_part.empty()) {
+        for (const char* extension : {".fo", ".fl"}) {
+            const fs::path partner = path.parent_path() / (name.m_stem + extension);
+            std::error_code ignored;
+            if (!fs::equivalent(partner, path, ignored) && fs::exists(partner, ignored)) graph.add_source_file(partner);
+        }
+    }
+    graph.add_source_file(path);
+    bool graph_ok = !diag.has_errors();
+    graph_ok = graph.resolve_imports() && graph_ok;
+    graph_ok = graph.expand_macros() && graph_ok;
+    graph_ok = graph.sort_topological() && graph_ok;
+    if (!graph_ok) return;
+
+    const fool::ModuleNode* entry_module = nullptr;
+    for (fool::SymbolID id : graph.get_compilation_order()) {
+        for (const fool::ModuleFile& file : graph.get_module(id)->m_files) {
+            std::error_code ignored;
+            if (fs::equivalent(file.m_path, path, ignored)) entry_module = graph.get_module(id);
+        }
+    }
+    if (entry_module == nullptr) return;
+    std::set<fool::SymbolID> needed{entry_module->m_name};
+    std::vector<fool::SymbolID> pending{entry_module->m_name};
+    while (!pending.empty()) {
+        const fool::ModuleNode* node = graph.get_module(pending.back());
+        pending.pop_back();
+        for (fool::SymbolID dependency : node->m_dependencies) {
+            if (needed.insert(dependency).second) pending.push_back(dependency);
+        }
+    }
+
+    // The imported modules are only checked: what was asked for (dumps, IR) is printed for the file's own module.
+    Options quiet = options;
+    quiet.m_dump_calls = quiet.m_dump_types = quiet.m_dump_reflection = false;
+    quiet.m_dump_hir = quiet.m_dump_mir = quiet.m_emit_llvm = false;
+    quiet.m_ir_sink = nullptr;
+    std::vector<std::unique_ptr<CheckedModule>> owned;
+    std::unordered_map<fool::SymbolID, const CheckedModule*> built;
+    for (fool::SymbolID id : graph.get_compilation_order()) {
+        if (!needed.contains(id)) continue;
+        const bool is_entry = id == entry_module->m_name;
+        owned.push_back(check_module_group(graph, *graph.get_module(id), {}, options.m_target, diag, is_entry ? options : quiet, built));
+        built[id] = owned.back().get();
+        if (diag.has_errors()) return;
+    }
+}
+
+} // namespace
+
+std::unique_ptr<CheckedModule> check_module_group(const fool::ModuleGraphPass1& graph, const fool::ModuleNode& node,
+                                                  const fool::ConstTable& overrides, const fool::TargetConfig& target,
+                                                  fool::DiagnosticEngine& diag, const Options& options,
+                                                  const std::unordered_map<fool::SymbolID, const CheckedModule*>& built) {
+    auto table = std::make_unique<fool::SymbolTablePass0>(target, diag);
+    const auto package = graph.module_packages().find(node.m_name);
+    table->set_packages(&graph.module_packages(), package != graph.module_packages().end() ? package->second : std::string());
+    table->define_parameters(node.m_parameters, overrides);
+    for (const fool::ModuleFile& file : node.m_files) {
+        table->collect_declarations(file.m_ast, node.m_name);
+    }
+    table->resolve_inherited_receivers();
+    for (fool::ImportDeclNode* imp : table->import_declarations()) {
+        const fool::ResolvedImport* resolved = graph.resolved_import(imp);
+        if (resolved == nullptr) continue;   // did not resolve: the graph already reported it
+        for (const fool::ResolvedImportTarget& target_module : resolved->m_targets) {
+            auto it = built.find(target_module.m_module);
+            table->add_import(imp, target_module.m_module, it != built.end() ? it->second->m_table.get() : nullptr, target_module.m_units);
+        }
+    }
+    table->check_selective_imports();
+    auto checked = std::make_unique<CheckedModule>();
+    checked->m_checker = std::make_unique<fool::TypeCheckerPass2>(*table, diag);
+    fool::TypeCheckerPass2& checker = *checked->m_checker;
+    // The modules checked before this one: generic functions and classes they declare are lowered from their own context.
+    std::vector<fool::hir::ModuleContext> imported;
+    for (const auto& [name, module] : built) imported.push_back({module->m_table.get(), module->m_checker.get()});
+    checker.set_strict_names(true);
+    checker.set_strict_types(true);
+    checker.set_warn_shadow(options.m_warn_shadow);
+    if (checker.check_module() && options.m_check_borrow) fool::BorrowCheckerPass(*table, diag).check_module();
+    if (options.m_dump_calls && !diag.has_errors()) {
+        std::cout << "module " << fool::StringInterner::get().resolve(node.m_name) << ":\n";
+        dump_resolved_calls(checker);
+    }
+    if (options.m_dump_types && !diag.has_errors()) {
+        std::cout << "module " << fool::StringInterner::get().resolve(node.m_name) << " types:\n";
+        dump_expression_types(checker);
+    }
+    if (options.m_dump_reflection && !diag.has_errors()) {
+        std::cout << "module " << fool::StringInterner::get().resolve(node.m_name) << " reflection:\n";
+        std::cout << checker.reflection_report();
+    }
+    if (!diag.has_errors() && !options.m_dump_hir && !options.m_dump_mir && !options.m_emit_llvm && options.m_ir_sink == nullptr) {
+        (void)lower_checked(checker, *table, diag, imported);   // a plain check also runs the drop pass: its errors are the program's
+    }
+    if (options.m_dump_hir && !diag.has_errors()) {
+        std::cout << "module " << fool::StringInterner::get().resolve(node.m_name) << " hir:\n";
+        std::cout << fool::hir::dump(lower_checked(checker, *table, diag, imported));
+    }
+    if (options.m_dump_mir && !diag.has_errors()) {
+        std::cout << "module " << fool::StringInterner::get().resolve(node.m_name) << " mir:\n";
+        std::cout << build_mir(checker, *table, diag, imported);
+    }
+    if (options.m_ir_sink != nullptr && !diag.has_errors()) {
+        std::string name(fool::StringInterner::get().resolve(node.m_name));
+        // Modules arrive in build order, so a module's global initializers run after those of the modules it imports.
+        fool::llvm::EmitResult result = emit_llvm(checker, *table, diag, name, imported, 1000 + static_cast<int>(options.m_ir_sink->size()));
+        if (!diag.has_errors()) options.m_ir_sink->push_back({std::move(name), std::move(result)});
+    }
+    if (options.m_emit_llvm && !diag.has_errors()) {
+        const fool::llvm::EmitResult result = emit_llvm(checker, *table, diag, std::string(fool::StringInterner::get().resolve(node.m_name)), imported);
+        if (!diag.has_errors()) {
+            std::cout << "module " << fool::StringInterner::get().resolve(node.m_name) << " llvm:\n" << result.m_ir;
+        }
+    }
+    checked->m_table = std::move(table);
+    return checked;
+}
+
+void check_single_file(const fs::path& path, const std::string& source, const fool::TargetConfig& target,
+                       fool::DiagnosticEngine& diag, const Options& options) {
+    diag.set_current_file(path.string());
+    fool::Arena arena;
+    std::string expanded;
+    // `$( ... )` of the file's own macros runs the file's own `constx fn` and constants
+    std::unique_ptr<fool::ConstEnvironment> environment;
+    const auto evaluator_for = [&](const fool::ModuleAST& ast) -> fool::MacroEvaluator {
+        environment = std::make_unique<fool::ConstEnvironment>(std::vector<const fool::ModuleAST*>{&ast}, target.m_pointer_width);
+        return [&environment](const std::string&, const fool::ExprNode* expression, std::string& problem) -> std::optional<fool::MacroValue> {
+            const auto value = environment->evaluate(expression, problem);
+            if (!value) return std::nullopt;
+            fool::MacroValue out;
+            switch (value->m_kind) {
+                case fool::ConstValue::Kind::Int: out.m_kind = fool::MacroValue::Kind::Int; out.m_int = value->m_int; break;
+                case fool::ConstValue::Kind::Float: out.m_kind = fool::MacroValue::Kind::Float; out.m_float = value->m_float; break;
+                case fool::ConstValue::Kind::Bool: out.m_kind = fool::MacroValue::Kind::Bool; out.m_bool = value->m_bool; break;
+            }
+            return out;
+        };
+    };
+    fool::ModuleAST* module = fool::parse_with_local_macros(source, path.string(), arena, diag, &expanded, evaluator_for);   // null: the file has no macros
+    if (module != nullptr && options.m_expand) std::cout << "/* ---- " << path.generic_string() << " (macros expanded) ---- */\n" << expanded << "\n";
+    if (module == nullptr) module = options.m_cache->parse_cached(source, path, target.to_string(), arena, diag);
+    fool::assign_source_file(module, path.string());
+    {
+        // The file's module is its folder, as in project mode; only the folder's place is looked up, no other file is read.
+        fool::ModuleGraphPass1 graph(arena, diag, target);
+        graph.set_std_root(options.m_std_root);
+        graph.place_in_module(module, path);
+    }
+    if (diag.has_errors()) return; // do not run semantic checks on a broken tree
+    // A platform file for another target (`ffi@darwin.fex` checked for linux) is checked alone: its target-gated externs are
+    // pruned, so with its imports loaded its calls would look undeclared.
+    if (has_imports(module->m_declarations) && target.file_applies(path)) {
+        check_file_with_imports(path, diag, options);
+        return;
+    }
+
+    fool::SymbolTablePass0 pass0(target, diag);
+    pass0.define_parameters(module->m_parameters);
+    pass0.collect_declarations(module);
+    pass0.resolve_inherited_receivers();
+
+    fool::TypeCheckerPass2 checker(pass0, diag);
+    checker.set_warn_shadow(options.m_warn_shadow);
+    if (checker.check_module() && options.m_check_borrow) fool::BorrowCheckerPass(pass0, diag).check_module();
+    if (options.m_dump_calls && !diag.has_errors()) dump_resolved_calls(checker);
+    if (options.m_dump_types && !diag.has_errors()) dump_expression_types(checker);
+    if (options.m_dump_reflection && !diag.has_errors()) std::cout << checker.reflection_report();
+    if (options.m_dump_hir && !diag.has_errors()) std::cout << fool::hir::dump(lower_checked(checker, pass0, diag));
+    // A plain check also runs the drop pass (use after move, move out of a field, ...): those errors are found on the way to HIR.
+    if (!diag.has_errors() && !options.m_dump_hir && !options.m_dump_mir && !options.m_emit_llvm) (void)lower_checked(checker, pass0, diag);
+    if (options.m_dump_mir && !diag.has_errors()) std::cout << build_mir(checker, pass0, diag);
+    if (options.m_emit_llvm && !diag.has_errors()) {
+        const fool::llvm::EmitResult result = emit_llvm(checker, pass0, diag, std::string(fool::StringInterner::get().resolve(module->m_module_name)));
+        if (!diag.has_errors()) std::cout << result.m_ir;
+    }
+}
+
+void print_skipped_files(const fool::ModuleGraphPass1& graph, const fool::TargetConfig& target) {
+    for (const std::string& file : graph.skipped_files()) {
+        std::cout << "foolc: skipped '" << file << "': its @targets do not match " << target.to_string() << "\n";
+    }
+}
+
+void print_cache_stats(const Options& options) {
+    if (options.m_quiet || !options.m_cache->uses_disk()) return;
+    const fool::BMIStats& stats = options.m_cache->stats();
+    std::cout << "foolc: bmi cache " << options.m_cache->directory().string() << ": " << stats.m_hits << " hit(s), "
+              << stats.m_misses << " miss(es), " << stats.m_stores << " stored";
+    if (stats.m_rejected != 0) std::cout << ", " << stats.m_rejected << " rejected";
+    if (stats.m_store_failures != 0) std::cout << ", " << stats.m_store_failures << " not stored";
+    std::cout << "\n";
+}
+
+} // namespace fool::driver

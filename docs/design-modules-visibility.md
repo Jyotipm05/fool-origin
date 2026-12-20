@@ -240,7 +240,7 @@ impl StoreInternals for Store { fn rawCount(this &const self) -> usize { return 
      file/folder ambiguity error and `m_module_lines`, and turn a `module` line into the migration error (it gives the name the
      path already gives, says to move parameters to `#params`, and for `module m[p];` to rename the file `m.p.fl`).
 3. **D5:** remove `#friend` / `#grant`; rewrite the friend tests as `pkg interface` cases. **Done** (§18).
-4. **D4:** `IntoString` for `StringView` in `stdlib/core`.
+4. **D4:** `IntoString` for `StringView` in `stdlib/core`. **Done** (§19).
 
 Each step updates `language.md`, `source-structure.md`, the editor grammars where syntax changes, and the tests in the same patch.
 
@@ -487,3 +487,11 @@ Counted on 2026-12-18 (456 `.fo` / `.fl` / `.fex` files under `stdlib/`, `exampl
   `pkg interface` method and `pkg` function are each an error in the app).
 - Docs and editors: the "Friends" section of `language.md` §3 is gone; the grammars of `editors/vscode` and `editors/clion` no
   longer highlight `#friend` / `#grant`.
+
+## 19. How step 4 (D4) was done
+
+- `String::asView()` and `String::fromView(view)` already existed. This step added `pub interface IntoString { fn toString(this &const self) -> String; }`
+  to `stdlib/core/string.fo`, with `impl IntoString for StringView;` there and the block in `string.fl` (it builds the string with
+  `String::fromView`). `string_view` is unchanged and mentions no `String`; the dependency still runs from `string` to `string_view`.
+- Test: `tests/run/into_string.fl`.
+

@@ -168,6 +168,12 @@ impl String<A> {
     }
 }
 
+impl IntoString for StringView {
+    fn toString(this &const self) -> String {
+        return String::fromView(StringView::fromRaw(self.bytes, self.length));
+    }
+}
+
 impl Hashable for String<A> {
     fn hashInto<H: Hasher>(this &const self, state: &H) {
         state.writeBytes(@reinterpret_cast<*const u8>(self.data), self.length);

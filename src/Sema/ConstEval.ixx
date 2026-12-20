@@ -1,0 +1,170 @@
+//
+// Split out of Sema/SymbolTable.ixx.
+//
+
+/**
+ * @file ConstEval.ixx
+ * @brief Partition fool.sema:const_eval: compile-time evaluation (`ConstValue`, `ConstEvaluator`, `ConstEnvironment`) and
+ *        enum variant values.
+ */
+
+module;
+
+#if defined(__MINGW64__) || defined(__GNUC__)
+#include <cstddef>
+#endif
+#include <cstdint>
+#include <deque>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+export module fool.sema:const_eval;
+
+import fool.common;
+import fool.diagnostics;
+import fool.lexer;
+import fool.ast;
+import :base;
+
+export namespace fool {
+
+
+// =============================================================================================
+// Compile-time evaluation
+// =============================================================================================
+
+/**
+ * @struct ConstValue
+ * @brief Result of compile-time evaluation.
+ */
+struct ConstValue {
+    // 1. Member variables
+    enum class Kind : uint8_t { Int, Float, Bool };
+    Kind m_kind{Kind::Int};
+    int64_t m_int{0};
+    double m_float{0.0};
+    bool m_bool{false};
+
+    // 2. Constructors
+    ConstValue() = default;
+    static ConstValue from_int(int64_t v) { ConstValue c; c.m_kind = Kind::Int; c.m_int = v; return c; }
+    static ConstValue from_float(double v) { ConstValue c; c.m_kind = Kind::Float; c.m_float = v; return c; }
+    static ConstValue from_bool(bool v) { ConstValue c; c.m_kind = Kind::Bool; c.m_bool = v; return c; }
+
+    // 3. Member functions
+    [[nodiscard]] bool truthy() const {
+        switch (m_kind) {
+            case Kind::Int: return m_int != 0;
+            case Kind::Float: return m_float != 0.0;
+            case Kind::Bool: return m_bool;
+        }
+        return false;
+    }
+    [[nodiscard]] double as_double() const {
+        return m_kind == Kind::Float ? m_float : (m_kind == Kind::Bool ? (m_bool ? 1.0 : 0.0) : static_cast<double>(m_int));
+    }
+    [[nodiscard]] int64_t as_int() const {
+        return m_kind == Kind::Int ? m_int : (m_kind == Kind::Bool ? (m_bool ? 1 : 0) : static_cast<int64_t>(m_float));
+    }
+    [[nodiscard]] std::string to_string() const;
+};
+
+using ConstTable = std::unordered_map<SymbolID, ConstValue>;
+
+/// The `constx fn` functions a constant expression may call, by qualified name (`ns::name`), as declared so far.
+using ConstFunctions = std::unordered_map<SymbolID, const FunctionDeclNode*>;
+
+struct ConstFrame;        ///< the locals of one running `constx fn`
+struct ConstRun;          ///< what one constant evaluation shares: its step count, call depth and call chain
+class ConstInterpreter;   ///< runs the body of a `constx fn` (ConstEval.cpp)
+
+/**
+ * @class ConstEvaluator
+ * @brief Evaluates constant expressions: literals, named constants, `def(NAME)`, unary and binary operators, and calls of `constx fn`.
+ * @details Replaces the former string-based @if evaluator. Works on the parsed expression tree so
+ *          `&&`, `||`, `!`, parentheses and comparisons compose correctly.
+ */
+class ConstEvaluator {
+    // 1. Member variables FIRST on top with 'm_' prefix
+    const ConstTable& m_table;
+    DiagnosticEngine& m_diag;
+    unsigned m_pointer_width{64}; ///< Width of usize/isize on the target, for constant casts
+    SymbolID m_namespace{INVALID_SYMBOL_ID}; ///< Qualified namespace the expression sits in: bare names try its constants first
+    const ConstFunctions* m_functions{nullptr}; ///< The `constx fn` that calls may reach; nullptr: calls are not constant expressions
+    ConstFrame* m_frame{nullptr};            ///< Inside a `constx fn`: its locals, which names find before the constants
+    ConstRun* m_run{nullptr};                ///< Inside a call: the limits and the call chain it shares with the calls around it
+
+    friend class ConstInterpreter;
+
+public:
+    // 2. Constructors and Destructors in the MIDDLE
+    ConstEvaluator(const ConstTable& table, DiagnosticEngine& diag, unsigned pointer_width = 64,
+                   SymbolID qualified_namespace = INVALID_SYMBOL_ID, const ConstFunctions* functions = nullptr)
+        : m_table(table), m_diag(diag), m_pointer_width(pointer_width), m_namespace(qualified_namespace), m_functions(functions) {}
+    /// The evaluator only keeps a reference; binding it to a temporary would leave it dangling.
+    ConstEvaluator(const ConstTable&& table, DiagnosticEngine& diag, unsigned pointer_width = 64,
+                   SymbolID qualified_namespace = INVALID_SYMBOL_ID, const ConstFunctions* functions = nullptr) = delete;
+
+    // 3. Member functions LAST at the bottom
+    /// Returns nullopt (after reporting, unless `report` is false) if `expr` is not a constant expression.
+    [[nodiscard]] std::optional<ConstValue> evaluate(const ExprNode* expr, bool report = true) const;
+
+private:
+    [[nodiscard]] std::optional<ConstValue> eval_unary(const UnaryExpr* expr, bool report) const;
+    [[nodiscard]] std::optional<ConstValue> eval_binary(const BinaryExpr* expr, bool report) const;
+    [[nodiscard]] std::optional<ConstValue> eval_cast(const CastExpr* expr, bool report) const;
+    [[nodiscard]] std::optional<ConstValue> eval_call(const CallExpr* expr, bool report) const;
+    [[nodiscard]] std::optional<ConstValue> fail(const ExprNode* expr, bool report, std::string message) const;
+};
+
+/**
+ * @class ConstEnvironment
+ * @brief The constants and `constx fn` of some modules, for an evaluation that happens before symbol tables exist (a macro's `$( ... )`).
+ * @details Every top-level (and namespace) `constx` of the given modules is evaluated in order, every `constx fn` is available to calls.
+ */
+class ConstEnvironment {
+    ConstTable m_table;
+    ConstFunctions m_functions;
+    unsigned m_pointer_width{64};
+
+public:
+    ConstEnvironment(const std::vector<const ModuleAST*>& modules, unsigned pointer_width);
+
+    /// Nullopt, with the reason in `problem`, when `expression` is not a constant expression (or its evaluation fails).
+    [[nodiscard]] std::optional<ConstValue> evaluate(const ExprNode* expression, std::string& problem) const;
+};
+
+/// One problem found in the values of an enum, with where to report it.
+struct EnumValueProblem {
+    // 1. Member variables FIRST
+    SourceSpan m_span;
+    std::string m_message;
+};
+
+/// The value of every variant of an enum, in declaration order (see `evaluate_enum_values`).
+struct EnumValues {
+    // 1. Member variables FIRST
+    std::vector<int64_t> m_values;            ///< the variant's value; 0 where `m_known` is false
+    std::vector<bool> m_known;                ///< false after a problem with that variant's value
+    std::vector<EnumValueProblem> m_problems;
+};
+
+/**
+ * Works out the values of an enum's variants: `Read = 2` takes its constant integer, a variant without one takes the
+ * previous value plus one (0 for the first). Every value must fit the underlying type (`i32` when none is written) and
+ * be unique; a variant with a payload may only have a value when the underlying type is written. Nothing is reported
+ * here: the problems are returned, so the checker can report them and HIR lowering can refuse them.
+ */
+EnumValues evaluate_enum_values(const EnumDeclNode& en, const ConstTable& constants, unsigned pointer_width, DiagnosticEngine& diag,
+                                SymbolID qualified_namespace = INVALID_SYMBOL_ID);
+
+} // namespace fool
