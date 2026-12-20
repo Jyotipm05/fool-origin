@@ -1,0 +1,347 @@
+//
+// Split out of Sema/SymbolTable.ixx.
+//
+
+/**
+ * @file TypeChecker.ixx
+ * @brief Partition fool.sema:checker: Pass 2 type checking (`TypeCheckerPass2`) and what it records (`StaticType`,
+ *        `ResolvedCall`, ...).
+ */
+
+module;
+
+#if defined(__MINGW64__) || defined(__GNUC__)
+#include <cstddef>
+#endif
+#include <cstdint>
+#include <deque>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+export module fool.sema:checker;
+
+import fool.common;
+import fool.diagnostics;
+import fool.lexer;
+import fool.ast;
+import :base;
+import :const_eval;
+import :symbols;
+
+export namespace fool {
+
+// =============================================================================================
+// Pass 2: type checking
+// =============================================================================================
+
+/**
+ * @struct StaticType
+ * @brief Lightweight static type used to validate casts. `Unknown` means the type could not be
+ * inferred (generics, calls into other modules, ...); checks that need it are skipped, never guessed.
+ */
+struct StaticType {
+    enum class Kind : uint8_t { Unknown, Int, Float, Bool, Void, Pointer, Reference, Named, Optional, Null, Function };
+
+    // 1. Member variables
+    Kind m_kind{Kind::Unknown};
+    SymbolID m_name{INVALID_SYMBOL_ID};     ///< Primitive or nominal type name
+    unsigned m_bits{0};                     ///< Int/Float width in bits; 0 for an untyped literal
+    bool m_signed{false};
+    bool m_char{false};                     ///< Int that is a character (`char8`, `char`): not an integer for conversions and arithmetic
+    bool m_literal{false};                  ///< Type of a literal: adapts to its context
+    bool m_const{false};                    ///< Pointer/Reference: the pointee is read-only
+    std::shared_ptr<StaticType> m_pointee;  ///< Pointer/Reference target, the wrapped type of an Optional, the result of a Function (Void when none)
+    std::vector<StaticType> m_params;       ///< Parameter types of a Function
+
+    // 2. Member functions
+    [[nodiscard]] bool known() const { return m_kind != Kind::Unknown; }
+    [[nodiscard]] bool is_numeric() const { return m_kind == Kind::Int || m_kind == Kind::Float; }
+    [[nodiscard]] bool is_view() const { return m_kind == Kind::Pointer || m_kind == Kind::Reference; }
+    [[nodiscard]] bool is_optional() const { return m_kind == Kind::Optional; }
+};
+
+/**
+ * @struct SymbolBinding
+ * @brief Tracks variable binding mutability, type shape, and destructive move state in local scopes.
+ */
+struct SymbolBinding {
+    // 1. Member variables FIRST on top with 'm_' prefix
+    SymbolID m_name{INVALID_SYMBOL_ID};
+    SymbolID m_type_name{INVALID_SYMBOL_ID}; ///< Class/struct name when known (through views)
+    BindingKind m_binding_kind{BindingKind::Mutable};
+    bool m_is_const_view{false};  ///< Declared as &const / *const (transitive immutability)
+    bool m_is_pointer{false};
+    bool m_is_view{false};        ///< Reference or pointer: cannot be moved out of
+    bool m_is_moved{false};       ///< Tracked for destructive move invalidation
+    std::optional<ConstValue> m_constant; ///< Value of a local `constx`; scoped (and shadowed) with the binding
+    StaticType m_static_type;     ///< Inferred or declared type, for cast validation
+    bool m_narrowed{false};       ///< An optional that is known to hold a value at the current point of the flow
+    const LambdaExpr* m_lambda{nullptr}; ///< The lambda this variable was initialized with (calls may use its parameter names)
+    SourceSpan m_span;
+
+    // 2. Constructors in the MIDDLE
+    SymbolBinding() = default;
+};
+
+/// One filled parameter slot of a resolved call: the caller's argument or the parameter's default.
+struct ResolvedArgument {
+    static constexpr size_t NO_SOURCE = static_cast<size_t>(-1);
+    const ExprNode* m_value{nullptr};   ///< the argument expression, or the parameter's default expression
+    bool m_is_default{false};
+    size_t m_source_index{NO_SOURCE};   ///< position in `CallExpr::m_args` (NO_SOURCE for defaults)
+};
+
+/**
+ * @struct ResolvedCall
+ * @brief A call whose arguments were bound successfully: one entry per parameter of the callee in
+ *        declaration (ABI) order, with named arguments moved into place and defaults filled in.
+ * @details This is the form later stages (HIR lowering) consume; `m_args` keeps the source order, which
+ *          is the order the arguments must be evaluated in.
+ */
+struct ResolvedCall {
+    const CallExpr* m_call{nullptr};
+    const FunctionDeclNode* m_callee{nullptr};
+    std::string m_display;                  ///< `f`, `Type::method`, `module::f`
+    const ExprNode* m_receiver{nullptr};    ///< object of a method call (`obj.method(...)`), else nullptr
+    std::vector<ResolvedArgument> m_slots;  ///< one per parameter, canonical order
+};
+
+/// A name used in a function body that resolves nowhere (yet): if the same scope declares it afterwards, that is a use before its declaration.
+struct UnresolvedUse {
+    // 1. Member variables
+    SymbolID m_name{INVALID_SYMBOL_ID};
+    SourceSpan m_span;
+};
+
+/**
+ * @class TypeCheckerPass2
+ * @brief Pass 2 Semantic Engine: scoping, assignment-vs-declaration, transitive immutability,
+ * receiver verification, destructive move tracking, call-argument binding (named and default
+ * arguments), constant checking and compile-time @if pruning inside function bodies.
+ */
+class TypeCheckerPass2 {
+    // 1. Member variables FIRST on top with 'm_' prefix
+    SymbolTablePass0& m_pass0;
+    DiagnosticEngine& m_diag;
+    std::vector<std::vector<SymbolBinding>> m_scopes;
+    std::vector<std::vector<UnresolvedUse>> m_unresolved;   ///< parallel to `m_scopes`: unresolved uses made while that scope was the innermost (or inside it)
+    const FunctionDeclNode* m_current_fn{nullptr};
+    std::vector<std::vector<std::vector<SymbolBinding>>> m_enclosing_scopes; ///< scope stacks of the code around the lambda being checked
+    const ClassDeclNode* m_current_owner{nullptr};
+    const FunctionDeclNode* m_member_fn{nullptr};   ///< the named function being checked; a lambda inside it keeps it (member privacy)
+    const ClassDeclNode* m_member_owner{nullptr};   ///< the class whose own code is being checked (its methods, or a static's initializer)
+    SymbolID m_namespace{INVALID_SYMBOL_ID};   ///< qualified namespace of the function or global being checked
+    int m_loop_depth{0};
+    int m_unevaluated{0};   ///< inside `@type_of(...)` / a ruleset requirement: nothing runs, `@declval` is allowed
+    std::vector<SymbolID> m_narrow_log;   ///< names narrowed so far, undone in LIFO order when their scope ends
+    std::vector<size_t> m_narrow_marks;   ///< m_narrow_log size at the start of each open scope
+    bool m_strict_names{false};
+    bool m_strict_types{false};
+    bool m_warn_shadow{false};
+    std::unordered_map<const ExprNode*, StaticType> m_expr_types;     ///< inferred type of every expression checked
+    std::unordered_map<const TypeNode*, StaticType> m_computed_types; ///< `@type_of(...)` / `@ref_type_of(...)` checked with the names in scope
+    std::vector<ResolvedCall> m_resolved_calls;                       ///< in the order the calls were checked
+    std::unordered_map<const CallExpr*, size_t> m_resolved_call_index;
+    std::deque<CallExpr> m_operator_calls;                            ///< `a + b` of a class read as `a.operator+(b)`: the calls the checker builds (stable addresses)
+    std::deque<MemberExpr> m_operator_callees;                        ///< their callees
+    std::deque<UnaryExpr> m_operator_references;                      ///< `&b` of an argument whose parameter is a reference
+    std::unordered_map<const ExprNode*, const CallExpr*> m_operator_call_of;   ///< operator expression -> the call it means
+    std::unordered_set<const CallExpr*> m_mutable_deduced_calls;      ///< calls of a `this &auto self` method on an object that can be modified
+
+public:
+    // 2. Constructors in the MIDDLE
+    TypeCheckerPass2(SymbolTablePass0& pass0, DiagnosticEngine& diag);
+    ~TypeCheckerPass2() = default;
+
+    // 3. Member functions LAST at the bottom
+    /// When enabled, uses of names that resolve nowhere are errors (requires every sibling file and import to be loaded).
+    void set_strict_names(bool strict) { m_strict_names = strict; }
+    /// Report a type name that is nothing at all: only where every module the file uses has been loaded (a single file does not
+    /// know the types of its same-stem `.fo` file or of its imports).
+    void set_strict_types(bool strict) { m_strict_types = strict; }
+    /// Opt-in `-Wshadow`: warn when a declaration hides a variable of an enclosing scope or a global.
+    void set_warn_shadow(bool enabled) { m_warn_shadow = enabled; }
+    /// Checks every active declaration known to the Pass 0 table. Returns true if no errors were reported.
+    bool check_module();
+    bool check_function(const FunctionDeclNode* fn, const ClassDeclNode* owner);
+    /// A constructor body: every field is assigned once before `self` is used and before the constructor ends (CtorChecker.cpp).
+    void check_constructor_init(const FunctionDeclNode* fn, const ClassDeclNode* owner);
+    /// Calls whose arguments were bound without errors, with canonical slot order and defaults filled.
+    [[nodiscard]] const std::vector<ResolvedCall>& resolved_calls() const { return m_resolved_calls; }
+    [[nodiscard]] const ResolvedCall* find_resolved_call(const CallExpr* call) const;
+    /// The call an operator expression (`a + b`, `a += b`, `a[i]`) of a class means: `a.operator+(b)`; null for a built-in operator.
+    [[nodiscard]] const CallExpr* find_operator_call(const ExprNode* expr) const;
+    /// A call of a `this &auto self` method: true when its receiver is a mutable object, so its `&auto T` result is `&T` (else `&const T`).
+    [[nodiscard]] bool deduced_call_is_mutable(const CallExpr* call) const { return m_mutable_deduced_calls.contains(call); }
+    /// The branch of a compile-time `@if` / `@elif` / `@else` statement that is active for the target, or nullptr when none is.
+    [[nodiscard]] const ConditionalBranch* active_branch(const ConditionalStmt* stmt) const { return select_branch(stmt, false); }
+    /// Inferred type of every expression the checker visited (Unknown entries are kept: "could not tell").
+    [[nodiscard]] const std::unordered_map<const ExprNode*, StaticType>& expression_types() const { return m_expr_types; }
+    /// Metadata of every class, struct and enum of the module: serialization attribute, fields, and whether each can be serialized.
+    [[nodiscard]] std::string reflection_report() const;
+    [[nodiscard]] const StaticType* type_of(const ExprNode* expr) const;
+    /// Source-like spelling of a type (`i32`, `&const Buffer`, `integer literal`).
+    [[nodiscard]] std::string type_text(const StaticType& type) const { return describe(type); }
+
+private:
+    // scopes
+    void push_scope();
+    void pop_scope();
+    SymbolBinding* lookup(SymbolID name);
+    SymbolBinding* lookup_in_current_scope(SymbolID name);
+    SymbolBinding* declare(SymbolBinding binding);
+    void warn_if_shadowing(const SymbolBinding& binding) const;
+
+    SymbolBinding make_binding(SymbolID name, const TypeNode* type, BindingKind kind, const SourceSpan &span);
+
+    // visibility (`pub`) and namespaces
+    /// Reports a use of a private `decl` from a file outside its privacy unit. `what` is "function", "constant", ...
+    void check_access(const DeclNode* decl, SourceSpan span, std::string_view what, const std::string& name) const;
+    /// `generics_of`: the class whose type parameters are in scope where the type is written (its field types), if no function is.
+    void check_type_access(const TypeNode* type, SourceSpan span, const ClassDeclNode* generics_of = nullptr) const;
+    void note_declared_here(std::string_view file, SourceSpan span, const std::string& name, std::string_view how = "without `pub`") const;
+    void check_field_access(const ClassDeclNode* cls, const ParameterDecl& field, SourceSpan span) const;
+    /// True where the type (a class, struct or enum) itself cannot be used (a `pkg` / `mod` type seen from outside, an unmarked one
+    /// from another unit): its members are then unusable too, whatever their own marks.
+    [[nodiscard]] bool is_limited_by_type(const DeclNode* type) const;
+    [[nodiscard]] std::string type_limit_words(const DeclNode* type) const;
+    [[nodiscard]] std::string type_limit_mark(const DeclNode* type) const;
+    /// The rules every method of a class, struct or enum follows before its own mark: not more visible than its type, and a function
+    /// of `impl Interface for Type` as visible as the interface. Reports and returns true when one of them refuses the use; sets
+    /// `settled` when a rule allowed it and the method's own mark must not be checked.
+    bool check_method_ceiling(const FunctionDeclNode* method, const DeclNode* type, const std::string& method_name, SourceSpan span,
+                              bool& settled) const;
+    void check_method_access(const FunctionDeclNode* method, SymbolID owner, SourceSpan span) const;
+    /// The own code of `cls`: its methods, constructors and destructor (in the class body or any `impl` of it), the lambdas inside
+    /// them and the initializers of its statics. Only there are its members without `pub` usable.
+    [[nodiscard]] bool is_own_code(const ClassDeclNode* cls) const;
+    [[nodiscard]] bool is_known_name(SymbolID name) const;
+    [[nodiscard]] std::vector<SymbolID> path_segments(const PathExpr* path) const;
+
+    // declarations
+    void check_declaration_consistency() const;
+    void check_interface_impls() const;
+    /// `impl I for T` coherence: `.fo` declarations against `.fl` blocks, one `impl` per pair in a module, and the orphan rule.
+    void check_impl_coherence() const;
+    void check_type_declarations() const;
+    void check_base_class(const ClassDeclNode* cls) const;
+    void check_dispatch_modifiers(const ClassDeclNode* cls) const;
+    void check_global_variable(const VarDeclNode* var);
+    void check_extern_rules(const FunctionDeclNode* fn) const;
+
+    // statements
+    void check_statements(const std::vector<StmtNode*>& stmts);
+    void check_statement(const StmtNode* stmt);
+    void check_var_decl(const VarDeclNode* var);
+    /// `for (x in v)` (a loop with a `m_each` form): the read-only forms walk with `constIter()` when `v` has it; `&x` needs `iter()`
+    /// on a mutable `v` and an iterator whose `next()` can change the element.
+    void choose_for_each_iterator(const ForStmt* loop);
+    /// Checks the expressions inside a type (`@type_of(x + 1)`) with the names in scope, as never evaluated.
+    void check_type_expressions(const TypeNode* type);
+    /// Is `expr` a place (a variable, a field, an element, a dereference)? Whether it is read-only, if so.
+    [[nodiscard]] std::optional<bool> place_is_const(const ExprNode* expr);
+    void check_block_scoped(const BlockStmt* block);
+    /// `match`: the arms name variants of one enum, bind its payload, and must cover every variant (or end with `_`).
+    void check_match(const MatchStmt* match);
+    /// `match` as an expression: the same arms, each giving a value; the arms must agree on one type.
+    void check_match_expression(const MatchExpr* match);
+    void check_match_arms(const ExprNode* subject, const std::vector<MatchArm>& arms, const SourceSpan& span, const MatchExpr* value);
+    [[nodiscard]] bool always_returns(const std::vector<StmtNode*>& stmts) const;
+    [[nodiscard]] bool stmt_always_returns(const StmtNode* stmt) const;
+    [[nodiscard]] bool stmt_always_exits(const StmtNode* stmt) const;   ///< returns, breaks, continues or calls a `-> !` function
+
+    // Optional types: flow narrowing (TypeCheckerOptional.cpp)
+    /// Names that are known to hold a value when `condition` evaluated to `when_true`.
+    void collect_narrowing(const ExprNode* condition, bool when_true, std::vector<SymbolID>& out);
+    void narrow(const std::vector<SymbolID>& names);
+    void unnarrow_to(size_t log_size);
+    void kill_narrowing(SymbolID name);
+    /// Forgets the narrowing of every optional variable the statement may assign or take the address of.
+    void kill_assigned_in(const StmtNode* stmt);
+    void kill_assigned_in(const ExprNode* expr);
+    void require_non_null(const ExprNode* object, SourceSpan span);
+    [[nodiscard]] const ConditionalBranch* select_branch(const ConditionalStmt* stmt, bool report) const;
+    /// `@if Hashable<T> { ... }`: a branch on a condition about types, chosen when the generic is instantiated.
+    [[nodiscard]] static bool on_types(const ConditionalStmt* stmt) {
+        for (const ConditionalBranch& branch : stmt->m_branches) {
+            if (branch.m_constraint != nullptr) return true;
+        }
+        return false;
+    }
+    [[nodiscard]] bool is_generic_parameter(SymbolID name) const;
+    [[nodiscard]] const FunctionDeclNode* resolve_callee(const CallExpr* call) const;
+
+    // Static types and named casts (TypeCheckerCasts.cpp)
+    [[nodiscard]] StaticType static_type_of(const TypeNode* node) const;
+    [[nodiscard]] StaticType infer_type(const ExprNode* expr);       ///< memoized in m_expr_types
+    [[nodiscard]] StaticType compute_type(const ExprNode* expr);
+    /// Reason `from` cannot be implicitly converted to `to`, or an empty string when it can (or when either is unknown).
+    [[nodiscard]] std::string conversion_error(const StaticType& to, const StaticType& from) const;
+    void check_assignable(const StaticType& to, const ExprNode* value, std::string_view what);
+    void check_condition(const ExprNode* condition, std::string_view what);
+    void check_operands(const BinaryExpr* binary);
+    [[nodiscard]] bool is_nominal(const StaticType& type) const;
+    [[nodiscard]] std::optional<uint64_t> type_size(const StaticType& type, unsigned depth = 0) const;
+    [[nodiscard]] std::optional<uint64_t> type_alignment(const StaticType& type, unsigned depth = 0) const;
+    [[nodiscard]] std::string describe(const StaticType& type) const;
+    void check_named_cast(const CastExpr* cast);
+    /// `as` and `@static_cast` between an enum and an integer; false when neither side is an enum (nothing was checked).
+    bool check_enum_cast(const CastExpr* cast);
+
+    // expressions
+    void check_expression(const ExprNode* expr);
+    void check_assignment(const BinaryExpr* assign);
+    void check_mutation_target(const ExprNode* target, SourceSpan span);
+    void check_call(const CallExpr* call);
+    /// The class a type is written as, through pointers, references and optionals (a type parameter is no class).
+    [[nodiscard]] const ClassDeclNode* class_named(const TypeNode* node) const;
+    /// The class of a receiver expression, from the declared types of the variables, fields and callees it is made of; null if unknown.
+    [[nodiscard]] const ClassDeclNode* receiver_class(const ExprNode* expr);
+    void check_mutable_receiver_chain(const MemberExpr* call_member, const std::string& display);
+    /// Whether the object an expression designates can be modified: its variable is mutable and no const pointer or reference is on the way.
+    [[nodiscard]] bool receiver_is_mutable(const ExprNode* expr);
+    /// Builds `lhs.operator<op>(rhs)` when the class of `lhs` declares it (`rhs` is null for no argument); null otherwise.
+    const CallExpr* make_operator_call(const ExprNode* expr, ExprNode* lhs, ExprNode* rhs, std::string_view operator_name);
+    // Lambdas and function values (TypeCheckerLambda.cpp)
+    void check_lambda(const LambdaExpr* lambda);
+    void check_function_value_call(const CallExpr* call, const StaticType& callee, const LambdaExpr* lambda, const std::string& display);
+    [[nodiscard]] bool is_enclosing_variable(SymbolID name) const;   ///< a local of the code around the lambda being checked
+    /// Inside a lambda: reports a use of a variable (local of the enclosing code, or mutable global) that is not in the capture list.
+    bool report_uncaptured(SymbolID name, SourceSpan span);
+
+    // Serialization and reflection (TypeCheckerSerialize.cpp)
+    /// Empty when a value of this declared type can be written out by `serialize`; otherwise the reason it cannot.
+    [[nodiscard]] std::string serialization_problem(const TypeNode* type) const;
+    [[nodiscard]] std::string serialization_problem(const StaticType& type) const;
+    void check_serializable_declarations();
+    [[nodiscard]] bool is_builtin_serialize(SymbolID name);          ///< `serialize` that no user function or variable replaces
+    void check_serialize_call(const CallExpr* call);
+    void check_reflection_intrinsic(const IntrinsicCallExpr* intrinsic);
+    void check_slice(const IntrinsicCallExpr* intrinsic);   ///< `@slice<Base>(derived)`: the argument must derive from the type
+    /// The type an intrinsic argument stands for: a type name (`Player`, `i32`) or the type of a value.
+    [[nodiscard]] StaticType intrinsic_subject(const ExprNode* arg);
+    [[nodiscard]] StaticType reflection_result_type(const IntrinsicCallExpr* intrinsic);
+    void check_member_access(const MemberExpr* member);
+    /// The code being checked may use the private members of `cls`: its own code or its file unit.
+    [[nodiscard]] bool sees_private_members(const ClassDeclNode* cls) const;
+    /// The end of the message for a private member of `cls` used outside: where it is private and how to open it.
+    [[nodiscard]] std::string private_member_advice(const ClassDeclNode* cls, std::string_view use) const;
+    void check_struct_literal(const StructLiteralExpr* lit);
+    void bind_arguments(const FunctionDeclNode* fn, const CallExpr* call, std::string_view display_name,
+                        const ExprNode* receiver);
+    [[nodiscard]] const SymbolBinding* root_binding(const ExprNode* expr);
+    [[nodiscard]] ConstTable visible_constants() const;
+    void check_const_fits_type(const TypeNode* type, const ConstValue& value, const SourceSpan &span, std::string_view what) const;
+    [[nodiscard]] ClassDeclNode* class_of_binding(const SymbolBinding& binding) const;
+};
+
+} // namespace fool

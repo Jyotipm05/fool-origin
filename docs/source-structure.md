@@ -31,7 +31,7 @@ builds a control-flow graph (MIR) from that. A first backend turns the MIR into 
         ▼
  mir::lower         basic blocks, explicit evaluation order, places; mir::verify    (--dump-mir)
         ▼
- llvm::emit         textual LLVM IR; main.cpp then runs clang                       (--emit-llvm, --build)
+ llvm::emit         textual LLVM IR; Driver/Build.cpp runs clang                    (--emit-llvm, --build)
 ```
 
 ---
@@ -40,7 +40,12 @@ builds a control-flow graph (MIR) from that. A first backend turns the MIR into 
 
 ```text
 src/
-├── main.cpp                  driver: option parsing, file mode, project mode, dump flags
+├── main.cpp                  driver entry: file mode, project mode, build mode (the pieces are in Driver/)
+├── Driver/
+│   ├── Options.ixx / .cpp    module fool.driver.options: Options, parse_options, --help, host_target, parse_target
+│   ├── Check.ixx / .cpp      module fool.driver.check: check_module_group, check_single_file, the dumps, HIR/MIR/LLVM per module
+│   ├── Build.ixx / .cpp      module fool.driver.build: [build.steps], reachability from main, clang (parallel debug objects, --release), link
+│   └── Expect.ixx / .cpp     module fool.driver.expect: `// expect-error:` / `// expect-warning:` test mode
 ├── Common/
 │   ├── Common.ixx            module fool.common: SourceLocation/Span, FileRole, Arena, StringInterner/SymbolID
 │   ├── Diagnostics.ixx       module fool.diagnostics: Severity, Diagnostic, DiagnosticEngine
@@ -53,12 +58,13 @@ src/
 │   ├── Parser.cpp            token helpers, error recovery, expressions (Pratt loop)
 │   └── ParserDecl.cpp        declarations, directives, statements (if/while/for/...)
 ├── Macro/                    module fool.macros: declarative macros, expanded on tokens before the file is parsed for good
-├── Sema/                     module fool.sema (+ fool.borrow)
-│   ├── SymbolTable.ixx       TargetConfig, ConstEvaluator, SymbolTablePass0, ModuleGraphPass1,
-│   │                         TypeCheckerPass2 and the structures they share (SymbolBinding, ResolvedCall, ...)
+├── Sema/                     module fool.sema (+ fool.borrow); Sema.ixx re-exports its partitions
+│   ├── SemaBase.ixx          partition :base: TargetConfig, source file names and units, type/expression text
+│   ├── ConstEval.ixx         partition :const_eval: ConstValue, ConstEvaluator, ConstEnvironment, enum values
+│   ├── SymbolTable.ixx       partition :symbols: SymbolTablePass0, ImportedModule
+│   ├── TypeChecker.ixx       partition :checker: TypeCheckerPass2 and what it records (StaticType, ResolvedCall, ...)
 │   ├── SymbolTable.cpp       Pass 0: target pruning, @if, declaration collection, imports
 │   ├── ConstEval.cpp         `constx` evaluation with range/overflow checks
-│   ├── ModuleGraph.cpp       Pass 1: file indexing, import resolution, cycles, topological order
 │   ├── TypeChecker.cpp       Pass 2 core: declarations, statements, scopes, return paths
 │   ├── TypeCheckerExpr.cpp   expression typing, implicit conversions, calls, struct literals
 │   ├── TypeCheckerCasts.cpp  `as` and the named casts, type sizes
@@ -67,9 +73,16 @@ src/
 │   ├── TypeCheckerSerialize.cpp  `$serialize`, `serialize(x)`, `&` reflection
 │   ├── BorrowChecker.ixx / .cpp  opt-in intra-procedural borrow checker
 ├── HIR/
-│   ├── HIR.ixx               module fool.hir: Type/TypeTable, Expr, Stmt, Function, Module, lower_module, dump
+│   ├── HIR.ixx               module fool.hir: re-exports the partitions :core and :lowerer
+│   ├── HIRCore.ixx           partition :core: Type/TypeTable, Expr, Stmt, Function, Module, DropPass, lower_module, dump
+│   ├── Lowerer.ixx           partition :lowerer (nothing exported): the Lowerer class, members declared, shared helpers
 │   ├── HIR.cpp               TypeTable, Module helpers, the `--dump-hir` printer
-│   ├── Lower.cpp             the Lowerer: typing, conversions, calls, generics instantiation, statements
+│   ├── Lower.cpp             lower_module, the Lowerer's entry (`run`) and drop-host hooks
+│   ├── LowerTypes.cpp        namespaces, types, computed types, enums
+│   ├── LowerGenerics.cpp     generic instantiation, bounds, rulesets, classes and layout
+│   ├── LowerFunctions.cpp    locals, node construction, conversions, functions, lambdas, global initializers
+│   ├── LowerStatements.cpp   statements
+│   ├── LowerExpressions.cpp  expressions
 │   └── Drops.cpp             the drop pass: move checking (use after move) and the destructor calls at scope ends, `return`, `break`, assignment
 ├── MIR/
 │   ├── MIR.ixx               module fool.mir: Place, Operand, Rvalue, Statement, Terminator, Block, Function, Module
@@ -84,12 +97,13 @@ src/
 │   ├── TomlSelfTest.cpp      `--toml-selftest`
 │   ├── Manifest.ixx / .cpp   module fool.manifest: `fool.toml` + `overwrite.toml` -> Manifest (packages, `[build]`, `[link]`), versions and requirements, `locate_package`
 │   ├── Resolve.ixx / .cpp    module fool.resolve: one version per package for the dependency graph (backtracking), conflicts, `fool.lock`
+│   ├── ModuleGraph.ixx / .cpp module fool.modgraph: Pass 1, file indexing, import resolution, packages, macros, cycles, topological order
 │   └── BuildScript.ixx / .cpp module fool.buildscript: runs `[build.steps]` (opt-in check, `after` order, `jobs` workers, placeholders, up-to-date stamps, `fool:` directives) -> LinkConfig
 └── Codegen/
     ├── LLVM/
     │   ├── LLVMCodeGen.ixx   module fool.llvm: EmitOptions, EmitResult, SkippedFunction, emit
     │   └── LLVMCodeGen.cpp   the Emitter: types, places, rvalues, terminators, the C `main` wrapper
-    └── …                     BackendInterface and Native/FastEmitter: placeholders (see §9)
+    └── Native/               module fool.fastemitter: placeholder for the native backend, not built (see §9)
 
 stdlib/       the standard library in Fool: core, io, sync, async, net, math, sys (.fo/.fl/.fex triads)
 examples/     small programs used as documentation and as part of the project-wide check
@@ -103,11 +117,11 @@ docs/         language.md, source-structure.md
 
 ## 3. The pipeline
 
-**Driver (`main.cpp`).** `main` runs the whole compiler on a thread whose stack reserves `COMPILER_STACK_BYTES` (512 MiB on a
+**Driver (`main.cpp` and `Driver/`).** `main` runs the whole compiler on a thread whose stack reserves `COMPILER_STACK_BYTES` (512 MiB on a
 64-bit host; only what is used is committed), because every pass recurses over the tree and the main thread's stack is 1 MiB
 on Windows. File mode checks the named files as one workspace; project mode (the default with no files)
 indexes `stdlib/` and `examples/` plus any `-I` roots. Both build a `ModuleGraphPass1`, then, for each module in
-topological order, call `check_module_group`: build a `SymbolTablePass0`, add the imports that were already built, run
+topological order, call `check_module_group` (`Driver/Check.cpp`): build a `SymbolTablePass0`, add the imports that were already built, run
 `TypeCheckerPass2`, optionally the borrow checker, and then whichever dump the flags ask for. Each distinct set of
 import-template arguments is checked again as its own instantiation.
 
@@ -194,9 +208,10 @@ projections. Blocks that nothing reaches (the code after a `return`) are removed
 | `fool.ast` | `AST/AST.ixx` | the node classes (`ExprNode`, `StmtNode`, `DeclNode`, `TypeNode` hierarchies) |
 | `fool.parser` | `Parser/` | `Parser` |
 | `fool.macros` | `Macro/` | `MacroExpander`, `parse_with_local_macros`, `render_tokens` |
-| `fool.sema` | `Sema/SymbolTable.ixx` + the `.cpp` files | `SymbolTablePass0`, `ModuleGraphPass1`, `TypeCheckerPass2`, `ConstEvaluator`, `TargetConfig` |
+| `fool.sema` | `Sema/Sema.ixx` (partitions `:base`, `:const_eval`, `:symbols`, `:checker`) + the `.cpp` files | `SymbolTablePass0`, `TypeCheckerPass2`, `ConstEvaluator`, `TargetConfig` |
+| `fool.modgraph` | `Module/ModuleGraph.*` | `ModuleGraphPass1`, `ModuleNode`, `ModuleFile`, `ResolvedImport`, `ModuleInstantiation` |
 | `fool.borrow` | `Sema/BorrowChecker.ixx` | `BorrowCheckerPass` |
-| `fool.hir` | `HIR/` | `Type`, `TypeTable`, `Expr`, `Stmt`, `Function`, `Module`, `lower_module`, `dump` |
+| `fool.hir` | `HIR/HIR.ixx` (partitions `:core`, `:lowerer`) + the `.cpp` files | `Type`, `TypeTable`, `Expr`, `Stmt`, `Function`, `Module`, `lower_module`, `dump` |
 | `fool.mir` | `MIR/` | `Place`, `Operand`, `Rvalue`, `Statement`, `Terminator`, `Block`, `Function`, `Module`, `lower`, `verify`, `dump` |
 | `fool.llvm` | `Codegen/LLVM/` | `EmitOptions`, `EmitResult`, `SkippedFunction`, `emit` |
 | `fool.bmi` | `Module/` | `Sha256`, `BMICacheManager`, the codec |
@@ -204,10 +219,14 @@ projections. Blocks that nothing reaches (the code after a `return`) are removed
 | `fool.manifest` | `Module/Manifest.*` | `Manifest`, `BuildStep`, `LinkConfig`, `Version`, `VersionReq`, `parse_requirement`, `load_manifest`, `locate_package`, `version_matches` |
 | `fool.resolve` | `Module/Resolve.*` | `ResolveOptions`, `Resolution`, `ResolvedPackage`, `resolve_packages`, `git_commit_of` |
 | `fool.buildscript` | `Module/BuildScript.*` | `BuildEnvironment`, `BuildProject`, `run_build_steps`, `quote_argument` |
+| `fool.driver.options` | `Driver/Options.*` | `Options`, `ModuleIR`, `parse_options`, `print_usage`, `host_target`, `parse_target` |
+| `fool.driver.check` | `Driver/Check.*` | `CheckedModule`, `check_module_group`, `check_single_file`, `print_skipped_files`, `print_cache_stats` |
+| `fool.driver.build` | `Driver/Build.*` | `run_project_build_steps`, `build_program` |
+| `fool.driver.expect` | `Driver/Expect.*` | `Expectation`, `parse_expectations`, `verify_expectations` |
 
 Dependency order, each importing only what is above it: `common` → `diagnostics` → `lexer` → `ast` → `parser`;
 `sema` uses `ast` and `parser`; `borrow` and `hir` use `sema`; `mir` uses `hir` (it never looks at the AST or the checker
-again); `llvm` uses `mir`; `bmi` uses `parser` and `ast`; `manifest` uses `toml` and `diagnostics`; `resolve` uses `manifest` and `toml`, and `sema` uses `manifest` and `resolve`; `buildscript` uses `manifest`, `diagnostics` and `platform`; `platform` imports nothing; `main.cpp` uses all.
+again); `llvm` uses `mir`; `bmi` uses `parser` and `ast`; `manifest` uses `toml` and `diagnostics`; `resolve` uses `manifest` and `toml`, `sema` uses `macros`; `modgraph` uses `sema`, `parser`, `macros`, `bmi`, `manifest` and `resolve`; `buildscript` uses `manifest`, `diagnostics` and `platform`; `platform` imports nothing; the `driver.*` modules use the passes and `driver.options`; `main.cpp` uses the `driver.*` modules.
 
 ---
 
@@ -252,7 +271,7 @@ A change that adds or alters syntax touches the same places in the same order:
 5. **Pass 0** if the feature affects pruning or constants; **Pass 2** for the checks (scopes, types, narrowing). Every
    walker that switches over statement or expression kinds needs the new case: the type checker, `kill_assigned_in`
    in `TypeCheckerOptional.cpp`, the borrow checker.
-6. **HIR** (`HIR.ixx`, `Lower.cpp`, `Drops.cpp`, `HIR.cpp` printer): lower it, or make the function "not lowerable yet" with a reason.
+6. **HIR** (`HIRCore.ixx`, `Lowerer.ixx` and the `Lower*.cpp` file for the area, `Drops.cpp`, `HIR.cpp` printer): lower it, or make the function "not lowerable yet" with a reason.
    A new HIR expression or statement kind also needs a case in the MIR builder (`MIR/Build.cpp`), and a new MIR
    construct a case in the printer and the verifier (`MIR/MIR.cpp`).
 7. **Tests** (below) and the **README / `docs/`**. Editor grammars live in `editors/`.
@@ -373,8 +392,8 @@ ctest --test-dir build -j
 
 ## 9. Not built yet
 
-- `src/Codegen/BackendInterface`, `Native/FastEmitter`, `src/Module/ModuleGraph.ixx` and `src/Module/PatchOverlay.ixx` are empty
-  placeholders and are not part of the build.
+- `src/Codegen/Native/FastEmitter.ixx` / `.cpp` (module `fool.fastemitter`): the planned native backend's interface and its
+  order of work; not part of the build until work on it starts (roadmap §3, step 6).
 - Backend work beyond M9: globals with computed initial values, ruleset and blueprint dispatch, a runtime, and the native emitter.
 - Optimization passes and SSA.
 - A language server; the editor extensions are syntax highlighting only.

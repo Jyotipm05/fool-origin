@@ -1,0 +1,395 @@
+//
+// AST -> HIR lowering (split out of Lower.cpp).
+//
+
+/**
+ * @file LowerFunctions.cpp
+ * @brief Lowerer: locals, node construction, conversions, functions, lambdas and global initializers.
+ */
+
+module;
+
+#include <functional>
+#include <cstdint>
+#include <algorithm>
+#include <deque>
+#include <map>
+#include <set>
+#include <memory>
+#include <optional>
+#include <ranges>
+#include <span>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+module fool.hir;
+
+import fool.common;
+import fool.lexer;
+import fool.ast;
+import fool.sema;
+import :lowerer;   // the Lowerer is not exported: import its partition rather than rely on the primary interface
+
+namespace fool::hir::lower_detail {
+
+LocalId Lowerer::declare(SymbolID name, TypeId type, bool is_mutable, bool is_param) {
+    Local local;
+    local.m_name = name;
+    local.m_type = type;
+    local.m_mutable = is_mutable;
+    local.m_is_param = is_param;
+    m_fn->m_locals.push_back(local);
+    const auto id = static_cast<LocalId>(m_fn->m_locals.size() - 1);
+    m_scopes.back().emplace_back(name, id);
+    return id;
+}
+
+std::optional<LocalId> Lowerer::find_local(SymbolID name) const {
+    if (m_isolated) return std::nullopt;
+    for (const auto& scope : m_scopes | std::views::reverse) {
+        for (const auto& [local_name, id] : scope | std::views::reverse) {
+            if (local_name == name) return id;
+        }
+    }
+    return std::nullopt;
+}
+
+ExprPtr Lowerer::node(ExprKind kind, TypeId type, SourceSpan span) {
+    auto expr = std::make_unique<Expr>();
+    expr->m_kind = kind;
+    expr->m_type = type;
+    expr->m_span = span;
+    return expr;
+}
+
+ExprPtr Lowerer::wrap_one(ExprKind kind, TypeId type, ExprPtr operand) {
+    const SourceSpan span = operand->m_span;
+    ExprPtr expr = node(kind, type, span);
+    expr->m_operands.push_back(std::move(operand));
+    return expr;
+}
+
+bool Lowerer::convertible(TypeId from, TypeId to) const {
+    if (from == to) return true;
+    const Type& f = ty(from);
+    const Type& t = ty(to);
+    if (f.m_kind == TypeKind::Never) return true;
+    if (f.m_kind == TypeKind::Int && t.m_kind == TypeKind::Int) {
+        if (f.m_bits == t.m_bits && f.m_signed == t.m_signed) return true;   // usize <-> u64 on this target
+        if (t.m_bits <= f.m_bits) return false;
+        return f.m_signed == t.m_signed || (!f.m_signed && t.m_signed);
+    }
+    if (f.m_kind == TypeKind::Float && t.m_kind == TypeKind::Float) return f.m_bits <= t.m_bits;
+    if ((f.m_kind == TypeKind::Pointer || f.m_kind == TypeKind::Reference) &&
+        (t.m_kind == TypeKind::Pointer || t.m_kind == TypeKind::Reference)) {
+        return (f.m_inner == t.m_inner || const_cast<Lowerer*>(this)->derives_from(f.m_inner, t.m_inner)) && (t.m_const || !f.m_const);   // `&Dog` where `&Animal` is expected
+    }
+    if (t.m_kind == TypeKind::Optional && f.m_kind != TypeKind::Optional) return convertible(from, t.m_inner);
+    if (f.m_kind == TypeKind::Optional && t.m_kind != TypeKind::Optional) return convertible(f.m_inner, to);
+    return false;
+}
+
+void Lowerer::maybe_retype(const Expr& value, TypeId target) const {
+    if (value.m_kind != ExprKind::Local || !m_defaulted.contains(value.m_local) || m_retypes.contains(value.m_local)) return;
+    const TypeKind from_kind = ty(value.m_type).m_kind;
+    const TypeKind to_kind = ty(target).m_kind;
+    const auto numeric = [](TypeKind kind) { return kind == TypeKind::Int || kind == TypeKind::Float; };
+    if (numeric(from_kind) && numeric(to_kind) && value.m_type != target) throw RetypeLocal{value.m_local, target};
+}
+
+ExprPtr Lowerer::coerce(ExprPtr value, TypeId to, SourceSpan span) {
+    if (value->m_type == to) return value;
+    if (!convertible(value->m_type, to)) {
+        maybe_retype(*value, to);
+        fail("cannot convert '" + m_module.m_types.text(value->m_type) + "' to '" + m_module.m_types.text(to) + "'", span);
+    }
+    const Type& f = ty(value->m_type);
+    const Type& t = ty(to);
+    if (t.m_kind == TypeKind::Optional && f.m_kind != TypeKind::Optional) {
+        return wrap_one(ExprKind::Wrap, to, coerce(std::move(value), t.m_inner, span));
+    }
+    if (f.m_kind == TypeKind::Optional && t.m_kind != TypeKind::Optional) {
+        // The checker only lets a `T?` stand for a `T` where flow analysis proved it holds a value.
+        return coerce(wrap_one(ExprKind::Unwrap, f.m_inner, std::move(value)), to, span);
+    }
+    return wrap_one(ExprKind::Convert, to, std::move(value));
+}
+
+ExprPtr Lowerer::as_condition(ExprPtr value, SourceSpan span) {
+    if (ty(value->m_type).m_kind == TypeKind::Optional) {
+        ExprPtr null = node(ExprKind::NullLit, value->m_type, span);
+        ExprPtr test = node(ExprKind::Binary, bool_type(), span);
+        test->m_op = TokenKind::ExclaimEqual;
+        test->m_operands.push_back(std::move(value));
+        test->m_operands.push_back(std::move(null));
+        return test;
+    }
+    return coerce(std::move(value), bool_type(), span);
+}
+
+ExprPtr Lowerer::to_value(ExprPtr value) {
+    while (true) {
+        const Type& type = ty(value->m_type);
+        if (type.m_kind == TypeKind::Optional) {
+            const TypeId inner = type.m_inner;
+            value = wrap_one(ExprKind::Unwrap, inner, std::move(value));
+        } else if (type.m_kind == TypeKind::Pointer || type.m_kind == TypeKind::Reference) {
+            const TypeId inner = type.m_inner;
+            value = wrap_one(ExprKind::Deref, inner, std::move(value));
+        } else {
+            return value;
+        }
+    }
+}
+
+void Lowerer::unify(ExprPtr& lhs, ExprPtr& rhs, bool equality, SourceSpan span) {
+    if (lhs->m_type == rhs->m_type) return;
+    const bool lhs_optional = ty(lhs->m_type).m_kind == TypeKind::Optional;
+    const bool rhs_optional = ty(rhs->m_type).m_kind == TypeKind::Optional;
+    if (equality && lhs_optional != rhs_optional) {
+        // `a == 5` compares optionals: the plain side is wrapped.
+        if (lhs_optional) rhs = coerce(std::move(rhs), lhs->m_type, span);
+        else lhs = coerce(std::move(lhs), rhs->m_type, span);
+        return;
+    }
+    if (convertible(rhs->m_type, lhs->m_type)) {
+        rhs = coerce(std::move(rhs), lhs->m_type, span);
+    } else if (convertible(lhs->m_type, rhs->m_type)) {
+        lhs = coerce(std::move(lhs), rhs->m_type, span);
+    } else {
+        maybe_retype(*lhs, rhs->m_type);
+        maybe_retype(*rhs, lhs->m_type);
+        fail("operands of type '" + m_module.m_types.text(lhs->m_type) + "' and '" + m_module.m_types.text(rhs->m_type) +
+                 "' have no common type",
+             span);
+    }
+}
+
+void Lowerer::add_function(const FunctionDeclNode* decl, const ClassDeclNode* owner) {
+    const bool generic = !decl->m_type_params.empty() || (owner != nullptr && !owner->m_type_params.empty());
+    if (generic) add_template(decl, owner);
+    else lower_function(decl, owner, nullptr);
+}
+
+void Lowerer::add_template(const FunctionDeclNode* decl, const ClassDeclNode* owner) {
+    const SymbolID owner_name = decl->m_owner != INVALID_SYMBOL_ID ? decl->m_owner : (owner != nullptr ? owner->m_name : INVALID_SYMBOL_ID);
+    std::string name;
+    if (owner_name != INVALID_SYMBOL_ID) {
+        name = name_of(owner_name);
+        if (owner != nullptr && !owner->m_type_params.empty()) {
+            name += "<";
+            if (!decl->m_owner_args.empty()) {
+                name += join(decl->m_owner_args, ", ", [](const GenericArg& generic) {
+                    const TypeNode* arg = generic.m_type;
+                    return arg != nullptr && !arg->m_path.empty() ? name_of(arg->m_path.back()) : std::string("?");
+                });
+            } else {
+                name += join(owner->m_type_params, ", ", [](const GenericParam& param) { return name_of(param.m_name); });
+            }
+            name += ">";
+        }
+        name += "::";
+    } else {
+        name = decl->m_namespace == INVALID_SYMBOL_ID ? std::string() : name_of(decl->m_namespace) + "::";
+    }
+    name += name_of(decl->m_name);
+    if (!decl->m_type_params.empty()) {
+        name += "<";
+        name += join(decl->m_type_params, ", ", [](const GenericParam& param) { return name_of(param.m_name); });
+        name += ">";
+    }
+    Function fn;
+    fn.m_name = std::move(name);
+    fn.m_decl = decl;
+    fn.m_is_template = true;
+    fn.m_reason_span = decl->m_span;
+    m_module.m_functions.push_back(std::move(fn));
+}
+
+std::string Lowerer::canonical_name(const FunctionDeclNode* decl, const ClassDeclNode* owner) {
+    const SymbolID owner_name = decl->m_owner != INVALID_SYMBOL_ID ? decl->m_owner : (owner != nullptr ? owner->m_name : INVALID_SYMBOL_ID);
+    if (owner_name != INVALID_SYMBOL_ID) return name_of(owner_name) + "::" + name_of(decl->m_name);
+    if (decl->m_namespace != INVALID_SYMBOL_ID) return name_of(decl->m_namespace) + "::" + name_of(decl->m_name);
+    return name_of(decl->m_name);
+}
+
+void Lowerer::lower_function(const FunctionDeclNode* decl, const ClassDeclNode* owner, const Instantiation* instantiation) {
+    Function fn;
+    const SymbolID owner_name = decl->m_owner != INVALID_SYMBOL_ID ? decl->m_owner : (owner != nullptr ? owner->m_name : INVALID_SYMBOL_ID);
+    fn.m_name = instantiation != nullptr ? instantiation->m_name : canonical_name(decl, owner);
+    fn.m_decl = decl;
+    fn.m_is_instance = instantiation != nullptr;
+    fn.m_reason_span = decl->m_span;
+    m_module.m_functions.push_back(std::move(fn));
+    m_fn = &m_module.m_functions.back();
+    {
+        const ContextScope context(*this, instantiation != nullptr ? decl : nullptr);   // an instance of another module's generic
+        m_retypes.clear();
+        lower_attempts(instantiation != nullptr ? instantiation->m_bindings : Bindings{},
+                       [&] { lower_body(decl, owner, owner_name, instantiation); });
+        if (m_fn->m_lowered) run_drops();
+    }
+    m_fn = nullptr;
+    // The lambdas written in the function (and in those lambdas) are functions of their own, lowered now.
+    for (size_t i = 0; i < m_pending.size(); ++i) lower_pending_lambda(m_pending[i]);
+    m_pending.clear();
+}
+
+void Lowerer::lower_global_initializers(const std::vector<const VarDeclNode*>& own) {
+    std::vector<const VarDeclNode*> runtime;
+    for (const VarDeclNode* decl : own) {
+        const GlobalInfo* info = m_module.find_global(global_key(decl));
+        if (info != nullptr && info->m_runtime_init && info->m_problem.empty() && decl->m_initializer != nullptr) runtime.push_back(decl);
+    }
+    if (runtime.empty()) return;
+    Function fn;
+    fn.m_name = GLOBAL_INIT_FUNCTION;
+    fn.m_reason_span = runtime.front()->m_span;
+    m_module.m_functions.push_back(std::move(fn));
+    m_fn = &m_module.m_functions.back();
+    m_retypes.clear();
+    lower_attempts(Bindings{}, [&] {
+        m_fn->m_return = void_type();
+        push_scope();
+        for (const VarDeclNode* decl : runtime) {
+            const GlobalInfo* info = m_module.find_global(global_key(decl));
+            ExprPtr place = node(ExprKind::Global, info->m_type, decl->m_span);
+            place->m_name = info->m_name;
+            ExprPtr value = lower_expr(decl->m_initializer, info->m_type);
+            ExprPtr assign = node(ExprKind::Assign, void_type(), decl->m_span);
+            assign->m_operands.push_back(std::move(place));
+            assign->m_operands.push_back(std::move(value));
+            Stmt statement = make_stmt(StmtKind::Expr, decl->m_span);
+            statement.m_expr = std::move(assign);
+            m_fn->m_body.push_back(std::move(statement));
+        }
+        pop_scope();
+    });
+    if (m_fn->m_lowered) run_drops();
+    m_fn = nullptr;
+    for (size_t i = 0; i < m_pending.size(); ++i) lower_pending_lambda(m_pending[i]);
+    m_pending.clear();
+}
+
+void Lowerer::run_drops() {
+    try {
+        m_drops.run(*m_fn);
+    } catch (const NotLowerable& reason) {
+        m_fn->m_lowered = false;
+        m_fn->m_reason = reason.m_reason;
+        m_fn->m_reason_span = reason.m_span;
+        m_fn->m_body.clear();
+        m_fn->m_locals.clear();
+        m_fn->m_param_count = 0;
+    }
+}
+
+void Lowerer::lower_pending_lambda(const PendingLambda& pending) {
+    Function fn;
+    fn.m_name = pending.m_name;
+    fn.m_decl = pending.m_outer;
+    fn.m_is_lambda = true;
+    fn.m_reason_span = pending.m_lambda->m_span;
+    m_module.m_functions.push_back(std::move(fn));
+    m_fn = &m_module.m_functions.back();
+    const TypeCheckerPass2* saved_checker = m_checker;
+    const SymbolTablePass0* saved_pass0 = m_pass0;
+    m_checker = pending.m_checker;
+    m_pass0 = pending.m_pass0;
+    m_retypes.clear();
+    lower_attempts(pending.m_subst, [&] {
+        const FunctionDeclNode* decl = pending.m_lambda->m_function;
+        {
+            const SignatureScope signature(*this, decl);
+            m_fn->m_return = lower_type(decl->m_return_type);
+        }
+        push_scope();
+        for (const ParameterDecl& param : decl->m_params) {
+            const SignatureScope signature(*this, decl);
+            const TypeId type = lower_type(param.m_type);
+            declare(param.m_name, type, true, true);
+        }
+        m_fn->m_param_count = m_fn->m_locals.size();
+        for (size_t i = 0; i < pending.m_captures.size(); ++i) {
+            const PendingLambda::Capture& capture = pending.m_captures[i];
+            const LocalId id = declare(capture.m_name, capture.m_type, capture.m_mutable, false);
+            m_fn->m_locals[id].m_capture = static_cast<int>(i);
+        }
+        lower_statements(decl->m_body, m_fn->m_body);
+        pop_scope();
+    });
+    if (m_fn->m_lowered) run_drops();
+    m_checker = saved_checker;
+    m_pass0 = saved_pass0;
+    m_fn = nullptr;
+}
+
+void Lowerer::lower_body(const FunctionDeclNode* decl, const ClassDeclNode* owner, SymbolID owner_name, const Instantiation* instantiation) {
+    if (decl->m_is_async) fail("async functions (state machine lowering is not implemented)", decl->m_span);
+    if (instantiation == nullptr) {
+        if (!decl->m_type_params.empty()) fail("generic function lowered without type arguments", decl->m_span);
+        if (owner != nullptr && !owner->m_type_params.empty()) fail("method of a generic type lowered without type arguments", decl->m_span);
+    }
+    const TypeId signature_self = instantiation != nullptr ? instantiation->m_self : NO_TYPE;
+    {
+        const SignatureScope signature(*this, decl, signature_self);
+        m_fn->m_return = lower_type(decl->m_return_type);
+    }
+    push_scope();
+    if (decl->m_receiver.m_kind != ReceiverKind::None) {
+        TypeId self_type = instantiation != nullptr ? instantiation->m_self : NO_TYPE;
+        if (self_type == NO_TYPE) {
+            if (owner_name == INVALID_SYMBOL_ID) fail("method without an owner type", decl->m_span);
+            const auto scalar = primitive(name_of(owner_name));   // `impl Hashable for i32`
+            self_type = scalar.has_value() ? *scalar : named(owner_name);
+        }
+        switch (decl->m_receiver.m_kind) {
+            case ReceiverKind::ByValue: declare(decl->m_receiver.m_self_name, self_type, true, true); break;
+            case ReceiverKind::ByConstRef:
+            case ReceiverKind::Deduced:   // read-only inside: one body serves mutable and const objects
+                declare(decl->m_receiver.m_self_name, view(TypeKind::Reference, true, self_type), true, true);
+                break;
+            default: declare(decl->m_receiver.m_self_name, view(TypeKind::Reference, false, self_type), true, true); break;
+        }
+    }
+    for (const ParameterDecl& param : decl->m_params) {
+        const SignatureScope signature(*this, decl, signature_self);
+        const TypeId type = lower_type(param.m_type);
+        declare(param.m_name, type, true, true);
+    }
+    m_fn->m_param_count = m_fn->m_locals.size();
+    if (decl->m_is_ctor) {
+        // A constructor fills the object `self` field by field (the checker proved that every field is set) and hands it back.
+        TypeId self_type = instantiation != nullptr ? instantiation->m_self : NO_TYPE;
+        if (self_type == NO_TYPE) {
+            if (owner_name == INVALID_SYMBOL_ID) fail("constructor without an owner type", decl->m_span);
+            self_type = named(owner_name);
+        }
+        Stmt let = make_stmt(StmtKind::Let, decl->m_span);
+        let.m_local = declare(decl->m_ctor_self, self_type, true, false);
+        m_ctor_self = let.m_local;
+        m_fn->m_ctor_self = let.m_local;
+        m_ctor_fn = m_fn;
+        m_fn->m_body.push_back(std::move(let));
+    }
+    lower_statements(decl->m_body, m_fn->m_body);
+    if (decl->m_is_ctor && (m_fn->m_body.empty() || m_fn->m_body.back().m_kind != StmtKind::Return)) {
+        m_fn->m_body.push_back(return_self(decl->m_span));
+    }
+    m_ctor_self = NO_LOCAL;
+    m_ctor_fn = nullptr;
+    pop_scope();
+}
+
+Stmt Lowerer::return_self(SourceSpan span) {
+    Stmt ret = make_stmt(StmtKind::Return, span);
+    ret.m_expr = node(ExprKind::Local, m_fn->m_locals[m_ctor_self].m_type, span);
+    ret.m_expr->m_local = m_ctor_self;
+    return ret;
+}
+
+} // namespace fool::hir::lower_detail

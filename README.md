@@ -865,7 +865,7 @@ foolc --dump-types file.fl              # inferred type of every expression
 foolc --dump-hir file.fl                # lowered HIR of every function (or why it is not lowerable yet)
 foolc --dump-mir file.fl                # MIR control-flow graph of every lowered function (verified before printing)
 foolc --emit-llvm file.fl               # LLVM IR text of every function the backend can emit (the others are listed as comments)
-foolc --build main.fl -o prog           # compile a program (main.fl and the modules it imports) with clang (--clang <path>, --keep-ll, -I root)
+foolc --build main.fl -o prog           # compile a program (main.fl and the modules it imports) with clang (--clang <path>, --keep-ll, -I root, -j n; debug by default: -O0, one parallel clang run per module, with --cache unchanged modules are not recompiled; --release: -O1 over all modules)
 foolc --build main.fl --no-build-steps -o prog   # skip the [build.steps] of fool.toml (see "Build steps" in docs/language.md)
 foolc --build main.fl --allow-build-steps -o prog         # run the steps of the project and every package, even if fool.toml does not allow them
 foolc --build main.fl --allow-build-steps=zlib -j 2 -o prog   # also allow package zlib's steps; run at most 2 steps at once

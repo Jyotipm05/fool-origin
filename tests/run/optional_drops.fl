@@ -1,0 +1,76 @@
+/*
+   Run test: an optional of a type that needs a drop (`Token?`) is dropped exactly once: with its variable when it holds a value,
+   not at all when it is null, when it is assigned over, when a field of a class holds it, and not again after the value moved
+   out of it. `live` counts the tokens that exist. Returns the number of mistakes found.
+*/
+// expect-exit: 0
+
+var live: i32 = 0;
+
+class Token {
+    id: i32;
+    pub ctor make(this &out self, id: i32);
+    pub fn value(this &const self) -> i32;
+    dtor(this &self);
+}
+
+impl Token {
+    ctor make(id: i32) { self.id = id; live = live + 1; }
+    fn value() -> i32 { return self.id; }
+    dtor() { live = live - 1; }
+}
+
+class Holder {
+    pub slot: Token?;
+}
+
+fn find(n: i32) -> Token? {
+    if (n < 0) { return null; }
+    return Token::make(n);
+}
+
+fn early(n: i32) -> i32 {
+    var t: Token? = find(n);
+    if (!t) { return -1; }
+    return t.value();
+}
+
+fn take(t: Token) -> i32 {
+    return t.value();
+}
+
+fn main() -> i32 {
+    var bad: i32 = 0;
+    {
+        var a: Token? = find(3);
+        var b: Token? = find(-1);
+        if (live != 1) { bad = bad + 1; }
+        if (a) { if (a.value() != 3) { bad = bad + 1; } }
+        if (b) { bad = bad + 1; }
+    }
+    if (live != 0) { bad = bad + 1; }
+    if (early(5) != 5 || early(-5) != -1 || live != 0) { bad = bad + 1; }
+    {
+        var a: Token? = find(1);
+        a = find(2);                       // the old token is dropped
+        if (live != 1) { bad = bad + 1; }
+        a = null;                          // so is this one
+        if (live != 0) { bad = bad + 1; }
+        a = find(4);
+    }
+    if (live != 0) { bad = bad + 1; }
+    {
+        var a: Token? = find(7);
+        if (a) {
+            var n: i32 = take(a);          // the value moves into `take`, which drops it
+            if (n != 7 || live != 0) { bad = bad + 1; }
+        }
+    }
+    if (live != 0) { bad = bad + 1; }
+    {
+        var h: Holder = Holder { slot: find(8) };
+        if (live != 1) { bad = bad + 1; }
+    }
+    if (live != 0) { bad = bad + 1; }
+    return bad;
+}

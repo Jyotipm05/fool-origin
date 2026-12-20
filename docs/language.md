@@ -1079,7 +1079,9 @@ Loops are checked until the state settles, so moving a variable inside a loop th
 | `cannot move 'a' where the expression may not run` (`ok && f(a)`) | an `if` statement |
 
 Values that do not need dropping (numbers, pointers, references, views, plain structs of them) are copied as before. An optional of
-a droppable type (`Token?`) is not supported yet and is an error. An enum payload that needs dropping is fine (`String!E`): the enum
+a droppable type (`Token?`) is dropped with its variable when it holds a value (a null one drops nothing); `a != null` and
+`if (a)` only look at it, a method call on `a` borrows the value, and using `a` where a `Token` is wanted moves the whole optional.
+An enum payload that needs dropping is fine (`String!E`): the enum
 is dropped with its variable, a `match` statement that names the payload owns it and drops it at the end of the arm unless it is moved,
 and a payload left unnamed (`_`, or a `_` arm) is dropped by the `match`. A `match` that is a value works too, as long as it is
 in an expression statement, a declaration or a `return` (the rule of `try`); elsewhere (a condition) use the statement form.
@@ -1736,7 +1738,7 @@ missed error is possible but a wrong one should not be.
   BASE + 1;`, `const AREA: i32 = square(SIDE);`) is computed before `main` by its module's `__init_globals`, in declaration
   order, after the globals of the modules it imports (`@llvm.global_ctors`); until then it holds zeros, and a computed `const`
   is an ordinary (writable) LLVM global. Lambdas and function values are (see "Lambdas and captures").
-- **More of ownership.** A droppable value cannot be held in an optional (`Token?`) yet, cannot be moved out of
+- **More of ownership.** A droppable value cannot be moved out of
   a field (no partial moves), cannot be a temporary that is borrowed (`make().peek()`), and a lambda cannot capture it by move; a
   closure borrows what it captures. Loop conditions and `&&` / `||` operands cannot move a droppable variable. `Vec<T>::get` of a
   droppable `T` is an error (use `v[i]` to borrow or `pop`).

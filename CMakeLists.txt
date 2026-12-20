@@ -22,6 +22,10 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 # Compiler Binary
 add_executable(foolc
         src/main.cpp
+        src/Driver/Options.cpp
+        src/Driver/Check.cpp
+        src/Driver/Build.cpp
+        src/Driver/Expect.cpp
         src/Common/Platform.cpp
         src/Common/StringInterner.cpp
         src/Lexer/Lexer.cpp
@@ -30,7 +34,6 @@ add_executable(foolc
         src/Macro/Macro.cpp
         src/Sema/ConstEval.cpp
         src/Sema/SymbolTable.cpp
-        src/Sema/ModuleGraph.cpp
         src/Sema/TypeChecker.cpp
         src/Sema/TypeCheckerExpr.cpp
         src/Sema/TypeCheckerCasts.cpp
@@ -41,6 +44,11 @@ add_executable(foolc
         src/Sema/BorrowChecker.cpp
         src/HIR/HIR.cpp
         src/HIR/Lower.cpp
+        src/HIR/LowerTypes.cpp
+        src/HIR/LowerGenerics.cpp
+        src/HIR/LowerFunctions.cpp
+        src/HIR/LowerStatements.cpp
+        src/HIR/LowerExpressions.cpp
         src/HIR/Drops.cpp
         src/MIR/MIR.cpp
         src/MIR/Build.cpp
@@ -54,6 +62,7 @@ add_executable(foolc
         src/Module/BMICodec.cpp
         src/Module/BMICache.cpp
         src/Module/BMISelfTest.cpp
+        src/Module/ModuleGraph.cpp
 )
 
 # C++23 Module Interfaces directly inside src/
@@ -69,8 +78,14 @@ target_sources(foolc
         src/AST/AST.ixx
         src/Parser/Parser.ixx
         src/Macro/Macro.ixx
+        src/Sema/SemaBase.ixx
+        src/Sema/ConstEval.ixx
         src/Sema/SymbolTable.ixx
+        src/Sema/TypeChecker.ixx
+        src/Sema/Sema.ixx
         src/Sema/BorrowChecker.ixx
+        src/HIR/HIRCore.ixx
+        src/HIR/Lowerer.ixx
         src/HIR/HIR.ixx
         src/MIR/MIR.ixx
         src/Codegen/LLVM/LLVMCodeGen.ixx
@@ -79,6 +94,11 @@ target_sources(foolc
         src/Module/Manifest.ixx
         src/Module/Resolve.ixx
         src/Module/BuildScript.ixx
+        src/Module/ModuleGraph.ixx
+        src/Driver/Options.ixx
+        src/Driver/Check.ixx
+        src/Driver/Build.ixx
+        src/Driver/Expect.ixx
 )
 
 if (MSVC)

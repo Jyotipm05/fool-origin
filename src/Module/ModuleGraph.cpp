@@ -4,7 +4,7 @@
 
 /**
  * @file ModuleGraph.cpp
- * @brief Pass 1: module indexing by declared name, import resolution, template argument
+ * @brief Pass 1 (module fool.modgraph): module indexing by path, import resolution, template argument
  *        validation and topological ordering.
  */
 
@@ -26,8 +26,13 @@ module;
 #include <utility>
 #include <vector>
 
-module fool.sema;
+module fool.modgraph;
 
+import fool.common;
+import fool.diagnostics;
+import fool.ast;
+import fool.bmi;
+import fool.sema;
 import fool.lexer;
 import fool.macros;
 import fool.manifest;

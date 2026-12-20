@@ -45,5 +45,12 @@ pub class String<A: Allocator = Global> {
     pub fn operator!=(this &const self, other: StringView) -> bool;
 }
 
-// The promise this unit keeps (the block is in string.fl).
+/* `view.toString()` copies a view into a new `String`. The interface lives here, not in `string_view`, so that `StringView` mentions no
+   `String`: the dependency runs from `string` to `string_view` only. */
+pub interface IntoString {
+    fn toString(this &const self) -> String;
+}
+
+// The promises this unit keeps (the blocks are in string.fl).
 impl Hashable for String<A>;
+impl IntoString for StringView;
