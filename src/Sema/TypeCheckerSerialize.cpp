@@ -113,8 +113,8 @@ std::string TypeCheckerPass2::serialization_problem(const StaticType& type) cons
         case Kind::Named: {
             const std::string text = name_of(type.m_name);
             if (text == TEXT_TYPE) return {};
-            const DeclNode* decl = m_pass0.find_class(type.m_name);
-            if (decl == nullptr) decl = m_pass0.find_enum(type.m_name);
+            const DeclNode* decl = m_pass0.find_class(type.m_name, type.m_module);
+            if (decl == nullptr) decl = m_pass0.find_enum(type.m_name, type.m_module);
             if (decl != nullptr && find_attribute(decl, "serialize") == nullptr) {
                 return "'" + text + "' is not marked $serialize; add it to its declaration";
             }
@@ -256,8 +256,8 @@ void TypeCheckerPass2::check_reflection_intrinsic(const IntrinsicCallExpr* intri
     if (name == "field_count") {
         while ((subject.is_view() || subject.is_optional()) && subject.m_pointee) subject = StaticType(*subject.m_pointee); // look through views and optionals
         if (!subject.known()) return;
-        const bool is_class = subject.m_kind == StaticType::Kind::Named && m_pass0.find_class(subject.m_name) != nullptr;
-        const bool is_enum = subject.m_kind == StaticType::Kind::Named && m_pass0.find_enum(subject.m_name) != nullptr;
+        const bool is_class = subject.m_kind == StaticType::Kind::Named && m_pass0.find_class(subject.m_name, subject.m_module) != nullptr;
+        const bool is_enum = subject.m_kind == StaticType::Kind::Named && m_pass0.find_enum(subject.m_name, subject.m_module) != nullptr;
         if (!is_class) {
             m_diag.error(arg->m_span, spelling + " needs a class or struct, not " + (is_enum ? "the enum '" : "'") + describe(subject) + "'");
         }

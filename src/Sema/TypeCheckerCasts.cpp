@@ -77,7 +77,7 @@ bool same_type(const StaticType& a, const StaticType& b) {
             if (a.m_kind == StaticType::Kind::Int && a.m_char != b.m_char) return false;   // a character is not an integer
             if (a.m_literal || b.m_literal) return true; // an untyped literal adapts to the other side
             return a.m_bits == b.m_bits && a.m_signed == b.m_signed;
-        case StaticType::Kind::Named: return a.m_name == b.m_name;
+        case StaticType::Kind::Named: return a.same_nominal(b);
         case StaticType::Kind::Optional:
             return a.m_pointee && b.m_pointee && same_type(*a.m_pointee, *b.m_pointee);
         case StaticType::Kind::Function: {
@@ -172,6 +172,7 @@ StaticType TypeCheckerPass2::static_type_of(const TypeNode* node) const {
     StaticType named;
     named.m_kind = StaticType::Kind::Named;
     named.m_name = node->m_path.back();
+    named.m_module = node->m_decl_module;
     if (!node->m_generic_args.empty()) named.m_name = INVALID_SYMBOL_ID; // generic instances: layout unknown
     if (named.m_name == INVALID_SYMBOL_ID) return {};
     return named;
@@ -305,7 +306,7 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
         StaticType base = infer_type(member->m_object);
         while (base.is_view() && base.m_pointee) base = StaticType(*base.m_pointee);
         if (base.m_kind != Kind::Named) return {};
-        const ClassDeclNode* cls = m_pass0.find_class(base.m_name);
+        const ClassDeclNode* cls = m_pass0.find_class(base.m_name, base.m_module);
         if (cls == nullptr || !cls->m_type_params.empty()) return {};
         for (const ParameterDecl& field : cls->m_fields) {
             if (field.m_name == member->m_member) return static_type_of(field.m_type);
@@ -384,7 +385,7 @@ std::optional<uint64_t> TypeCheckerPass2::type_alignment(const StaticType& type,
         case StaticType::Kind::Pointer:
         case StaticType::Kind::Reference: return m_pass0.target().m_pointer_width / 8;
         case StaticType::Kind::Named: {
-            const ClassDeclNode* cls = m_pass0.find_class(type.m_name);
+            const ClassDeclNode* cls = m_pass0.find_class(type.m_name, type.m_module);
             if (cls == nullptr || !cls->m_type_params.empty() || depth > 8) return std::nullopt;
             uint64_t alignment = 1;
             for (const ParameterDecl& field : cls->m_fields) {
@@ -409,7 +410,7 @@ std::optional<uint64_t> TypeCheckerPass2::type_size(const StaticType& type, unsi
         case StaticType::Kind::Pointer:
         case StaticType::Kind::Reference: return m_pass0.target().m_pointer_width / 8;
         case StaticType::Kind::Named: {
-            const ClassDeclNode* cls = m_pass0.find_class(type.m_name);
+            const ClassDeclNode* cls = m_pass0.find_class(type.m_name, type.m_module);
             if (cls == nullptr || !cls->m_type_params.empty() || depth > 8) return std::nullopt;
             uint64_t offset = 0;
             uint64_t alignment = 1;
@@ -468,8 +469,8 @@ std::string TypeCheckerPass2::describe(const StaticType& type) const {
 
 bool TypeCheckerPass2::is_nominal(const StaticType& type) const {
     return type.m_kind == StaticType::Kind::Named &&
-           (m_pass0.find_class(type.m_name) != nullptr || m_pass0.find_interface(type.m_name) != nullptr ||
-            m_pass0.find_enum(type.m_name) != nullptr);
+           (m_pass0.find_class(type.m_name, type.m_module) != nullptr || m_pass0.find_interface(type.m_name) != nullptr ||
+            m_pass0.find_enum(type.m_name, type.m_module) != nullptr);
 }
 
 std::string TypeCheckerPass2::conversion_error(const StaticType& to, const StaticType& from) const {
@@ -479,6 +480,10 @@ std::string TypeCheckerPass2::conversion_error(const StaticType& to, const Stati
     if (from.m_kind == Kind::Named && !is_nominal(from)) return {};
 
     const std::string base = "cannot convert '" + describe(from) + "' to '" + describe(to) + "'";
+    if (from.m_kind == Kind::Named && to.m_kind == Kind::Named && from.m_name == to.m_name && !from.same_nominal(to)) {
+        return base + ": they are two types, declared in the modules '" + std::string(text_of(from.m_module)) + "' and '" +
+               std::string(text_of(to.m_module)) + "'";
+    }
     const std::string numeric_hint = "; use @static_cast<" + describe(to) + ">(...) to convert explicitly";
 
     if (from.m_kind == Kind::Void) return to.m_kind == Kind::Void ? std::string{} : "a void value cannot be used as '" + describe(to) + "'";
@@ -540,10 +545,10 @@ std::string TypeCheckerPass2::conversion_error(const StaticType& to, const Stati
             // Pointees are only compared when both are primitive: a named pointee may be an interface the other implements.
             const auto primitive = [](const StaticType* t) { return t != nullptr && t->known() && t->m_kind != Kind::Named && t->m_kind != Kind::Void; };
             if (primitive(a) && primitive(b) && !same_type(*a, *b)) return base + "; use @reinterpret_cast to change the pointee type";
-            if (a != nullptr && b != nullptr && a->m_kind == Kind::Named && b->m_kind == Kind::Named && a->m_name != b->m_name) {
+            if (a != nullptr && b != nullptr && a->m_kind == Kind::Named && b->m_kind == Kind::Named && !a->same_nominal(*b)) {
                 // a view of a base object is not a view of a derived one: the object may be a plain base
                 int depth = 0;
-                for (const ClassDeclNode* cls = m_pass0.find_class(a->m_name); cls != nullptr && depth < 64; cls = m_pass0.base_class(cls), ++depth) {
+                for (const ClassDeclNode* cls = m_pass0.find_class(a->m_name, a->m_module); cls != nullptr && depth < 64; cls = m_pass0.base_class(cls), ++depth) {
                     if (cls->m_name == b->m_name) return base + "; '" + describe(*b) + "' is a base of '" + describe(*a) + "', and only the other way round converts";
                 }
             }
@@ -551,13 +556,14 @@ std::string TypeCheckerPass2::conversion_error(const StaticType& to, const Stati
         }
         case Kind::Named: {
             if (from.m_kind != Kind::Named) return base;
-            if (from.m_name == to.m_name) return {};
+            if (from.same_nominal(to)) return {};
             // Distinct classes never convert; interfaces and enums may relate through conformance, so they are not judged.
-            if (m_pass0.find_class(to.m_name) != nullptr && m_pass0.find_class(from.m_name) != nullptr) {
+            const ClassDeclNode* to_class = m_pass0.find_class(to.m_name, to.m_module);
+            if (to_class != nullptr && m_pass0.find_class(from.m_name, from.m_module) != nullptr) {
                 // a derived object is not copied into a base one (that would cut the derived part off): a reference converts, a copy is `@slice`
                 int depth = 0;
-                for (const ClassDeclNode* cls = m_pass0.find_class(from.m_name); cls != nullptr && depth < 64; cls = m_pass0.base_class(cls), ++depth) {
-                    if (cls->m_name == to.m_name) {
+                for (const ClassDeclNode* cls = m_pass0.find_class(from.m_name, from.m_module); cls != nullptr && depth < 64; cls = m_pass0.base_class(cls), ++depth) {
+                    if (cls == to_class) {
                         return base + "; pass a reference ('&" + describe(from) + "' converts to '&" + describe(to) + "') or write @slice<" + describe(to) +
                                ">(x) to copy just the base part";
                     }
@@ -693,8 +699,8 @@ bool TypeCheckerPass2::check_enum_cast(const CastExpr* cast) {
     if (cast->m_cast_kind != CastKind::Unchecked && cast->m_cast_kind != CastKind::Static) return false;
     const StaticType target = static_type_of(cast->m_target);
     const StaticType source = infer_type(cast->m_operand);
-    const EnumDeclNode* to = target.m_kind == Kind::Named ? m_pass0.find_enum(target.m_name) : nullptr;
-    const EnumDeclNode* from = source.m_kind == Kind::Named ? m_pass0.find_enum(source.m_name) : nullptr;
+    const EnumDeclNode* to = target.m_kind == Kind::Named ? m_pass0.find_enum(target.m_name, target.m_module) : nullptr;
+    const EnumDeclNode* from = source.m_kind == Kind::Named ? m_pass0.find_enum(source.m_name, source.m_module) : nullptr;
     if (to == nullptr && from == nullptr) return false;
     const std::string spelling = cast->m_cast_kind == CastKind::Static ? "@static_cast" : "'as'";
 
@@ -830,7 +836,7 @@ void TypeCheckerPass2::check_named_cast(const CastExpr* cast) {
         if (target.m_pointee) {
             const StaticType& to = *target.m_pointee;
             if ((to.known() && to.m_kind != Kind::Named) ||
-                (to.m_kind == Kind::Named && (m_pass0.find_interface(to.m_name) != nullptr || m_pass0.find_enum(to.m_name) != nullptr))) {
+                (to.m_kind == Kind::Named && (m_pass0.find_interface(to.m_name) != nullptr || m_pass0.find_enum(to.m_name, to.m_module) != nullptr))) {
                 fail(name + " target must point to a class or struct, found '" + describe(*target.m_pointee) + "'");
                 return;
             }
@@ -838,7 +844,7 @@ void TypeCheckerPass2::check_named_cast(const CastExpr* cast) {
         if (!source.known()) return;
         const StaticType* from = source.is_view() ? source.m_pointee.get() : nullptr;
         const bool is_interface_view = from != nullptr && from->m_kind == Kind::Named && m_pass0.find_interface(from->m_name) != nullptr;
-        const bool known_not_interface = from == nullptr || (from->known() && !(from->m_kind == Kind::Named && m_pass0.find_interface(from->m_name) == nullptr && m_pass0.find_class(from->m_name) == nullptr));
+        const bool known_not_interface = from == nullptr || (from->known() && !(from->m_kind == Kind::Named && m_pass0.find_interface(from->m_name) == nullptr && m_pass0.find_class(from->m_name, from->m_module) == nullptr));
         if (!is_interface_view && known_not_interface) {
             fail(name + " needs a view of an interface (&Interface / *Interface) as operand, found '" + describe(source) + "'; use @static_cast for statically known types");
             return;

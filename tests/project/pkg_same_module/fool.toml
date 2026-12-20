@@ -1,0 +1,6 @@
+[package]
+name = "same-app"
+version = "0.1.0"
+
+[dependencies]
+shapes = "1"

@@ -1,0 +1,14 @@
+#import @pack:geokit:vec;                  // gk::
+#import @pack:shapes:area;                  // sh::
+#import @pack:shapes:area as box;           // box:: in this file
+#import {rect} from @pack:shapes:area;      // rect, without a prefix
+#import * from @pack:geokit:vec;           // every `pub` name, without a prefix
+
+struct Point { z: i32; }                   // not gk::Point
+
+fn main() -> i32 {
+    var p: gk::Point = gk::Point { x: 2, y: 3 };
+    var local = Point { z: 1 };
+    var o = origin();
+    return gk::sum(p) + sum(o) + sh::square(2) + box::square(1) + rect(1, 2) + local.z;
+}

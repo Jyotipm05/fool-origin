@@ -1,0 +1,4 @@
+#import {area} as {package_area} from @pack:shapes:geo;
+#import {area} as {local_area} from @src:shapes:geo;
+
+fn main() -> i32 { return package_area(2, 3) + local_area(2, 3); }

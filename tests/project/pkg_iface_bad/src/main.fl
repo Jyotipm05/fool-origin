@@ -4,6 +4,6 @@
 #import @pack:store:store;
 
 fn run() -> i32 {
-    var t = makeToken(2);
+    var t = store::makeToken(2);
     return t.shown + t.id + t.tag + t.label() + t.secret() + helper();
 }

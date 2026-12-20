@@ -152,6 +152,8 @@ public:
     std::vector<TypeNode*> m_param_types; ///< Parameter types (Function only)
     ExprNode* m_expr{nullptr};           ///< TypeOf: the expression whose type this is
     bool m_keep_ref{false};              ///< TypeOf: `@ref_type_of`, the exact type (a place is `&T` / `&const T`); else references are removed
+    SymbolID m_decl_module{INVALID_SYMBOL_ID}; ///< Path naming a class, struct or enum: the module that declares it, resolved in the
+                                               ///< module the type is written in (resolve_type_paths), so an importer never re-resolves it
 
     // 2. Constructors
     TypeNode() = default;
@@ -671,6 +673,8 @@ public:
     bool m_selective{false};                     ///< `{a, b} from path`
     std::vector<SymbolID> m_names;               ///< the names in braces
     std::vector<SymbolID> m_aliases;             ///< `as {x, y}`: the name the file uses for m_names[i]; INVALID where there is none (m_aliases[i] is always present)
+    bool m_star{false};                          ///< `* from path`: every `pub` name, unqualified
+    SymbolID m_prefix{INVALID_SYMBOL_ID};        ///< `path as p`: the prefix this file writes for the import (INVALID: the default one)
     std::vector<ImportArg> m_template_args;
 
     // 2. Constructors
@@ -990,6 +994,7 @@ public:
     std::vector<ModuleParam> m_parameters;
     std::vector<SymbolID> m_module_sections;     ///< Every module named in the file, in order
     std::vector<DeclNode*> m_declarations;
+    std::vector<TypeNode*> m_type_paths;         ///< every `Path` type node of the file, for resolve_type_paths
     std::vector<MacroDef> m_macros;              ///< the `macro` items of the file (they are not declarations: expansion removes them)
     std::vector<MacroCallSite> m_macro_calls;    ///< the calls the parser skipped; present only before the expansion
     std::vector<std::pair<SourceSpan, std::string>> m_macro_problems;   ///< errors in the definitions (the first parse is silent: the expansion reports them)

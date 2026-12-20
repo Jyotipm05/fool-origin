@@ -655,7 +655,7 @@ ExprNode* Parser::parse_path_expression() {
     }
 
     if (!m_no_struct_literal && looks_like_struct_body()) {
-        auto* type = m_arena.create<TypeNode>(TypeNodeKind::Path);
+        auto* type = new_path_type();
         segments.front() = unaliased(segments.front());
         type->m_path = segments;
         type->m_generic_args = generic_args;
@@ -779,7 +779,7 @@ TypeNode* Parser::parse_type(bool allow_generic_args) {
         advance();
         TypeNode* error = parse_type_without_optional(allow_generic_args);
         if (error == nullptr) return nullptr;
-        auto* result = m_arena.create<TypeNode>(TypeNodeKind::Path);
+        auto* result = new_path_type();
         result->m_path.push_back(StringInterner::get().intern("Result"));
         GenericArg ok_arg;
         ok_arg.m_type = type;
@@ -883,7 +883,7 @@ TypeNode* Parser::parse_type_without_optional(bool allow_generic_args) {
         return nullptr;
     }
 
-    auto* path = m_arena.create<TypeNode>(TypeNodeKind::Path);
+    auto* path = new_path_type();
     path->m_path.push_back(unaliased(advance().m_symbol_id));
     while (check(TokenKind::DoubleColon) && peek().m_kind == TokenKind::Identifier) {
         advance();

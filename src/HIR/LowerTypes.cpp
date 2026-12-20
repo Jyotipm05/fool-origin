@@ -55,11 +55,25 @@ TypeId Lowerer::simple(TypeKind kind) {
     return intern(std::move(type));
 }
 
-TypeId Lowerer::named(SymbolID name) {
+TypeId Lowerer::named(SymbolID name, SymbolID module) {
     Type type;
     type.m_kind = TypeKind::Named;
     type.m_name = name;
+    type.m_module = module;
     return intern(std::move(type));
+}
+
+TypeId Lowerer::named_in_scope(SymbolID name, const ClassDeclNode* owner) {
+    const DeclNode* decl = owner != nullptr && owner->m_name == name ? owner : static_cast<const DeclNode*>(m_pass0->find_class(name));
+    if (decl == nullptr) decl = m_pass0->find_enum(name);
+    // Not visible here (a string literal in a generic lowered in the importer's context): the module that declares it among the
+    // loaded ones, so the type is the same one its own module's signatures name.
+    for (auto context = m_contexts.rbegin(); decl == nullptr && context != m_contexts.rend(); ++context) {
+        if (context->m_pass0 == nullptr) continue;
+        decl = context->m_pass0->find_local_class(name);
+        if (decl == nullptr) decl = context->m_pass0->find_local_enum(name);
+    }
+    return named(name, decl != nullptr ? decl->m_module : INVALID_SYMBOL_ID);
 }
 
 TypeId Lowerer::view(TypeKind kind, bool is_const, TypeId inner) {
@@ -138,15 +152,15 @@ TypeId Lowerer::lower_type(const TypeNode* node) {
         if (const auto bound = m_subst.find(last); bound != m_subst.end()) return bound->second;   // a type argument in force
         if (const auto builtin = primitive(text)) return *builtin;
     }
-    if (const ClassDeclNode* cls = m_pass0->find_class(last)) {
+    if (const ClassDeclNode* cls = m_pass0->find_class(last, node->m_decl_module)) {
         if (cls->m_type_params.empty()) {
             if (!node->m_generic_args.empty()) fail("type '" + text + "' is not generic", node->m_span);
             register_class(cls, last, {});
-            return named(last);
+            return named(last, cls->m_module);
         }
         return instance_of(cls, lower_type_arguments(cls, cls->m_type_params, node->m_generic_args, text, node->m_span));
     }
-    if (const EnumDeclNode* en = m_pass0->find_enum(last)) {
+    if (const EnumDeclNode* en = m_pass0->find_enum(last, node->m_decl_module)) {
         if (en->m_type_params.empty() && !node->m_generic_args.empty()) fail("type '" + text + "' is not generic", node->m_span);
         if (en->m_type_params.empty()) return enum_type(en, node->m_span);
         const std::vector<TypeId> args = lower_type_arguments(en, en->m_type_params, node->m_generic_args, text, node->m_span);
@@ -164,7 +178,8 @@ TypeId Lowerer::signature_receiver_type(const FunctionDeclNode* decl) {
     }
     if (owner == INVALID_SYMBOL_ID) fail("'@type_of' in the signature of a method without an owner type", decl->m_span);
     if (const auto scalar = primitive(name_of(owner))) return *scalar;
-    return named(owner);
+    const auto found = m_method_owner.find(decl);
+    return named_in_scope(owner, found != m_method_owner.end() ? found->second : nullptr);
 }
 
 std::optional<bool> Lowerer::place_is_const(const Expr& e) const {
@@ -443,8 +458,8 @@ TypeId Lowerer::enum_type(const EnumDeclNode* en, SourceSpan span, const std::ve
         fail("generic enum '" + name_of(en->m_name) + "' needs " + std::to_string(en->m_type_params.size()) + " type argument(s)", span);
     }
     const SymbolID name = args.empty() ? en->m_name : instance_name(en->m_name, args);
-    const TypeId type = named(name);
-    if (m_module.find_enum(name) != nullptr || m_registering.contains(name)) return type;
+    const TypeId type = named(name, en->m_module);
+    if (m_module.find_enum(name, en->m_module) != nullptr || m_registering.contains(name)) return type;
     m_registering.insert(name);   // a payload may mention the enum itself
     EnumInfo info;
     info.m_name = name;

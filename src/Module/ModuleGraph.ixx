@@ -103,7 +103,8 @@ struct ModuleNode {
  */
 struct ModulePackage {
     std::string m_name;                    ///< `std`, the `fool.toml` name or the installed folder; empty for a local root without `fool.toml`
-    bool m_local{true};                    ///< the project being built: its module names are printed without the package
+    bool m_local{true};                    ///< one of the projects being built (not a dependency)
+    std::filesystem::path m_root;          ///< the package's folder (where its `fool.toml` is)
     std::filesystem::path m_source_root;   ///< where file-module names count from (`src` / `lib` of a package with `fool.toml`, else its root)
     std::string m_key;                     ///< what `pkg` compares: the name for other packages, `local:<project folder>` for a local one
 };
@@ -196,6 +197,9 @@ public:
 
     [[nodiscard]] const std::vector<SymbolID>& get_compilation_order() const { return m_topological_order; }
     [[nodiscard]] const ModuleNode* get_module(SymbolID name) const;
+    /// The prefix the file `importer` writes before the names of `target`, a module of another package: what the importer's
+    /// `fool.toml` calls that dependency, else the package's own `[package] prefix`, else its name. INVALID when both are in one package.
+    [[nodiscard]] SymbolID import_prefix(std::string_view importer, SymbolID target) const;
     [[nodiscard]] const std::map<std::string, ModuleNode>& modules() const { return m_modules; }
     /// The package of each module (what `pkg` visibility compares).
     [[nodiscard]] const std::map<SymbolID, std::string>& module_packages() const { return m_module_packages; }

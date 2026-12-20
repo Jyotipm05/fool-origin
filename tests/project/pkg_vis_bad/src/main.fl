@@ -2,5 +2,5 @@
 #import @pack:shapes:area;
 
 fn run() -> i32 {
-    return util_mod() + area_pkg() + area_mod();
+    return util_mod() + shapes::area_pkg() + shapes::area_mod();
 }

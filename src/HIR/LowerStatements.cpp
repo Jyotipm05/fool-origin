@@ -209,7 +209,7 @@ MatchCase Lowerer::lower_match_pattern(const MatchArm& arm, const EnumInfo& info
 
 std::optional<Lowerer::ResultShape> Lowerer::result_shape(TypeId type) {
     const Type& named = ty(type);
-    const EnumInfo* info = named.m_kind == TypeKind::Named ? m_module.find_enum(named.m_name) : nullptr;
+    const EnumInfo* info = named.m_kind == TypeKind::Named ? m_module.find_enum(named) : nullptr;
     if (info == nullptr || info->m_variants.size() != 2) return std::nullopt;
     ResultShape shape;
     bool ok = false;
@@ -390,7 +390,7 @@ LocalId Lowerer::lower_sequential_match(const ExprNode* subject_node, const std:
         out.push_back(std::move(let));
     }
     const Type& subject_shape = ty(subject_type);
-    const EnumInfo* enum_info = subject_shape.m_kind == TypeKind::Named ? m_module.find_enum(subject_shape.m_name) : nullptr;
+    const EnumInfo* enum_info = subject_shape.m_kind == TypeKind::Named ? m_module.find_enum(subject_shape) : nullptr;
     const EnumInfo enum_copy = enum_info != nullptr ? *enum_info : EnumInfo{};   // a copy: lowering an arm may register more enums
 
     // `done = true;` then the arm's statements (or its value), all behind the guard when there is one
@@ -483,7 +483,7 @@ LocalId Lowerer::lower_sequential_match(const ExprNode* subject_node, const std:
             return;
         }
         const Type& shape = ty(value_type);
-        const EnumInfo* found = shape.m_kind == TypeKind::Named ? m_module.find_enum(shape.m_name) : nullptr;
+        const EnumInfo* found = shape.m_kind == TypeKind::Named ? m_module.find_enum(shape) : nullptr;
         if (found == nullptr) fail("a match on '" + m_module.m_types.text(value_type) + "' (only enum values, numbers, characters, booleans and strings can be matched)", pattern.m_span);
         const EnumInfo info = *found;
         MatchCase lowered;
@@ -567,7 +567,7 @@ ExprPtr Lowerer::lower_match_expr(const MatchExpr* match, TypeId expected) {
     }
     ExprPtr subject = lower_expr(match->m_subject, NO_TYPE);
     const Type& subject_type = ty(subject->m_type);
-    const EnumInfo* found = subject_type.m_kind == TypeKind::Named ? m_module.find_enum(subject_type.m_name) : nullptr;
+    const EnumInfo* found = subject_type.m_kind == TypeKind::Named ? m_module.find_enum(subject_type) : nullptr;
     if (found == nullptr) fail("a match on '" + m_module.m_types.text(subject->m_type) + "' (only non-generic enum values can be matched)", match->m_subject->m_span);
     const EnumInfo info = *found;   // a copy: lowering an arm may register more enums
     TypeId result = expected;
@@ -629,7 +629,7 @@ Stmt Lowerer::lower_match(const MatchStmt* match_stmt) {
     Stmt s = make_stmt(StmtKind::Match, match_stmt->m_span);
     s.m_expr = lower_expr(match_stmt->m_subject, NO_TYPE);
     const Type& subject = ty(s.m_expr->m_type);
-    const EnumInfo* found = subject.m_kind == TypeKind::Named ? m_module.find_enum(subject.m_name) : nullptr;
+    const EnumInfo* found = subject.m_kind == TypeKind::Named ? m_module.find_enum(subject) : nullptr;
     if (found == nullptr) fail("a match on '" + m_module.m_types.text(s.m_expr->m_type) + "' (only non-generic enum values can be matched)", match_stmt->m_subject->m_span);
     const EnumInfo info = *found;   // a copy: lowering an arm may register more enums
     for (const MatchArm& arm : match_stmt->m_arms) {

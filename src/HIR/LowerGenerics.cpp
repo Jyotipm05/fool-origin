@@ -239,7 +239,7 @@ void Lowerer::check_ruleset_requirements(const RulesetDeclNode* ruleset, std::st
         const TypeId owner = lower_type(field.m_owner);
         const TypeId wanted = lower_type(field.m_type);
         const Type& shape = ty(owner);
-        const ClassInfo* info = shape.m_kind == TypeKind::Named ? m_module.find_class(shape.m_name) : nullptr;
+        const ClassInfo* info = shape.m_kind == TypeKind::Named ? m_module.find_class(shape) : nullptr;
         const std::string where = "field '" + type_to_string(field.m_owner) + "::" + name_of(field.m_field) + "'";
         if (info == nullptr) {
             reason = where + ": '" + m_module.m_types.text(owner) + "' is not a class or struct";
@@ -307,11 +307,11 @@ TypeId Lowerer::instance_of(const ClassDeclNode* cls, const std::vector<TypeId>&
         m_module.m_instances.push_back(std::move(instance));
     }
     register_class(cls, name, args);
-    return named(name);
+    return named(name, cls->m_module);
 }
 
 void Lowerer::register_class(const ClassDeclNode* cls, SymbolID name, const std::vector<TypeId>& args) {
-    if (m_module.find_class(name) != nullptr || m_registering_classes.contains(name)) return;
+    if (m_module.find_class(name, cls->m_module) != nullptr || m_registering_classes.contains(name)) return;
     m_registering_classes.insert(name);   // a field may point to the class itself
     const ContextScope context(*this, cls);   // the field types are spelled in the module that declares the class
     ClassInfo info;
@@ -348,12 +348,12 @@ std::optional<ClassView> Lowerer::lookup_class(TypeId value_type) const {
         for (const auto& [param, arg] : std::views::zip(instance->m_decl->m_type_params, instance->m_args)) result.m_bindings[param.m_name] = arg;
         return result;
     }
-    if (const ClassDeclNode* cls = m_pass0->find_class(type.m_name); cls != nullptr && cls->m_type_params.empty()) {
+    if (const ClassDeclNode* cls = m_pass0->find_class(type.m_name, type.m_module); cls != nullptr && cls->m_type_params.empty()) {
         result.m_decl = cls;
         return result;
     }
     // A class of another module (the instance of a generic from a library lowered with the library's names): already recorded.
-    if (const ClassInfo* info = m_module.find_class(type.m_name); info != nullptr && info->m_decl != nullptr && info->m_decl->m_type_params.empty()) {
+    if (const ClassInfo* info = m_module.find_class(type); info != nullptr && info->m_decl != nullptr && info->m_decl->m_type_params.empty()) {
         result.m_decl = info->m_decl;
         return result;
     }

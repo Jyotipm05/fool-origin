@@ -182,7 +182,7 @@ private:
             }
             case ExprKind::Match: {
                 const Type& subject = m_module.m_types.get(e.m_operands[0]->m_type);
-                const EnumInfo* info = m_module.find_enum(subject.m_name);
+                const EnumInfo* info = m_module.find_enum(subject);
                 std::string text = "(match " + operand(0);
                 for (const MatchCase& arm : e.m_arms) {
                     text += " [" + pattern_text(arm, subject, info) + " => " + expr_text(*arm.m_value) + "]";
@@ -249,7 +249,7 @@ private:
                 break;
             case StmtKind::Match: {
                 const Type& subject = m_module.m_types.get(s.m_expr->m_type);
-                const EnumInfo* info = m_module.find_enum(subject.m_name);
+                const EnumInfo* info = m_module.find_enum(subject);
                 m_out += "match " + expr_text(*s.m_expr) + " {\n";
                 for (const MatchCase& arm : s.m_arms) {
                     indent(depth + 1);
@@ -359,16 +359,16 @@ const ClassInstance* Module::find_instance(SymbolID name) const {
     return nullptr;
 }
 
-const EnumInfo* Module::find_enum(SymbolID name) const {
+const EnumInfo* Module::find_enum(SymbolID name, SymbolID module) const {
     for (const EnumInfo& info : m_enums) {
-        if (info.m_name == name) return &info;
+        if (info.m_name == name && same_module(info.m_decl, module)) return &info;
     }
     return nullptr;
 }
 
-const ClassInfo* Module::find_class(SymbolID name) const {
+const ClassInfo* Module::find_class(SymbolID name, SymbolID module) const {
     for (const ClassInfo& info : m_classes) {
-        if (info.m_name == name) return &info;
+        if (info.m_name == name && same_module(info.m_decl, module)) return &info;
     }
     return nullptr;
 }

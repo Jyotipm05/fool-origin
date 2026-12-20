@@ -72,6 +72,9 @@ Statements end with `;`. Blocks are `{ ... }`.
 #import {Counter, make} from store;        // only these names, from the file `store` next to this one
 pub #import @lib:shared:clock;             // import and re-export: importers of this file see it too
 #import {Counter, make} as {Tally, build} from store;   // aliases: `Tally` is `Counter`, `build` is `make`
+#import @pack:shapes:area;                 // another package: its names are written `shapes::square(2)`
+#import @pack:shapes:area as sh;           // this file writes `sh::square(2)` instead
+#import * from @pack:shapes:area;          // every `pub` name, without a prefix
 ```
 
 An import names **files by path**. Segments are separated by single colons (`a:b:c` is the file `a/b/c`); `::` is for
@@ -103,17 +106,31 @@ The project root is the nearest folder above the file that holds a `fool.toml`, 
   indexed from a search root are loaded from disk.
 - **A module belongs to its package.** Its name is its path inside the package, printed with the package: `stdlib/core/vec.fo` is
   the module `std:core:vec`, `stdlib/core.fo` is `std:core`, and `area.fl` in an installed package `shapes` is `shapes:area`.
-  Modules of the project being built print without a package; the package is `std`, the `[package] name` of
-  a dependency's `fool.toml` (`-` becomes `_`), or the folder of an installed package (`packages/shapes@1.4.0` is `shapes`).
+  The project's own modules carry its package too (`src/util.fl` of the project `my-app` is `my_app:util`), so a project module
+  `shapes:geo` and the module `geo` of a dependency `shapes` stay two modules; only a loose file outside any package (no
+  `fool.toml`) has none. The package is `std`, the `[package] name` of a `fool.toml` (`-` becomes `_`), or the folder of an
+  installed package (`packages/shapes@1.4.0` is `shapes`).
 - **What it brings in.** The `pub` declarations of exactly those files (plus the private ones, which then fail with a
-  "private" error when used). Names are used unqualified, or with the last path segment in front (`store::make()`).
+  "private" error when used). Names of the importer's own package are used unqualified, or with the last path segment in front
+  (`store::make()`).
+- **Another package is reached through its prefix.** The names a module of another package declares are written after the
+  package's prefix: `shapes::square(2)`, `gk::Point { x: 1, y: 2 }`, `var p: gk::Point`. Unqualified, or with the module's own name
+  (`area::square`), they are not found. The prefix is, strongest first: the `as p` of the import (for that file only), the
+  `prefix` the importer's `fool.toml` gives the dependency (`shapes = { version = "1", prefix = "sh" }`), the `[package] prefix`
+  of the package's own `fool.toml`, else the package name (`-` becomes `_`). A prefix is a name (letters, digits, `_`). For now the
+  standard library is the exception: its names stay unqualified (and `std::name` works too) until it gets its prelude.
+- **`* from path`** brings in every `pub` name of the path without a prefix, and **`{a, b} from path`** only those names; both
+  work for any package. `as p` gives a prefix, so it is not accepted after `{...} from` or `* from`.
 - **`{a, b} from path`** brings in only those names. Each must exist in the named files and be usable from here
   (`'x' is not declared in 'path'`, `'x' is private to 'file'`). A namespace can be selected by its name.
 - **`{a, b, c} as {x, y} from path`** gives names of the first list new names, in order. If the second list is shorter, the remaining
   names are not aliased (`c` stays `c`); more aliases than names, the same alias twice, or `as { }` are errors. An alias is one more
-  name for the same thing (a function, global, struct, enum or macro): the original name keeps working. For types the compiler still
-  identifies a type by the name it was declared with, so two different types that share a name cannot yet live in one program even if
-  one is aliased; aliases of namespaces and methods are not supported.
+  name for the same thing (a function, global, struct, enum or macro): the original name keeps working. Aliases of namespaces and
+  methods are not supported.
+- **Types of one name.** A class, struct or enum is identified by its module and its name, so modules (or packages) that each
+  declare a `Point` keep two types, with their own fields and methods, in one program; converting one into the other is an error that
+  names both modules. A type written in a declaration is the one its own module sees, wherever the declaration is used. Not yet: two
+  instances of generic types of one name (`Box<i32>` from two modules), and interfaces of one name.
 - **`pub #import`** re-exports: whoever imports this file also gets what it imported, narrowed by `{...}` if given.
 - **Parts.** A module can be split into parts, files named `stem.part` beside it, that only its own files import:
 
@@ -166,12 +183,14 @@ name    = "geometry-app"
 version = "0.3.0"
 src     = "src"           # what @src: means (default "src")
 lib     = "lib"           # what @lib: means, and the folder other projects import from (default "lib")
+prefix  = "geo"           # what other packages write before this package's names (default: the name, `-` as `_`)
 
 [packages]
 dir = "packages"          # where this project installs packages (default "packages")
 
 [dependencies]
 shapes = "1"                                      # any 1.x, found in packages/ or a shared collection
+tools  = { version = "1", prefix = "tl" }         # this project writes `tl::name` for the package `tools`
 mathx  = { version = "2", path = "../mathx" }     # use this folder (relative to fool.toml)
 remote = { git = "https://example.com/r.git" }    # recorded for the package manager; not fetched yet
 ```

@@ -1,0 +1,7 @@
+[package]
+name = "type-app"
+version = "0.1.0"
+
+[dependencies]
+maps = "1"
+shapes = "1"

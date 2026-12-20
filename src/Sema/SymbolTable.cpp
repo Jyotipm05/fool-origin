@@ -406,6 +406,7 @@ bool SymbolTablePass0::select_branch_conditions(const std::vector<ExprNode*>& co
 
 void SymbolTablePass0::collect_declarations(const ModuleAST* module, SymbolID section) {
     if (section != INVALID_SYMBOL_ID) m_own_module = section;
+    m_files.push_back(module);
     for (const MacroDef& macro : module->m_macros) m_macros[macro.m_name].push_back(&macro);
     for (DeclNode* decl : module->m_declarations) {
         collect_one(decl, section);
@@ -542,7 +543,8 @@ bool SymbolTablePass0::is_own_module(SymbolID module) const {
     return owner(text_of(module)) == owner(text_of(m_own_module));
 }
 
-bool ImportedModule::admits_name(SymbolID key) const {
+bool ImportedModule::admits_name(SymbolID key, bool through_prefix) const {
+    if (m_qualified_only && !through_prefix) return false;
     if (!m_selective) return true;
     const std::string_view text = text_of(key);
     const size_t cut = text.find("::");
@@ -567,6 +569,8 @@ ImportedModule compose(const ImportedModule& outer, const ImportedModule& inner)
     view.m_table = inner.m_table;
     view.m_decl = outer.m_decl;
     view.m_alias = outer.m_alias;
+    view.m_qualified_only = outer.m_qualified_only;
+    view.m_strict_alias = outer.m_strict_alias;
     view.m_units = inner.m_units;
     view.m_is_pub = outer.m_is_pub;
     view.m_direct = false;
@@ -586,12 +590,21 @@ ImportedModule compose(const ImportedModule& outer, const ImportedModule& inner)
 } // namespace
 
 void SymbolTablePass0::add_import(const ImportDeclNode* decl, SymbolID module, const SymbolTablePass0* table,
-                                  std::set<std::string> units) {
+                                  std::set<std::string> units, SymbolID prefix) {
     ImportedModule imp;
     imp.m_name = module;
     imp.m_table = table;
     imp.m_decl = decl;
     imp.m_alias = decl->m_segments.empty() ? INVALID_SYMBOL_ID : decl->m_segments.back();
+    // Another package is reached through its prefix (`shapes::area`), and so is any import written `as p`; `{a} from` and
+    // `* from` bring names in without one. The standard library stays unqualified until its prelude exists.
+    const SymbolID chosen = decl->m_prefix != INVALID_SYMBOL_ID ? decl->m_prefix : prefix;
+    if (chosen != INVALID_SYMBOL_ID) {
+        imp.m_alias = chosen;
+        const bool standard_library = decl->m_prefix == INVALID_SYMBOL_ID && text_of(prefix) == "std";
+        imp.m_strict_alias = !standard_library;
+        imp.m_qualified_only = !standard_library && !decl->m_selective && !decl->m_star;
+    }
     imp.m_units = std::move(units);
     imp.m_selective = decl->m_selective;
     for (size_t i = 0; i < decl->m_names.size(); ++i) {
@@ -688,6 +701,7 @@ namespace {
 
 bool alias_matches(const ImportedModule& imp, std::string_view alias_text) {
     if (imp.m_alias != INVALID_SYMBOL_ID && text_of(imp.m_alias) == alias_text) return true;
+    if (imp.m_strict_alias) return false;
     const std::string_view full = text_of(imp.m_name);
     return full == alias_text || last_segment(full) == alias_text;
 }
@@ -711,7 +725,7 @@ FunctionDeclNode* SymbolTablePass0::find_function(SymbolID name) const {
 
 ClassDeclNode* SymbolTablePass0::base_class(const ClassDeclNode* cls) const {
     if (cls == nullptr || cls->m_base == nullptr || cls->m_base->m_kind != TypeNodeKind::Path || cls->m_base->m_path.empty()) return nullptr;
-    return find_class(cls->m_base->m_path.back());
+    return find_class(cls->m_base->m_path.back(), cls->m_base->m_decl_module);
 }
 
 FunctionDeclNode* SymbolTablePass0::find_method_inherited(SymbolID owner, SymbolID name, SymbolID* declared_in) const {
@@ -725,6 +739,36 @@ FunctionDeclNode* SymbolTablePass0::find_method_inherited(SymbolID owner, Symbol
         owner = base != nullptr ? base->m_name : INVALID_SYMBOL_ID;
     }
     return nullptr;
+}
+
+FunctionDeclNode* SymbolTablePass0::find_method_inherited(const ClassDeclNode* cls, SymbolID name, SymbolID* declared_in) const {
+    constexpr int MAX_DEPTH = 64;   // a cycle of bases is reported elsewhere; this only stops the walk
+    for (int depth = 0; depth < MAX_DEPTH && cls != nullptr; ++depth) {
+        if (FunctionDeclNode* method = find_method(cls, name)) {
+            if (declared_in != nullptr) *declared_in = cls->m_name;
+            return method;
+        }
+        cls = base_class(cls);
+    }
+    return nullptr;
+}
+
+FunctionDeclNode* SymbolTablePass0::find_method(SymbolID owner, SymbolID name, SymbolID module) const {
+    const SymbolTablePass0* table = table_of(module);
+    if (table != nullptr && table != this) {
+        // The type's own module first: a class of this module with the same name has methods of its own.
+        if (const ClassDeclNode* cls = table->find_local_class(owner)) {
+            for (FunctionDeclNode* method : cls->m_methods) {
+                if (method->m_name == name) return method;
+            }
+        }
+        if (const auto impls = table->m_methods.find(owner); impls != table->m_methods.end()) {
+            for (FunctionDeclNode* method : impls->second) {
+                if (method->m_name == name) return method;
+            }
+        }
+    }
+    return find_method(owner, name);
 }
 
 FunctionDeclNode* SymbolTablePass0::find_method(SymbolID owner, SymbolID name) const {
@@ -760,6 +804,68 @@ FunctionDeclNode* SymbolTablePass0::find_method(SymbolID owner, SymbolID name) c
         auto imp_it = imp.m_table->MAP.find(NAME);                                      \
         if (imp_it != imp.m_table->MAP.end() && imp.admits(NAME, imp_it->second)) return imp_it->second; \
     }
+
+const SymbolTablePass0* SymbolTablePass0::table_of(SymbolID module) const {
+    if (module == INVALID_SYMBOL_ID || module == m_own_module) return this;
+    std::vector<const SymbolTablePass0*> pending{this};
+    std::set<const SymbolTablePass0*> seen{this};
+    while (!pending.empty()) {
+        const SymbolTablePass0* table = pending.back();
+        pending.pop_back();
+        for (const ImportedModule& imp : table->m_views) {
+            if (imp.m_table == nullptr || !seen.insert(imp.m_table).second) continue;
+            if (imp.m_table->m_own_module == module) return imp.m_table;
+            pending.push_back(imp.m_table);
+        }
+    }
+    return nullptr;
+}
+
+ClassDeclNode* SymbolTablePass0::find_class(SymbolID name, SymbolID module) const {
+    const SymbolTablePass0* table = table_of(module);
+    if (table == nullptr || table == this) return find_class(name);
+    ClassDeclNode* found = table->find_local_class(name);
+    return found != nullptr ? found : find_class(name);
+}
+
+InterfaceDeclNode* SymbolTablePass0::find_interface(SymbolID name, SymbolID module) const {
+    const SymbolTablePass0* table = table_of(module);
+    if (table == nullptr || table == this) return find_interface(name);
+    InterfaceDeclNode* found = table->find_interface(name);
+    return found != nullptr ? found : find_interface(name);
+}
+
+EnumDeclNode* SymbolTablePass0::find_enum(SymbolID name, SymbolID module) const {
+    const SymbolTablePass0* table = table_of(module);
+    if (table == nullptr || table == this) return find_enum(name);
+    EnumDeclNode* found = table->find_local_enum(name);
+    return found != nullptr ? found : find_enum(name);
+}
+
+void SymbolTablePass0::resolve_type_paths() const {
+    for (const ModuleAST* file : m_files) {
+        for (TypeNode* type : file->m_type_paths) {
+            if (type->m_decl_module != INVALID_SYMBOL_ID || type->m_path.empty()) continue;
+            const SymbolID name = type->m_path.back();
+            const DeclNode* decl = nullptr;
+            if (type->m_path.size() >= 2) {
+                // `shapes::Point`: the type of the import reached through that prefix
+                const std::string_view prefix = text_of(type->m_path.front());
+                for (const ImportedModule& imp : m_views) {
+                    if (imp.m_table == nullptr || !alias_matches(imp, prefix)) continue;
+                    decl = imp.m_table->find_local_class(name);
+                    if (decl == nullptr) decl = imp.m_table->find_local_enum(name);
+                    if (decl != nullptr && imp.admits(name, decl, true)) break;
+                    decl = nullptr;
+                }
+            }
+            if (decl == nullptr) decl = find_class(name);
+            if (decl == nullptr) decl = find_enum(name);
+            if (decl == nullptr) continue;
+            type->m_decl_module = decl->m_module;   // the same module HIR gives the type (INVALID when the declaration has none)
+        }
+    }
+}
 
 ClassDeclNode* SymbolTablePass0::find_class(SymbolID name) const {
     auto it = m_classes.find(name);
@@ -839,7 +945,7 @@ FunctionDeclNode* SymbolTablePass0::find_function_in_import(SymbolID alias, Symb
         auto it = imp.m_table->m_functions.find(name);
         if (it == imp.m_table->m_functions.end()) continue;
         for (FunctionDeclNode* fn : it->second) {
-            if (imp.admits(name, fn)) return fn;
+            if (imp.admits(name, fn, true)) return fn;
         }
     }
     return nullptr;
@@ -879,10 +985,10 @@ FunctionDeclNode* SymbolTablePass0::find_namespace_function(const std::vector<Sy
 
 VarDeclNode* SymbolTablePass0::find_namespace_global(const std::vector<SymbolID>& path, SymbolID current) const {
     if (path.size() < 2) return nullptr;
-    auto in_table = [](const SymbolTablePass0& table, SymbolID key, const ImportedModule* view) -> VarDeclNode* {
+    auto in_table = [](const SymbolTablePass0& table, SymbolID key, const ImportedModule* view, bool through_prefix = false) -> VarDeclNode* {
         auto it = table.m_globals.find(key);
         if (it == table.m_globals.end()) return nullptr;
-        return view == nullptr || view->admits(key, it->second) ? it->second : nullptr;
+        return view == nullptr || view->admits(key, it->second, through_prefix) ? it->second : nullptr;
     };
     const SymbolID joined = join_path(path, 0);
     for (SymbolID ns = current; ; ns = parent_namespace(ns)) {
@@ -896,7 +1002,7 @@ VarDeclNode* SymbolTablePass0::find_namespace_global(const std::vector<SymbolID>
     const std::string_view alias_text = text_of(path[0]);
     for (const ImportedModule& imp : m_views) {
         if (imp.m_table == nullptr || !alias_matches(imp, alias_text)) continue;
-        if (VarDeclNode* found = in_table(*imp.m_table, join_path(path, 1), &imp)) return found;
+        if (VarDeclNode* found = in_table(*imp.m_table, join_path(path, 1), &imp, true)) return found;
     }
     return nullptr;
 }

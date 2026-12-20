@@ -593,7 +593,7 @@ private:
         Operand subject = spill(lower_value(*s.m_expr), s.m_span);
         const Place held = subject.m_place;
         const hir::Type& enum_type = m_hir.m_types.get(subject.m_type);
-        const hir::EnumInfo* info = m_hir.find_enum(enum_type.m_name);
+        const hir::EnumInfo* info = m_hir.find_enum(enum_type);
 
         const BlockId join = new_block();
         const std::vector<BlockId> arm_blocks = switch_on_variant(subject, s.m_arms, s.m_span);
@@ -611,7 +611,7 @@ private:
         const HirExpr& subject_expr = *e.m_operands[0];
         Operand subject = spill(lower_value(subject_expr), e.m_span);
         const Place held = subject.m_place;
-        const hir::EnumInfo* info = m_hir.find_enum(m_hir.m_types.get(subject.m_type).m_name);
+        const hir::EnumInfo* info = m_hir.find_enum(m_hir.m_types.get(subject.m_type));
         const bool is_void = m_hir.m_types.get(e.m_type).m_kind == hir::TypeKind::Void;
         const LocalId result = is_void ? NO_LOCAL : temp(e.m_type);
 
@@ -677,16 +677,16 @@ size_t Module::lowered_count() const {
     return count;
 }
 
-const hir::EnumInfo* Module::find_enum(SymbolID name) const {
+const hir::EnumInfo* Module::find_enum(SymbolID name, SymbolID module) const {
     for (const hir::EnumInfo& info : m_enums) {
-        if (info.m_name == name) return &info;
+        if (info.m_name == name && hir::same_module(info.m_decl, module)) return &info;
     }
     return nullptr;
 }
 
-const hir::ClassInfo* Module::find_class(SymbolID name) const {
+const hir::ClassInfo* Module::find_class(SymbolID name, SymbolID module) const {
     for (const hir::ClassInfo& info : m_classes) {
-        if (info.m_name == name) return &info;
+        if (info.m_name == name && hir::same_module(info.m_decl, module)) return &info;
     }
     return nullptr;
 }

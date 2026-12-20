@@ -277,7 +277,10 @@ private:
 
     [[nodiscard]] TypeId simple(TypeKind kind);
 
-    [[nodiscard]] TypeId named(SymbolID name);
+    /// The Named type `name` declared in `module` (the declaration's m_module; INVALID when it has none).
+    [[nodiscard]] TypeId named(SymbolID name, SymbolID module);
+    /// The Named type of the class or enum `name` as this context finds it (`owner`, when given, is that class).
+    [[nodiscard]] TypeId named_in_scope(SymbolID name, const ClassDeclNode* owner = nullptr);
 
     [[nodiscard]] TypeId view(TypeKind kind, bool is_const, TypeId inner);
 

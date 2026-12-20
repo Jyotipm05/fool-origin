@@ -54,6 +54,7 @@ struct StaticType {
     // 1. Member variables
     Kind m_kind{Kind::Unknown};
     SymbolID m_name{INVALID_SYMBOL_ID};     ///< Primitive or nominal type name
+    SymbolID m_module{INVALID_SYMBOL_ID};   ///< Named: the module that declares it; INVALID when not known (then the name decides)
     unsigned m_bits{0};                     ///< Int/Float width in bits; 0 for an untyped literal
     bool m_signed{false};
     bool m_char{false};                     ///< Int that is a character (`char8`, `char`): not an integer for conversions and arithmetic
@@ -67,6 +68,10 @@ struct StaticType {
     [[nodiscard]] bool is_numeric() const { return m_kind == Kind::Int || m_kind == Kind::Float; }
     [[nodiscard]] bool is_view() const { return m_kind == Kind::Pointer || m_kind == Kind::Reference; }
     [[nodiscard]] bool is_optional() const { return m_kind == Kind::Optional; }
+    /// Two Named types are one type: the same name, declared in the same module (when both modules are known).
+    [[nodiscard]] bool same_nominal(const StaticType& other) const {
+        return m_name == other.m_name && (m_module == INVALID_SYMBOL_ID || other.m_module == INVALID_SYMBOL_ID || m_module == other.m_module);
+    }
 };
 
 /**

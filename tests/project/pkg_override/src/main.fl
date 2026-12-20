@@ -1,5 +1,5 @@
 #import @pack:tools:calc;
 
 fn run() -> i32 {
-    return calc_value();
+    return tools::calc_value();
 }

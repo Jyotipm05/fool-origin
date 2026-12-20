@@ -1,4 +1,4 @@
 #import @pack:left:api;
 #import @pack:right:api;
 
-fn run() -> i32 { return left_value() + right_value(); }
+fn run() -> i32 { return left::left_value() + right::right_value(); }

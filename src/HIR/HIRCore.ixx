@@ -56,6 +56,7 @@ struct Type {
     bool m_signed{false};                ///< Int
     bool m_const{false};                 ///< Pointer / Reference: the pointee is read-only
     SymbolID m_name{INVALID_SYMBOL_ID};  ///< Int / Float / Named: the spelled name (`usize` and `u64` stay distinct)
+    SymbolID m_module{INVALID_SYMBOL_ID};///< Named: the module that declares it, so two types of one name stay apart (INVALID: unknown)
     TypeId m_inner{NO_TYPE};             ///< pointee, referent, wrapped type, or the result of a Function
     std::vector<TypeId> m_params;        ///< Function parameters
 
@@ -230,6 +231,11 @@ struct EnumVariantInfo {
 };
 
 /// An enum that some lowered code mentions (an instance, for a generic enum): a Named type whose variants are listed in declaration order.
+/// `decl` is declared in `module`, or one of them is unknown (INVALID).
+[[nodiscard]] inline bool same_module(const DeclNode* decl, SymbolID module) {
+    return module == INVALID_SYMBOL_ID || decl == nullptr || decl->m_module == INVALID_SYMBOL_ID || decl->m_module == module;
+}
+
 struct EnumInfo {
     // 1. Member variables
     SymbolID m_name{INVALID_SYMBOL_ID};          ///< `Shape`, or `Maybe<i32>` for an instance of a generic enum
@@ -286,8 +292,11 @@ struct Module {
     [[nodiscard]] size_t lowered_count() const;
     [[nodiscard]] size_t template_count() const;
     [[nodiscard]] const ClassInstance* find_instance(SymbolID name) const;
-    [[nodiscard]] const EnumInfo* find_enum(SymbolID name) const;
-    [[nodiscard]] const ClassInfo* find_class(SymbolID name) const;
+    /// The enum or class `name` declared in `module`; INVALID matches any module (the name decides).
+    [[nodiscard]] const EnumInfo* find_enum(SymbolID name, SymbolID module = INVALID_SYMBOL_ID) const;
+    [[nodiscard]] const ClassInfo* find_class(SymbolID name, SymbolID module = INVALID_SYMBOL_ID) const;
+    [[nodiscard]] const EnumInfo* find_enum(const Type& named) const { return find_enum(named.m_name, named.m_module); }
+    [[nodiscard]] const ClassInfo* find_class(const Type& named) const { return find_class(named.m_name, named.m_module); }
     [[nodiscard]] const GlobalInfo* find_global(SymbolID name) const;
 };
 

@@ -384,7 +384,7 @@ namespace fool {
         // The functions of `impl Interface for Type` are as visible as the interface: callable wherever its name is.
         if (method->m_implements == INVALID_SYMBOL_ID) return false;
         settled = true;
-        const InterfaceDeclNode *interface = m_pass0.find_interface(method->m_implements);
+        const InterfaceDeclNode *interface = m_pass0.find_interface(method->m_implements, method->m_module);
         if (interface == nullptr || m_pass0.is_accessible(interface, m_diag.current_file())) return false;
         const std::string interface_name = name_of(method->m_implements);
         if (m_pass0.is_package_visible(interface)) {
@@ -435,11 +435,11 @@ namespace fool {
         // Methods written in a class body are public only with `pub`; those of an interface or blueprint follow it.
         if (m_pass0.find_interface(owner) != nullptr || m_pass0.find_blueprint(owner) != nullptr) return;
         const std::string method_name = name_of(owner) + "::" + name_of(method->m_name);
-        const ClassDeclNode *cls = m_pass0.find_class(owner);
+        const ClassDeclNode *cls = m_pass0.find_class(owner, method->m_module);
         if (cls == nullptr) {
             // An enum's methods follow the same two rules as a class's before their own mark.
             bool settled = false;
-            if (const EnumDeclNode *en = m_pass0.find_enum(owner); en != nullptr && !method->m_file.empty()) {
+            if (const EnumDeclNode *en = m_pass0.find_enum(owner, method->m_module); en != nullptr && !method->m_file.empty()) {
                 if (check_method_ceiling(method, en, method_name, span, settled) || settled) return;
             }
             check_access(method, span, "method", method_name);
@@ -584,6 +584,10 @@ namespace fool {
 
     ClassDeclNode *TypeCheckerPass2::class_of_binding(const SymbolBinding &binding) const {
         if (binding.m_type_name == INVALID_SYMBOL_ID) return nullptr;
+        // The static type knows the module that declares the class; the name alone may find another class of that name.
+        const StaticType *named = &binding.m_static_type;
+        while (named->is_view() && named->m_pointee) named = named->m_pointee.get();
+        if (named->m_kind == StaticType::Kind::Named && named->m_name == binding.m_type_name) return m_pass0.find_class(named->m_name, named->m_module);
         return m_pass0.find_class(binding.m_type_name);
     }
 
@@ -693,6 +697,7 @@ namespace fool {
     bool TypeCheckerPass2::check_module() {
         const size_t errors_before = m_diag.error_count();
 
+        m_pass0.resolve_type_paths();   // before any type of this module is read, here or by a later importer
         check_type_declarations();
         check_declaration_consistency();
         check_serializable_declarations();
@@ -1165,6 +1170,7 @@ namespace fool {
                 StaticType owner_type;
                 owner_type.m_kind = StaticType::Kind::Named;
                 owner_type.m_name = self.m_type_name;
+                owner_type.m_module = fn->m_module;
                 if (fn->m_receiver.m_kind == ReceiverKind::ByValue) {
                     self.m_static_type = owner_type;
                 } else {
@@ -1185,6 +1191,7 @@ namespace fool {
             if (self.m_type_name != INVALID_SYMBOL_ID) {
                 self.m_static_type.m_kind = StaticType::Kind::Named;
                 self.m_static_type.m_name = self.m_type_name;
+                self.m_static_type.m_module = fn->m_module;
             }
             declare(self);
         }
@@ -1435,16 +1442,16 @@ namespace fool {
             } else if (const auto *attempt = dynamic_cast<const IntrinsicCallExpr *>(var->m_initializer);
                        attempt != nullptr && text_of(attempt->m_name) == "try") {
                 // `var s = try make(...)`: the Ok type of the `T!E` that `make` returns
-                if (const StaticType ok = infer_type(attempt); ok.m_kind == StaticType::Kind::Named && m_pass0.find_class(ok.m_name) != nullptr) binding.m_type_name = ok.m_name;
+                if (const StaticType ok = infer_type(attempt); ok.m_kind == StaticType::Kind::Named && m_pass0.find_class(ok.m_name, ok.m_module) != nullptr) binding.m_type_name = ok.m_name;
             } else if (const auto *call = dynamic_cast<const CallExpr *>(var->m_initializer)) {
                 // `var buffer = Buffer::with_capacity(8);`: a call of a named function that returns a class builds a value of that class
                 if (const FunctionDeclNode *callee = resolve_callee(call); callee != nullptr && callee->m_return_type != nullptr &&
                                                                          callee->m_return_type->m_kind == TypeNodeKind::Path) {
-                    if (const SymbolID returned = nominal_name(callee->m_return_type); m_pass0.find_class(returned) != nullptr) binding.m_type_name = returned;
+                    if (const SymbolID returned = nominal_name(callee->m_return_type); m_pass0.find_class(returned, callee->m_return_type->m_decl_module) != nullptr) binding.m_type_name = returned;
                 } else if (const ResolvedCall *method = find_resolved_call(call); method != nullptr && method->m_callee->m_return_type != nullptr &&
                                                                               method->m_callee->m_return_type->m_kind == TypeNodeKind::Path) {
                     // `var walk = values.iter();`: a method that returns a class (`Iter<T>`) builds a value of that class
-                    if (const SymbolID returned = nominal_name(method->m_callee->m_return_type); m_pass0.find_class(returned) != nullptr) binding.m_type_name = returned;
+                    if (const SymbolID returned = nominal_name(method->m_callee->m_return_type); m_pass0.find_class(returned, method->m_callee->m_return_type->m_decl_module) != nullptr) binding.m_type_name = returned;
                 }
             }
         }
@@ -1458,7 +1465,7 @@ namespace fool {
             binding.m_is_const_view = binding.m_static_type.m_const;
             binding.m_is_pointer = binding.m_static_type.m_kind == StaticType::Kind::Pointer;
             if (const StaticType *target = binding.m_static_type.m_pointee.get(); binding.m_type_name == INVALID_SYMBOL_ID && target != nullptr &&
-                target->m_kind == StaticType::Kind::Named && m_pass0.find_class(target->m_name) != nullptr) {
+                target->m_kind == StaticType::Kind::Named && m_pass0.find_class(target->m_name, target->m_module) != nullptr) {
                 binding.m_type_name = target->m_name;
             }
         }
@@ -1500,8 +1507,8 @@ namespace fool {
         auto &interner = StringInterner::get();
         const SymbolID iter_name = interner.intern("iter");
         const SymbolID const_name = interner.intern("constIter");
-        const FunctionDeclNode *iter = m_pass0.find_method_inherited(cls->m_name, iter_name);
-        const FunctionDeclNode *const_iter = m_pass0.find_method_inherited(cls->m_name, const_name);
+        const FunctionDeclNode *iter = m_pass0.find_method_inherited(cls, iter_name);
+        const FunctionDeclNode *const_iter = m_pass0.find_method_inherited(cls, const_name);
         // The walk the loop takes is chosen here, before the call is checked; the tree is the one later passes lower.
         auto *start_member = const_cast<MemberExpr *>(member);
 
@@ -1539,7 +1546,7 @@ namespace fool {
             return;
         }
         const ClassDeclNode *walker = class_named(iter->m_return_type);
-        const FunctionDeclNode *next = walker != nullptr ? m_pass0.find_method_inherited(walker->m_name, interner.intern("next")) : nullptr;
+        const FunctionDeclNode *next = walker != nullptr ? m_pass0.find_method_inherited(walker, interner.intern("next")) : nullptr;
         if (next != nullptr && next->m_return_type != nullptr && next->m_return_type->is_const_view()) {
             m_diag.error(loop->m_span, head + ": its 'iter()' gives read-only elements ('" + name_of(walker->m_name) +
                                        "::next' returns a const reference)" + fix);

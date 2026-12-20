@@ -389,6 +389,10 @@ private:
             boolean(n->m_selective);
             count(n->m_names.size());
             for (SymbolID s : n->m_names) sym(s);
+            count(n->m_aliases.size());
+            for (SymbolID s : n->m_aliases) sym(s);
+            boolean(n->m_star);
+            sym(n->m_prefix);
             count(n->m_template_args.size());
             for (const ImportArg& a : n->m_template_args) { sym(a.m_name); expr(a.m_value); span(a.m_span); }
             break;
@@ -489,6 +493,7 @@ class Reader {
     Arena& m_arena;
     std::vector<SymbolID> m_ids;            ///< string table entry -> interned id
     std::vector<std::string_view> m_views;  ///< string table entry -> interned text
+    std::vector<TypeNode*> m_type_paths;    ///< every `Path` type decoded, for ModuleAST::m_type_paths
     bool m_ok{true};
     int m_depth{0};
 
@@ -513,6 +518,7 @@ public:
         }
         m->m_module_sections = syms();
         m->m_declarations = decls();
+        m->m_type_paths = std::move(m_type_paths);
         if (!m_ok || m_pos != m_end) return nullptr; // trailing garbage is as bad as truncation
         return m;
     }
@@ -693,6 +699,7 @@ private:
         for (uint32_t i = 0; i < params && m_ok; ++i) t->m_param_types.push_back(type());
         t->m_expr = expr();
         t->m_keep_ref = boolean();
+        if (t->m_kind == TypeNodeKind::Path) m_type_paths.push_back(t);
         return m_ok ? t : nullptr;
     }
 
@@ -1062,6 +1069,9 @@ private:
             for (uint32_t i = 0, segments = count(4); i < segments && m_ok; ++i) n->m_segments.push_back(sym());
             n->m_selective = boolean();
             for (uint32_t i = 0, names = count(4); i < names && m_ok; ++i) n->m_names.push_back(sym());
+            for (uint32_t i = 0, aliases = count(4); i < aliases && m_ok; ++i) n->m_aliases.push_back(sym());
+            n->m_star = boolean();
+            n->m_prefix = sym();
             uint32_t args = count(9);
             for (uint32_t i = 0; i < args && m_ok; ++i) {
                 ImportArg a;

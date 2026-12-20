@@ -1,5 +1,5 @@
 #import @pack:outer:wrap;
 
 fn run() -> i32 {
-    return wrapped();
+    return outer::wrapped();
 }
