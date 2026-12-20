@@ -1,0 +1,3 @@
+pub struct Point { pub x: i64; }
+pub fn origin() -> Point { return Point { x: 40 }; }
+pub fn sum(p: Point) -> i64 { return p.x; }

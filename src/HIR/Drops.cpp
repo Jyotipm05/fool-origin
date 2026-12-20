@@ -124,7 +124,7 @@ struct DropPass::Impl {
                     if (inner == DropKind::Unsupported) result = DropKind::Unsupported;
                     else if (inner == DropKind::Needs && result == DropKind::None) result = DropKind::Needs;
                 }
-            } else if (const EnumInfo* en = m_module.find_enum(shape.m_name)) {
+            } else if (const EnumInfo* en = m_module.find_enum(shape)) {
                 const std::vector<EnumVariantInfo> variants = en->m_variants;
                 for (const EnumVariantInfo& variant : variants) {
                     for (const TypeId payload : variant.m_payload) {
@@ -498,7 +498,7 @@ private:
             out.push_back(std::move(branch));
             return;
         } else if (shape.m_kind == TypeKind::Named) {
-            if (const EnumInfo* en = m_module.find_enum(shape.m_name)) {
+            if (const EnumInfo* en = m_module.find_enum(shape)) {
                 if (kind(type) == DropKind::Needs) enum_glue(out, place, *en, span);
                 return;
             }
@@ -605,7 +605,7 @@ private:
     void walk_owned_arm(MatchCase& arm, LocalId held, TypeId enum_type, SourceSpan span) {
         std::vector<Stmt> out;
         m_scopes.emplace_back();
-        const EnumInfo* en = m_module.find_enum(m_module.m_types.get(enum_type).m_name);
+        const EnumInfo* en = m_module.find_enum(m_module.m_types.get(enum_type));
         if (arm.m_wildcard) {
             if (m_dry == 0) glue(out, [&]() { return local_expr(held, span); }, enum_type, span);
         } else if (en != nullptr && arm.m_variant < en->m_variants.size()) {

@@ -57,7 +57,9 @@ struct ImportedModule {
     SymbolID m_name{INVALID_SYMBOL_ID};                  ///< the imported module
     const SymbolTablePass0* m_table{nullptr};
     const ImportDeclNode* m_decl{nullptr};               ///< the import that brought this in
-    SymbolID m_alias{INVALID_SYMBOL_ID};                 ///< the last segment of the import path: `io::print`
+    SymbolID m_alias{INVALID_SYMBOL_ID};                 ///< what code writes before `::`: the `as` prefix, the package prefix, else the last path segment
+    bool m_qualified_only{false};                        ///< the names are reached only as `m_alias::name` (another package, or `as p`)
+    bool m_strict_alias{false};                          ///< only m_alias names the import (not the module's own name)
     std::set<std::string> m_units;                       ///< privacy units (files) the path named; empty means every file
     bool m_selective{false};                             ///< `{a, b} from`: only `m_only` is visible
     std::set<std::string, std::less<>> m_only;
@@ -67,8 +69,9 @@ struct ImportedModule {
     mutable std::unordered_map<std::string_view, bool> m_file_cache;
 
     // 2. Member functions
-    /// The first segment of `key` (`math` for `math::sqrt`) is one of the selected names, or nothing was selected.
-    [[nodiscard]] bool admits_name(SymbolID key) const;
+    /// The first segment of `key` (`math` for `math::sqrt`) is one of the selected names, or nothing was selected. A name of a
+    /// qualified-only import is admitted only `through_prefix` (written `prefix::name`).
+    [[nodiscard]] bool admits_name(SymbolID key, bool through_prefix = false) const;
     /// What `name` is called in the imported module: the original of an alias, else `name`.
     [[nodiscard]] SymbolID original_of(SymbolID name) const {
         const auto found = m_aliases.find(name);
@@ -76,8 +79,8 @@ struct ImportedModule {
     }
     /// `file` belongs to one of the named files.
     [[nodiscard]] bool admits_file(std::string_view file) const;
-    [[nodiscard]] bool admits(SymbolID key, const DeclNode* decl) const {
-        return decl != nullptr && admits_name(key) && admits_file(decl->m_file);
+    [[nodiscard]] bool admits(SymbolID key, const DeclNode* decl, bool through_prefix = false) const {
+        return decl != nullptr && admits_name(key, through_prefix) && admits_file(decl->m_file);
     }
 };
 
@@ -120,6 +123,7 @@ class SymbolTablePass0 {
     SymbolID m_own_module{INVALID_SYMBOL_ID};   ///< the module collected (project mode); INVALID: every declaration counts as this module's
     const std::map<SymbolID, std::string>* m_module_packages{nullptr};   ///< module -> its package (project mode); null: one package
     std::string m_own_package;                                           ///< the package of the module collected
+    std::vector<const ModuleAST*> m_files;                              ///< the files collected, for resolve_type_paths
     enum class Marks : uint8_t { Pub, Pkg, Mod };
     /// Another declaration of the same function or constant (in this table or an imported one) carries the mark.
     [[nodiscard]] bool marked_by_twin(const DeclNode* decl, Marks marks) const;
@@ -138,9 +142,18 @@ public:
     /// Call it once after every file of the module was collected.
     void resolve_inherited_receivers();
     /// Adds one module an import resolved to. `units` are the privacy units the import's path named (empty: all files).
-    void add_import(const ImportDeclNode* decl, SymbolID module, const SymbolTablePass0* table, std::set<std::string> units);
+    /// `prefix`: the package prefix of `module` when it belongs to another package (INVALID when it is this module's package).
+    void add_import(const ImportDeclNode* decl, SymbolID module, const SymbolTablePass0* table, std::set<std::string> units,
+                    SymbolID prefix = INVALID_SYMBOL_ID);
     /// Checks the names of every `#import {a, b} from path`: each must exist in the imported files and be usable here.
     void check_selective_imports() const;
+    /// Records in each `Path` type of this module's files the module that declares the class, struct or enum it names, looked
+    /// up here. Call it once the imports are added; importers then read the type's module instead of resolving its name again.
+    void resolve_type_paths() const;
+    /// The module this table collected, or the one `decl` says it belongs to.
+    [[nodiscard]] SymbolID own_module() const { return m_own_module; }
+    /// The table of `module`: this one, or one reached through the imports (and their imports). Null when not reachable.
+    [[nodiscard]] const SymbolTablePass0* table_of(SymbolID module) const;
     void define(const SymbolID name, const ConstValue &value) { m_definitions[name] = value; }
 
     [[nodiscard]] FunctionDeclNode* find_function(SymbolID name) const;
@@ -152,16 +165,27 @@ public:
     [[nodiscard]] BlueprintDeclNode* find_local_blueprint(SymbolID name) const { auto it = m_blueprints.find(name); return it == m_blueprints.end() ? nullptr : it->second; }
     [[nodiscard]] VarDeclNode* find_local_global(SymbolID name) const { auto it = m_globals.find(name); return it == m_globals.end() ? nullptr : it->second; }
     [[nodiscard]] FunctionDeclNode* find_method(SymbolID owner, SymbolID name) const;
+    /// The method `name` of the type `owner` declared in `module`: looked for in that module first (INVALID: as find_method).
+    [[nodiscard]] FunctionDeclNode* find_method(SymbolID owner, SymbolID name, SymbolID module) const;
+    [[nodiscard]] FunctionDeclNode* find_method(const ClassDeclNode* cls, SymbolID name) const { return find_method(cls->m_name, name, cls->m_module); }
     [[nodiscard]] ClassDeclNode* find_class(SymbolID name) const;
+    /// The class `name` declared in `module` (INVALID: looked up by name, as find_class).
+    [[nodiscard]] ClassDeclNode* find_class(SymbolID name, SymbolID module) const;
     [[nodiscard]] InterfaceDeclNode* find_interface(SymbolID name) const;
+    /// An interface seen from `module` (its own table first): a name a qualified-only import hides from this file.
+    [[nodiscard]] InterfaceDeclNode* find_interface(SymbolID name, SymbolID module) const;
     /// The class named by `cls`'s base (`class Dog: Animal`), or nullptr when it has none or the base is not a visible class.
     [[nodiscard]] ClassDeclNode* base_class(const ClassDeclNode* cls) const;
     /// `find_method` that also looks through the base classes; `declared_in` receives the class the method is declared in.
     [[nodiscard]] FunctionDeclNode* find_method_inherited(SymbolID owner, SymbolID name, SymbolID* declared_in = nullptr) const;
+    /// The same, starting at the class `cls` (of whichever module declares it).
+    [[nodiscard]] FunctionDeclNode* find_method_inherited(const ClassDeclNode* cls, SymbolID name, SymbolID* declared_in = nullptr) const;
     [[nodiscard]] RulesetDeclNode* find_ruleset(SymbolID name) const;
     [[nodiscard]] const std::vector<ImplDeclNode*>& impls() const { return m_impls; }
     [[nodiscard]] BlueprintDeclNode* find_blueprint(SymbolID name) const;
     [[nodiscard]] EnumDeclNode* find_enum(SymbolID name) const;
+    /// The enum `name` declared in `module` (INVALID: looked up by name, as find_enum).
+    [[nodiscard]] EnumDeclNode* find_enum(SymbolID name, SymbolID module) const;
     [[nodiscard]] VarDeclNode* find_global(SymbolID name) const;
     [[nodiscard]] bool is_known_global(SymbolID name) const;
     /// Resolves `alias::function` against the imports (alias = last segment of the module path).

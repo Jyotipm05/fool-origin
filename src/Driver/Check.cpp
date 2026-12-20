@@ -224,7 +224,8 @@ std::unique_ptr<CheckedModule> check_module_group(const fool::ModuleGraphPass1& 
         if (resolved == nullptr) continue;   // did not resolve: the graph already reported it
         for (const fool::ResolvedImportTarget& target_module : resolved->m_targets) {
             auto it = built.find(target_module.m_module);
-            table->add_import(imp, target_module.m_module, it != built.end() ? it->second->m_table.get() : nullptr, target_module.m_units);
+            table->add_import(imp, target_module.m_module, it != built.end() ? it->second->m_table.get() : nullptr, target_module.m_units,
+                              graph.import_prefix(imp->m_file, target_module.m_module));
         }
     }
     table->check_selective_imports();

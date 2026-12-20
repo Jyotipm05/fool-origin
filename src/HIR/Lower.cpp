@@ -86,14 +86,14 @@ void Lowerer::run() {
 }
 
 const ClassInfo* Lowerer::class_of(TypeId type) {
-    const Type& shape = ty(type);
+    const Type shape = ty(type);   // a copy: registering the class interns types
     if (shape.m_kind != TypeKind::Named) return nullptr;
     const SymbolID name = shape.m_name;
-    if (const ClassInfo* known = m_module.find_class(name)) return known;
+    if (const ClassInfo* known = m_module.find_class(shape)) return known;
     const std::optional<ClassView> view = lookup_class(type);
     if (!view.has_value()) return nullptr;
     register_class(view->m_decl, name, view->m_args);
-    return m_module.find_class(name);
+    return m_module.find_class(shape);
 }
 
 ExprPtr Lowerer::destructor_call(TypeId class_type, ExprPtr address, SourceSpan span) {

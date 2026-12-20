@@ -115,7 +115,7 @@ private:
                 case ProjectionKind::Index: text += "[" + local_text(projection.m_local) + "]"; break;
                 case ProjectionKind::Payload: {
                     const hir::Type& enum_type = m_module.m_types.get(current);
-                    const hir::EnumInfo* info = enum_type.m_kind == hir::TypeKind::Named ? m_module.find_enum(enum_type.m_name) : nullptr;
+                    const hir::EnumInfo* info = enum_type.m_kind == hir::TypeKind::Named ? m_module.find_enum(enum_type) : nullptr;
                     text += "." + (info != nullptr && projection.m_variant < info->m_variants.size()
                                        ? name_of(info->m_variants[projection.m_variant].m_name)
                                        : std::to_string(projection.m_variant)) +
@@ -191,7 +191,7 @@ private:
             case TerminatorKind::Return: return end.m_has_value ? "return " + operand_text(end.m_value) : std::string("return");
             case TerminatorKind::Switch: {
                 const hir::Type& enum_type = m_module.m_types.get(end.m_value.m_type);
-                const hir::EnumInfo* info = m_module.find_enum(enum_type.m_name);
+                const hir::EnumInfo* info = m_module.find_enum(enum_type);
                 std::string text = "switch " + operand_text(end.m_value) + " [";
                 text += join(end.m_cases, ", ", [&](const SwitchCase& arm) {
                     const size_t variant = arm.m_variant;
@@ -277,7 +277,7 @@ private:
             if (projection.m_kind == ProjectionKind::Field) {
                 if (!is_kind(current, hir::TypeKind::Named)) error("a field is read from a value that is not a class");
             } else if (projection.m_kind == ProjectionKind::Payload) {
-                const hir::EnumInfo* info = is_kind(current, hir::TypeKind::Named) ? m_module.find_enum(m_module.m_types.get(current).m_name) : nullptr;
+                const hir::EnumInfo* info = is_kind(current, hir::TypeKind::Named) ? m_module.find_enum(m_module.m_types.get(current)) : nullptr;
                 if (info == nullptr) {
                     error("a payload value is read from '" + m_module.m_types.text(current) + "', which is not an enum");
                 } else if (projection.m_variant >= info->m_variants.size() || projection.m_index >= info->m_variants[projection.m_variant].m_payload.size()) {
@@ -358,7 +358,7 @@ private:
                 break;
             case TerminatorKind::Switch: {
                 check_operand(end.m_value);
-                const hir::EnumInfo* info = is_kind(end.m_value.m_type, hir::TypeKind::Named) ? m_module.find_enum(m_module.m_types.get(end.m_value.m_type).m_name) : nullptr;
+                const hir::EnumInfo* info = is_kind(end.m_value.m_type, hir::TypeKind::Named) ? m_module.find_enum(m_module.m_types.get(end.m_value.m_type)) : nullptr;
                 if (info == nullptr) error("bb" + std::to_string(block) + " switches on a value that is not an enum");
                 target(end.m_else);
                 for (const SwitchCase& arm : end.m_cases) {

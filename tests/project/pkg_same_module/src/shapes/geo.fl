@@ -1,0 +1,2 @@
+// The project's own `shapes:geo` and the module `geo` of the package `shapes` are two modules.
+pub fn area(w: i32, h: i32) -> i32 { return w + h; }

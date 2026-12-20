@@ -208,8 +208,10 @@ struct Module {
 
     // 2. Member functions
     [[nodiscard]] size_t lowered_count() const;
-    [[nodiscard]] const hir::EnumInfo* find_enum(SymbolID name) const;
-    [[nodiscard]] const hir::ClassInfo* find_class(SymbolID name) const;
+    [[nodiscard]] const hir::EnumInfo* find_enum(SymbolID name, SymbolID module = INVALID_SYMBOL_ID) const;
+    [[nodiscard]] const hir::ClassInfo* find_class(SymbolID name, SymbolID module = INVALID_SYMBOL_ID) const;
+    [[nodiscard]] const hir::EnumInfo* find_enum(const hir::Type& named) const { return find_enum(named.m_name, named.m_module); }
+    [[nodiscard]] const hir::ClassInfo* find_class(const hir::Type& named) const { return find_class(named.m_name, named.m_module); }
 };
 
 /// Builds the control-flow graph of every function HIR lowered.

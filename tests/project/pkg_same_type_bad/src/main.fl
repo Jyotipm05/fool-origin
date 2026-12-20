@@ -1,0 +1,8 @@
+// The local Point and the Point of the package `maps` are two types, though both are called Point.
+struct Point { x: i64; }
+#import {origin} from @pack:maps:geo;
+
+fn main() -> i32 {
+    var p: Point = origin();
+    return 0;
+}

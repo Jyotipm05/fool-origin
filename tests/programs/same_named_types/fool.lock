@@ -1,0 +1,12 @@
+# fool.lock: the package versions foolc resolved for this project. Written by foolc; commit it with fool.toml.
+lock-version = 1
+
+[package.maps]
+version = "1.0.0"
+source = "installed"
+dependencies = []
+
+[package.shapes]
+version = "1.0.0"
+source = "installed"
+dependencies = []

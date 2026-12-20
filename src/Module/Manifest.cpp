@@ -10,6 +10,7 @@
 module;
 
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -177,6 +178,17 @@ bool check_folder_name(Reporter& reporter, const toml::Value& table, const char*
     return true;
 }
 
+/// A prefix is what code writes before `::`: an identifier (letters, digits and `_`, not starting with a digit).
+void check_prefix(Reporter& reporter, const toml::Value& table, const char* key, std::string& value) {
+    const toml::Value* at = table.find("prefix");
+    if (at == nullptr || !at->is_string()) return;
+    const auto identifier_char = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_'; };
+    if (value.empty() || std::isdigit(static_cast<unsigned char>(value.front())) != 0 || !std::ranges::all_of(value, identifier_char)) {
+        reporter.error(*at, std::string("'") + key + "' must be a name (letters, digits and '_', not starting with a digit), not '" + value + "'");
+        value.clear();
+    }
+}
+
 void read_package(Reporter& reporter, const toml::Value& root, Manifest& manifest) {
     const toml::Value* package = root.find("package");
     if (package == nullptr) return;
@@ -188,9 +200,11 @@ void read_package(Reporter& reporter, const toml::Value& root, Manifest& manifes
     string_field(reporter, *package, "version", "package.version", manifest.m_version);
     string_field(reporter, *package, "src", "package.src", manifest.m_src);
     string_field(reporter, *package, "lib", "package.lib", manifest.m_lib);
+    string_field(reporter, *package, "prefix", "package.prefix", manifest.m_prefix);
+    check_prefix(reporter, *package, "package.prefix", manifest.m_prefix);
     check_folder_name(reporter, *package, "src", manifest.m_src, "src");
     check_folder_name(reporter, *package, "lib", manifest.m_lib, "lib");
-    warn_unknown_keys(reporter, *package, {"name", "version", "src", "lib"}, "[package]");
+    warn_unknown_keys(reporter, *package, {"name", "version", "src", "lib", "prefix"}, "[package]");
 }
 
 void read_packages(Reporter& reporter, const toml::Value& root, Manifest& manifest) {
@@ -247,6 +261,8 @@ void read_dependencies(Reporter& reporter, const toml::Value& root, Manifest& ma
             string_field(reporter, entry, "rev", "rev", dependency.m_rev);
             string_field(reporter, entry, "tag", "tag", dependency.m_tag);
             string_field(reporter, entry, "branch", "branch", dependency.m_branch);
+            string_field(reporter, entry, "prefix", "prefix", dependency.m_prefix);
+            check_prefix(reporter, entry, "prefix", dependency.m_prefix);
             if (const toml::Value* path = entry.find("path")) {
                 if (!path->is_string()) {
                     reporter.error(*path, std::string("'path' must be a string, not ") + toml::Value::describe(path->m_kind));
@@ -255,7 +271,7 @@ void read_dependencies(Reporter& reporter, const toml::Value& root, Manifest& ma
                     dependency.m_path_from_overwrite = path->m_origin == 1;
                 }
             }
-            warn_unknown_keys(reporter, entry, {"version", "path", "git", "branch", "tag", "rev"}, where);
+            warn_unknown_keys(reporter, entry, {"version", "path", "git", "branch", "tag", "rev", "prefix"}, where);
         } else {
             reporter.error(entry, "dependency '" + dependency.m_name + "' must be a version string or a table, not " +
                                   toml::Value::describe(entry.m_kind));

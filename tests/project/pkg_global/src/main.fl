@@ -2,5 +2,5 @@
 #import @pack:localtool:util;       // found in ./packages
 
 fn run() -> i32 {
-    return double(4) + triple(2) + tool_value();
+    return mathx::double(4) + mathx::triple(2) + localtool::tool_value();
 }

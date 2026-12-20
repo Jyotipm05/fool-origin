@@ -81,6 +81,7 @@ struct Dependency {
     std::string m_rev;                   ///< `rev`, `tag`, `branch`: recorded with the git source
     std::string m_tag;
     std::string m_branch;
+    std::string m_prefix;                ///< `prefix = "sh"`: what this project calls the package in code (empty: the package's own prefix)
     std::string m_file;                  ///< the file and position of the entry, for diagnostics
     uint32_t m_line{0};
     uint32_t m_column{0};
@@ -128,6 +129,7 @@ struct Manifest {
     bool m_has_overwrite{false};
     std::string m_name;
     std::string m_version;
+    std::string m_prefix;                ///< `[package] prefix`: what other packages call this one in code (empty: its name)
     std::string m_src{"src"};            ///< what `@src:` means inside this project
     std::string m_lib{"lib"};            ///< what `@lib:` means; also the folder of a package that other projects import from
     std::string m_packages{"packages"};  ///< the project's own install folder, relative to `m_dir`

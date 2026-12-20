@@ -16,6 +16,95 @@ from the repository root, since `@std:` resolves against `--std-root` (default `
 
 ---
 
+## Currently working on: names, namespaces and aliases
+
+Agreed 2026-12-20; to be written into language.md and design-modules-visibility.md as each step is built.
+
+**Prerequisites**
+- A declaration's identity, and its mangled name, include its package, module path and namespace path. Functions already did
+  (`@"shapes:geo.area"`, `@"a:geo.area"`); fixed 2026-12-20:
+  - Done: classes, structs and enums are identified by module and name. Each `Path` type is resolved once, in the module
+    that writes it (`SymbolTablePass0::resolve_type_paths`, stored in `TypeNode::m_decl_module`); `StaticType` and
+    `hir::Type` carry the module, and field, method and layout lookups use it (`tests/programs/same_named_types`,
+    `tests/project/pkg_same_type_bad`). Still by name: instances of generics (`Box<i32>` of two modules), interfaces and
+    rulesets, `SymbolBinding::m_type_name` in the borrow and constructor checkers, and qualified paths (`a::Point` resolves
+    by its last segment).
+  - Done: the project's own modules carry its package (`same_app:shapes:geo`), so they no longer merge with a dependency's
+    module of the same path (`tests/project/pkg_same_module`).
+- Done 2026-12-20: the package prefix. Names of another package's modules are reached only as `prefix::name` (functions,
+  globals, types, struct literals); the prefix is the import's `as p`, the dependency's `prefix` in the importer's `fool.toml`,
+  the package's `[package] prefix`, else its name (`ModuleGraphPass1::import_prefix`, `ImportedModule::m_qualified_only`).
+  `#import * from x;` and `#import x as y;` are parsed and stored in the BMI. `tests/project/pkg_prefix`, `pkg_prefix_bad`.
+  Still open: `@std` stays unqualified until the prelude (`std::` is accepted too); the package-name prefix of a name with
+  `-` (`geo_kit`) is computed but such a package cannot be named in an import path yet; namespaces of another package are
+  reached through the prefix only by `find_namespace_*`, not yet tested.
+- Unqualified imported names: 115 plain `#import x;` lines in the stdlib (30 of them `pub` re-exports), 171 in tests
+  (134 files), 7 in examples; `#import @std:core;` alone appears 63 times. They keep working through the prelude
+  below; and a facade such as `stdlib/core.fo` re-exports with `*`, so the warning on `pub #import * from`
+  must not fire for it: facades re-export with `pub use x::*;`, which never warns.
+
+**Modules and namespaces**
+- A module is the default namespace; a `namespace` block is a named group inside a module (like Rust's inline `mod`), not a
+  privacy boundary. `a::b::c` resolves the same way whether a segment is a module or a block.
+- Closed namespaces: only the defining module (its `.fo`, `.fl`, platform files and parts) adds members; several blocks of
+  one name in that module merge. Other modules import or alias a namespace but never add to it.
+
+**Imports**
+- A module adds no prefix of its own unless it declares one (`#prefix`, below): not even its module name. So a module of the
+  importing file's own package brings its `pub` names in unqualified (`#import util;`, then `area()`; `util::area()` is no
+  longer accepted, a breaking change to count when it is built).
+- A module of another package (`@pack:`, `@std:`, a path dependency, another project of the workspace) is reached through the
+  package's prefix: its name (`-` becomes `_`), or the `[package] prefix` its `fool.toml` sets. `#import @pack:shapes:geo;` gives
+  `shapes::area()`; every module of that package sits under the same prefix, and namespaces continue the path
+  (`shapes::inner::perimeter()`). The standard library's prefix is `std` (`std::Vec`). Breaking for the 12 `@pack:shapes:area`
+  imports of the tests.
+- `#prefix name;` (modules only: once, in a module's main file) puts the module's names under that prefix everywhere, its own
+  package included: `#prefix geometry;` in `geo.fl` gives `geometry::area()` to the package's own files and
+  `shapes::geometry::area()` to other packages. Modules without it keep the rules above; modules with the same `#prefix` share it
+  (a prefix is closed per package: the uniqueness check below fixes its members when the package is built). The prefix is the
+  module's only name in code: `geo::area` is not accepted.
+- Dropping a prefix uses `use`: `pub use geometry::*;` (or `pub use geometry::area;`) in a facade re-exports the names without
+  it (`shapes::area`, and `shapes::geometry::area` still works); `use geometry::*;` drops it in one file. `pub use` never warns;
+  the warning stays on `pub #import * from`. Re-exported names count in the uniqueness check below.
+- Within one package, two modules under the same prefix may not both export a top-level `pub` name (checked when the package is
+  built), so a user never meets an ambiguous `shapes::area`.
+- Who sets the package part, strongest first: `#import ... as p;` (one file), the user's `[dependencies] shapes = { version =
+  "1", prefix = "sh" }` (the whole project, stable when the owner renames), the owner's `[package] prefix`, the package name.
+  The package prefix is part of the package's public interface: changing it breaks importers that rely on it.
+- An automatic prelude: every file outside the standard library gets `#import * from @std:prelude;`, a curated facade
+  (`stdlib/prelude.fo`, `pub use` of the everyday names) rather than all of `core`; `#no_prelude;` turns it off.
+- `#import {a, b} from x;` brings exactly those names in unqualified; `#import {a} as {b} from x;` stays, for two imported
+  names that collide.
+- `#import * from x;` brings every `pub` name in unqualified. `pub #import * from x;` is allowed with a warning.
+- `#import x as y;` gives that import the prefix `y`, for this file: it replaces the package prefix and the module's `#prefix`
+  (two packages with one name or prefix), or gives one to a module that has none (names that collide with local ones).
+- A name that two imports provide is an error only where it is used; the module's own declarations win over imported ones.
+- Packages: the entry file is `main.fo` for an executable and `lib.fo` for a library (`fool.toml` can change it);
+  `#import @pack:name;` imports the entry file, reached through the package prefix. Other files of a package are importable only if its
+  `fool.toml` allows it.
+
+**Aliases**
+- `use a::b;`, `use a::b as c;` and `use a::*;` name a type, function, constant or namespace already in scope, in a file,
+  namespace block or function body. They never load files. An alias is the same entity under another name.
+- `pub use` re-exports; a facade is `pub namespace fs { pub use file::open; pub use path::join; }`.
+- `type Grid = Vec<Vec<f64>>;` and `type Table<V> = Map<String, V>;` are transparent aliases of type expressions.
+
+**Forwarding functions**
+- `fn area_hw(h: i32, w: i32) -> i32 = area(w, h);`: the body is a single call whose arguments are the function's parameters
+  (reordered or repeated), literals or `constx` constants. HIR lowering replaces each call with a call to the target, so
+  there is no extra call even at `-O0`; a symbol is emitted only if its address is taken.
+- Callers pass any expressions, each evaluated once, in the order written.
+- Allowed in a `.fo` file and stored in the BMI, so it works across modules.
+- With a variadic target, the alias either fixes the pack (a plain function) or ends with its own pack and passes `...rest`
+  whole as the last argument.
+
+**Later**
+- Variadic generics (`...T`, the pack always last); reserve the `...` syntax now.
+- `@inline` / `@noinline`, which across modules needs function bodies in the BMI.
+- Not planned: method aliases.
+
+---
+
 ## 1. Language features
 
 ### Types and generics

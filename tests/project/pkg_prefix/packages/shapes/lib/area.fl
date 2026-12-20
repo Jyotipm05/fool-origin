@@ -1,0 +1,2 @@
+pub fn square(side: i32) -> i32 { return side * side; }
+pub fn rect(w: i32, h: i32) -> i32 { return w * h; }

@@ -1,0 +1,9 @@
+# The names of another package are written after its prefix: the package name (`-` is `_`), the `[package] prefix` its
+# owner chose, or the prefix this project gives the dependency.
+[package]
+name = "prefix-bad"
+version = "0.1.0"
+
+[dependencies]
+geokit = "1"                               # its own `[package] prefix = "gk"`
+shapes = { version = "1", prefix = "sh" }   # this project's choice wins

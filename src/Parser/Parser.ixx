@@ -78,6 +78,13 @@ public:
     [[nodiscard]] static ExprNode* parse_expression_fragment(std::vector<Token> tokens, Arena& arena, std::string& problem);
 
 private:
+    /// A new `Path` type node, recorded in the file's list so that its module resolves it (resolve_type_paths).
+    TypeNode* new_path_type() {
+        auto* type = m_arena.create<TypeNode>(TypeNodeKind::Path);
+        if (m_current_module != nullptr) m_current_module->m_type_paths.push_back(type);
+        return type;
+    }
+
     // --- token cursor (Parser.cpp)
     [[nodiscard]] const Token& current() const;
     [[nodiscard]] const Token& peek(size_t ahead = 1) const;

@@ -245,7 +245,7 @@ private:
     /// an enum with payloads is `{ tag, every variant's payload values }`.
     [[nodiscard]] std::string named_type(TypeId id) {
         const hir::Type& t = m_module.m_types.get(id);
-        if (const hir::EnumInfo* en = m_module.find_enum(t.m_name)) {
+        if (const hir::EnumInfo* en = m_module.find_enum(t)) {
             if (en->is_plain()) return tag_type(*en);
             const std::string name = "%" + quoted(qualified(en->m_decl, en->m_name));
             if (!m_type_defs.contains(name)) {
@@ -257,7 +257,7 @@ private:
             }
             return name;
         }
-        if (const hir::ClassInfo* cls = m_module.find_class(t.m_name)) {
+        if (const hir::ClassInfo* cls = m_module.find_class(t)) {
             if (!cls->m_problem.empty()) throw Unsupported("the type '" + m_module.m_types.text(id) + "' has a field that cannot be lowered: " + cls->m_problem);
             const std::string name = "%" + quoted(qualified(cls->m_decl, cls->m_name));
             if (!m_type_defs.contains(name)) {
@@ -302,7 +302,7 @@ private:
         const std::string bytes = decode_string(operand.m_text);
         const std::string global = "@.str." + std::to_string(string_global(bytes));
         if (info(operand.m_type).m_kind == hir::TypeKind::Pointer) return global;
-        const hir::ClassInfo* cls = m_module.find_class(m_module.m_types.get(operand.m_type).m_name);
+        const hir::ClassInfo* cls = m_module.find_class(m_module.m_types.get(operand.m_type));
         std::string length_type = "i64";
         if (cls != nullptr) {
             if (cls->m_fields.size() != 2 || info(cls->m_fields[0].m_type).m_kind != hir::TypeKind::Pointer || !is_int(cls->m_fields[1].m_type)) {
@@ -329,7 +329,7 @@ private:
         if (t.m_kind == hir::TypeKind::Optional) return !is_nullable_pointer(id);
         if (t.m_kind == hir::TypeKind::Function) return true;
         if (t.m_kind != hir::TypeKind::Named) return false;
-        const hir::EnumInfo* en = m_module.find_enum(t.m_name);
+        const hir::EnumInfo* en = m_module.find_enum(t);
         return en == nullptr || !en->is_plain();
     }
 
@@ -337,7 +337,7 @@ private:
     [[nodiscard]] const hir::Type& info(TypeId id) {
         const hir::Type& t = m_module.m_types.get(id);
         if (t.m_kind != hir::TypeKind::Named) return t;
-        const hir::EnumInfo* en = m_module.find_enum(t.m_name);
+        const hir::EnumInfo* en = m_module.find_enum(t);
         if (en == nullptr || !en->is_plain()) return t;
         const auto found = m_scalar_types.find(id);
         if (found != m_scalar_types.end()) return found->second;
@@ -452,7 +452,7 @@ private:
                     break;
                 }
                 case mir::ProjectionKind::Payload: {
-                    const hir::EnumInfo* en = m_module.find_enum(m_module.m_types.get(current_type).m_name);
+                    const hir::EnumInfo* en = m_module.find_enum(m_module.m_types.get(current_type));
                     if (en == nullptr) throw Unsupported("an enum payload of '" + m_module.m_types.text(current_type) + "'");
                     const std::string element = temp();
                     line(element + " = getelementptr " + type(current_type) + ", ptr " + current + ", i32 0, i32 " +
@@ -574,7 +574,7 @@ private:
 
     /// `Mode::Read` is its number; `Shape::Circle(2.0)` is a struct holding the tag and the payload values.
     Value variant(const mir::Rvalue& rv) {
-        const hir::EnumInfo* en = m_module.find_enum(m_module.m_types.get(rv.m_type).m_name);
+        const hir::EnumInfo* en = m_module.find_enum(m_module.m_types.get(rv.m_type));
         if (en == nullptr) throw Unsupported("an enum value of '" + m_module.m_types.text(rv.m_type) + "'");
         const std::string tag = std::to_string(en->m_variants[rv.m_index].m_value);
         if (en->is_plain()) return {tag};
@@ -898,7 +898,7 @@ private:
     /// `match`: the tag is the value itself for a payload-free enum, else field 0 of the struct (read through its address).
     void switch_on_tag(const mir::Terminator& t) {
         const TypeId enum_type = t.m_value.m_type;
-        const hir::EnumInfo* en = m_module.find_enum(m_module.m_types.get(enum_type).m_name);
+        const hir::EnumInfo* en = m_module.find_enum(m_module.m_types.get(enum_type));
         if (en == nullptr) throw Unsupported("a match on '" + m_module.m_types.text(enum_type) + "'");
         const std::string tag_t = tag_type(*en);
         std::string tag;

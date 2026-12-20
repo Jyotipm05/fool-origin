@@ -71,7 +71,7 @@ ExprPtr Lowerer::lower_expr(const ExprNode* e, TypeId expected) {
     if (const auto* literal = dynamic_cast<const StringLiteralExpr*>(e)) {
         // `u8"..."` (valid UTF-8, checked by the lexer) is a Utf8View, a plain literal a StringView or, in a `*const u8` context, a pointer.
         const bool utf8 = literal->m_value.starts_with("u8");
-        TypeId text_type = named(StringInterner::get().intern(utf8 ? "Utf8View" : "StringView"));
+        TypeId text_type = named_in_scope(StringInterner::get().intern(utf8 ? "Utf8View" : "StringView"));
         if (!utf8 && expected != NO_TYPE && ty(expected).m_kind == TypeKind::Pointer) {
             const Type& pointee = ty(ty(expected).m_inner);
             if (pointee.m_kind == TypeKind::Int && pointee.m_bits == 8) text_type = expected;   // a literal doubles as `*const u8`
@@ -92,8 +92,8 @@ ExprPtr Lowerer::lower_expr(const ExprNode* e, TypeId expected) {
         const TypeId target = lower_type(cast->m_target);
         // An enum value can be turned into its number, never the other way round (the checker rejects that).
         const Type& from_type = ty(operand->m_type);
-        if (from_type.m_kind == TypeKind::Named && m_module.find_enum(from_type.m_name) != nullptr) {
-            if (!m_module.find_enum(from_type.m_name)->is_plain()) fail("a cast of an enum with payloads", e->m_span);
+        if (from_type.m_kind == TypeKind::Named && m_module.find_enum(from_type) != nullptr) {
+            if (!m_module.find_enum(from_type)->is_plain()) fail("a cast of an enum with payloads", e->m_span);
             if (ty(target).m_kind != TypeKind::Int) fail("a cast of an enum to a non-integer type", e->m_span);
         }
         ExprPtr out = node(ExprKind::Cast, target, e->m_span);
@@ -560,7 +560,7 @@ TypeId Lowerer::absent_type() {
         return decl;
     }();
     register_class(&absent, name, {});
-    return named(name);
+    return named(name, INVALID_SYMBOL_ID);
 }
 
 void Lowerer::require_present(const ClassView& cls, const ParameterDecl& field, SourceSpan span) {
@@ -656,11 +656,11 @@ ExprPtr Lowerer::lower_index(const IndexExpr* index) {
 const FunctionDeclNode* Lowerer::bound_function(TypeId type, SymbolID name) {
     if (const std::optional<ClassView> holder = lookup_class(type); holder.has_value()) {
         const ContextScope context(*this, holder->m_decl);
-        return m_pass0->find_method(holder->m_decl->m_name, name);
+        return m_pass0->find_method(holder->m_decl, name);
     }
     if (ty(type).m_kind == TypeKind::Named && m_module.find_enum(ty(type).m_name) != nullptr) {
         for (const ModuleContext& context : m_contexts) {   // `impl From<E> for MyEnum { static fn from(...) }`
-            if (const FunctionDeclNode* method = context.m_pass0->find_method(ty(type).m_name, name)) return method;
+            if (const FunctionDeclNode* method = context.m_pass0->find_method(ty(type).m_name, name, ty(type).m_module)) return method;
         }
     }
     if (const TypeKind kind = ty(type).m_kind; kind != TypeKind::Named && kind != TypeKind::Optional) {

@@ -254,12 +254,12 @@ void TypeCheckerPass2::check_slice(const IntrinsicCallExpr* intrinsic) {
     if (!given.known() || target.m_kind != StaticType::Kind::Named) return;
     if (given.is_view() && given.m_pointee) given = StaticType(*given.m_pointee);   // a reference to a derived object is read through
     if (given.m_kind != StaticType::Kind::Named) return;
-    if (given.m_name == target.m_name) return;
+    if (given.same_nominal(target)) return;
     int depth = 0;
-    for (const ClassDeclNode* cls = m_pass0.find_class(given.m_name); cls != nullptr && depth < 64; cls = m_pass0.base_class(cls), ++depth) {
+    for (const ClassDeclNode* cls = m_pass0.find_class(given.m_name, given.m_module); cls != nullptr && depth < 64; cls = m_pass0.base_class(cls), ++depth) {
         if (cls->m_name == target.m_name) return;
     }
-    if (m_pass0.find_class(given.m_name) != nullptr) {
+    if (m_pass0.find_class(given.m_name, given.m_module) != nullptr) {
         m_diag.error(intrinsic->m_span, "'" + name_of(given.m_name) + "' does not derive from '" + name_of(target.m_name) + "'");
     }
 }
@@ -290,7 +290,7 @@ void TypeCheckerPass2::check_struct_literal(const StructLiteralExpr* lit) {
     check_type_access(lit->m_type, lit->m_span);
 
     SymbolID type_name = nominal_name(lit->m_type);
-    const ClassDeclNode* cls = type_name != INVALID_SYMBOL_ID ? m_pass0.find_class(type_name) : nullptr;
+    const ClassDeclNode* cls = type_name != INVALID_SYMBOL_ID ? m_pass0.find_class(type_name, lit->m_type->m_decl_module) : nullptr;
     if (cls == nullptr) return;
 
     // Braces only ever say "these named fields": they never call a constructor. A type with constructors or a destructor keeps its
@@ -547,7 +547,7 @@ const CallExpr* TypeCheckerPass2::make_operator_call(const ExprNode* expr, ExprN
     const ClassDeclNode* cls = receiver_class(lhs);
     if (cls == nullptr) return nullptr;
     const SymbolID name = StringInterner::get().intern(std::string(operator_name));
-    const FunctionDeclNode* method = m_pass0.find_method(cls->m_name, name);
+    const FunctionDeclNode* method = m_pass0.find_method(cls, name);
     if (method == nullptr || method->m_receiver.m_kind == ReceiverKind::None || method->m_receiver.m_kind == ReceiverKind::ByValue) return nullptr;
 
     ExprNode* argument = rhs;
@@ -576,7 +576,7 @@ const ClassDeclNode* TypeCheckerPass2::class_named(const TypeNode* node) const {
         node = node->m_inner;
     }
     if (node == nullptr || node->m_kind != TypeNodeKind::Path || node->m_path.empty()) return nullptr;
-    return m_pass0.find_class(node->m_path.back());
+    return m_pass0.find_class(node->m_path.back(), node->m_decl_module);
 }
 
 const ClassDeclNode* TypeCheckerPass2::receiver_class(const ExprNode* expr) {
@@ -603,7 +603,7 @@ const ClassDeclNode* TypeCheckerPass2::receiver_class(const ExprNode* expr) {
     if (const CallExpr* call = find_operator_call(expr)) return receiver_class(call);   // `(v << 1) << 2`: the class `operator<<` returns
     StaticType type = infer_type(expr);
     while (type.is_view() && type.m_pointee) type = StaticType(*type.m_pointee);
-    return type.m_kind == StaticType::Kind::Named ? m_pass0.find_class(type.m_name) : nullptr;
+    return type.m_kind == StaticType::Kind::Named ? m_pass0.find_class(type.m_name, type.m_module) : nullptr;
 }
 
 bool TypeCheckerPass2::receiver_is_mutable(const ExprNode* expr) {
@@ -708,7 +708,7 @@ void TypeCheckerPass2::check_call(const CallExpr* call) {
         const ClassDeclNode* cls = binding != nullptr ? class_of_binding(*binding) : nullptr;
         if (cls != nullptr) {
             SymbolID declared_in = cls->m_name;
-            const FunctionDeclNode* method = m_pass0.find_method_inherited(cls->m_name, member->m_member, &declared_in);
+            const FunctionDeclNode* method = m_pass0.find_method_inherited(cls, member->m_member, &declared_in);
             bool is_field = false;
             for (const ClassDeclNode* holder = cls; holder != nullptr && !is_field; holder = m_pass0.base_class(holder)) {
                 for (const ParameterDecl& field : holder->m_fields) is_field = is_field || field.m_name == member->m_member;
@@ -753,14 +753,14 @@ void TypeCheckerPass2::check_call(const CallExpr* call) {
                 // interface, a `pkg` / `mod` enum handed out by a `pub` function).
                 StaticType object_type = infer_type(member->m_object);
                 while (object_type.is_view() && object_type.m_pointee) object_type = StaticType(*object_type.m_pointee);
-                if (object_type.m_kind == StaticType::Kind::Named && m_pass0.find_enum(object_type.m_name) != nullptr) {
-                    if (const FunctionDeclNode* method = m_pass0.find_method(object_type.m_name, member->m_member)) {
+                if (object_type.m_kind == StaticType::Kind::Named && m_pass0.find_enum(object_type.m_name, object_type.m_module) != nullptr) {
+                    if (const FunctionDeclNode* method = m_pass0.find_method(object_type.m_name, member->m_member, object_type.m_module)) {
                         check_method_access(method, object_type.m_name, member->m_span);
                     }
                 }
             }
             SymbolID declared_in = object_class != nullptr ? object_class->m_name : INVALID_SYMBOL_ID;
-            const FunctionDeclNode* method = object_class != nullptr ? m_pass0.find_method_inherited(object_class->m_name, member->m_member, &declared_in) : nullptr;
+            const FunctionDeclNode* method = object_class != nullptr ? m_pass0.find_method_inherited(object_class, member->m_member, &declared_in) : nullptr;
             if (method != nullptr && method->m_receiver.m_kind != ReceiverKind::None && method->m_receiver.m_kind != ReceiverKind::ByValue) {
                 target = method;
                 check_method_access(method, declared_in, member->m_span);

@@ -369,6 +369,7 @@ ModulePackage ModuleGraphPass1::package_of(const std::filesystem::path& file) co
 
     // File-module names count from the package's `src` or `lib` folder when the file is inside it (only a package with a
     // `fool.toml` has that convention), else from the package root.
+    out.m_root = root;
     out.m_source_root = root;
     const Manifest& manifest = manifest_for(root);
     for (const std::string& name : {manifest.m_src, manifest.m_lib}) {
@@ -380,6 +381,20 @@ ModulePackage ModuleGraphPass1::package_of(const std::filesystem::path& file) co
         }
     }
     return out;
+}
+
+SymbolID ModuleGraphPass1::import_prefix(std::string_view importer, SymbolID target) const {
+    const ModuleNode* node = get_module(target);
+    if (node == nullptr || node->m_files.empty() || importer.empty()) return INVALID_SYMBOL_ID;
+    const ModulePackage from = package_of(std::filesystem::path(importer));
+    const ModulePackage to = package_of(node->m_files.front().m_path);
+    if (from.m_key == to.m_key || to.m_name.empty()) return INVALID_SYMBOL_ID;
+    if (const Dependency* dependency = manifest_for(project_root(std::filesystem::path(importer))).find_dependency(to.m_name);
+        dependency != nullptr && !dependency->m_prefix.empty()) {
+        return StringInterner::get().intern(dependency->m_prefix);
+    }
+    if (const Manifest& own = manifest_for(to.m_root); own.m_has_manifest && !own.m_prefix.empty()) return StringInterner::get().intern(own.m_prefix);
+    return StringInterner::get().intern(to.m_name);
 }
 
 std::string ModuleGraphPass1::file_module_name(const std::filesystem::path& file) const {
@@ -399,7 +414,9 @@ std::string ModuleGraphPass1::place_in_module(ModuleAST* ast, const std::filesys
     const ModulePackage package = package_of(path);
     std::string declared = file_module_name(path);
     if (const std::string part = parse_source_file_name(path).m_part; !part.empty()) declared += "[" + part + "]";
-    const std::string full = package.m_local ? declared : package.m_name + ":" + declared;
+    // A project's own modules carry its package too, so `src/shapes/geo.fl` and the module `geo` of a dependency `shapes` stay
+    // two modules. Only a loose file outside any package (no `fool.toml`) has none.
+    const std::string full = package.m_name.empty() ? declared : package.m_name + ":" + declared;
     assign_source_module(ast, StringInterner::get().intern(full));
     return full;
 }

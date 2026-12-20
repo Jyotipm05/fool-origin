@@ -326,7 +326,12 @@ SymbolID Parser::unaliased(SymbolID name) const {
 ImportDeclNode* Parser::parse_import() {
     advance(); // '#import'
     auto* import_decl = m_arena.create<ImportDeclNode>();
-    if (match(TokenKind::OpenBrace)) {
+    if (check(TokenKind::Star) && peek().m_kind == TokenKind::Identifier && peek().m_raw_lexeme == "from") {
+        // `* from path`: every `pub` name of the path, unqualified
+        advance();
+        advance();
+        import_decl->m_star = true;
+    } else if (match(TokenKind::OpenBrace)) {
         // `{a, b} from path`
         import_decl->m_selective = true;
         while (!check(TokenKind::CloseBrace) && !is_at_end()) {
@@ -402,6 +407,17 @@ ImportDeclNode* Parser::parse_import() {
             if (!match(TokenKind::Comma)) break;
         }
         consume(TokenKind::Greater, "Expected '>' to close import template arguments");
+    }
+    if (match(TokenKind::KwAs)) {
+        // `path as p`: the import is reached as `p::name` in this file
+        const Token prefix = advance();
+        if (!is_name_token(prefix)) {
+            error(prefix.m_span, "Expected the prefix after 'as', found '" + describe(prefix) + "'");
+        } else if (import_decl->m_selective || import_decl->m_star) {
+            error(prefix.m_span, "'as " + std::string(prefix.m_raw_lexeme) + "' gives a prefix, but '{...} from' and '* from' bring names in without one");
+        } else {
+            import_decl->m_prefix = StringInterner::get().intern(std::string(prefix.m_raw_lexeme));
+        }
     }
     consume(TokenKind::Semicolon, "Expected ';' after #import");
     return import_decl;
@@ -1295,7 +1311,7 @@ FunctionDeclNode* Parser::parse_ctor_or_dtor(SymbolID owner, const std::vector<G
         (void)parse_type();
     }
     if (is_ctor) {   // the result is `Owner<T>`
-        auto* result = m_arena.create<TypeNode>(TypeNodeKind::Path);
+        auto* result = new_path_type();
         result->m_path = {owner};
         result->m_generic_args = owner_args;
         result->m_span = keyword.m_span;
@@ -1524,7 +1540,7 @@ RulesetDeclNode* Parser::parse_ruleset() {
                 error_here("Expected 'field Type::name: FieldType;'");
                 synchronize_statement();
             } else {
-                auto* owner = m_arena.create<TypeNode>(TypeNodeKind::Path);
+                auto* owner = new_path_type();
                 owner->m_path.push_back(unaliased(advance().m_symbol_id));
                 if (check(TokenKind::Less)) owner->m_generic_args = parse_generic_args();
                 owner->m_span = span_from(item_start);
@@ -1747,7 +1763,7 @@ ClassDeclNode* Parser::parse_class(bool is_struct) {
             if (is_static) error_here("a constructor is not 'static': it already belongs to the type");
             std::vector<GenericArg> self_args;
             for (const GenericParam& param : cls->m_type_params) {
-                auto* arg_type = m_arena.create<TypeNode>(TypeNodeKind::Path);
+                auto* arg_type = new_path_type();
                 arg_type->m_path = {param.m_name};
                 self_args.push_back(GenericArg{INVALID_SYMBOL_ID, arg_type, nullptr});
             }
