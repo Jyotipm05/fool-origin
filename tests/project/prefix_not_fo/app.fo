@@ -1,0 +1,3 @@
+#import geo;
+
+fn run() -> i32 { return area(1, 2); }

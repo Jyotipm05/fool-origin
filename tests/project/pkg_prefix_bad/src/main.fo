@@ -1,0 +1,14 @@
+#import @pack:geokit:vec;
+#import @pack:shapes:area;
+#import @pack:shapes:area as box;
+
+fn main() -> i32 {
+    return square(2) + shapes::square(2) + geokit::origin().x + vec::origin().x + edge::length(1);
+}
+
+#import @pack:shapes:solid;
+#import geo;
+
+fn more() -> i32 {
+    return sh::volume(2) + sh::solid::volume(2) + area(1, 1) + geo::area(1, 1);
+}

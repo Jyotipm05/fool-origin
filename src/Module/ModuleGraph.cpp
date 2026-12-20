@@ -201,6 +201,15 @@ void ModuleGraphPass1::add_source_file(const std::filesystem::path& path) {
     ModuleNode& node = m_modules[module_name];
     node.m_name = module_id;
     node.m_files.push_back(ModuleFile{path, role, ast});
+    if (ast->m_prefix != INVALID_SYMBOL_ID) {
+        // `#prefix` is written once per module, in its main `.fo` (not a `.fl`, a platform file or a part).
+        const std::string file = path.filename().string();
+        const std::string main_file = file_name.m_stem + ".fo";
+        if (file != main_file || !file_name.m_part.empty() || !file_name.m_targets.empty()) {
+            m_diag.error(ast->m_prefix_span, "'#prefix' is written in the module's main '.fo' file ('" + main_file + "'), not in '" + file + "'");
+            ast->m_prefix = INVALID_SYMBOL_ID;
+        }
+    }
     if (!ast->m_parameters.empty()) {
         // `#params` is written once per module, in its main unit: the `.fo` when there is one, else the `.fl`.
         const std::string file = path.filename().string();

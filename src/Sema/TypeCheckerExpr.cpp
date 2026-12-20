@@ -699,6 +699,12 @@ void TypeCheckerPass2::check_call(const CallExpr* call) {
                 check_access(imported, call->m_callee->m_span, "function", display);
             }
         }
+        // `prefix::f` where no import under that prefix declares `f` (types, enums and namespaces are handled above)
+        if (target == nullptr && method == nullptr && m_strict_names && m_pass0.is_import_alias(path->m_segments[0]) &&
+            m_pass0.find_class(path->m_segments[0]) == nullptr && m_pass0.find_enum(path->m_segments[0]) == nullptr &&
+            !m_pass0.is_namespace_from(m_namespace, path->m_segments[0]) && lookup(path->m_segments[0]) == nullptr) {
+            m_diag.error(call->m_callee->m_span, "call to undeclared function '" + display + "'");
+        }
     } else if (const auto* member = dynamic_cast<const MemberExpr*>(call->m_callee)) {
         check_expression(member->m_object);
         require_non_null(member->m_object, member->m_span);

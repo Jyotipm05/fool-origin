@@ -35,9 +35,16 @@ Agreed 2026-12-20; to be written into language.md and design-modules-visibility.
   globals, types, struct literals); the prefix is the import's `as p`, the dependency's `prefix` in the importer's `fool.toml`,
   the package's `[package] prefix`, else its name (`ModuleGraphPass1::import_prefix`, `ImportedModule::m_qualified_only`).
   `#import * from x;` and `#import x as y;` are parsed and stored in the BMI. `tests/project/pkg_prefix`, `pkg_prefix_bad`.
-  Still open: `@std` stays unqualified until the prelude (`std::` is accepted too); the package-name prefix of a name with
-  `-` (`geo_kit`) is computed but such a package cannot be named in an import path yet; namespaces of another package are
-  reached through the prefix only by `find_namespace_*`, not yet tested.
+  The standard library stays unqualified (no `std::` prefix: not planned for now). Still open: the package-name prefix of a name with
+  `-` (`geo_kit`) stays the default, though such a package cannot be named in an import path yet. Namespaces of another
+  package continue the prefix (`gk::edge::deep::twice`, tested in `pkg_prefix`).
+- Done 2026-12-21: `#prefix name;` (main `.fo` only; `tests/project/prefix_not_fo`), shared prefixes, `pkg::prefix::name`, and
+  no module-name qualifier outside std (`util::area()` is rejected). An unresolved `prefix::f()` call is an error. Importers
+  with template arguments now see their instantiation's table (`foolc --project`). Not yet: the uniqueness check for names
+  under one prefix.
+- Decided 2026-12-21: every module has a main `.fo` (declarations, and bodies too); `.fl` and platform files are optional
+  extensions and `.fex` is for interop. The 402 `.fl`-only modules of the tests and `stdlib/math/math_simd` were renamed to
+  `.fo`; an `impl` block with bodies is accepted in a `.fo`. Not yet enforced: foolc still accepts a module without a `.fo` (to do: the error, and the docs' file-role section).
 - Unqualified imported names: 115 plain `#import x;` lines in the stdlib (30 of them `pub` re-exports), 171 in tests
   (134 files), 7 in examples; `#import @std:core;` alone appears 63 times. They keep working through the prelude
   below; and a facade such as `stdlib/core.fo` re-exports with `*`, so the warning on `pub #import * from`
@@ -56,7 +63,8 @@ Agreed 2026-12-20; to be written into language.md and design-modules-visibility.
 - A module of another package (`@pack:`, `@std:`, a path dependency, another project of the workspace) is reached through the
   package's prefix: its name (`-` becomes `_`), or the `[package] prefix` its `fool.toml` sets. `#import @pack:shapes:geo;` gives
   `shapes::area()`; every module of that package sits under the same prefix, and namespaces continue the path
-  (`shapes::inner::perimeter()`). The standard library's prefix is `std` (`std::Vec`). Breaking for the 12 `@pack:shapes:area`
+  (`shapes::inner::perimeter()`). The standard library is the exception: its names stay unqualified (a `std::` prefix is not
+  planned for now). Breaking for the 12 `@pack:shapes:area`
   imports of the tests.
 - `#prefix name;` (modules only: once, in a module's main file) puts the module's names under that prefix everywhere, its own
   package included: `#prefix geometry;` in `geo.fl` gives `geometry::area()` to the package's own files and

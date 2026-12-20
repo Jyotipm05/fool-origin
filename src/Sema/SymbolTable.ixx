@@ -124,6 +124,7 @@ class SymbolTablePass0 {
     const std::map<SymbolID, std::string>* m_module_packages{nullptr};   ///< module -> its package (project mode); null: one package
     std::string m_own_package;                                           ///< the package of the module collected
     std::vector<const ModuleAST*> m_files;                              ///< the files collected, for resolve_type_paths
+    SymbolID m_module_prefix{INVALID_SYMBOL_ID};                        ///< the module's `#prefix name;`
     enum class Marks : uint8_t { Pub, Pkg, Mod };
     /// Another declaration of the same function or constant (in this table or an imported one) carries the mark.
     [[nodiscard]] bool marked_by_twin(const DeclNode* decl, Marks marks) const;
@@ -191,6 +192,8 @@ public:
     /// Resolves `alias::function` against the imports (alias = last segment of the module path).
     [[nodiscard]] FunctionDeclNode* find_function_in_import(SymbolID alias, SymbolID name) const;
     [[nodiscard]] bool is_import_alias(SymbolID alias) const;
+    /// The module's `#prefix` (INVALID when it has none).
+    [[nodiscard]] SymbolID module_prefix() const { return m_module_prefix; }
     /// `ns::f` or `outer::inner::f` (or `alias::ns::f` through an import): a function declared inside a namespace. From inside
     /// namespace `current` the path may also be relative to it or to an enclosing namespace (`inner::f` inside `outer`).
     [[nodiscard]] FunctionDeclNode* find_namespace_function(const std::vector<SymbolID>& path, SymbolID current = INVALID_SYMBOL_ID) const;

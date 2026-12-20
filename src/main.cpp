@@ -144,11 +144,20 @@ int run_project_mode(const Options& options) {
     std::unordered_map<fool::SymbolID, const CheckedModule*> built;
     // A part checked with a set of its module's template arguments, by (part, instantiation key).
     std::map<std::pair<fool::SymbolID, std::string>, const CheckedModule*> part_instances;
+    // Every instantiation of a module, by (module, instantiation key): an importer sees the one its import asked for.
+    std::map<std::pair<fool::SymbolID, std::string>, const CheckedModule*> instances;
     const auto owner_of = module_owner;
     size_t instantiations = 0;
     for (fool::SymbolID id : graph.get_compilation_order()) {
         const fool::ModuleNode* node = graph.get_module(id);
-        owned.push_back(check_module_group(graph, *node, {}, options.m_target, diag, options, built));
+        std::unordered_map<fool::SymbolID, const CheckedModule*> seen = built;
+        for (fool::SymbolID dependency : node->m_dependencies) {
+            for (const fool::ModuleInstantiation& inst : graph.get_module(dependency)->m_instantiations) {
+                const bool asked = std::ranges::any_of(inst.m_requested_by, [&](const auto& request) { return request.first == id; });
+                if (const auto found = instances.find({dependency, inst.m_key}); asked && found != instances.end()) seen[dependency] = found->second;
+            }
+        }
+        owned.push_back(check_module_group(graph, *node, {}, options.m_target, diag, options, seen));
         built[id] = owned.back().get();
 
         // Each distinct set of import template arguments is checked as its own instantiation, so
@@ -163,6 +172,7 @@ int run_project_mode(const Options& options) {
                 if (const auto found = part_instances.find({dependency, inst.m_key}); found != part_instances.end()) scoped[dependency] = found->second;
             }
             owned.push_back(check_module_group(graph, *node, inst.m_overrides, options.m_target, diag, options, scoped));
+            instances[{id, inst.m_key}] = owned.back().get();
             if (owner_of(id) != fool::StringInterner::get().resolve(id)) part_instances[{id, inst.m_key}] = owned.back().get();
             if (diag.error_count() != before) {
                 std::cerr << "note: errors above occurred in instantiation '" << inst.m_key << "'";

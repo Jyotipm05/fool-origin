@@ -992,6 +992,8 @@ public:
     SourceSpan m_module_span;                     ///< where that line is (empty when the file has none)
     SymbolID m_module_part{INVALID_SYMBOL_ID};    ///< `module net:http[parse];`: the file is the part `parse` of `net:http`
     std::vector<ModuleParam> m_parameters;
+    SymbolID m_prefix{INVALID_SYMBOL_ID};         ///< `#prefix name;`: importers reach the module's names as `name::x`
+    SourceSpan m_prefix_span;
     std::vector<SymbolID> m_module_sections;     ///< Every module named in the file, in order
     std::vector<DeclNode*> m_declarations;
     std::vector<TypeNode*> m_type_paths;         ///< every `Path` type node of the file, for resolve_type_paths

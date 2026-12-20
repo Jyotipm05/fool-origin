@@ -1,0 +1,1 @@
+#prefix geometry;                          // the package's own files write geometry::area too

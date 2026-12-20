@@ -165,6 +165,7 @@ private:
     /// `#params A = 0, B = 1;`: the module's template parameters, written once in its main unit.
     /// `record` false: an already reported misplaced `#params`, read only to skip it.
     void parse_params_directive(bool record = true);
+    void parse_prefix_directive();
     /// `NAME [= default], ...` up to `close` (not consumed): `>` after a `module` line, `;` after `#params`.
     std::vector<ModuleParam> parse_param_list(TokenKind close);
     /// `[name]` after a module name or `#import`: the name of a part (one identifier). `before` is what precedes it, for messages.

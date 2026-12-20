@@ -117,6 +117,8 @@ ModuleAST* Parser::parse_module() {
             parse_module_header();
         } else if (check(TokenKind::Hash) && current().m_raw_lexeme == "#params") {
             parse_params_directive();
+        } else if (check(TokenKind::Hash) && current().m_raw_lexeme == "#prefix") {
+            parse_prefix_directive();
         } else if (check(TokenKind::KwImpl)) {
             parse_impl(module_ast);
         } else if (DeclNode* decl = parse_declaration()) {
@@ -187,6 +189,23 @@ std::vector<ModuleParam> Parser::parse_param_list(TokenKind close) {
         if (!match(TokenKind::Comma)) break;
     }
     return params;
+}
+
+void Parser::parse_prefix_directive() {
+    const Token directive = advance();   // '#prefix'
+    const Token name = advance();
+    if (!is_name_token(name)) {
+        error(name.m_span, "Expected the module's prefix after '#prefix', found '" + describe(name) + "'");
+        synchronize_declaration();
+        return;
+    }
+    consume(TokenKind::Semicolon, "Expected ';' after '#prefix " + std::string(name.m_raw_lexeme) + "'");
+    if (m_current_module->m_prefix != INVALID_SYMBOL_ID) {
+        error(directive.m_span, "a file has one '#prefix'");
+        return;
+    }
+    m_current_module->m_prefix = StringInterner::get().intern(std::string(name.m_raw_lexeme));
+    m_current_module->m_prefix_span = SourceSpan{directive.m_span.m_start, name.m_span.m_end};
 }
 
 void Parser::parse_params_directive(bool record) {
@@ -978,6 +997,11 @@ DeclNode* Parser::parse_declaration() {
                     error_here("'#params' is written at the top level of a file, without '@if' or attributes");
                 }
                 parse_params_directive(false);
+                return nullptr;
+            }
+            if (current().m_raw_lexeme == "#prefix") {
+                error_here("'#prefix' is written at the top level of a file, without visibility, '@if' or attributes");
+                synchronize_declaration();
                 return nullptr;
             }
             error_here("Unexpected '" + describe(current()) + "' at declaration level");

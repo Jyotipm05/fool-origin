@@ -111,14 +111,19 @@ The project root is the nearest folder above the file that holds a `fool.toml`, 
   `fool.toml`) has none. The package is `std`, the `[package] name` of a `fool.toml` (`-` becomes `_`), or the folder of an
   installed package (`packages/shapes@1.4.0` is `shapes`).
 - **What it brings in.** The `pub` declarations of exactly those files (plus the private ones, which then fail with a
-  "private" error when used). Names of the importer's own package are used unqualified, or with the last path segment in front
-  (`store::make()`).
+  "private" error when used). Names of the importer's own package are used unqualified: a module adds no prefix of its own
+  (`store::make()` is not accepted) unless it declares one.
+- **`#prefix name;`** in a module's main `.fo` file (nowhere else: not a `.fl`, a platform file or a part) puts the module's
+  names under `name` for every importer, its own package included: `geometry::area(1, 2)`, and `shapes::geometry::area(1, 2)`
+  from another package. Modules may share a prefix. A call through a prefix that names nothing is an error
+  (`call to undeclared function 'sh::volume'`). An importer that gives template arguments (`#import engine<FAST = 1>;`) sees
+  the declarations of that instantiation.
 - **Another package is reached through its prefix.** The names a module of another package declares are written after the
-  package's prefix: `shapes::square(2)`, `gk::Point { x: 1, y: 2 }`, `var p: gk::Point`. Unqualified, or with the module's own name
+  package's prefix: `shapes::square(2)`, `gk::Point { x: 1, y: 2 }`, `var p: gk::Point`, and the namespaces after it (`gk::edge::length(p)`). Unqualified, or with the module's own name
   (`area::square`), they are not found. The prefix is, strongest first: the `as p` of the import (for that file only), the
   `prefix` the importer's `fool.toml` gives the dependency (`shapes = { version = "1", prefix = "sh" }`), the `[package] prefix`
-  of the package's own `fool.toml`, else the package name (`-` becomes `_`). A prefix is a name (letters, digits, `_`). For now the
-  standard library is the exception: its names stay unqualified (and `std::name` works too) until it gets its prelude.
+  of the package's own `fool.toml`, else the package name (`-` becomes `_`). A prefix is a name (letters, digits, `_`). The
+  standard library is the exception: its names stay unqualified.
 - **`* from path`** brings in every `pub` name of the path without a prefix, and **`{a, b} from path`** only those names; both
   work for any package. `as p` gives a prefix, so it is not accepted after `{...} from` or `* from`.
 - **`{a, b} from path`** brings in only those names. Each must exist in the named files and be usable from here
@@ -820,7 +825,7 @@ impl Hashable for i32 {
 }
 ```
 
-- `impl I for T;` is written only in a `.fo`, and a block only in a `.fl` (or a file with no `.fo`). A declaration needs its block
+- `impl I for T;` is written only in a `.fo`; the block goes in the `.fo` itself or in a `.fl`. A declaration needs its block
   somewhere in the module: `'impl Shape for Circle;' is declared, but no 'impl Shape for Circle { ... }' block in the module defines it`.
 - A module writes each `impl I for T` (and each declaration) once.
 - **Orphan rule.** An `impl` is written in the package that declares the interface or the one that declares the type. A package is

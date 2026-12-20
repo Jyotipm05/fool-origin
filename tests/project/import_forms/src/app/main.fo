@@ -6,5 +6,5 @@
 
 fn run() -> i32 {
     // add and mul come through prelude (re-exported from math), shout from the selection, now from the lib import
-    return add(1, 2) + mul(3, 4) + shout() + now() + local_fn() + whisper() + math::add(1, 1) + clock::now();
+    return add(1, 2) + mul(3, 4) + shout() + now() + local_fn() + whisper() + add(1, 1) + now();
 }

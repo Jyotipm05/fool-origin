@@ -1,3 +1,4 @@
+#prefix geometry;                  // importers write geometry::Vec2
 // An interface with no matching .fl: valid, the implementation may live elsewhere (or in a library).
 
 pub constx UNIT: i32 = 1;

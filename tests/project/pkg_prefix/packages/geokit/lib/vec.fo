@@ -1,0 +1,10 @@
+pub struct Point { pub x: i32; pub y: i32; }
+
+pub fn origin() -> Point { return Point { x: 0, y: 0 }; }
+pub fn sum(p: Point) -> i32 { return p.x + p.y; }
+
+pub namespace edge {
+    pub fn length(p: Point) -> i32 { return p.x * 2; }
+    pub const UNIT: i32 = 1;
+    pub namespace deep { pub fn twice(n: i32) -> i32 { return n * 2; } }
+}

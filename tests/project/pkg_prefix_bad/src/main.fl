@@ -1,7 +1,0 @@
-#import @pack:geokit:vec;
-#import @pack:shapes:area;
-#import @pack:shapes:area as box;
-
-fn main() -> i32 {
-    return square(2) + shapes::square(2) + geokit::origin().x + vec::origin().x;
-}

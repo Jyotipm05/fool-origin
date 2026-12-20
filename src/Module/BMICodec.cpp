@@ -86,6 +86,8 @@ public:
             sym(p.m_name);
             expr(p.m_default_value);
         }
+        sym(m.m_prefix);
+        span(m.m_prefix_span);
         syms(m.m_module_sections);
         decls(m.m_declarations);
     }
@@ -516,6 +518,8 @@ public:
             p.m_default_value = expr();
             m->m_parameters.push_back(p);
         }
+        m->m_prefix = sym();
+        m->m_prefix_span = span();
         m->m_module_sections = syms();
         m->m_declarations = decls();
         m->m_type_paths = std::move(m_type_paths);
