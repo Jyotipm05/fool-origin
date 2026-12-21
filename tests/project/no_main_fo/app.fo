@@ -1,0 +1,3 @@
+#import lone;
+
+fn run() -> i32 { return lone_value(); }

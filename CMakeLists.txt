@@ -250,7 +250,7 @@ if (BUILD_TESTING)
     add_project_test(foolc_project_unit_and_folder unit_and_folder "3 module.s. from 3 file.s.*, 0 error" "project;positive")
     # Parts: `module m[part];` files are imported only by files of `m`, with `#import [part];`; a part sees only what it imports.
     add_project_test(foolc_project_parts_outside parts_outside "'net:http.parse' names a part of the module 'net:http': only the module's own files import it, as '#import \\[parse\\];'" "project;negative")
-    add_project_test(foolc_project_parts_orphan parts_bad "'orphan.x.fl' is the part 'x' of a module 'orphan', but this folder has no 'orphan.fo' or 'orphan.fl'" "project;negative")
+    add_project_test(foolc_project_parts_orphan parts_bad "'orphan.x.fl' is the part 'x' of a module 'orphan', but this folder has no 'orphan.fo'" "project;negative")
     add_project_test(foolc_project_parts_missing parts_bad "module 'm' has no part 'missing'" "project;negative")
     add_project_test(foolc_project_parts_self parts_bad "part 'b' of module 'm' imports itself" "project;negative")
     add_project_test(foolc_project_parts_cycle parts_bad "circular module dependency: m\\[(c|d)\\] -> m\\[(d|c)\\] -> m\\[(c|d)\\]" "project;negative")
@@ -268,6 +268,8 @@ if (BUILD_TESTING)
     # An interface (.fo) without an implementation file (.fl) is valid; calls across the import are still type-checked.
     add_project_test(foolc_project_interface_only interface_only "2 module.s. from 2 file.s.*, 0 error" "project;positive")
     add_project_test(foolc_project_impl_decl_in_fl impl_decl_in_fl "shape.fl:2:1: error: .impl Marker for Square;. declares the promise in a .fo" "project;negative")
+    # Every module has a main `.fo`; a `.fl`, `.fex`, platform file or part only extends it.
+    add_project_test(foolc_project_no_main_fo no_main_fo "lone.fl:1:1: error: .lone.fl. belongs to the module .lone., which has no main file .lone.fo." "project;negative")
     # `#prefix` is written only in the module's main `.fo`
     add_project_test(foolc_project_prefix_not_fo prefix_not_fo "geo.fl:1:1: error: .#prefix. is written in the module.s main ..fo. file ..geo.fo.., not in .geo.fl." "project;negative")
     add_project_test(foolc_project_import_type_mismatch import_type_mismatch

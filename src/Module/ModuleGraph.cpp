@@ -145,8 +145,19 @@ void ModuleGraphPass1::add_source_file(const std::filesystem::path& path) {
     if (!file_name.m_part.empty() && !has_main_unit(path, file_name.m_stem)) {
         m_diag.set_current_file(path.string());
         m_diag.error(SourceSpan{}, "'" + path.filename().string() + "' is the part '" + file_name.m_part + "' of a module '" + file_name.m_stem +
-                                   "', but this folder has no '" + file_name.m_stem + ".fo' or '" + file_name.m_stem + ".fl'");
+                                   "', but this folder has no '" + file_name.m_stem + ".fo'");
         return;
+    }
+    // Every module has a main `.fo` (its declarations, and bodies too if it likes); a `.fl`, a `.fex`, a platform file or a
+    // part only extends it.
+    // A module that exists only for some targets may have only platform `.fo` files (`ffi@posix.fo`).
+    if (role != FileRole::Interface && file_name.m_part.empty()) {
+        if (!has_main_unit(path, file_name.m_stem)) {
+            m_diag.set_current_file(path.string());
+            m_diag.error(SourceSpan{}, "'" + path.filename().string() + "' belongs to the module '" + file_name.m_stem + "', which has no main file '" +
+                                       file_name.m_stem + ".fo': every module has one (its declarations, and its bodies too if you like)");
+            return;
+        }
     }
 
     std::ifstream in(path, std::ios::binary);
@@ -255,7 +266,7 @@ bool ModuleGraphPass1::has_main_unit(const std::filesystem::path& part_file, con
         FileRole role;
         if (!entry.is_regular_file(ec) || !role_for_extension(entry.path(), role)) continue;
         const SourceFileName name = parse_source_file_name(entry.path());
-        if (name.m_error.empty() && name.m_part.empty() && name.m_stem == stem) return true;
+        if (name.m_error.empty() && name.m_part.empty() && role == FileRole::Interface && name.m_stem == stem) return true;
     }
     return false;
 }
