@@ -142,6 +142,7 @@ class TypeCheckerPass2 {
     const FunctionDeclNode* m_current_fn{nullptr};
     std::vector<std::vector<std::vector<SymbolBinding>>> m_enclosing_scopes; ///< scope stacks of the code around the lambda being checked
     const ClassDeclNode* m_current_owner{nullptr};
+    std::vector<const ConstraintNode*> m_type_assumptions;   ///< the `@if Ruleset<T>` branches the code being checked is in
     const FunctionDeclNode* m_member_fn{nullptr};   ///< the named function being checked; a lambda inside it keeps it (member privacy)
     const ClassDeclNode* m_member_owner{nullptr};   ///< the class whose own code is being checked (its methods, or a static's initializer)
     SymbolID m_namespace{INVALID_SYMBOL_ID};   ///< qualified namespace of the function or global being checked
@@ -284,6 +285,23 @@ private:
     }
     [[nodiscard]] bool is_generic_parameter(SymbolID name) const;
     [[nodiscard]] const FunctionDeclNode* resolve_callee(const CallExpr* call) const;
+
+    // Generic bodies against their bounds (TypeCheckerBounds.cpp)
+    /// What the bounds of a type parameter let its values do; `m_open` when a bound could not be read (nothing is checked).
+    struct BoundUses {
+        std::set<SymbolID> m_methods;
+        std::set<SymbolID> m_statics;
+        std::set<SymbolID> m_fields;
+        bool m_open{false};
+    };
+    enum class BoundUse : uint8_t { Method, Field, Static };
+    [[nodiscard]] BoundUses provided_by_bounds(SymbolID param) const;
+    void add_constraint(const ConstraintNode* constraint, SymbolID param, BoundUses& out, int depth) const;
+    void add_bound(SymbolID name, BoundUses& out, int depth) const;
+    void collect_requirement_uses(const ExprNode* expr, SymbolID subject, const std::set<SymbolID>& values, BoundUses& out) const;
+    /// The type parameter `expr`'s type is (a variable or a `self` field declared `T`, `&T`, ...), or INVALID.
+    [[nodiscard]] SymbolID generic_parameter_of(const ExprNode* expr);
+    void check_bound_use(SymbolID param, SymbolID name, BoundUse use, SourceSpan span);
 
     // Static types and named casts (TypeCheckerCasts.cpp)
     [[nodiscard]] StaticType static_type_of(const TypeNode* node) const;

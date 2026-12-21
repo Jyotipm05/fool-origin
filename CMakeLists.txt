@@ -39,6 +39,7 @@ add_executable(foolc
         src/Sema/TypeCheckerCasts.cpp
         src/Sema/TypeCheckerOptional.cpp
         src/Sema/TypeCheckerLambda.cpp
+        src/Sema/TypeCheckerBounds.cpp
         src/Sema/CtorChecker.cpp
         src/Sema/TypeCheckerSerialize.cpp
         src/Sema/BorrowChecker.cpp
@@ -281,6 +282,7 @@ if (BUILD_TESTING)
     # A package's entry file: `#import @pack:name;` imports lib.fo, or `[package] lib_file`.
     add_project_test(foolc_project_pkg_entry pkg_entry "checked .* 0 error.s." "project;packages;positive")
     add_project_test(foolc_project_pkg_entry_bad pkg_entry_bad "fool.toml:4:12: error: 'lib_file' names a '.fo' file.*fool.toml:5:[0-9]+: error: 'package.export' names the file 'nothere.fo'.*not 'geo/../x'.*not 'a.fo'.*not '[*]/x'.*main.fo:1:1: error: unresolved import '@pack:bare': the package 'bare' has no entry file 'lib.fo'.*'hidden' is not exported by the package 'shapes'; its fool.toml 'export' lists: solid, geo/[*].*'geo/deep/core' is not exported by the package 'shapes'" "project;packages;negative")
+    add_project_test(foolc_project_generics_prefix_bad generics_prefix_bad "main.fo:4:13: error: type arguments follow the type's name, not the prefix: 'kit::...::Stack<...>'.*main.fo:5:13: error: 'kit::is_green' is not generic: remove the type arguments.*main.fo:6:13: error: 'kit::twice' takes 1 type argument.s., the call gives 2" "project;packages;negative")
     # The prelude: off by default, on for a project with `[package] prelude = true`.
     add_project_test(foolc_project_prelude_on prelude_on "checked .* 0 error.s., 0 warning" "project;positive")
     add_project_test(foolc_project_prelude_off prelude_off "main.fo:3:5: error: unknown type .Vec." "project;negative")

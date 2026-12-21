@@ -160,6 +160,9 @@ public:
     /// Records in each `Path` type of this module's files the module that declares the class, struct or enum it names, looked
     /// up here. Call it once the imports are added; importers then read the type's module instead of resolving its name again.
     void resolve_type_paths() const;
+    /// Removes the import prefix from an expression path that names a type of that import (`kit::Stack<i32>::of`), keeping
+    /// the type's module in the path.
+    void resolve_expr_path(PathExpr* path) const;
     [[nodiscard]] TypeAliasDeclNode* find_local_type_alias(SymbolID name) const { auto it = m_type_aliases.find(name); return it == m_type_aliases.end() ? nullptr : it->second; }
     [[nodiscard]] TypeAliasDeclNode* find_type_alias(SymbolID name) const;
 private:

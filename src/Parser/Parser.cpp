@@ -633,9 +633,12 @@ ExprNode* Parser::parse_path_expression() {
     std::vector<GenericArg> generic_args;
     segments.push_back(advance().m_symbol_id);
 
-    // `Atomic<u32>::new(...)` / `Mutex<T> { ... }` / `zero<i32>()`: a '<' only opens generic arguments when the
-    // matching '>' is followed by '::', a struct body or a call's '('; otherwise it is the less-than operator.
-    if (check(TokenKind::Less)) {
+    // `Atomic<u32>::new(...)` / `Mutex<T> { ... }` / `zero<i32>()` / `kit::Stack<i32>::of(...)`: a '<' after a segment only
+    // opens generic arguments when the matching '>' is followed by '::', a struct body or a call's '('; otherwise it is the
+    // less-than operator. One segment of a path carries them.
+    uint32_t generic_at = 0;
+    auto try_generic_args = [&] {
+        if (!generic_args.empty() || !check(TokenKind::Less)) return;
         size_t save = m_cursor;
         begin_speculation();
         std::vector<GenericArg> args = parse_generic_args();
@@ -644,17 +647,23 @@ ExprNode* Parser::parse_path_expression() {
                     (!m_no_struct_literal && looks_like_struct_body()));
         if (ok) {
             generic_args = std::move(args);
+            generic_at = static_cast<uint32_t>(segments.size() - 1);
         } else {
             m_cursor = save;
         }
-    }
+    };
+    try_generic_args();
 
     while (check(TokenKind::DoubleColon) && peek().m_kind == TokenKind::Identifier) {
         advance();
         segments.push_back(advance().m_symbol_id);
+        try_generic_args();
     }
 
     if (!m_no_struct_literal && looks_like_struct_body()) {
+        if (!generic_args.empty() && generic_at + 1 != segments.size()) {
+            error_here("the type arguments of a struct literal follow the type's name: '" + std::string(StringInterner::get().resolve(segments.back())) + "<...> { ... }'");
+        }
         auto* type = new_path_type();
         segments.front() = unaliased(segments.front(), span_from(start));
         type->m_path = segments;
@@ -694,7 +703,9 @@ ExprNode* Parser::parse_path_expression() {
     segments.front() = unaliased(segments.front(), span_from(start));   // `Alias::create()`, `Alias::Variant`
     path->m_segments = std::move(segments);
     path->m_generic_args = std::move(generic_args);
+    path->m_generic_at = generic_at;
     path->m_span = span_from(start);
+    if (m_current_module != nullptr && path->m_segments.size() >= 2) m_current_module->m_expr_paths.push_back(path);
     return path;
 }
 

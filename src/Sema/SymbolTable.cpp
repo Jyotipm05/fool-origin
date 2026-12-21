@@ -1063,11 +1063,36 @@ void SymbolTablePass0::expand_and_resolve(TypeNode* type, const std::string& fil
     for (TypeNode* param : type->m_param_types) expand_and_resolve(param, file, depth);
 }
 
+void SymbolTablePass0::resolve_expr_path(PathExpr* path) const {
+    if (path->m_decl_module != INVALID_SYMBOL_ID || path->m_segments.size() < 3) return;
+    // `kit::Stack<i32>::of`, `kit::Color::Red`, `kit::geometry::Shape::make`: a type of the import reached through that prefix
+    // loses the prefix, and the path keeps the type's module, so every later lookup reads the type of that import.
+    for (const ImportedModule& imp : m_views) {
+        if (imp.m_table == nullptr) continue;
+        const size_t prefix = prefix_length(imp, path->m_segments);
+        if (prefix == 0 || prefix + 2 > path->m_segments.size()) continue;
+        const SymbolID name = path->m_segments[prefix];
+        const DeclNode* decl = imp.m_table->find_local_class(name);
+        if (decl == nullptr) decl = imp.m_table->find_local_enum(name);
+        if (decl == nullptr || !imp.admits(name, decl, true)) continue;
+        if (!path->m_generic_args.empty() && path->m_generic_at < prefix) {
+            m_diag.error(path->m_span, "type arguments follow the type's name, not the prefix: '" + std::string(text_of(path->m_segments[path->m_generic_at])) +
+                                       "::...::" + std::string(text_of(name)) + "<...>'");
+            path->m_generic_args.clear();   // reported: the path still names the type, so nothing else is reported about it
+        }
+        path->m_segments.erase(path->m_segments.begin(), path->m_segments.begin() + static_cast<std::ptrdiff_t>(prefix));
+        if (!path->m_generic_args.empty()) path->m_generic_at -= static_cast<uint32_t>(prefix);
+        path->m_decl_module = decl->m_module != INVALID_SYMBOL_ID ? decl->m_module : imp.m_table->own_module();
+        return;
+    }
+}
+
 void SymbolTablePass0::resolve_type_paths() const {
     for (const ModuleAST* file : m_files) {
         const std::string path = file->m_declarations.empty() ? std::string() : std::string(file->m_declarations.front()->m_file);
         if (!path.empty()) m_diag.set_current_file(path);
         for (TypeNode* type : file->m_type_paths) expand_and_resolve(type, path, 0);
+        for (PathExpr* expr : file->m_expr_paths) resolve_expr_path(expr);
     }
 }
 

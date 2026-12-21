@@ -138,9 +138,18 @@ Agreed 2026-12-20; to be written into language.md and design-modules-visibility.
 ## 1. Language features
 
 ### Types and generics
-- **P1** Check generic bodies once against their bounds, instead of only when instantiated; the checker still treats generic
-  parameters as unknown types.
-- **P1** Generics across modules in the LLVM backend (instantiating a generic defined in another module).
+- **Done 2026-12-21:** generic bodies are checked once against their bounds: a method, field or `T::f()` used through a type
+  parameter must come from its own bound, the `where` clause (also of the declaration in the class) or an enclosing
+  `@if Ruleset<T>` (`TypeCheckerBounds.cpp`, `tests/negative/generic_bounds.fo`). Found in the stdlib: the containers'
+  `create()` / `withCapacity()` called `A::default()` with only `A: Allocator`; they are now `where Default<A>` (a `ctor`
+  takes `where`). Not yet: operators on such values, and a call that passes a `T` to another generic whose bound `T`'s
+  bounds do not imply (both still found when instantiated).
+- **Done 2026-12-21:** generics across modules. Functions, classes and enums of another module already instantiated; what was
+  missing were expression paths through a package prefix: `kit::Stack<i32>::of(..)`, `kit::Stack<i32> { .. }`,
+  `kit::twice<i64>(..)`, `kit::Opt<i32>::Some(..)`, and also the non-generic `kit::Plain::zero()` and `kit::Color::Red`.
+  The parser takes type arguments after any segment, and the symbol table removes the prefix and keeps the type's module
+  (`tests/programs/generics_packages`, two packages with a `Stack<T>` each; `tests/project/generics_prefix_bad`).
+  Not yet: generic methods with their own type parameters defined outside the class (`fn Stack<T>::map<U>(..)`).
 - **P2** Constant generic arguments (`Array<T, N: usize>`).
 - **P2** Types inside namespaces.
 - **P2** Interface default methods, bounds on `impl Interface for Box<T>`, and the runtime test behind `@dynamic_cast` (all part

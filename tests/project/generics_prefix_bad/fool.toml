@@ -1,0 +1,6 @@
+[package]
+name = "generics-prefix-bad"
+version = "0.1.0"
+
+[dependencies]
+kit = { path = "../../programs/generics_packages/packages/kit" }

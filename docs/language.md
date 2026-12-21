@@ -792,10 +792,26 @@ var h: Holder<i32> = Holder<i32> { value: 5, extra: Plain { marker: 9 } };    //
 
 A default may name the parameters before it (`B = Vec<A>`) and is spelled in the module that declares the type.
 A method called on a value whose type is a type parameter (`key.hash()` with `K: Hashable`) is bound when the generic is
-instantiated, to the method of the type argument (a class, or a scalar with an `impl`). Today the checker treats a generic parameter as an unknown type (never an error) and the instantiation happens in HIR
-lowering. A generic declared in another module is instantiated by the module that calls it, with the declaring module's
+instantiated, to the method of the type argument (a class, or a scalar with an `impl`); the instantiation happens in HIR
+lowering. Before that, the body is checked once where it is written, against the bounds of its type parameters: a method
+called on a value of a type parameter (a parameter or variable declared `T`, `&T`, ..., or a `self` field of that type), a
+field read from it and a function called through it (`T::create()`) must each come from a bound. The bounds are the
+parameter's own (`T: Shape`), the `where` clause of the function (or of its declaration in the class), and the
+`@if Ruleset<T>` branches around the code. An interface provides its functions; a ruleset provides the methods, functions
+and fields its requirements use (`c.len()`, `C::create()`, `field C::cap: usize;`) and those of what it requires
+(`requires Other<C>;`, `requires C: Shape;`); `A || B` provides what both sides provide. A bound that cannot be read this
+way (a name that is neither an interface nor a ruleset, the parameter in another argument position) leaves the parameter
+unchecked. Operators on such values are still checked only per instance.
+
+```
+fn plain<T>(x: &const T) -> i64 { return x.area(); }   // error: no bound of 'T' provides the method 'area'
+```
+
+A generic declared in another module is instantiated by the module that calls it, with the declaring module's
 own names (its private helpers, variables and types stay usable inside the generic's body); every module that needs an
-instance defines its own copy, which the linker merges. Constant generic arguments are not done yet.
+instance defines its own copy, which the linker merges. Generics of another package are written through its prefix,
+the type arguments after the type's or the function's name: `kit::Stack<i32>::of(1)`, `kit::Stack<i32> { top: 1 }`,
+`kit::twice<i64>(2)`, `kit::Opt<i32>::Some(1)`. Constant generic arguments are not done yet.
 
 A **generic enum** (`enum Option<T> { Some(T), None }`) is instantiated like a generic class: `Option<i32>` is its own enum
 type. The type arguments come from the written type (`Option<f64>::None`), else from the type the context expects (a
@@ -912,8 +928,8 @@ fn print<T>(x: &const T) {
 }
 ```
 
-Conditions are checked when a generic is instantiated (by `--build` and `--dump-hir`), like C++ concepts: the body of a generic
-is not checked against them beforehand. A failure names the condition and the first requirement that failed:
+Conditions on the type arguments are checked when a generic is instantiated (by `--build` and `--dump-hir`), like C++
+concepts; the body itself is checked once against them beforehand (see [Generics](#generics)). A failure names the condition and the first requirement that failed:
 
 ```
 type 'Socket' does not meet ruleset 'Key', which 'K' of 'Table' requires: 'Hashable<Socket>' is not met: 'x.hash()' does not compile: ...
@@ -1211,7 +1227,8 @@ var arena = HashMap<u32, u32, DefaultHasher, ArenaAllocator>::withAllocator(Aren
 
 `A::default()` shows a general rule of generic code: `T::name(...)` calls a function without receiver of the type argument (a class
 function, or one of an `impl Interface for i32` block). An interface may declare such a function (`static fn default() -> Self;`, where
-`Self` is the type that keeps the promise).
+`Self` is the type that keeps the promise). The containers' `create()` and `withCapacity()` are declared `where Default<A>`: they
+exist only for an allocator that can make itself (`Global` can), and a constructor may carry a `where` like any method.
 
 ### Defaults and named arguments
 
@@ -1818,7 +1835,6 @@ missed error is possible but a wrong one should not be.
 - **More of rulesets:** associated types (`type C::Item;`), `nothrow` requirements, `@size_of` in constant conditions, choosing an overload by the more specific condition, `impl Ruleset` as a parameter type.
 - **Iteration over collections** and any use of `in`; `++` / `--`. Operators declared by a class cannot be overloaded by argument type, and unary operators (`-x`, `!x`) cannot be declared.
 - **`deserialize`**, compile-time evaluation of reflection, serialization code.
-- **Generics:** constant generic arguments, and checking a generic's body once against its bounds (bodies are checked when
-  instantiated).
+- **Generics:** constant generic arguments; operators on values of a type parameter are checked only when instantiated.
 - **HIR for** async functions, reflection intrinsics, and generic functions or methods used as values (those functions are
   reported by `--dump-hir` as "not lowerable yet" with the reason).

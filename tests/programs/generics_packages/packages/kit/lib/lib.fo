@@ -1,0 +1,37 @@
+// The entry file of `kit`: generics and types that the program reaches through the prefix `kit::`.
+pub class Stack<T> {
+    pub top: T;
+    pub static fn of(top: T) -> Stack<T>;
+}
+
+fn Stack<T>::of(top: T) -> Stack<T> { return Stack<T> { top: top }; }
+
+pub enum Opt<T> {
+    Some(T),
+    None,
+}
+
+pub fn get_or<T>(o: Opt<T>, fallback: T) -> T {
+    match o {
+        Opt::Some(v) => { return v; }
+        Opt::None => { return fallback; }
+    }
+}
+
+pub fn twice<T>(x: T) -> T { return x + x; }
+
+pub enum Color { Red, Green }
+
+pub fn is_green(c: Color) -> i32 {
+    match c {
+        Color::Green => { return 1; }
+        _ => { return 0; }
+    }
+}
+
+pub class Plain {
+    pub n: i32;
+    pub static fn zero() -> Plain;
+}
+
+fn Plain::zero() -> Plain { return Plain { n: 7 }; }

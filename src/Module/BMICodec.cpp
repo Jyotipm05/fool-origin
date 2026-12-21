@@ -248,7 +248,7 @@ private:
         } else if (auto* n = dynamic_cast<const IdentifierExpr*>(e)) {
             u8(ExprIdent); span(n->m_span); sym(n->m_identifier);
         } else if (auto* n = dynamic_cast<const PathExpr*>(e)) {
-            u8(ExprPath); span(n->m_span); syms(n->m_segments); generic_args(n->m_generic_args);
+            u8(ExprPath); span(n->m_span); syms(n->m_segments); generic_args(n->m_generic_args); u32(n->m_generic_at); sym(n->m_decl_module);
         } else if (auto* n = dynamic_cast<const UnaryExpr*>(e)) {
             u8(ExprUnary); span(n->m_span); u16(static_cast<uint16_t>(n->m_op)); expr(n->m_operand);
         } else if (auto* n = dynamic_cast<const BinaryExpr*>(e)) {
@@ -510,6 +510,7 @@ class Reader {
     std::vector<SymbolID> m_ids;            ///< string table entry -> interned id
     std::vector<std::string_view> m_views;  ///< string table entry -> interned text
     std::vector<TypeNode*> m_type_paths;    ///< every `Path` type decoded, for ModuleAST::m_type_paths
+    std::vector<PathExpr*> m_expr_paths;    ///< every qualified expression path decoded, for ModuleAST::m_expr_paths
     bool m_ok{true};
     int m_depth{0};
 
@@ -537,6 +538,7 @@ public:
         m->m_module_sections = syms();
         m->m_declarations = decls();
         m->m_type_paths = std::move(m_type_paths);
+        m->m_expr_paths = std::move(m_expr_paths);
         if (!m_ok || m_pos != m_end) return nullptr; // trailing garbage is as bad as truncation
         return m;
     }
@@ -754,6 +756,9 @@ private:
             auto* n = m_arena.create<PathExpr>();
             n->m_segments = syms();
             n->m_generic_args = generic_args();
+            n->m_generic_at = u32();
+            n->m_decl_module = sym();
+            if (n->m_segments.size() >= 2) m_expr_paths.push_back(n);
             result = n;
             break;
         }

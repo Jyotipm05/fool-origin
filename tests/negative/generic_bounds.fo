@@ -1,0 +1,69 @@
+// A generic body is checked once, against the bounds of its type parameters: a method, a field or a function used through a
+// type parameter must come from one of its bounds (its own `T: Bound`, the `where` clause, an enclosing `@if Ruleset<T>`).
+// None of these generics is ever instantiated: the errors come from the bodies alone.
+
+interface Shape {
+    fn area(this &const self) -> i64;
+    fn unit() -> i64;
+}
+
+ruleset Sized<C> {
+    requires (c: &const C) {
+        c.len() -> usize;
+    }
+    field C::cap: usize;
+}
+
+ruleset Named<T> {
+    requires (t: &const T) {
+        t.name() -> i64;
+    }
+}
+
+ruleset Labelled<T> {
+    requires (t: &const T) {
+        t.name() -> i64;
+        t.label() -> i64;
+    }
+}
+
+fn plain<T>(x: &const T) -> i64 {
+    return x.area();                                   // expect-error: no bound of 'T' provides the method 'area'
+}
+
+fn shaped<T: Shape>(x: &const T) -> i64 {
+    return x.area() + T::unit() + x.perimeter();       // expect-error: no bound of 'T' provides the method 'perimeter'
+}
+
+fn statics<T: Shape>() -> i64 {
+    return T::make();                                  // expect-error: no bound of 'T' provides the function 'T::make'
+}
+
+fn sized<C>(c: &const C) -> usize where Sized<C> {
+    return c.len() + c.cap + c.size;                   // expect-error: no bound of 'C' provides the field 'size'
+}
+
+fn either<T>(x: &const T) -> i64 where Named<T> || Labelled<T> {
+    return x.name() + x.label();                       // expect-error: no bound of 'T' provides the method 'label'
+}
+
+fn branches<T>(x: &const T) -> i64 {
+    @if Named<T> {
+        return x.name();
+    } @else {
+        return x.name();                               // expect-error: no bound of 'T' provides the method 'name'
+    }
+}
+
+class Box<T> {
+    pub item: T;
+    pub fn named(this &const self) -> i64 where Named<T>;
+    pub fn bad(this &const self) -> i64;
+}
+
+fn Box<T>::named(this &const self) -> i64 { return self.item.name(); }
+fn Box<T>::bad(this &const self) -> i64 { return self.item.name(); }   // expect-error: no bound of 'T' provides the method 'name'
+
+fn main() -> i32 {
+    return 0;
+}

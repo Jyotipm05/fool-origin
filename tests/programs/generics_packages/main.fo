@@ -1,0 +1,18 @@
+// expect-exit: 56
+// Generics of other packages, written through their prefixes: a static function of a generic class, a struct literal of a
+// generic class, a generic function with its type argument written out, a variant of a generic enum, and two packages
+// whose generic classes share a name.
+#import @pack:kit;
+#import @pack:alt;
+
+fn main() -> i32 {
+    var a = kit::Stack<i32>::of(2).top;                 // 2
+    var b = alt::Stack<i32>::of(3).top;                 // 30: alt's Stack
+    var c: kit::Stack<i64> = kit::Stack<i64> { top: 4 };
+    var d = kit::twice<i64>(5);                         // 10
+    var e = kit::get_or(kit::Opt<i32>::Some(1), 9);     // 1
+    var f = kit::get_or(kit::Opt<i32>::None, 4);        // 4
+    var g = kit::is_green(kit::Color::Green);           // 1
+    var h = kit::Plain::zero().n;                       // 7 - 3 below
+    return a + b + @static_cast<i32>(c.top) + @static_cast<i32>(d) + e + f + g + h - 3;   // 2+30+4+10+1+4+1+7-3 = 56
+}

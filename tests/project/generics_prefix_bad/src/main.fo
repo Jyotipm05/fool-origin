@@ -1,0 +1,8 @@
+#import @pack:kit;
+
+fn main() -> i32 {
+    var a = kit<i32>::Stack::of(1);          // the type arguments belong to Stack, not to the prefix
+    var b = kit::is_green<i32>(kit::Color::Red);   // is_green is not generic
+    var c = kit::twice<i32, i64>(2);         // twice takes one type argument
+    return 0;
+}

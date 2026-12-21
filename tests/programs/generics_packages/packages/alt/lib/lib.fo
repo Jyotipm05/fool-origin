@@ -1,0 +1,7 @@
+// Another `Stack<T>`: `alt::Stack<i32>::of` must reach this one, not kit's.
+pub class Stack<T> {
+    pub top: T;
+    pub static fn of(top: T) -> Stack<T>;
+}
+
+fn Stack<T>::of(top: T) -> Stack<T> { return Stack<T> { top: top * 10 }; }

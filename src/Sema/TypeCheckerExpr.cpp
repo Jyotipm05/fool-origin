@@ -53,7 +53,7 @@ const FunctionDeclNode* TypeCheckerPass2::resolve_callee(const CallExpr* call) c
     if (const auto* path = dynamic_cast<const PathExpr*>(call->m_callee)) {
         if (path->m_segments.size() == 1 && !path->m_generic_args.empty()) return m_pass0.find_function_from(m_namespace, path->m_segments[0]);
         if (path->m_segments.size() == 2) {
-            if (const FunctionDeclNode* method = m_pass0.find_method(path->m_segments[0], path->m_segments[1])) {
+            if (const FunctionDeclNode* method = m_pass0.find_method(path->m_segments[0], path->m_segments[1], path->m_decl_module)) {
                 return method;
             }
         }
@@ -125,7 +125,8 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
         check_lambda(lambda);
     } else if (const auto* path = dynamic_cast<const PathExpr*>(expr)) {
         SymbolID first = path->m_segments.front();
-        bool known_type = m_pass0.find_class(first) != nullptr || m_pass0.find_enum(first) != nullptr ||
+        const SymbolID module = path->m_decl_module;   // set when an import prefix was removed (`kit::Color::Red`)
+        bool known_type = m_pass0.find_class(first, module) != nullptr || m_pass0.find_enum(first, module) != nullptr ||
                           m_pass0.find_blueprint(first) != nullptr || m_pass0.find_interface(first) != nullptr;
         if (!known_type && (m_pass0.is_namespace_from(m_namespace, first) || (path->m_segments.size() >= 2 && m_pass0.is_import_alias(first)))) {
             // `ns::NAME`, `outer::inner::NAME` or `alias::NAME`: a constant or variable of a namespace or an imported module.
@@ -138,21 +139,21 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
             return;
         }
         if (known_type) {
-            const DeclNode* type_decl = m_pass0.find_class(first);
-            if (type_decl == nullptr) type_decl = m_pass0.find_enum(first);
+            const DeclNode* type_decl = m_pass0.find_class(first, module);
+            if (type_decl == nullptr) type_decl = m_pass0.find_enum(first, module);
             if (type_decl == nullptr) type_decl = m_pass0.find_interface(first);
             if (type_decl == nullptr) type_decl = m_pass0.find_blueprint(first);
             check_access(type_decl, expr->m_span, "type", name_of(first));
         }
         if (path->m_segments.size() == 2) {
             SymbolID second = path->m_segments[1];
-            if (const EnumDeclNode* en = m_pass0.find_enum(first)) {
-                bool found = m_pass0.find_method(first, second) != nullptr;
+            if (const EnumDeclNode* en = m_pass0.find_enum(first, module)) {
+                bool found = m_pass0.find_method(first, second, module) != nullptr;
                 for (const EnumVariant& variant : en->m_variants) found = found || variant.m_name == second;
                 if (!found) {
                     m_diag.error(expr->m_span, "enum '" + name_of(first) + "' has no variant or function '" + name_of(second) + "'");
                 }
-            } else if (m_pass0.find_class(first) != nullptr && m_pass0.find_method(first, second) == nullptr) {
+            } else if (m_pass0.find_class(first, module) != nullptr && m_pass0.find_method(first, second, module) == nullptr) {
                 if (const VarDeclNode* member = m_pass0.find_namespace_global(path_segments(path), m_namespace)) {
                     check_access(member, expr->m_span, member->m_kind == BindingKind::Constx ? "constant" : "static variable", name_of(first) + "::" + name_of(second));
                 } else {
@@ -267,6 +268,10 @@ void TypeCheckerPass2::check_slice(const IntrinsicCallExpr* intrinsic) {
 void TypeCheckerPass2::check_member_access(const MemberExpr* member) {
     check_expression(member->m_object);
     require_non_null(member->m_object, member->m_span);
+    if (const SymbolID param = generic_parameter_of(member->m_object); param != INVALID_SYMBOL_ID) {
+        check_bound_use(param, member->m_member, BoundUse::Field, member->m_span);   // `x.cap` with `x: T`: a field its bounds require
+        return;
+    }
     const auto* object = dynamic_cast<const IdentifierExpr*>(member->m_object);
     const SymbolBinding* binding = object != nullptr ? lookup(object->m_identifier) : nullptr;
     // A plain variable names its class; any other object (`a.b.id`, `make().id`, `(*p).id`, a global) takes it from the types it is
@@ -684,7 +689,7 @@ void TypeCheckerPass2::check_call(const CallExpr* call) {
     } else if (const auto* path = dynamic_cast<const PathExpr*>(call->m_callee)) {
         check_expression(call->m_callee);
         for (SymbolID segment : path->m_segments) display += (display.empty() ? "" : "::") + name_of(segment);
-        const FunctionDeclNode* method = path->m_segments.size() == 2 ? m_pass0.find_method(path->m_segments[0], path->m_segments[1]) : nullptr;
+        const FunctionDeclNode* method = path->m_segments.size() == 2 ? m_pass0.find_method(path->m_segments[0], path->m_segments[1], path->m_decl_module) : nullptr;
         if (method != nullptr) {
             if (method->m_is_dtor) m_diag.error(call->m_callee->m_span, "a destructor is not called: '" + name_of(path->m_segments[0]) + "' values are dropped when they go out of scope");
             if (method->m_receiver.m_kind == ReceiverKind::None) target = method;
@@ -699,9 +704,27 @@ void TypeCheckerPass2::check_call(const CallExpr* call) {
                 check_access(imported, call->m_callee->m_span, "function", display);
             }
         }
+        // `T::create()` in a generic body: a function the bounds of `T` provide
+        if (path->m_segments.size() == 2 && path->m_generic_args.empty() && is_generic_parameter(path->m_segments[0]) && m_unevaluated == 0 &&
+            lookup(path->m_segments[0]) == nullptr) {
+            check_bound_use(path->m_segments[0], path->m_segments[1], BoundUse::Static, call->m_callee->m_span);
+        }
+        // `kit::twice<i32>(...)`: a function of an import or a namespace called with its type arguments written out
+        if (target != nullptr && method == nullptr && !path->m_generic_args.empty()) {
+            if (path->m_generic_at + 1 != path->m_segments.size()) {
+                m_diag.error(call->m_callee->m_span, "type arguments follow the function's name: '" + display + "<...>(...)'");
+            } else if (target->m_type_params.empty()) {
+                m_diag.error(call->m_callee->m_span, "'" + display + "' is not generic: remove the type arguments");
+            } else if (path->m_generic_args.size() > target->m_type_params.size()) {
+                m_diag.error(call->m_callee->m_span, "'" + display + "' takes " + std::to_string(target->m_type_params.size()) + " type argument(s), the call gives " + std::to_string(path->m_generic_args.size()));
+            }
+            for (const GenericArg& arg : path->m_generic_args) {
+                if (arg.m_type != nullptr) check_type_access(arg.m_type, arg.m_type->m_span);
+            }
+        }
         // `prefix::f` where no import under that prefix declares `f` (types, enums and namespaces are handled above)
         if (target == nullptr && method == nullptr && m_strict_names && m_pass0.is_import_alias(path->m_segments[0]) &&
-            m_pass0.find_class(path->m_segments[0]) == nullptr && m_pass0.find_enum(path->m_segments[0]) == nullptr &&
+            m_pass0.find_class(path->m_segments[0], path->m_decl_module) == nullptr && m_pass0.find_enum(path->m_segments[0], path->m_decl_module) == nullptr &&
             !m_pass0.is_namespace_from(m_namespace, path->m_segments[0]) && lookup(path->m_segments[0]) == nullptr) {
             m_diag.error(call->m_callee->m_span, "call to undeclared function '" + display + "'");
         }
@@ -709,6 +732,9 @@ void TypeCheckerPass2::check_call(const CallExpr* call) {
         check_expression(member->m_object);
         require_non_null(member->m_object, member->m_span);
         display = name_of(member->m_member);
+        if (const SymbolID param = generic_parameter_of(member->m_object); param != INVALID_SYMBOL_ID) {
+            check_bound_use(param, member->m_member, BoundUse::Method, member->m_span);   // `x.score()` with `x: T`: a method its bounds provide
+        }
         const auto* object = dynamic_cast<const IdentifierExpr*>(member->m_object);
         const SymbolBinding* binding = object != nullptr ? lookup(object->m_identifier) : nullptr;
         const ClassDeclNode* cls = binding != nullptr ? class_of_binding(*binding) : nullptr;

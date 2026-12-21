@@ -1,0 +1,7 @@
+[package]
+name = "generics-packages"
+version = "0.1.0"
+
+[dependencies]
+kit = { path = "packages/kit" }
+alt = { path = "packages/alt" }
