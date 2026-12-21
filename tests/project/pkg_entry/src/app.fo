@@ -1,0 +1,7 @@
+// expect-exit: 5
+#import @pack:shapes;            // lib.fo
+#import @pack:shapes:solid;      // a file by its path, listed in its export
+#import @pack:shapes:geo:ring;   // exported by "geo/*"
+#import @pack:units;             // units.fo (lib_file)
+
+fn main() -> i32 { return shapes::square(2) + shapes::cube(1) + shapes::ring(0) + units::metres(0); }

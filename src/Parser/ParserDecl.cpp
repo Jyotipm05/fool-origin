@@ -1308,11 +1308,41 @@ FunctionDeclNode* Parser::parse_function(bool is_async) {
     if (check(TokenKind::OpenBrace)) {
         fn->m_has_body = true;
         if (BlockStmt* body = parse_block()) fn->m_body = std::move(body->m_statements);
+    } else if (match(TokenKind::Equal)) {
+        parse_forwarding_body(fn);
     } else {
         consume(TokenKind::Semicolon, "Expected ';' after function declaration or a '{' function body");
     }
     fn->m_span = span_from(start);
     return fn;
+}
+
+/// `= target(args);` after a function's signature: a forwarding function. The body is one call of a named function whose
+/// arguments are the function's parameters (in any order, repeated or not), literals, or `constx` constants (checked by Sema).
+void Parser::parse_forwarding_body(FunctionDeclNode* fn) {
+    const Token at = current();
+    ExprNode* body = parse_expression();
+    consume(TokenKind::Semicolon, "Expected ';' after a forwarding call");
+    auto* call = dynamic_cast<CallExpr*>(body);
+    if (call == nullptr || (dynamic_cast<IdentifierExpr*>(call->m_callee) == nullptr && dynamic_cast<PathExpr*>(call->m_callee) == nullptr)) {
+        error(at.m_span, "a forwarding function's body is one call of a named function: 'fn area_hw(h: i32, w: i32) -> i32 = area(w, h);'");
+        return;
+    }
+    for (const CallArg& arg : call->m_args) {
+        const ExprNode* value = arg.m_expr;
+        if (const auto* negated = dynamic_cast<const UnaryExpr*>(value); negated != nullptr && negated->m_op == TokenKind::Minus) value = negated->m_operand;
+        const bool plain = dynamic_cast<const IdentifierExpr*>(value) != nullptr || dynamic_cast<const IntegerLiteralExpr*>(value) != nullptr ||
+                           dynamic_cast<const FloatLiteralExpr*>(value) != nullptr || dynamic_cast<const StringLiteralExpr*>(value) != nullptr ||
+                           dynamic_cast<const BooleanLiteralExpr*>(value) != nullptr || dynamic_cast<const NullLiteralExpr*>(value) != nullptr;
+        if (!plain || arg.m_label != INVALID_SYMBOL_ID) {
+            error(arg.m_span, "an argument of a forwarding call is a parameter, a literal or a 'constx' constant");
+            return;
+        }
+    }
+    fn->m_has_body = true;
+    fn->m_is_forward = true;
+    if (fn->m_return_type == nullptr) fn->m_body.push_back(m_arena.create<ExprStmt>(call));
+    else fn->m_body.push_back(m_arena.create<ReturnStmt>(call));
 }
 
 /// `ctor name(this &out self, params);` / `dtor(this &self);` in a class, `ctor name(params) { body }` / `dtor() { body }` in an `impl`.

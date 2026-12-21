@@ -1,0 +1,15 @@
+/*
+   Forwarding functions: the body is one call of a named function, with parameters, literals or constx constants as arguments.
+*/
+
+constx LIMIT: i32 = 10;
+
+fn add(a: i32, b: i32) -> i32 { return a + b; }
+
+fn ok(a: i32) -> i32 = add(a, LIMIT);
+fn sum3(a: i32) -> i32 = add(a, a + 1);                       // expect-error: an argument of a forwarding call is a parameter, a literal or a 'constx' constant
+fn not_call(a: i32) -> i32 = a;                               // expect-error: a forwarding function's body is one call of a named function
+
+fn main() -> i32 {
+    return ok(1);
+}

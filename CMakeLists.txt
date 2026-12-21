@@ -278,6 +278,9 @@ if (BUILD_TESTING)
     # `type` aliases are transparent, through a prefix and with parameters.
     add_project_test(foolc_project_type_alias type_alias "checked .* 0 error.s." "project;positive")
     add_project_test(foolc_project_type_alias_bad type_alias_bad "main.fo:4:13: error: the type alias 'Loop' stands for itself.*main.fo:9:12: error: the type alias 'Box' takes 1 type argument.s., not 0.*main.fo:10:12: error: the type alias 'Hidden' is private to 'geo.fo'" "project;negative")
+    # A package's entry file: `#import @pack:name;` imports lib.fo, or `[package] lib_file`.
+    add_project_test(foolc_project_pkg_entry pkg_entry "checked .* 0 error.s." "project;packages;positive")
+    add_project_test(foolc_project_pkg_entry_bad pkg_entry_bad "fool.toml:4:12: error: 'lib_file' names a '.fo' file.*fool.toml:5:[0-9]+: error: 'package.export' names the file 'nothere.fo'.*not 'geo/../x'.*not 'a.fo'.*not '[*]/x'.*main.fo:1:1: error: unresolved import '@pack:bare': the package 'bare' has no entry file 'lib.fo'.*'hidden' is not exported by the package 'shapes'; its fool.toml 'export' lists: solid, geo/[*].*'geo/deep/core' is not exported by the package 'shapes'" "project;packages;negative")
     # The prelude: off by default, on for a project with `[package] prelude = true`.
     add_project_test(foolc_project_prelude_on prelude_on "checked .* 0 error.s., 0 warning" "project;positive")
     add_project_test(foolc_project_prelude_off prelude_off "main.fo:3:5: error: unknown type .Vec." "project;negative")
@@ -518,6 +521,11 @@ if (BUILD_TESTING)
             fool_case(programs ok "programs/${PROGRAM_NAME}" @CMAKE@ -DFOOLC=@FOOLC@ -DINPUT=${PROGRAM_ENTRY} -DNAME=${PROGRAM_NAME}
                       -DCLANG=${FOOL_CLANG} -DWORK=@BINARY@/tests_programs -P @SOURCE@/tests/run_program.cmake)   # not tests_run: tests/run/vec.fo and programs/vec would share one executable
         endforeach()
+        # `foolc --build <project folder>` builds the src file `[package] main_file` names (main.fo by default); the program
+        # uses the package entry files and an export of `geo/*` (tests/project/pkg_entry), and must exit with 5.
+        fool_case(programs ok "programs/pkg_entry (project folder)" @CMAKE@ -DFOOLC=@FOOLC@
+                  -DINPUT=@SOURCE@/tests/project/pkg_entry/src/app.fo -DBUILD=@SOURCE@/tests/project/pkg_entry -DNAME=pkg_entry
+                  -DCLANG=${FOOL_CLANG} -DWORK=@BINARY@/tests_programs -P @SOURCE@/tests/run_program.cmake)
         # Build steps and link settings of fool.toml (tests/build_steps/basic is copied and built several times).
         fool_case(programs ok "build steps" @CMAKE@ -DFOOLC=@FOOLC@ -DCLANG=${FOOL_CLANG}
                   -DFIXTURE=@SOURCE@/tests/build_steps/basic -DWORK=@BINARY@/tests_build_steps

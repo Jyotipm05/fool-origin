@@ -1,0 +1,2 @@
+// Below geo/: "geo/*" covers only the files directly in geo/, so this stays closed to dependents.
+pub fn core() -> i32 { return 1; }

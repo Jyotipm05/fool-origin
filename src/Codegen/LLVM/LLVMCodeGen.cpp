@@ -989,7 +989,10 @@ private:
         const bool in_comdat = fn.m_is_instance && !fn.m_is_lambda && target_has_comdat();
         std::string out;
         if (in_comdat) out += "$" + symbol.substr(1) + " = comdat any\n";
-        out += std::string("define ") + linkage + ret + " " + symbol + "(" + params + ")" + (in_comdat ? " comdat" : "") + " {\n" + m_body + "}\n\n";
+        // A forwarding function (`fn f(a: i32) = g(a, 1);`) is always inlined, at -O0 too: its callers call the target.
+        const bool forward = fn.m_decl != nullptr && fn.m_decl->m_is_forward && !is_entry(fn);
+        out += std::string("define ") + linkage + ret + " " + symbol + "(" + params + ")" + (forward ? " alwaysinline" : "") + (in_comdat ? " comdat" : "") +
+               " {\n" + m_body + "}\n\n";
         if (is_entry(fn)) out += entry_wrapper(fn, symbol);
         return out;
     }

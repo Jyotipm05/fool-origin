@@ -1,0 +1,13 @@
+// A forwarding call passes parameters, literals and constx constants; a variable is none of them (checked by Sema).
+
+constx LIMIT: i32 = 10;
+var level: i32 = 1;
+
+fn add(a: i32, b: i32) -> i32 { return a + b; }
+
+fn ok(a: i32) -> i32 = add(a, LIMIT);
+fn global(a: i32) -> i32 = add(a, level);                     // expect-error: 'level' is neither a parameter of 'global' nor a 'constx' constant
+
+fn main() -> i32 {
+    return ok(1) + global(1);
+}

@@ -1,0 +1,4 @@
+[package]
+name = "units"
+version = "1.0.0"
+lib_file = "units.fo"

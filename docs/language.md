@@ -143,6 +143,19 @@ The project root is the nearest folder above the file that holds a `fool.toml`, 
   alias from another module. For now an alias is written at the top level of a file and expands where a type is written
   (`var g: Grid`, parameters, results, type arguments), not in an expression path: `Vec<Vec<f64>>::create()`, not
   `Grid::create()`.
+- **Forwarding functions** give a function another signature without another body: `fn area_hw(h: i32, w: i32) -> i32 =
+  area(w, h);`. The body is one call of a named function whose arguments are the function's parameters (reordered or
+  repeated), literals or `constx` constants. Callers pass any expressions, each evaluated once, in the order written. A
+  forwarding function is always inlined (LLVM `alwaysinline`, at `-O0` too) where it is defined in the same module; a caller
+  in another module calls it like any function. Allowed in a `.fo` file.
+- **A package's entry file** is `lib.fo` in its lib folder: `#import @pack:shapes;` imports it, and its names are reached
+  through the package prefix (`shapes::square`). `[package] lib_file = "units.fo"` names another file. Other files are
+  imported by their path (`#import @pack:shapes:solid;`, `@pack:shapes:geo:ring` for `lib/geo/ring.fo`), also under the
+  package prefix (then the file's own `#prefix`), and only the ones the package exports: `[package] export = ["solid",
+  "geo/*"]` lists files by path without `.fo`, or a folder's own files with `/*` (`*` alone: the files directly in lib/;
+  not the folders below). The entry file is always open; without `export` nothing else is. Files of one package import
+  each other freely, and an exported file can `pub #import` a closed one to expose its names. A program's entry is `main.fo` in the src folder:
+  `foolc --build <project folder>` builds it, and `[package] main_file = "app.fo"` names another.
 - **The prelude** (`stdlib/prelude.fo`) holds the everyday names: `Vec`, `String`, `StringView`, `IntoString`, `HashMap`,
   `Result`, `Span`, `Equatable`, `Comparable`, `Hashable`, `Default`, `From` and `Droppable`. It is off by default: a file
   imports it with `#import * from @std:prelude;`, a project turns it on for all its files with `[package] prelude = true`,
@@ -214,6 +227,9 @@ src     = "src"           # what @src: means (default "src")
 lib     = "lib"           # what @lib: means, and the folder other projects import from (default "lib")
 prefix  = "geo"           # what other packages write before this package's names (default: the name, `-` as `_`)
 prelude = true            # every file imports the everyday names of @std:prelude (default false)
+main_file = "main.fo"     # the program's entry in src/ (`foolc --build <project folder>`)
+lib_file  = "lib.fo"      # the library's entry in lib/ (`#import @pack:name;`)
+export  = ["solid", "geo/*"]   # the other lib/ files dependents may import (default: none)
 
 [packages]
 dir = "packages"          # where this project installs packages (default "packages")

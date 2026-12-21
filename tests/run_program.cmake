@@ -1,8 +1,9 @@
 # Builds a Fool program with `foolc --build`, runs it and checks its exit status and output.
 #
-#   cmake -DFOOLC=<foolc> -DINPUT=<file.fl> -DWORK=<dir> [-DCLANG=<clang>] [-DNAME=<executable name>] -P run_program.cmake
+#   cmake -DFOOLC=<foolc> -DINPUT=<file.fl> -DWORK=<dir> [-DCLANG=<clang>] [-DNAME=<executable name>] [-DBUILD=<path>] -P run_program.cmake
 #
-# INPUT is the entry file: the modules it imports are built with it.
+# INPUT is the entry file: the modules it imports are built with it. BUILD, when given, is what `foolc --build` is handed
+# instead (a project folder, whose `[package] main_file` must be INPUT); the expectations are still read from INPUT.
 #
 # The expectations are comments in the source:
 #   // expect-exit: <n>          the exit status of the program (default 0)
@@ -63,10 +64,13 @@ endif()
 
 # ENCODING UTF-8: on Windows execute_process otherwise decodes the output with the console code page (AUTO),
 # which turns the UTF-8 bytes the programs write into mojibake before they are compared.
-execute_process(COMMAND "${FOOLC}" -q --build ${CLANG_ARGS} "${INPUT}" -o "${EXE}"
+if(NOT DEFINED BUILD)
+    set(BUILD "${INPUT}")
+endif()
+execute_process(COMMAND "${FOOLC}" -q --build ${CLANG_ARGS} "${BUILD}" -o "${EXE}"
                 OUTPUT_VARIABLE BUILD_OUT ERROR_VARIABLE BUILD_ERR RESULT_VARIABLE BUILD_RC ENCODING UTF-8)
 if(NOT BUILD_RC EQUAL 0)
-    message(FATAL_ERROR "foolc --build failed (${BUILD_RC}) on ${INPUT}:\n${BUILD_OUT}${BUILD_ERR}")
+    message(FATAL_ERROR "foolc --build failed (${BUILD_RC}) on ${BUILD}:\n${BUILD_OUT}${BUILD_ERR}")
 endif()
 
 execute_process(COMMAND "${EXE}" ${INPUT_ARGS} WORKING_DIRECTORY "${WORK}" OUTPUT_VARIABLE RUN_OUT ERROR_VARIABLE RUN_ERR RESULT_VARIABLE RUN_RC

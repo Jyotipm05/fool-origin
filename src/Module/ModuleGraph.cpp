@@ -567,8 +567,35 @@ std::filesystem::path ModuleGraphPass1::import_base(const ImportDeclNode& imp, c
                 return {};
             }
             std::error_code ec;
-            const fs::path lib = found.m_root / manifest_for(found.m_root).m_lib;
+            const Manifest& manifest = manifest_for(found.m_root);
+            const fs::path lib = found.m_root / manifest.m_lib;
             base = fs::is_directory(lib, ec) ? lib : found.m_root;
+            if (imp.m_segments.empty()) {
+                // `#import @pack:name;` imports the package's entry file, `lib.fo` unless its fool.toml names another.
+                if (!fs::is_regular_file(base / manifest.m_lib_file, ec)) {
+                    error = "the package '" + std::string(text_of(imp.m_pack)) + "' has no entry file '" + manifest.m_lib_file +
+                            "' in '" + base.filename().string() + "/'; import one of its files ('@pack:" + std::string(text_of(imp.m_pack)) +
+                            ":name') or give it one";
+                    return {};
+                }
+                base /= fs::path(manifest.m_lib_file).stem();
+            } else if (folder_key(project_root(from)) != folder_key(found.m_root)) {
+                // Its other files are closed to dependents unless `[package] export` lists them (`geo/solid`) or their folder (`geo/*`).
+                std::string path;
+                for (SymbolID segment : imp.m_segments) path += (path.empty() ? "" : "/") + std::string(text_of(segment));
+                const size_t slash = path.rfind('/');
+                const std::string folder = slash == std::string::npos ? "*" : path.substr(0, slash) + "/*";
+                const bool entry = path == fs::path(manifest.m_lib_file).stem().string();
+                if (!entry && !std::ranges::contains(manifest.m_export, path) && !std::ranges::contains(manifest.m_export, folder)) {
+                    std::string listed;
+                    for (const std::string& item : manifest.m_export) listed += (listed.empty() ? "" : ", ") + item;
+                    error = "'" + path + "' is not exported by the package '" + std::string(text_of(imp.m_pack)) + "'; " +
+                            (listed.empty() ? "its fool.toml exports none of its files, so import the package itself ('@pack:" +
+                                                  std::string(text_of(imp.m_pack)) + "')"
+                                            : "its fool.toml 'export' lists: " + listed);
+                    return {};
+                }
+            }
             break;
         }
         case ImportRoot::Part:

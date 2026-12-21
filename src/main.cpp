@@ -326,6 +326,20 @@ int run_compiler(const int argc, char** argv) {
             std::cerr << "foolc: --build takes exactly one source file, the program's entry: foolc --build main.fl [-I root] -o prog\n";
             return 2;
         }
+        // `foolc --build <project folder>`: the program's entry is `main.fo` in its src folder (`[package] main_file`).
+        if (std::error_code ec; fs::is_directory(options.m_files.front(), ec)) {
+            const fs::path project = options.m_files.front();
+            fool::DiagnosticEngine manifest_diag;
+            const fool::Manifest manifest = fool::load_manifest(project, manifest_diag);
+            const fs::path src = fs::is_directory(project / manifest.m_src, ec) ? project / manifest.m_src : project;
+            const fs::path entry = src / manifest.m_main_file;
+            if (!fs::is_regular_file(entry, ec)) {
+                std::cerr << "foolc: the project '" << project.generic_string() << "' has no entry file '" << entry.generic_string()
+                          << "' (set [package] main_file in fool.toml, or name the file: foolc --build file.fo)\n";
+                return 2;
+            }
+            options.m_files.front() = entry.string();
+        }
         return run_build_mode(options);
     }
     if (options.m_files.empty()) options.m_project = true; // default: check the whole workspace

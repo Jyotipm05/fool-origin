@@ -774,6 +774,7 @@ public:
     bool m_is_final{false};                     ///< `override final fn`: ends the chain of overrides
     bool m_is_constx{false};                    ///< `constx fn`: an ordinary function that may also run inside the compiler (constant expressions, macros)
     bool m_has_body{false};                     ///< false for interface declarations ending in ';'
+    bool m_is_forward{false};                   ///< `fn f(a: i32) = g(a, 1);`: the body is that one call (`return g(a, 1);`), always inlined
     bool m_is_ctor{false};                      ///< `ctor name(this &out self, ...)`: builds a value of the owner, the result type is the owner
     bool m_is_dtor{false};                      ///< `dtor(this &self)`: runs when a value of the owner is dropped
     SymbolID m_ctor_self{INVALID_SYMBOL_ID};    ///< a constructor: the name of the object under construction (`self`)

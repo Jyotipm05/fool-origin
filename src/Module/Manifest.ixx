@@ -133,6 +133,9 @@ struct Manifest {
     bool m_prelude{false};               ///< `[package] prelude = true`: every file of the package imports `* from @std:prelude`
     std::string m_src{"src"};            ///< what `@src:` means inside this project
     std::string m_lib{"lib"};            ///< what `@lib:` means; also the folder of a package that other projects import from
+    std::string m_main_file{"main.fo"};  ///< `[package] main_file`: the program's entry, in the src folder (`foolc --build <project>`)
+    std::string m_lib_file{"lib.fo"};    ///< `[package] lib_file`: the library's entry, in the lib folder (`#import @pack:name;`)
+    std::vector<std::string> m_export;   ///< `[package] export`: the other lib files dependents may import (`geo/solid`, `geo/*`)
     std::string m_packages{"packages"};  ///< the project's own install folder, relative to `m_dir`
     std::vector<Dependency> m_dependencies;
     std::vector<std::filesystem::path> m_collections;   ///< shared package collections searched after the install folder

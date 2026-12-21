@@ -1149,6 +1149,23 @@ namespace fool {
         m_loop_depth = 0;
         for (const ParameterDecl &param: fn->m_params) check_type_access(param.m_type, param.m_span);
         check_type_access(fn->m_return_type, fn->m_span);
+        if (fn->m_is_forward && !fn->m_body.empty()) {
+            // A name passed by a forwarding call that is not a parameter must be a `constx` constant.
+            const ExprNode *body = nullptr;
+            if (const auto *ret = dynamic_cast<const ReturnStmt *>(fn->m_body.front())) body = ret->m_value;
+            if (const auto *stmt = dynamic_cast<const ExprStmt *>(fn->m_body.front())) body = stmt->m_expr;
+            if (const auto *call = dynamic_cast<const CallExpr *>(body)) {
+                for (const CallArg &arg: call->m_args) {
+                    const auto *name = dynamic_cast<const IdentifierExpr *>(arg.m_expr);
+                    if (name == nullptr || std::ranges::any_of(fn->m_params, [name](const ParameterDecl &p) { return p.m_name == name->m_identifier; })) continue;
+                    const VarDeclNode *global = m_pass0.find_global(name->m_identifier);
+                    if (global == nullptr || global->m_kind != BindingKind::Constx) {
+                        m_diag.error(arg.m_span, "'" + name_of(name->m_identifier) + "' is neither a parameter of '" + name_of(fn->m_name) +
+                                                 "' nor a 'constx' constant: a forwarding call passes only those and literals");
+                    }
+                }
+            }
+        }
         m_scopes.clear();
         m_unresolved.clear();
         m_narrow_log.clear();

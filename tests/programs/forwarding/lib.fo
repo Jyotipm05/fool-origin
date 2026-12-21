@@ -1,0 +1,10 @@
+// Forwarding functions: the body is one call; the arguments are parameters (reordered, repeated), literals or constx constants.
+pub constx SCALE: i32 = 3;
+
+pub fn area(w: i32, h: i32) -> i32 { return w * h; }
+pub fn sub(a: i32, b: i32) -> i32 { return a - b; }
+
+pub fn area_hw(h: i32, w: i32) -> i32 = area(w, h);    // reordered
+pub fn square(side: i32) -> i32 = area(side, side);    // repeated
+pub fn scaled(x: i32) -> i32 = area(x, SCALE);         // a constx constant
+pub fn minus_one(x: i32) -> i32 = sub(x, 1);           // a literal

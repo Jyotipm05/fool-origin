@@ -1,0 +1,20 @@
+/*
+   Program test: forwarding functions, called from another module and from this one. A caller's arguments are evaluated once,
+   in the order written, whatever order the target takes them in.
+*/
+// expect-exit: 0
+
+#import {area_hw, square, scaled, minus_one, sub} from lib;
+
+var counter: i32 = 0;
+fn next() -> i32 { counter = counter + 1; return counter; }
+
+fn diff(a: i32, b: i32) -> i32 = sub(b, a);               // in this module too
+
+fn main() -> i32 {
+    var failures: i32 = 0;
+    if (area_hw(2, 5) != 10 || square(4) != 16 || scaled(2) != 6 || minus_one(8) != 7) { failures = failures + 1; }
+    const first = diff(next(), next() * 10);                // next() runs once per argument, left to right: diff(1, 20) = sub(20, 1)
+    if (first != 19 || counter != 2) { failures = failures + 1; }
+    return failures;
+}

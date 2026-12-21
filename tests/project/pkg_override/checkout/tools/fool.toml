@@ -1,3 +1,4 @@
 [package]
+export = ["calc"]
 name = "tools"
 version = "1.9.0"
