@@ -1,0 +1,4 @@
+[package]
+export = ["one"]
+name = "bare"
+version = "1.0.0"

@@ -1,0 +1,5 @@
+#import @pack:bare;               // bare has no lib.fo
+#import @pack:shapes:hidden;      // not in its export
+#import @pack:shapes:geo:deep:core;   // "geo/*" does not reach geo/deep/
+
+fn main() -> i32 { return 0; }

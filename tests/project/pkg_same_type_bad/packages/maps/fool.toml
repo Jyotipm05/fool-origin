@@ -1,3 +1,4 @@
 [package]
+export = ["geo"]
 name = "maps"
 version = "1.0.0"

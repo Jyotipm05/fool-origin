@@ -1,0 +1,9 @@
+# `#import @pack:name;` imports a package's entry file: `lib.fo`, or the file its `[package] lib_file` names.
+[package]
+name = "entry-app"
+version = "0.1.0"
+main_file = "app.fo"                      # `foolc --build <this folder>` builds src/app.fo
+
+[dependencies]
+shapes = { path = "packages/shapes" }
+units = { path = "packages/units" }

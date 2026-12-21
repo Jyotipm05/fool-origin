@@ -1,4 +1,5 @@
 [package]
+export = ["vec"]
 name = "geokit"
 version = "1.0.0"
 prefix = "gk"

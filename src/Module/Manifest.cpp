@@ -178,6 +178,16 @@ bool check_folder_name(Reporter& reporter, const toml::Value& table, const char*
     return true;
 }
 
+/// An entry file is a module's main file in the src or lib folder: a `.fo` name such as `app.fo` (no folder).
+void check_entry_file(Reporter& reporter, const toml::Value& table, const char* key, std::string& value, const char* fallback) {
+    const toml::Value* at = table.find(key);
+    if (at == nullptr || !at->is_string()) return;
+    if (!value.ends_with(".fo") || value.size() <= 3 || value.find_first_of("/\\:") != std::string::npos) {
+        reporter.error(*at, std::string("'") + key + "' names a '.fo' file in the folder, such as '" + fallback + "', not '" + value + "'");
+        value = fallback;
+    }
+}
+
 /// A prefix is what code writes before `::`: an identifier (letters, digits and `_`, not starting with a digit).
 void check_prefix(Reporter& reporter, const toml::Value& table, const char* key, std::string& value) {
     const toml::Value* at = table.find("prefix");
@@ -190,6 +200,39 @@ void check_prefix(Reporter& reporter, const toml::Value& table, const char* key,
 }
 
 bool bool_field(Reporter& reporter, const toml::Value& table, const char* key, const char* where, bool& out);
+bool string_list(Reporter& reporter, const toml::Value& table, const char* key, const std::string& where, std::vector<std::string>& out);
+
+/// `export` names files of the lib folder by path, without `.fo` (`solid`, `geo/circle`), or every file directly in a folder
+/// (`geo/*`, or `*` for the lib folder itself). Each entry must name something that is there.
+void check_exports(Reporter& reporter, const toml::Value& table, Manifest& manifest) {
+    const toml::Value* at = table.find("export");
+    if (at == nullptr || !at->is_array()) return;
+    std::error_code ec;
+    const fs::path lib = fs::is_directory(manifest.m_dir / manifest.m_lib, ec) ? manifest.m_dir / manifest.m_lib : manifest.m_dir;
+    std::vector<std::string> kept;
+    for (const auto& [entry, item] : std::views::zip(manifest.m_export, at->m_items)) {
+        const bool folder = entry == "*" || entry.ends_with("/*");
+        const std::string path = entry == "*" ? std::string() : folder ? entry.substr(0, entry.size() - 2) : entry;
+        bool ok = !entry.empty() && !entry.starts_with('/') && !entry.ends_with('/') && entry.find_first_of("\\:") == std::string::npos &&
+                  entry.find("//") == std::string::npos && !entry.ends_with(".fo");
+        for (const auto part : std::views::split(std::string_view(path), '/')) {
+            const std::string_view name(part.begin(), part.end());
+            if (name == "." || name == ".." || name.find('*') != std::string_view::npos) ok = false;
+        }
+        if (!ok) {
+            reporter.error(item, "'package.export' names lib files by path without '.fo' ('solid', 'geo/circle') or a folder's files ('geo/*'), not '" +
+                                 entry + "'");
+            continue;
+        }
+        if (folder ? !fs::is_directory(lib / path, ec) : !fs::is_regular_file(lib / (path + ".fo"), ec)) {
+            reporter.error(item, "'package.export' names " + std::string(folder ? "the folder '" : "the file '") + (folder ? path : path + ".fo") +
+                                 "', which is not in '" + lib.filename().string() + "/'");
+            continue;
+        }
+        kept.push_back(entry);
+    }
+    manifest.m_export = std::move(kept);
+}
 
 void read_package(Reporter& reporter, const toml::Value& root, Manifest& manifest) {
     const toml::Value* package = root.find("package");
@@ -207,7 +250,22 @@ void read_package(Reporter& reporter, const toml::Value& root, Manifest& manifes
     check_prefix(reporter, *package, "package.prefix", manifest.m_prefix);
     check_folder_name(reporter, *package, "src", manifest.m_src, "src");
     check_folder_name(reporter, *package, "lib", manifest.m_lib, "lib");
-    warn_unknown_keys(reporter, *package, {"name", "version", "src", "lib", "prefix", "prelude"}, "[package]");
+    string_field(reporter, *package, "main_file", "package.main_file", manifest.m_main_file);
+    string_field(reporter, *package, "lib_file", "package.lib_file", manifest.m_lib_file);
+    check_entry_file(reporter, *package, "main_file", manifest.m_main_file, "main.fo");
+    check_entry_file(reporter, *package, "lib_file", manifest.m_lib_file, "lib.fo");
+    if (const toml::Value* exports = package->find("export"); exports != nullptr) {
+        manifest.m_export.clear();   // overwrite.toml replaces the list, it does not add to it
+        if (!exports->is_array()) {
+            reporter.error(*exports, std::string("'package.export' must be an array of paths, such as [\"solid\", \"geo/*\"], not ") + toml::Value::describe(exports->m_kind));
+        } else if (string_list(reporter, *package, "export", "package", manifest.m_export) &&
+                   manifest.m_export.size() == exports->m_items.size()) {
+            check_exports(reporter, *package, manifest);
+        } else {
+            manifest.m_export.clear();
+        }
+    }
+    warn_unknown_keys(reporter, *package, {"name", "version", "src", "lib", "prefix", "prelude", "main_file", "lib_file", "export"}, "[package]");
 }
 
 void read_packages(Reporter& reporter, const toml::Value& root, Manifest& manifest) {

@@ -97,6 +97,10 @@ Agreed 2026-12-20; to be written into language.md and design-modules-visibility.
 - Packages: the entry file is `main.fo` for an executable and `lib.fo` for a library (`fool.toml` can change it);
   `#import @pack:name;` imports the entry file, reached through the package prefix. Other files of a package are importable only if its
   `fool.toml` allows it.
+  Done 2026-12-21: `lib.fo` / `[package] lib_file` for `#import @pack:name;`, `main.fo` / `[package] main_file` for
+  `foolc --build <project folder>` (`tests/project/pkg_entry`, `pkg_entry_bad`); the other files are closed to dependents
+  unless `[package] export` lists them (`"geo/ring"`) or their folder (`"geo/*"`); every test package now exports what its
+  dependents import.
 
 **Aliases**
 - `use a::b;`, `use a::b as c;` and `use a::*;` name a type, function, constant or namespace already in scope, in a file,
@@ -117,6 +121,10 @@ Agreed 2026-12-20; to be written into language.md and design-modules-visibility.
   there is no extra call even at `-O0`; a symbol is emitted only if its address is taken.
 - Callers pass any expressions, each evaluated once, in the order written.
 - Allowed in a `.fo` file and stored in the BMI, so it works across modules.
+- Done 2026-12-21: parsed and checked (`tests/programs/forwarding`, `tests/negative/forwarding_errors.fo`), stored in the
+  BMI; the function keeps its one-call body and is emitted `alwaysinline`, so callers in its module call the target at -O0.
+  Not yet: inlining into callers in other modules (it needs the body in the importer, like a generic instance), and emitting
+  the symbol only when its address is taken.
 - With a variadic target, the alias either fixes the pack (a plain function) or ends with its own pack and passes `...rest`
   whole as the last argument.
 

@@ -413,7 +413,7 @@ private:
             // bit 0: async; bits 1..4: `virtual` / `override` / `shadow` / `final` (a file written before them holds 0 or 1 here)
             u8(static_cast<uint8_t>((n->m_is_async ? 1u : 0u) | (n->m_is_virtual ? 2u : 0u) | (n->m_is_override ? 4u : 0u) |
                                     (n->m_is_shadow ? 8u : 0u) | (n->m_is_final ? 16u : 0u)));
-            boolean(n->m_has_body); boolean(n->m_is_constx);
+            boolean(n->m_has_body); boolean(n->m_is_constx); boolean(n->m_is_forward);
             boolean(n->m_is_ctor); boolean(n->m_is_dtor); sym(n->m_ctor_self);
             u8(static_cast<uint8_t>(n->m_receiver.m_kind)); sym(n->m_receiver.m_self_name);
             parameters(n->m_params);
@@ -1130,6 +1130,7 @@ private:
             }
             n->m_has_body = boolean();
             n->m_is_constx = boolean();
+            n->m_is_forward = boolean();
             n->m_is_ctor = boolean();
             n->m_is_dtor = boolean();
             n->m_ctor_self = sym();

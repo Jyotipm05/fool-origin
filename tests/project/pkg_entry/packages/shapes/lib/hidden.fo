@@ -1,0 +1,2 @@
+// Not in export: other packages cannot import it.
+pub fn hidden() -> i32 { return 1; }

@@ -1,0 +1,2 @@
+// Another file of the package, imported by its path.
+pub fn cube(side: i32) -> i32 { return side * side * side; }

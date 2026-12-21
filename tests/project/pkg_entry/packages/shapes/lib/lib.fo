@@ -1,0 +1,2 @@
+// The package's entry: importers write `#import @pack:shapes;` and reach these names as `shapes::`.
+pub fn square(side: i32) -> i32 { return side * side; }

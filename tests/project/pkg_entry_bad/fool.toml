@@ -1,0 +1,9 @@
+[package]
+name = "entry-bad"
+version = "0.1.0"
+lib_file = "lib"                          # not a .fo name
+export = ["nothere", "geo/../x", "a.fo", "*/x"]   # no such file; then three malformed paths
+
+[dependencies]
+bare = { path = "../pkg_entry/packages/bare" }
+shapes = { path = "../pkg_entry/packages/shapes" }

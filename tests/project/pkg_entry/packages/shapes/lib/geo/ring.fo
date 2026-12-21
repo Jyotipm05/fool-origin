@@ -1,0 +1,2 @@
+// In geo/: exported by the folder entry "geo/*".
+pub fn ring(r: i32) -> i32 { return r * 6; }

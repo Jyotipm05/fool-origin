@@ -1,0 +1,4 @@
+[package]
+name = "shapes"
+version = "1.0.0"
+export = ["solid", "geo/*"]                # files other packages may import; lib.fo always
