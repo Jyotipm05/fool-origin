@@ -131,6 +131,7 @@ class ModuleGraphPass1 {
     std::set<std::string> m_loaded;                        ///< normalized paths of those files
     std::map<const ImportDeclNode*, ResolvedImport> m_resolved;
     std::filesystem::path m_std_root{"stdlib"};            ///< what `@std:` means
+    bool m_prelude{false};                                 ///< `--prelude` (see set_prelude)
     mutable std::map<std::string, Manifest> m_manifests;   ///< `fool.toml` / `overwrite.toml` of each project folder, loaded on first use
     ResolveOptions m_resolve_options;                      ///< `--locked`, `--update-lock`
     mutable std::optional<Resolution> m_resolution;        ///< the packages' versions for the workspace, resolved on first use
@@ -176,6 +177,8 @@ public:
     void set_resolve_options(const ResolveOptions& options) { m_resolve_options = options; }
     /// Where `@std:` points (default `stdlib`).
     void set_std_root(const std::filesystem::path& root) { m_std_root = root; }
+    /// `--prelude`: every file outside the standard library imports `* from @std:prelude` (a package can ask for it in fool.toml).
+    void set_prelude(bool on) { m_prelude = on; }
     /// Resolves imports (loading the files they name that were not indexed yet), validates template arguments and
     /// records instantiations.
     bool resolve_imports();

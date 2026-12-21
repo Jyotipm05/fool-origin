@@ -112,6 +112,7 @@ int run_project_mode(const Options& options) {
     for (const fs::path& root : options.m_roots) graph.add_search_path(root);
     graph.set_cache(options.m_cache.get());
     graph.set_std_root(options.m_std_root);
+    graph.set_prelude(options.m_prelude);
     graph.set_resolve_options(options.m_resolve);
 
     graph.index_search_paths();
@@ -182,6 +183,7 @@ int run_project_mode(const Options& options) {
         }
     }
 
+    check_prefix_uniqueness(graph, built, diag);
     if (!options.m_quiet) {
         std::cout << "foolc: checked " << graph.modules().size() << " module(s) from " << graph.indexed_file_count()
                   << " file(s) for " << options.m_target.to_string() << " (" << instantiations
@@ -202,6 +204,7 @@ int run_build_mode(Options& options) {
     for (const fs::path& root : options.m_roots) graph.add_search_path(root);
     graph.set_cache(options.m_cache.get());
     graph.set_std_root(options.m_std_root);
+    graph.set_prelude(options.m_prelude);
     graph.set_resolve_options(options.m_resolve);
 
     // The build steps of the entry's project and of its declared dependencies run first: a step may make sources the graph loads.

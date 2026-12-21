@@ -199,6 +199,16 @@ void ModuleGraphPass1::add_source_file(const std::filesystem::path& path) {
         ast = parser.parse_module();
     }
     ++m_indexed_files;
+    // The prelude is off by default: `--prelude`, or `[package] prelude = true` in the file's own package, adds
+    // `#import * from @std:prelude;` to every file outside the standard library.
+    if (ast != nullptr && package_of(path).m_name != "std" && (m_prelude || manifest_for(project_root(path)).m_prelude)) {
+        static const std::string prelude_import = "#import * from @std:prelude;";
+        Lexer lexer(prelude_import, path.string(), m_diag);
+        Parser parser(lexer.tokenize_all(), m_arena, m_diag);
+        if (const ModuleAST* line = parser.parse_module(); line != nullptr && !line->m_declarations.empty()) {
+            ast->m_declarations.insert(ast->m_declarations.begin(), line->m_declarations.front());
+        }
+    }
     assign_source_file(ast, path.string());
     m_files.push_back(ModuleFile{path, role, ast});
     if (has_macros) {

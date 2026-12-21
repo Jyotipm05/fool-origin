@@ -194,6 +194,8 @@ public:
     [[nodiscard]] bool is_import_alias(SymbolID alias) const;
     /// The module's `#prefix` (INVALID when it has none).
     [[nodiscard]] SymbolID module_prefix() const { return m_module_prefix; }
+    /// The top-level `pub` names this module declares (functions, globals, types, namespaces), each with one declaration of it.
+    [[nodiscard]] std::vector<std::pair<SymbolID, const DeclNode*>> public_names() const;
     /// `ns::f` or `outer::inner::f` (or `alias::ns::f` through an import): a function declared inside a namespace. From inside
     /// namespace `current` the path may also be relative to it or to an enclosing namespace (`inner::f` inside `outer`).
     [[nodiscard]] FunctionDeclNode* find_namespace_function(const std::vector<SymbolID>& path, SymbolID current = INVALID_SYMBOL_ID) const;

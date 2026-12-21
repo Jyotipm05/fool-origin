@@ -45,6 +45,11 @@ std::unique_ptr<CheckedModule> check_module_group(const fool::ModuleGraphPass1& 
 void check_single_file(const std::filesystem::path& path, const std::string& source, const fool::TargetConfig& target,
                        fool::DiagnosticEngine& diag, const Options& options);
 
+/// Within one package, two modules under the same prefix (the package's own, or a `#prefix`) may not both export a top-level
+/// `pub` name: an importer would meet an ambiguous `shapes::area`. The standard library is not checked.
+void check_prefix_uniqueness(const fool::ModuleGraphPass1& graph, const std::unordered_map<fool::SymbolID, const CheckedModule*>& modules,
+                             fool::DiagnosticEngine& diag);
+
 /// `-v`: the platform files the target left out, so that no file is dropped without a trace.
 void print_skipped_files(const fool::ModuleGraphPass1& graph, const fool::TargetConfig& target);
 

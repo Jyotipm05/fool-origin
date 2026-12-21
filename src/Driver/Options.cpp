@@ -78,6 +78,7 @@ void print_usage() {
         "  --locked               never write fool.lock; a resolution that differs from it is an error\n"
         "  --update-lock          ignore the versions in fool.lock, pick the highest compatible ones and write them\n"
         "  --check-borrow         also run the opt-in borrow checker (aliasing XOR mutability)\n"
+        "  --prelude              every file imports the everyday names of @std:prelude (a project: [package] prelude = true)\n"
         "  --warn-shadow          warn when a declaration shadows one from an enclosing scope or a global\n"
         "  -Werror                treat warnings as errors\n"
         "  --dump-calls           print each call's arguments in canonical (ABI) slot order, defaults filled\n"
@@ -208,6 +209,8 @@ std::optional<int> parse_options(const int argc, char** argv, Options& options) 
             options.m_bmi_selftest = true;
         } else if (arg == "--check-borrow") {
             options.m_check_borrow = true;
+        } else if (arg == "--prelude") {
+            options.m_prelude = true;
         } else if (arg == "-v" || arg == "--verbose") {
             options.m_verbose = true;
         } else if (arg == "-q" || arg == "--quiet") {

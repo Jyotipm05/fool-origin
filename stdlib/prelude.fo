@@ -1,0 +1,10 @@
+// The module '@std:prelude': the everyday names of the standard library, off by default. A file opts in with
+// '#import * from @std:prelude;'; '[package] prelude = true' in fool.toml turns it on for every file of a project, and
+// 'foolc --prelude' for a file checked on its own. What is not here is imported from its module ('#import @std:core:atomic;').
+pub #import {Vec} from core:vec;
+pub #import {String, IntoString} from core:string;
+pub #import {StringView} from core:string_view;
+pub #import {HashMap} from core:hashmap;
+pub #import {Result} from core:result;
+pub #import {Span} from core:span;
+pub #import {Equatable, Comparable, Hashable, Default, From, Droppable} from core:interfaces;

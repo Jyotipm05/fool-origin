@@ -119,7 +119,9 @@ The project root is the nearest folder above the file that holds a `fool.toml`, 
   (`store::make()` is not accepted) unless it declares one.
 - **`#prefix name;`** in a module's main `.fo` file (nowhere else: not a `.fl`, a platform file or a part) puts the module's
   names under `name` for every importer, its own package included: `geometry::area(1, 2)`, and `shapes::geometry::area(1, 2)`
-  from another package. Modules may share a prefix. A call through a prefix that names nothing is an error
+  from another package. Modules may share a prefix, but within one package two modules under the same prefix (a `#prefix`,
+  or none: the package's own) may not both export a top-level `pub` name (`'area' is exported by two modules under the
+  prefix 'geo': 'a' and 'b'`). The standard library is not checked. A call through a prefix that names nothing is an error
   (`call to undeclared function 'sh::volume'`). An importer that gives template arguments (`#import engine<FAST = 1>;`) sees
   the declarations of that instantiation.
 - **Another package is reached through its prefix.** The names a module of another package declares are written after the
@@ -128,6 +130,11 @@ The project root is the nearest folder above the file that holds a `fool.toml`, 
   `prefix` the importer's `fool.toml` gives the dependency (`shapes = { version = "1", prefix = "sh" }`), the `[package] prefix`
   of the package's own `fool.toml`, else the package name (`-` becomes `_`). A prefix is a name (letters, digits, `_`). The
   standard library is the exception: its names stay unqualified.
+- **The prelude** (`stdlib/prelude.fo`) holds the everyday names: `Vec`, `String`, `StringView`, `IntoString`, `HashMap`,
+  `Result`, `Span`, `Equatable`, `Comparable`, `Hashable`, `Default`, `From` and `Droppable`. It is off by default: a file
+  imports it with `#import * from @std:prelude;`, a project turns it on for all its files with `[package] prelude = true`,
+  and `foolc --prelude` turns it on for a file checked on its own. Anything else comes from its module
+  (`#import @std:core:atomic;`).
 - **`* from path`** brings in every `pub` name of the path without a prefix, and **`{a, b} from path`** only those names; both
   work for any package. `as p` gives a prefix, so it is not accepted after `{...} from` or `* from`.
 - **`{a, b} from path`** brings in only those names. Each must exist in the named files and be usable from here
@@ -193,6 +200,7 @@ version = "0.3.0"
 src     = "src"           # what @src: means (default "src")
 lib     = "lib"           # what @lib: means, and the folder other projects import from (default "lib")
 prefix  = "geo"           # what other packages write before this package's names (default: the name, `-` as `_`)
+prelude = true            # every file imports the everyday names of @std:prelude (default false)
 
 [packages]
 dir = "packages"          # where this project installs packages (default "packages")

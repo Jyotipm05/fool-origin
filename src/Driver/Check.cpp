@@ -12,6 +12,7 @@ module;
 #include <algorithm>
 #include <filesystem>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -150,6 +151,7 @@ void check_file_with_imports(const fs::path& path, fool::DiagnosticEngine& diag,
     for (const fs::path& root : options.m_roots) graph.add_search_path(root);
     graph.set_cache(options.m_cache.get());
     graph.set_std_root(options.m_std_root);
+    graph.set_prelude(options.m_prelude);
     graph.set_resolve_options(options.m_resolve);
     {
         std::error_code ignored;
@@ -303,16 +305,20 @@ void check_single_file(const fs::path& path, const std::string& source, const fo
     if (module != nullptr && options.m_expand) std::cout << "/* ---- " << path.generic_string() << " (macros expanded) ---- */\n" << expanded << "\n";
     if (module == nullptr) module = options.m_cache->parse_cached(source, path, target.to_string(), arena, diag);
     fool::assign_source_file(module, path.string());
+    bool uses_prelude = false;
     {
         // The file's module is its folder, as in project mode; only the folder's place is looked up, no other file is read.
         fool::ModuleGraphPass1 graph(arena, diag, target);
         graph.set_std_root(options.m_std_root);
         graph.place_in_module(module, path);
+        std::error_code ignored;
+        uses_prelude = options.m_prelude || graph.manifest_for(graph.project_dir_of(fs::absolute(path, ignored).parent_path())).m_prelude;
     }
     if (diag.has_errors()) return; // do not run semantic checks on a broken tree
     // A platform file for another target (`ffi@darwin.fex` checked for linux) is checked alone: its target-gated externs are
     // pruned, so with its imports loaded its calls would look undeclared.
-    if (has_imports(module->m_declarations) && target.file_applies(path)) {
+    // With the prelude on, the file imports `@std:prelude` too, so it is checked with its imports.
+    if ((uses_prelude || has_imports(module->m_declarations)) && target.file_applies(path)) {
         check_file_with_imports(path, diag, options);
         return;
     }
@@ -335,6 +341,36 @@ void check_single_file(const fs::path& path, const std::string& source, const fo
     if (options.m_emit_llvm && !diag.has_errors()) {
         const fool::llvm::EmitResult result = emit_llvm(checker, pass0, diag, std::string(fool::StringInterner::get().resolve(module->m_module_name)));
         if (!diag.has_errors()) std::cout << result.m_ir;
+    }
+}
+
+void check_prefix_uniqueness(const fool::ModuleGraphPass1& graph, const std::unordered_map<fool::SymbolID, const CheckedModule*>& modules,
+                             fool::DiagnosticEngine& diag) {
+    struct First { std::string m_module; const fool::DeclNode* m_decl; };
+    std::map<std::string, std::map<fool::SymbolID, First>> groups;   // "package|prefix" -> name -> its first module
+    std::vector<std::pair<std::string, fool::SymbolID>> order;
+    for (const auto& [id, checked] : modules) order.emplace_back(std::string(fool::StringInterner::get().resolve(id)), id);
+    std::ranges::sort(order);   // a stable report, whatever the map's order
+    for (const auto& [text, id] : order) {
+        const CheckedModule* checked = modules.at(id);
+        if (checked == nullptr || checked->m_table == nullptr) continue;
+        const auto package = graph.module_packages().find(id);
+        if (package == graph.module_packages().end() || package->second == "std") continue;
+        const std::string owner = text.substr(0, text.find('['));   // a part belongs to its module
+        const fool::SymbolID prefix = checked->m_table->module_prefix();
+        const std::string prefix_text = prefix == fool::INVALID_SYMBOL_ID ? "" : std::string(fool::StringInterner::get().resolve(prefix));
+        auto& names = groups[package->second + "|" + prefix_text];
+        for (const auto& [name, decl] : checked->m_table->public_names()) {
+            const auto [first, fresh] = names.try_emplace(name, First{owner, decl});
+            if (fresh || first->second.m_module == owner) continue;
+            const std::string spelled(fool::StringInterner::get().resolve(name));
+            const std::string under = prefix_text.empty() ? "of its package" : "under the prefix '" + prefix_text + "'";
+            diag.set_current_file(std::string(decl->m_file));
+            diag.error(decl->m_span, "'" + spelled + "' is exported by two modules " + under + ": '" + first->second.m_module + "' and '" + owner +
+                                     "'; an importer would not know which one it names, so rename one or give a module its own '#prefix'");
+            diag.set_current_file(std::string(first->second.m_decl->m_file));
+            diag.note(first->second.m_decl->m_span, "'" + spelled + "' of '" + first->second.m_module + "' is declared here");
+        }
     }
 }
 

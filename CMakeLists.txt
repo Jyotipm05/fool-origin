@@ -270,6 +270,11 @@ if (BUILD_TESTING)
     add_project_test(foolc_project_impl_decl_in_fl impl_decl_in_fl "shape.fl:2:1: error: .impl Marker for Square;. declares the promise in a .fo" "project;negative")
     # Every module has a main `.fo`; a `.fl`, `.fex`, platform file or part only extends it.
     add_project_test(foolc_project_no_main_fo no_main_fo "lone.fl:1:1: error: .lone.fl. belongs to the module .lone., which has no main file .lone.fo." "project;negative")
+    # Within a package, two modules under one prefix (a `#prefix`, or none: the package's) may not export the same name.
+    add_project_test(foolc_project_prefix_clash prefix_clash "b.fo:3:1: error: 'area' is exported by two modules under the prefix 'geo': 'a' and 'b'.*a.fo:3:1: note: 'area' of 'a' is declared here.*d.fo:1:1: error: 'Shape' is exported by two modules of its package: 'c' and 'd'" "project;negative")
+    # The prelude: off by default, on for a project with `[package] prelude = true`.
+    add_project_test(foolc_project_prelude_on prelude_on "checked .* 0 error.s., 0 warning" "project;positive")
+    add_project_test(foolc_project_prelude_off prelude_off "main.fo:3:5: error: unknown type .Vec." "project;negative")
     # `#prefix` is written only in the module's main `.fo`
     add_project_test(foolc_project_prefix_not_fo prefix_not_fo "geo.fl:1:1: error: .#prefix. is written in the module.s main ..fo. file ..geo.fo.., not in .geo.fl." "project;negative")
     add_project_test(foolc_project_import_type_mismatch import_type_mismatch
@@ -421,6 +426,8 @@ if (BUILD_TESTING)
     file(GLOB_RECURSE FOOL_WARN_FILES LIST_DIRECTORIES false CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tests/warn/*.fo")
     fool_file_cases(warn --warn-shadow ${FOOL_WARN_FILES})
     fool_case(warn ok "clean file under -Werror" @FOOLC@ -q --warn-shadow -Werror "${CMAKE_SOURCE_DIR}/tests/warn/no_shadow.fo")
+    # The prelude is off by default; --prelude gives a file checked on its own the everyday names of @std:prelude.
+    fool_case(warn ok "prelude: --prelude" @FOOLC@ -q --prelude "${CMAKE_SOURCE_DIR}/tests/prelude/flag.fo")
     fool_case(warn fail "-Werror fails on shadowing" @FOOLC@ -q --warn-shadow -Werror "${CMAKE_SOURCE_DIR}/tests/positive/shadowing.fo"
               EXTRA "declaration of 'total' shadows a declaration")
     fool_group_test(warn warn)

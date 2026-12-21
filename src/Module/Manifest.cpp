@@ -189,6 +189,8 @@ void check_prefix(Reporter& reporter, const toml::Value& table, const char* key,
     }
 }
 
+bool bool_field(Reporter& reporter, const toml::Value& table, const char* key, const char* where, bool& out);
+
 void read_package(Reporter& reporter, const toml::Value& root, Manifest& manifest) {
     const toml::Value* package = root.find("package");
     if (package == nullptr) return;
@@ -201,10 +203,11 @@ void read_package(Reporter& reporter, const toml::Value& root, Manifest& manifes
     string_field(reporter, *package, "src", "package.src", manifest.m_src);
     string_field(reporter, *package, "lib", "package.lib", manifest.m_lib);
     string_field(reporter, *package, "prefix", "package.prefix", manifest.m_prefix);
+    bool_field(reporter, *package, "prelude", "package.prelude", manifest.m_prelude);
     check_prefix(reporter, *package, "package.prefix", manifest.m_prefix);
     check_folder_name(reporter, *package, "src", manifest.m_src, "src");
     check_folder_name(reporter, *package, "lib", manifest.m_lib, "lib");
-    warn_unknown_keys(reporter, *package, {"name", "version", "src", "lib", "prefix"}, "[package]");
+    warn_unknown_keys(reporter, *package, {"name", "version", "src", "lib", "prefix", "prelude"}, "[package]");
 }
 
 void read_packages(Reporter& reporter, const toml::Value& root, Manifest& manifest) {
