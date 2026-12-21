@@ -603,7 +603,7 @@ private:
     /// `match value { Enum::A(x) => {...} _ => {...} }`: each arm gets locals for the payload it names.
     Stmt lower_match(const MatchStmt* match_stmt);
 
-    Stmt lower_if(const IfStmt* if_stmt);
+    void lower_if(const IfStmt* if_stmt, std::vector<Stmt>& out);
 
     void lower_expression_statement(const ExprStmt* expr_stmt, std::vector<Stmt>& out);
 

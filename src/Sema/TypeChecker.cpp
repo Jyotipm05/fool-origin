@@ -34,6 +34,85 @@ namespace fool {
         std::string_view text_of(const SymbolID id) { return StringInterner::get().resolve(id); }
         std::string name_of(const SymbolID id) { return std::string(text_of(id)); }
 
+        /// A match pattern reduced to what decides coverage: anything (`_`, a name), a variant with the patterns of its payload,
+        /// a boolean, or other values (numbers, strings: they never cover their type).
+        struct CoverPattern {
+            enum class Kind : uint8_t { Any, Variant, Bool, Values };
+            Kind m_kind{Kind::Any};
+            const EnumDeclNode* m_enum{nullptr};
+            size_t m_variant{0};
+            bool m_bool{false};
+            std::vector<CoverPattern> m_inside;
+        };
+        using CoverRow = std::vector<const CoverPattern*>;
+        const CoverPattern ANY_PATTERN{};
+
+        /// The first value the rows do not match, one text per column (`Slot::Full(Shape::Empty)`, `_`), or nothing when they
+        /// match every value. A column's type is learned from its patterns: a variant names its enum, `true` / `false` a bool.
+        std::optional<std::vector<std::string>> uncovered(const std::vector<CoverRow>& rows, size_t width, int depth = 0) {
+            if (width == 0) return rows.empty() ? std::optional<std::vector<std::string>>(std::vector<std::string>{}) : std::nullopt;
+            if (depth > 64) return std::nullopt;   // deeper than any real pattern: do not report
+            const EnumDeclNode* en = nullptr;
+            bool boolean = false;
+            for (const CoverRow& row : rows) {
+                if (row[0]->m_kind == CoverPattern::Kind::Variant && en == nullptr) en = row[0]->m_enum;
+                if (row[0]->m_kind == CoverPattern::Kind::Bool) boolean = true;
+            }
+            const auto rest_of = [](const CoverRow& row) { return CoverRow(row.begin() + 1, row.end()); };
+            if (en != nullptr) {
+                for (size_t v = 0; v < en->m_variants.size(); ++v) {
+                    const size_t arity = en->m_variants[v].m_payload.size();
+                    std::vector<CoverRow> specialized;
+                    for (const CoverRow& row : rows) {
+                        CoverRow next;
+                        if (row[0]->m_kind == CoverPattern::Kind::Any) {
+                            next.assign(arity, &ANY_PATTERN);
+                        } else if (row[0]->m_kind == CoverPattern::Kind::Variant && row[0]->m_enum == en && row[0]->m_variant == v) {
+                            for (size_t i = 0; i < arity; ++i) next.push_back(i < row[0]->m_inside.size() ? &row[0]->m_inside[i] : &ANY_PATTERN);
+                        } else {
+                            continue;
+                        }
+                        for (const CoverPattern* tail : rest_of(row)) next.push_back(tail);
+                        specialized.push_back(std::move(next));
+                    }
+                    if (auto missing = uncovered(specialized, arity + width - 1, depth + 1)) {
+                        std::string text = name_of(en->m_name) + "::" + name_of(en->m_variants[v].m_name);
+                        if (arity > 0) {
+                            text += "(";
+                            for (size_t i = 0; i < arity; ++i) text += (i == 0 ? "" : ", ") + (*missing)[i];
+                            text += ")";
+                        }
+                        std::vector<std::string> out{text};
+                        out.insert(out.end(), missing->begin() + static_cast<std::ptrdiff_t>(arity), missing->end());
+                        return out;
+                    }
+                }
+                return std::nullopt;
+            }
+            if (boolean) {
+                for (const bool value : {true, false}) {
+                    std::vector<CoverRow> specialized;
+                    for (const CoverRow& row : rows) {
+                        if (row[0]->m_kind == CoverPattern::Kind::Any || (row[0]->m_kind == CoverPattern::Kind::Bool && row[0]->m_bool == value)) specialized.push_back(rest_of(row));
+                    }
+                    if (auto missing = uncovered(specialized, width - 1, depth + 1)) {
+                        missing->insert(missing->begin(), value ? "true" : "false");
+                        return missing;
+                    }
+                }
+                return std::nullopt;
+            }
+            std::vector<CoverRow> others;   // numbers, strings: only `_` or a name covers them
+            for (const CoverRow& row : rows) {
+                if (row[0]->m_kind == CoverPattern::Kind::Any) others.push_back(rest_of(row));
+            }
+            if (auto missing = uncovered(others, width - 1, depth + 1)) {
+                missing->insert(missing->begin(), "_");
+                return missing;
+            }
+            return std::nullopt;
+        }
+
         /// The built-in scalar type names (`void` included).
         bool is_primitive_type_name(const std::string_view name) {
             constexpr std::array<std::string_view, 16> names{"bool", "void", "i8", "i16", "i32", "i64", "isize",
@@ -1775,10 +1854,66 @@ namespace fool {
         }
 
         if (!wildcard_seen && enum_decl != nullptr) {
+            // Coverage looks inside the patterns: `Full(Shape::Circle(r))`, `Full(Shape::Square(..))` and `Full(Shape::Empty)`
+            // together cover `Full`. An arm with a guard may not run, so it covers nothing.
+            std::function<CoverPattern(const MatchArm &)> reduce = [&](const MatchArm &pattern) {
+                CoverPattern out;
+                if (pattern.m_wildcard || pattern.m_binding != INVALID_SYMBOL_ID) return out;
+                if (!pattern.m_alternatives.empty()) {
+                    out.m_kind = CoverPattern::Kind::Values;
+                    if (pattern.m_alternatives.size() == 1 && pattern.m_alternatives[0].m_high == nullptr) {
+                        if (const auto *flag = dynamic_cast<const BooleanLiteralExpr *>(pattern.m_alternatives[0].m_low)) {
+                            out.m_kind = CoverPattern::Kind::Bool;
+                            out.m_bool = flag->m_value;
+                        }
+                    }
+                    return out;
+                }
+                if (pattern.m_path.size() != 2) return out;
+                const EnumDeclNode *en = m_pass0.find_enum(pattern.m_path[0]);
+                if (en == nullptr) return out;
+                for (size_t v = 0; v < en->m_variants.size(); ++v) {
+                    if (en->m_variants[v].m_name != pattern.m_path[1]) continue;
+                    out.m_kind = CoverPattern::Kind::Variant;
+                    out.m_enum = en;
+                    out.m_variant = v;
+                }
+                if (out.m_kind != CoverPattern::Kind::Variant) return CoverPattern{};   // reported above
+                for (const MatchBinding &binding: pattern.m_bindings) {
+                    out.m_inside.push_back(binding.m_nested != nullptr ? reduce(*binding.m_nested) : CoverPattern{});
+                }
+                return out;
+            };
+            std::vector<CoverPattern> reduced;
+            reduced.reserve(arms.size());   // the rows point into it
+            for (const MatchArm &arm: arms) {
+                if (arm.m_guard == nullptr) reduced.push_back(reduce(arm));
+            }
+            // every variant that is not covered is named (the first missing value inside each)
             std::string missing;
-            for (const EnumVariant &variant: enum_decl->m_variants) {
-                if (handled.contains(variant.m_name)) continue;
-                missing += (missing.empty() ? "" : ", ") + name_of(enum_name) + "::" + name_of(variant.m_name);
+            for (size_t v = 0; v < enum_decl->m_variants.size(); ++v) {
+                const size_t arity = enum_decl->m_variants[v].m_payload.size();
+                std::vector<CoverRow> specialized;
+                for (const CoverPattern &pattern: reduced) {
+                    if (pattern.m_kind == CoverPattern::Kind::Any) {
+                        specialized.emplace_back(arity, &ANY_PATTERN);
+                    } else if (pattern.m_kind == CoverPattern::Kind::Variant && pattern.m_enum == enum_decl && pattern.m_variant == v) {
+                        CoverRow row;
+                        for (size_t i = 0; i < arity; ++i) row.push_back(i < pattern.m_inside.size() ? &pattern.m_inside[i] : &ANY_PATTERN);
+                        specialized.push_back(std::move(row));
+                    }
+                }
+                const auto inner = uncovered(specialized, arity);
+                if (!inner) continue;
+                std::string text = name_of(enum_name) + "::" + name_of(enum_decl->m_variants[v].m_name);
+                // a variant no arm names is written alone, as before; one whose inside is partly covered shows what is left
+                const bool named_somewhere = !specialized.empty();
+                if (named_somewhere && arity > 0) {
+                    text += "(";
+                    for (size_t i = 0; i < arity; ++i) text += (i == 0 ? "" : ", ") + (*inner)[i];
+                    text += ")";
+                }
+                missing += (missing.empty() ? "" : ", ") + text;
             }
             if (!missing.empty()) {
                 m_diag.error(match_span, "match is not exhaustive: missing " + missing + " (or add a '_' arm)");

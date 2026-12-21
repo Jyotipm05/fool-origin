@@ -172,7 +172,7 @@ P2 item "bounds on `impl Interface for Box<T>`".
 
 ### Control flow and patterns
 - **P1** Iteration over collections: `for (x in v)` done for `Vec` and `Span` (four forms; `iter()` is the one required walk, mutable or read-only; `constIter()` is the extra read-only walk beside a mutable `iter()`). `HashMap` too (`for (&const e in map)`, `e.key()`, `e.value()`). Left: ranges (`a..b`), a ruleset (`Iterable`) naming the protocol, adaptors (`map`, `filter`, `enumerate`).
-- **P1** Matching: integers, characters, booleans, strings, ranges, `|` and guards are done. Nested patterns are done too. Left: guards and nested patterns on enums whose payloads need a drop, exhaustiveness of inner patterns, a match value in conditions.
+- **P1** Matching: done 2026-12-21. Integers, characters, booleans, strings, ranges, `|`, guards and nested patterns work, also on enums whose payloads need a drop (each arm is tested in place, then the matching arm takes the payload; test `tests/run/match_guard_drops.fo`). Exhaustiveness looks inside patterns and names the first missing value (`tests/negative/nested_pattern_errors.fo`). A match value (and `try`) may be in an `if` / `while` condition and on the right of `&&` / `||` (`tests/run/match_conditions.fo`).
 - **P2** `++` / `--`.
 - **P2** Init statements, scoped to the statement: `if (var n = parse(text); n > 0) { ... }`, `match (var t = next(); t.kind)
   { ... }`, `for (var items = load(); x in items) { ... }`. The variable is visible in the condition and every branch and ends
@@ -183,7 +183,7 @@ P2 item "bounds on `impl Interface for Box<T>`".
 - **P2** Error handling, done: `T!E`, `Result`, `try expr` with `From` conversion. Left: `try { } catch (e: E) { }` blocks, `void!E`, a panic that can be caught at a task boundary, fallible allocation (`try v.push(x)`), more than one `From` per type.
 
 ### Ownership
-- **Done:** droppable values in optionals (`Token?`, test `tests/run/optional_drops.fl`) and enum payloads (`String!E`, `Vec<T>!E`), including a `match` that is a value; guards on such enums are not supported yet (**P1**, section 4).
+- **Done:** droppable values in optionals (`Token?`, test `tests/run/optional_drops.fl`) and enum payloads (`String!E`, `Vec<T>!E`), including a `match` that is a value, and guards and nested patterns on such enums (done 2026-12-21).
 - **P2** Partial moves out of fields; borrowed temporaries (`make().peek()`); move captures in lambdas.
 - **P2** Moves in loop conditions and in `&&` / `||` operands.
 - **P2** Borrow checking across functions; today it is intra-procedural and opt-in (`--check-borrow`). Decide when it becomes on
@@ -370,8 +370,7 @@ Steps 1–2 first (they make "hello world" independent of the C runtime), then 8
 - **Collections:** `HashMap` exists (generic over hasher and allocator); `HashMap` iterates (`iter()`, `constIter()`); `HashSet` and sorting remain. The C++ compiler leans on `std::unordered_map`
   everywhere.
 - **Enums with droppable payloads and full pattern matching.** Done: droppable payloads, integers, characters, strings, ranges, `|`,
-  guards. A `match` that is a value on an enum with droppable payloads works. Nested patterns (`Some(Shape::Circle(r))`, `Num(0)`) are done. Left (**P1**, it blocks AST and HIR enums): guards and nested
-  patterns on enums with droppable payloads. AST, HIR and MIR
+  guards. A `match` that is a value on an enum with droppable payloads works. Nested patterns (`Some(Shape::Circle(r))`, `Num(0)`) are done, and both work on enums with droppable payloads (2026-12-21). AST, HIR and MIR
   nodes are naturally enums with payloads.
 - **Error handling** with propagation: done (`T!E`, `try`; section 1).
 - **Generics checked against bounds and usable across modules** (`Vec<Node>` defined in `std:core`, used everywhere).

@@ -440,8 +440,37 @@ ExprPtr Lowerer::lower_binary(const BinaryExpr* binary, TypeId expected) {
     if (is_assignment_token(binary->m_op)) return lower_compound_assignment(binary);
     if (binary->m_op == TokenKind::AmpAmp || binary->m_op == TokenKind::PipePipe) {
         ExprPtr lhs = as_condition(lower_expr(binary->m_lhs, bool_type()), binary->m_lhs->m_span);
-        const PreludeScope no_try(*this, nullptr);   // the right side may not run: no `try` there
-        ExprPtr rhs = as_condition(lower_expr(binary->m_rhs, bool_type()), binary->m_rhs->m_span);
+        std::vector<Stmt> side;   // what the right side needs first (a `match` on values, `try`): it runs only when the right side does
+        std::vector<Stmt>* const outer = m_prelude;
+        ExprPtr rhs;
+        {
+            const PreludeScope right(*this, outer != nullptr ? &side : nullptr);
+            rhs = as_condition(lower_expr(binary->m_rhs, bool_type()), binary->m_rhs->m_span);
+        }
+        if (!side.empty()) {
+            // `var c = lhs; if (c) { side; c = rhs; }` for `&&`, `if (!c)` for `||`
+            const LocalId held = declare(StringInterner::get().intern("__cond" + std::to_string(m_try_count++)), bool_type(), true, false);
+            Stmt let = make_stmt(StmtKind::Let, span);
+            let.m_local = held;
+            let.m_expr = std::move(lhs);
+            outer->push_back(std::move(let));
+            Stmt gate = make_stmt(StmtKind::If, span);
+            gate.m_expr = local_read(held, span);
+            if (binary->m_op == TokenKind::PipePipe) {
+                ExprPtr negated = node(ExprKind::Unary, bool_type(), span);
+                negated->m_op = TokenKind::Bang;
+                negated->m_operands.push_back(std::move(gate.m_expr));
+                gate.m_expr = std::move(negated);
+            }
+            for (Stmt& step : side) gate.m_body.push_back(std::move(step));
+            Stmt set = make_stmt(StmtKind::Expr, span);
+            set.m_expr = node(ExprKind::Assign, void_type(), span);
+            set.m_expr->m_operands.push_back(local_read(held, span));
+            set.m_expr->m_operands.push_back(std::move(rhs));
+            gate.m_body.push_back(std::move(set));
+            outer->push_back(std::move(gate));
+            return local_read(held, span);
+        }
         ExprPtr out = node(ExprKind::Binary, bool_type(), span);
         out->m_op = binary->m_op;
         out->m_operands.push_back(std::move(lhs));

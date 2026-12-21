@@ -1,0 +1,46 @@
+/*
+   Run test: a `match` on values or with guards used as a value inside conditions: an `if`, an `else if`, a `while` (tested again
+   on every turn, `continue` included) and the right side of `&&` / `||` (which runs only when needed). Returns the number of
+   mistakes found.
+*/
+// expect-exit: 0
+
+var calls: i32 = 0;
+
+fn bump(n: i32) -> i32 { calls = calls + 1; return n; }
+
+fn main() -> i32 {
+    var bad: i32 = 0;
+    var n: i32 = 7;
+
+    if (match n { 1..=5 => false, x if x > 6 => true, _ => false }) { } else { bad = bad + 1; }
+
+    if (n == 0) {
+        bad = bad + 1;
+    } else if (match bump(n) { 7 => true, _ => false }) {
+        if (calls != 1) { bad = bad + 1; }
+    } else {
+        bad = bad + 1;
+    }
+    if (n == 7) { } else if (match bump(n) { _ => true }) { bad = bad + 1; }
+    if (calls != 1) { bad = bad + 1; }   // the `else if` test did not run
+
+    var i: i32 = 0;
+    var turns: i32 = 0;
+    while (match i { 0..=4 => true, _ => false }) {
+        i = i + 1;
+        turns = turns + 1;
+        if (i == 2) { continue; }
+    }
+    if (turns != 5) { bad = bad + 1; }
+
+    calls = 0;
+    if (n == 0 && match bump(n) { 7 => true, _ => false }) { bad = bad + 1; }
+    if (calls != 0) { bad = bad + 1; }   // `&&` stopped at the left side
+    if (n == 7 && match bump(n) { 7 => true, _ => false }) { } else { bad = bad + 1; }
+    if (n == 7 || match bump(n) { _ => false }) { } else { bad = bad + 1; }
+    if (calls != 1) { bad = bad + 1; }   // `||` stopped at the left side
+    var both = n > 0 && match n { x if x % 2 == 1 => true, _ => false };
+    if (!both) { bad = bad + 1; }
+    return bad;
+}

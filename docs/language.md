@@ -1455,9 +1455,12 @@ match found {
 ```
 
 - Arms are tried in order; an arm runs when every part of its pattern matches (and its guard holds).
-- An arm with a pattern inside does not cover its variant by itself: the same variant needs an arm with plain names or `_`
-  (the compiler lists the variants that are not covered). Which values an inner pattern misses is not checked.
-- Like guards, patterns inside patterns are not supported yet on an enum that owns a value needing a drop (a `String` payload).
+- Coverage looks inside the patterns: `Some(Shape::Circle(r))` and `Some(Shape::Empty)` together cover `Some`. When values
+  are left out, the error names the first one of each variant: `match is not exhaustive: missing Found::Some(Shape::Empty)`.
+  An arm with a guard covers nothing, and numbers and strings are covered only by `_` or a name.
+- Guards and patterns inside patterns work on an enum that owns a value needing a drop (a `String` or a class with a
+  destructor in a payload). Each arm is first tested where the value is: a guard sees such a payload through a `&const`
+  reference and a number as a copy. Only the arm that matched takes the payload, which is dropped once, as usual.
 
 #### Matching on values, and guards
 
@@ -1497,9 +1500,9 @@ match command {          // a `StringView` or `String`
   value with expressions).
 - Strings are compared with `equals`, so the value must be a `String` or `StringView`.
 - A match on values or with guards is written out as a sequence of tests, so as a value it follows the same rule as `try`: it
-  must be in an expression statement, a declaration or a `return`, not in a condition, a loop head, an arm or the right side
-  of `&&` / `||`. An enum whose payload needs a drop (a `String`) cannot have guards yet (the arm would own the
-  payload before the guard decides); test the condition inside the arm instead. A value-form `match` on such an enum is fine.
+  may be in an expression statement, a declaration, a `return`, or the condition of an `if`, `else if` or `while`. A `while`
+  runs it again before every test. It may also be on the right of `&&` / `||`, where it runs only when the left side does
+  not decide. It is not allowed in a `for` head or in an arm.
 
 #### `match` as an expression
 
@@ -1829,8 +1832,6 @@ missed error is possible but a wrong one should not be.
   next: `--shared` / `[link] kind = "shared"` to build a shared library with an exported C ABI, `@export`, loading libraries
   at run time, and hot reloading (rebuilding a module and swapping it into a running program through a stable interface,
   keeping its state). The build steps and `[link]` settings above are the base for it.
-- **More pattern matching.** `match` covers enum variants and their payload (see above). There are no nested patterns,
-  no matching on integers or strings, and no guards.
 - **Interface default methods and bounds on `impl Interface for Box<T>`**, and the runtime test behind `@dynamic_cast`.
 - **More of rulesets:** associated types (`type C::Item;`), `nothrow` requirements, `@size_of` in constant conditions, choosing an overload by the more specific condition, `impl Ruleset` as a parameter type.
 - **Iteration over collections** and any use of `in`; `++` / `--`. Operators declared by a class cannot be overloaded by argument type, and unary operators (`-x`, `!x`) cannot be declared.

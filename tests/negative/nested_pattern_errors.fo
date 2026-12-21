@@ -1,4 +1,4 @@
-// A pattern inside a pattern: its enum, variant and arity are checked, and an arm that has one does not cover its variant by itself.
+// A pattern inside a pattern: its enum, variant and arity are checked, and coverage looks inside it: the error names the first value left out.
 
 enum Shape { Circle(i32), Empty }
 enum Found { Some(Shape), Nothing }
@@ -18,8 +18,33 @@ fn wrongArity(f: Found) -> i32 {
 }
 
 fn notEnough(f: Found) -> i32 {
-    match f { // expect-error: match is not exhaustive
+    match f { // expect-error: match is not exhaustive: missing Found::Some(Shape::Empty) (or add a '_' arm)
         Found::Some(Shape::Circle(r)) => { return r; }
         Found::Nothing => { return 0; }
+    }
+}
+
+enum Slot { Full(Shape, bool), Hole }
+
+fn coveredInside(f: Found) -> i32 {   // the inner patterns together cover `Some`: no error
+    match f {
+        Found::Some(Shape::Circle(r)) => { return r; }
+        Found::Some(Shape::Empty) => { return 1; }
+        Found::Nothing => { return 0; }
+    }
+}
+
+fn guardCoversNothing(f: Found) -> i32 {
+    match f { // expect-error: match is not exhaustive: missing Found::Some(Shape::Circle(_)) (or add a '_' arm)
+        Found::Some(Shape::Circle(r)) if r > 0 => { return r; }
+        Found::Some(Shape::Empty) => { return 1; }
+        Found::Nothing => { return 0; }
+    }
+}
+
+fn twoColumns(s: Slot) -> i32 {
+    match s { // expect-error: match is not exhaustive: missing Slot::Full(Shape::Empty, false), Slot::Hole (or add a '_' arm)
+        Slot::Full(Shape::Circle(r), _) => { return r; }
+        Slot::Full(Shape::Empty, true) => { return 1; }
     }
 }

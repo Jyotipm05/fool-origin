@@ -71,5 +71,12 @@ fn in_loop_head() -> Result<i32, Small> {
 }
 
 fn after_and(flag: bool) -> Result<bool, Small> {
-    return Result::Ok(flag && try source() > 0);
+    return Result::Ok(flag && try source() > 0);   // runs only when 'flag' holds
+}
+
+fn in_for_head() -> Result<i32, Small> {
+    for (var i: i32 = 0; i < try source(); i = i + 1) {
+        return Result::Ok(1);
+    }
+    return Result::Ok(0);
 }
