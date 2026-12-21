@@ -137,6 +137,12 @@ The project root is the nearest folder above the file that holds a `fool.toml`, 
   form still works. Like `#import`, it applies to the whole module. `pub use` re-exports: `#prefix shapes; #import geo;
   pub use geometry::*;` lets importers write `shapes::area`, and those names count in the uniqueness check. For now `use`
   is written at the top level of a file (not in a namespace or a function body) and takes names from imports only.
+- **`type` aliases** are transparent: `type Grid = Vec<Vec<f64>>;` and `type Table<V> = HashMap<String, V>;` give a type
+  expression a name, and `Grid` is the same type as `Vec<Vec<f64>>` everywhere. `pub type` exports one (`geometry::Grid`,
+  or after `use geometry::Grid;`). Errors: an alias that stands for itself, the wrong number of type arguments, a private
+  alias from another module. For now an alias is written at the top level of a file and expands where a type is written
+  (`var g: Grid`, parameters, results, type arguments), not in an expression path: `Vec<Vec<f64>>::create()`, not
+  `Grid::create()`.
 - **The prelude** (`stdlib/prelude.fo`) holds the everyday names: `Vec`, `String`, `StringView`, `IntoString`, `HashMap`,
   `Result`, `Span`, `Equatable`, `Comparable`, `Hashable`, `Default`, `From` and `Droppable`. It is off by default: a file
   imports it with `#import * from @std:prelude;`, a project turns it on for all its files with `[package] prelude = true`,

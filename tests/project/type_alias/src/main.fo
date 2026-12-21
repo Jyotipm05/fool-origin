@@ -1,0 +1,22 @@
+// `type` aliases are transparent: `Grid` is `Vec<Vec<Cell>>`, through a prefix too.
+#import @std:core;
+#import geo;
+
+use geometry::Grid;
+
+type Count = i32;
+type Table<V> = HashMap<String, V>;
+type Numbers = geometry::Pair<Count>;
+
+fn total(grid: &const Grid) -> Count { return @static_cast<i32>(grid.len()); }
+
+fn main() -> i32 {
+    var grid: Grid = Vec<Vec<geometry::Cell>>::create();   // the same type, written out
+    grid.push(geometry::row_of(3));
+    var row: geometry::Row = geometry::row_of(4);
+    var numbers: Numbers = Vec<i32>::create();
+    numbers.push(row[0].value);
+    var table: Table<i32> = HashMap<String, i32>::create();
+    var n: Count = total(&grid) + numbers[0];
+    return n + @static_cast<i32>(table.len());
+}

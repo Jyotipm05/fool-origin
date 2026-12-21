@@ -1,0 +1,12 @@
+#import @std:core;
+#import geo;
+
+type Loop = Loop;
+type Box<T> = Vec<T>;
+
+fn main() -> i32 {
+    var a: Loop = 0;
+    var b: Box = Vec<i32>::create();
+    var c: geometry::Hidden = 0;
+    return 0;
+}

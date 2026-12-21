@@ -107,6 +107,9 @@ Agreed 2026-12-20; to be written into language.md and design-modules-visibility.
   and switching `stdlib/prelude.fo` to `pub use`.
 - `pub use` re-exports; a facade is `pub namespace fs { pub use file::open; pub use path::join; }`.
 - `type Grid = Vec<Vec<f64>>;` and `type Table<V> = Map<String, V>;` are transparent aliases of type expressions.
+  Done 2026-12-21: top-level `type` and `pub type`, expanded in `resolve_type_paths` (`tests/project/type_alias`,
+  `type_alias_bad`). Not yet: an alias in an expression path (`Grid::create()`, `Grid { ... }`), in a namespace block, and a
+  generic parameter that shadows an alias's name.
 
 **Forwarding functions**
 - `fn area_hw(h: i32, w: i32) -> i32 = area(w, h);`: the body is a single call whose arguments are the function's parameters

@@ -115,6 +115,8 @@ class SymbolTablePass0 {
     std::vector<ImplDeclNode*> m_impls;                      ///< every `impl Interface for Type` of this module
     std::unordered_map<SymbolID, BlueprintDeclNode*> m_blueprints;
     std::unordered_map<SymbolID, EnumDeclNode*> m_enums;
+    std::unordered_map<SymbolID, TypeAliasDeclNode*> m_type_aliases;   ///< `type Grid = ...;`
+    mutable std::vector<std::unique_ptr<TypeNode>> m_alias_nodes;     ///< the copies of aliased types that expansion made
     std::unordered_map<SymbolID, VarDeclNode*> m_globals;
     std::map<SymbolID, std::vector<const MacroDef*>> m_macros; ///< the macros of the module's files (already expanded: kept to check selective imports)
     std::set<SymbolID> m_namespaces;                           ///< qualified names (`a`, `a::b`) of the namespaces of this module
@@ -158,6 +160,15 @@ public:
     /// Records in each `Path` type of this module's files the module that declares the class, struct or enum it names, looked
     /// up here. Call it once the imports are added; importers then read the type's module instead of resolving its name again.
     void resolve_type_paths() const;
+    [[nodiscard]] TypeAliasDeclNode* find_local_type_alias(SymbolID name) const { auto it = m_type_aliases.find(name); return it == m_type_aliases.end() ? nullptr : it->second; }
+    [[nodiscard]] TypeAliasDeclNode* find_type_alias(SymbolID name) const;
+private:
+    /// The alias a `Path` type names (`Grid`, `geo::Grid`), or null.
+    [[nodiscard]] const TypeAliasDeclNode* alias_named_by(const TypeNode* type) const;
+    /// Replaces `type` by what the aliases it names stand for, then resolves the class or enum of each path in it.
+    void expand_and_resolve(TypeNode* type, const std::string& file, int depth) const;
+    [[nodiscard]] TypeNode* copy_type(const TypeNode* type, const std::map<SymbolID, const TypeNode*>& arguments) const;
+public:
     /// The module this table collected, or the one `decl` says it belongs to.
     [[nodiscard]] SymbolID own_module() const { return m_own_module; }
     /// The table of `module`: this one, or one reached through the imports (and their imports). Null when not reachable.
