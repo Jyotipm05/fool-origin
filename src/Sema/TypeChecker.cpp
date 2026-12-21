@@ -1269,7 +1269,9 @@ namespace fool {
                     // `@if Hashable<T> { ... } @else { ... }`: chosen for each instance of the generic, so every branch is checked
                     for (const ConditionalBranch &branch: conditional->m_branches) {
                         push_scope();
+                        if (branch.m_constraint != nullptr) m_type_assumptions.push_back(branch.m_constraint);   // T meets it in this branch
                         check_statements(branch.m_body);
+                        if (branch.m_constraint != nullptr) m_type_assumptions.pop_back();
                         pop_scope();
                     }
                     continue;
@@ -1397,7 +1399,9 @@ namespace fool {
             if (on_types(conditional)) {
                 for (const ConditionalBranch &branch: conditional->m_branches) {
                     push_scope();
+                    if (branch.m_constraint != nullptr) m_type_assumptions.push_back(branch.m_constraint);   // `@if Hashable<T>`: T is Hashable here
                     check_statements(branch.m_body);
+                    if (branch.m_constraint != nullptr) m_type_assumptions.pop_back();
                     pop_scope();
                 }
             } else if (const ConditionalBranch *branch = select_branch(conditional, true)) {

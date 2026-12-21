@@ -387,7 +387,7 @@ SymbolID Lowerer::instance_name(SymbolID base, const std::vector<TypeId>& args) 
 
 const EnumDeclNode* Lowerer::variant_path(const PathExpr* path, size_t& index) const {
     if (path->m_segments.size() != 2) return nullptr;
-    const EnumDeclNode* en = m_pass0->find_enum(path->m_segments[0]);
+    const EnumDeclNode* en = m_pass0->find_enum(path->m_segments[0], path->m_decl_module);
     if (en == nullptr) return nullptr;
     if (!path->m_generic_args.empty() && en->m_type_params.empty()) return nullptr;
     for (size_t i = 0; i < en->m_variants.size(); ++i) {

@@ -16,8 +16,8 @@ pub class Vec<T, A: Allocator = Global> {
     capacity: usize;
     alloc: A;
 
-    pub ctor create(this &out self);
-    pub ctor withCapacity(this &out self, capacity: usize);
+    pub ctor create(this &out self) where Default<A>;
+    pub ctor withCapacity(this &out self, capacity: usize) where Default<A>;
     pub ctor withAllocator(this &out self, alloc: A);
     pub ctor withCapacityIn(this &out self, capacity: usize, alloc: A);
     pub fn len(this &const self) -> usize;

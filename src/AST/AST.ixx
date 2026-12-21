@@ -234,7 +234,9 @@ class PathExpr : public ExprNode {
 public:
     // 1. Member variables
     std::vector<SymbolID> m_segments;
-    std::vector<GenericArg> m_generic_args; ///< Generic arguments written on the first segment
+    std::vector<GenericArg> m_generic_args; ///< Generic arguments, written after the segment `m_generic_at`
+    uint32_t m_generic_at{0};               ///< the segment the generic arguments follow (`kit::Stack<i32>::of`: 1, `Box<i32>::make`: 0)
+    SymbolID m_decl_module{INVALID_SYMBOL_ID};  ///< set when an import prefix was removed (`kit::Stack::of` -> `Stack::of`): the module of the type
 
     // 2. Constructors
     PathExpr() = default;
@@ -1024,6 +1026,7 @@ public:
     std::vector<SymbolID> m_module_sections;     ///< Every module named in the file, in order
     std::vector<DeclNode*> m_declarations;
     std::vector<TypeNode*> m_type_paths;         ///< every `Path` type node of the file, for resolve_type_paths
+    std::vector<PathExpr*> m_expr_paths;         ///< every qualified expression path of the file, for resolve_type_paths
     std::vector<MacroDef> m_macros;              ///< the `macro` items of the file (they are not declarations: expansion removes them)
     std::vector<MacroCallSite> m_macro_calls;    ///< the calls the parser skipped; present only before the expansion
     std::vector<std::pair<SourceSpan, std::string>> m_macro_problems;   ///< errors in the definitions (the first parse is silent: the expansion reports them)

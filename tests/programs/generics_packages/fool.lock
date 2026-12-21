@@ -1,0 +1,14 @@
+# fool.lock: the package versions foolc resolved for this project. Written by foolc; commit it with fool.toml.
+lock-version = 1
+
+[package.alt]
+version = "1.0.0"
+source = "path"
+path = "packages/alt"
+dependencies = []
+
+[package.kit]
+version = "1.0.0"
+source = "path"
+path = "packages/kit"
+dependencies = []

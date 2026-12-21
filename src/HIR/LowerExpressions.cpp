@@ -817,13 +817,14 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
         const auto* path = dynamic_cast<const PathExpr*>(call->m_callee);
         if (receiver_class.has_value() && receiver_class->m_decl == owner && receiver_class->m_args.size() == owner_params.size()) {
             for (const auto& [name, arg] : std::views::zip(owner_params, receiver_class->m_args)) bindings[name] = arg;
-        } else if (path != nullptr && !path->m_generic_args.empty()) {
+        } else if (path != nullptr && !path->m_generic_args.empty() && path->m_generic_at == 0) {
             const std::vector<TypeId> written = lower_type_arguments(owner, owner->m_type_params, path->m_generic_args, name_of(owner->m_name), call->m_span);
             for (const auto& [name, arg] : std::views::zip(owner_params, written)) bindings[name] = arg;
         }
     } else if (generic_fn) {
-        // `zero<i32>()`: the type arguments of the function itself, written at the call
-        if (const auto* path = dynamic_cast<const PathExpr*>(call->m_callee); path != nullptr && path->m_segments.size() == 1 && !path->m_generic_args.empty()) {
+        // `zero<i32>()`, `kit::twice<i32>()`: the type arguments of the function itself, written at the call
+        if (const auto* path = dynamic_cast<const PathExpr*>(call->m_callee); path != nullptr && !path->m_generic_args.empty() &&
+                                                                              path->m_generic_at + 1 == path->m_segments.size()) {
             if (path->m_generic_args.size() > callee->m_type_params.size()) {
                 fail("'" + resolved->m_display + "' takes " + std::to_string(callee->m_type_params.size()) + " type argument(s), the call gives " +
                          std::to_string(path->m_generic_args.size()), call->m_span);

@@ -18,7 +18,7 @@ pub class String<A: Allocator = Global> {
     capacity: usize;
     alloc: A;
 
-    pub ctor create(this &out self);
+    pub ctor create(this &out self) where Default<A>;
     pub ctor fromView(this &out self, view: StringView);
     pub ctor withAllocator(this &out self, alloc: A);
     pub fn len(this &const self) -> usize;

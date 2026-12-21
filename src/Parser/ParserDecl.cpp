@@ -1417,6 +1417,10 @@ FunctionDeclNode* Parser::parse_ctor_or_dtor(SymbolID owner, const std::vector<G
         result->m_span = keyword.m_span;
         fn->m_return_type = result;
     }
+    if (is_ctor && check_identifier("where")) {   // `ctor create(this &out self) where Default<A>;`: exists only where it holds
+        advance();
+        fn->m_where = parse_constraint();
+    }
 
     if (check(TokenKind::OpenBrace)) {
         fn->m_has_body = true;
