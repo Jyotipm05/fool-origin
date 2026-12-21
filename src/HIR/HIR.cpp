@@ -250,7 +250,7 @@ private:
             case StmtKind::Match: {
                 const Type& subject = m_module.m_types.get(s.m_expr->m_type);
                 const EnumInfo* info = m_module.find_enum(subject);
-                m_out += "match " + expr_text(*s.m_expr) + " {\n";
+                m_out += std::string(s.m_inspect ? "inspect " : "match ") + expr_text(*s.m_expr) + " {\n";
                 for (const MatchCase& arm : s.m_arms) {
                     indent(depth + 1);
                     m_out += pattern_text(arm, subject, info);

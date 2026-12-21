@@ -91,12 +91,27 @@ void Lowerer::lower_statement(const StmtNode* stmt, std::vector<Stmt>& out) {
         lower_scoped(block, s.m_body);
         out.push_back(std::move(s));
     } else if (const auto* if_stmt = dynamic_cast<const IfStmt*>(stmt)) {
-        out.push_back(lower_if(if_stmt));
+        lower_if(if_stmt, out);
     } else if (const auto* match_stmt = dynamic_cast<const MatchStmt*>(stmt)) {
         out.push_back(lower_match(match_stmt));
     } else if (const auto* while_stmt = dynamic_cast<const WhileStmt*>(stmt)) {
         Stmt s = make_stmt(StmtKind::While, stmt->m_span);
-        s.m_expr = as_condition(lower_expr(while_stmt->m_condition, bool_type()), while_stmt->m_condition->m_span);
+        std::vector<Stmt> head;   // what the condition needs first (a `match` on values, `try`): run again before every test
+        {
+            const PreludeScope in_head(*this, &head);
+            s.m_expr = as_condition(lower_expr(while_stmt->m_condition, bool_type()), while_stmt->m_condition->m_span);
+        }
+        if (!head.empty()) {
+            // `while (true) { head; if (!condition) { break; } body }`: `continue` comes back to the head, as it should
+            Stmt leave = make_stmt(StmtKind::If, while_stmt->m_condition->m_span);
+            leave.m_expr = node(ExprKind::Unary, bool_type(), while_stmt->m_condition->m_span);
+            leave.m_expr->m_op = TokenKind::Bang;
+            leave.m_expr->m_operands.push_back(std::move(s.m_expr));
+            leave.m_body.push_back(make_stmt(StmtKind::Break, while_stmt->m_condition->m_span));
+            s.m_expr = bool_value(true, while_stmt->m_condition->m_span);
+            for (Stmt& step : head) s.m_body.push_back(std::move(step));
+            s.m_body.push_back(std::move(leave));
+        }
         lower_scoped(while_stmt->m_body, s.m_body);
         out.push_back(std::move(s));
     } else if (const auto* for_stmt = dynamic_cast<const ForStmt*>(stmt)) {
@@ -241,8 +256,8 @@ ExprPtr Lowerer::lower_try(const IntrinsicCallExpr* intrinsic) {
     const SourceSpan span = intrinsic->m_span;
     if (intrinsic->m_args.size() != 1) fail("'try' takes the value to unwrap: try f(x)", span);
     if (m_prelude == nullptr) {
-        fail("'try' can only be used in a statement that is an expression, a declaration or a return, and not in a condition, a loop head, a match arm or the "
-             "right side of '&&' / '||' (there it would not run exactly once): write 'var r = try f();' first", span);
+        fail("'try' can only be used in a statement that is an expression, a declaration, a return, or the condition of an 'if' or 'while', and not in a "
+             "'for' head or a match arm (there it would not run exactly once): write 'var r = try f();' first", span);
     }
     std::vector<Stmt>& out = *m_prelude;
     ExprPtr inner = to_value(lower_expr(intrinsic->m_args[0], NO_TYPE));
@@ -343,6 +358,8 @@ ExprPtr Lowerer::convert_error(ExprPtr error, SymbolID name, TypeId target, Sour
 }
 
 bool Lowerer::needs_sequential_match(const std::vector<MatchArm>& arms) {
+    // only `_` arms: nothing says the subject is an enum (`match n { _ => 1 }`), so it is matched as a value
+    if (std::ranges::none_of(arms, [](const MatchArm& arm) { return !arm.m_path.empty(); })) return true;
     return std::ranges::any_of(arms, [](const MatchArm& arm) { return !arm.m_alternatives.empty() || arm.m_binding != INVALID_SYMBOL_ID || arm.m_guard != nullptr ||
                                                 std::ranges::any_of(arm.m_bindings, [](const MatchBinding& b) { return b.m_nested != nullptr; }); });
 }
@@ -394,6 +411,7 @@ LocalId Lowerer::lower_sequential_match(const ExprNode* subject_node, const std:
     const EnumInfo enum_copy = enum_info != nullptr ? *enum_info : EnumInfo{};   // a copy: lowering an arm may register more enums
 
     // `done = true;` then the arm's statements (or its value), all behind the guard when there is one
+    bool guard_tested = false;   // the owned form tests the guard before it takes the payload: the arm then runs unguarded
     const auto arm_run = [&](const MatchArm& arm, std::vector<Stmt>& body) {
         std::vector<Stmt> run;
         Stmt flag = make_stmt(StmtKind::Expr, arm.m_span);
@@ -415,7 +433,7 @@ LocalId Lowerer::lower_sequential_match(const ExprNode* subject_node, const std:
             store.m_expr->m_operands.push_back(coerce(std::move(value), result_type, arm.m_value->m_span));
             run.push_back(std::move(store));
         }
-        if (arm.m_guard != nullptr) {
+        if (arm.m_guard != nullptr && !guard_tested) {
             Stmt guarded = make_stmt(StmtKind::If, arm.m_span);
             guarded.m_expr = as_condition(lower_expr(arm.m_guard, bool_type()), arm.m_guard->m_span);
             guarded.m_body = std::move(run);
@@ -467,10 +485,11 @@ LocalId Lowerer::lower_sequential_match(const ExprNode* subject_node, const std:
 
     // The pattern `pattern` tested against the local `value` (an enum: a one-arm match that binds the payload, the patterns inside it
     // tested in turn; numbers and the like: an `if`); `inner` adds the statements that run when everything matched, with the names in scope.
+    bool tested_first = false;   // the owned form: the patterns were tested in place before, so taking the payload is safe
     std::function<void(const MatchArm&, LocalId, TypeId, const std::string&, const std::function<void(std::vector<Stmt>&)>&, std::vector<Stmt>&)> match_pattern;
     match_pattern = [&](const MatchArm& pattern, LocalId value, TypeId value_type, const std::string& name,
                         const std::function<void(std::vector<Stmt>&)>& inner, std::vector<Stmt>& into) {
-        if (m_drops.kind_of(value_type) != DropKind::None) {
+        if (!tested_first && m_drops.kind_of(value_type) != DropKind::None) {
             fail("a guard (`if`) or a pattern inside a pattern on an enum that owns a value needing a drop is not supported yet: the arm would own the payload "
                  "before the test has decided; test the condition inside the arm instead", pattern.m_span);
         }
@@ -527,6 +546,157 @@ LocalId Lowerer::lower_sequential_match(const ExprNode* subject_node, const std:
         into.push_back(std::move(one));
     };
 
+    if (enum_info != nullptr && m_drops.kind_of(subject_type) != DropKind::None) {
+        // An enum that owns a value needing a drop: an arm may not take the payload before its patterns and guard have decided.
+        // So each arm is first tested in place (`inspect` matches whose bindings are references to the payload values; a guard
+        // sees a scalar payload as a copy and any other through its reference), and only the arm that passed takes the value
+        // apart, with the usual moving match. The arms form `if (ok1) { arm 1 } else { test 2; if (ok2) { arm 2 } else ... }`.
+        const auto ref_to = [&](TypeId inner) {
+            Type type;
+            type.m_kind = TypeKind::Reference;
+            type.m_const = true;
+            type.m_inner = inner;
+            return m_module.m_types.intern(std::move(type));
+        };
+        const auto let_of = [&](LocalId local, ExprPtr value, SourceSpan at) {
+            Stmt let = make_stmt(StmtKind::Let, at);
+            let.m_local = local;
+            let.m_expr = std::move(value);
+            return let;
+        };
+        // Tests `pattern` against the place `place()` of type `value_type` without moving anything; `inner` runs where it matched.
+        std::function<void(const MatchArm&, const std::function<ExprPtr()>&, TypeId, const std::function<void(std::vector<Stmt>&)>&, std::vector<Stmt>&)> test;
+        test = [&](const MatchArm& pattern, const std::function<ExprPtr()>& place, TypeId value_type, const std::function<void(std::vector<Stmt>&)>& inner,
+                   std::vector<Stmt>& into) {
+            const bool owned = m_drops.kind_of(value_type) != DropKind::None;
+            if (pattern.m_path.empty()) {
+                // a value pattern (`0`, `1..=9`, `"text"`): a copy of a scalar, a reference to a string (compared with `equals`)
+                const std::string hidden = "__look" + std::to_string(m_try_count++);
+                push_scope();
+                const LocalId look = declare(interner.intern(hidden), owned ? ref_to(value_type) : value_type, false, false);
+                into.push_back(let_of(look, owned ? wrap_one(ExprKind::AddrOf, ref_to(value_type), place()) : place(), pattern.m_span));
+                Stmt gate = make_stmt(StmtKind::If, pattern.m_span);
+                gate.m_expr = scalar_test(pattern, look, value_type, hidden);
+                pop_scope();
+                if (gate.m_expr == nullptr) { inner(into); return; }
+                inner(gate.m_body);
+                into.push_back(std::move(gate));
+                return;
+            }
+            const Type& shape = ty(value_type);
+            const EnumInfo* found = shape.m_kind == TypeKind::Named ? m_module.find_enum(shape) : nullptr;
+            if (found == nullptr) fail("a match on '" + m_module.m_types.text(value_type) + "' (only enum values, numbers, characters, booleans and strings can be matched)", pattern.m_span);
+            const EnumInfo info = *found;
+            MatchCase lowered;
+            lowered.m_span = pattern.m_span;
+            bool known = false;
+            for (size_t i = 0; i < info.m_variants.size(); ++i) {
+                if (info.m_variants[i].m_name == pattern.m_path.back()) { lowered.m_variant = i; known = true; }
+            }
+            if (!known) fail("variant '" + name_of(pattern.m_path.back()) + "' of '" + name_of(info.m_name) + "'", pattern.m_span);
+            const EnumVariantInfo variant = info.m_variants[lowered.m_variant];
+            push_scope();
+            struct Inside { LocalId m_ref; const MatchArm* m_pattern; TypeId m_type; };
+            std::vector<Inside> inside;
+            std::vector<Stmt> copies;   // `let r = *ref;` for the scalar payloads a guard reads by name
+            if (pattern.m_has_bindings && pattern.m_bindings.size() == variant.m_payload.size()) {
+                for (size_t i = 0; i < pattern.m_bindings.size(); ++i) {
+                    const MatchBinding& binding = pattern.m_bindings[i];
+                    const TypeId payload = variant.m_payload[i];
+                    if (binding.m_ignored) { lowered.m_bindings.push_back(NO_LOCAL); continue; }
+                    const bool payload_owned = m_drops.kind_of(payload) != DropKind::None;
+                    if (binding.m_nested == nullptr && payload_owned) {
+                        lowered.m_bindings.push_back(declare(binding.m_name, ref_to(payload), false, false));   // the guard sees it through a reference
+                        continue;
+                    }
+                    const LocalId ref = declare(interner.intern("__ref" + std::to_string(m_try_count++)), ref_to(payload), false, false);
+                    lowered.m_bindings.push_back(ref);
+                    if (binding.m_nested != nullptr) {
+                        inside.push_back({ref, binding.m_nested, payload});
+                    } else {
+                        const LocalId copy = declare(binding.m_name, payload, false, false);
+                        copies.push_back(let_of(copy, wrap_one(ExprKind::Deref, payload, local_read(ref, binding.m_span)), binding.m_span));
+                    }
+                }
+            }
+            for (Stmt& copy : copies) lowered.m_body.push_back(std::move(copy));
+            const std::function<void(size_t, std::vector<Stmt>&)> step = [&](size_t k, std::vector<Stmt>& body) {
+                if (k == inside.size()) { inner(body); return; }
+                const LocalId ref = inside[k].m_ref;
+                const TypeId type = inside[k].m_type;
+                const SourceSpan at = inside[k].m_pattern->m_span;
+                test(*inside[k].m_pattern, [&, ref, type, at]() { return wrap_one(ExprKind::Deref, type, local_read(ref, at)); }, type,
+                     [&](std::vector<Stmt>& deeper) { step(k + 1, deeper); }, body);
+            };
+            step(0, lowered.m_body);
+            pop_scope();
+            Stmt look = make_stmt(StmtKind::Match, pattern.m_span);
+            look.m_inspect = true;
+            look.m_expr = place();
+            look.m_arms.push_back(std::move(lowered));
+            MatchCase rest;
+            rest.m_wildcard = true;
+            rest.m_span = pattern.m_span;
+            look.m_arms.push_back(std::move(rest));
+            into.push_back(std::move(look));
+        };
+
+        guard_tested = true;
+        tested_first = true;
+        const std::function<void(size_t, std::vector<Stmt>&)> chain = [&](size_t k, std::vector<Stmt>& into) {
+            if (k == arms.size()) return;
+            const MatchArm& arm = arms[k];
+            const bool by_value = arm.m_wildcard || arm.m_binding != INVALID_SYMBOL_ID;
+            const bool tested = arm.m_guard != nullptr || !by_value;
+            // the test: `ok` set where the patterns match and the guard holds
+            const LocalId ok = declare(interner.intern(tag + "_ok" + std::to_string(k)), bool_type(), true, false);
+            into.push_back(let_of(ok, bool_value(!tested, arm.m_span), arm.m_span));
+            const auto pass = [&](std::vector<Stmt>& body) {
+                Stmt set = make_stmt(StmtKind::Expr, arm.m_span);
+                set.m_expr = node(ExprKind::Assign, void_type(), arm.m_span);
+                set.m_expr->m_operands.push_back(local_read(ok, arm.m_span));
+                set.m_expr->m_operands.push_back(bool_value(true, arm.m_span));
+                if (arm.m_guard == nullptr) {
+                    body.push_back(std::move(set));
+                    return;
+                }
+                Stmt guarded = make_stmt(StmtKind::If, arm.m_span);
+                guarded.m_expr = as_condition(lower_expr(arm.m_guard, bool_type()), arm.m_guard->m_span);
+                guarded.m_body.push_back(std::move(set));
+                body.push_back(std::move(guarded));
+            };
+            if (!by_value) {
+                test(arm, [&]() { return local_read(held, arm.m_span); }, subject_type, pass, into);
+            } else if (arm.m_guard != nullptr) {
+                push_scope();   // `other if f(other)`: the guard sees the whole value through a reference
+                if (arm.m_binding != INVALID_SYMBOL_ID) {
+                    const LocalId look = declare(arm.m_binding, ref_to(subject_type), false, false);
+                    into.push_back(let_of(look, wrap_one(ExprKind::AddrOf, ref_to(subject_type), local_read(held, arm.m_span)), arm.m_span));
+                }
+                pass(into);
+                pop_scope();
+            }
+            // the arm: it takes the value apart now that it is known to match
+            Stmt gate = make_stmt(StmtKind::If, arm.m_span);
+            gate.m_expr = local_read(ok, arm.m_span);
+            if (!by_value) {
+                match_pattern(arm, held, subject_type, tag, [&](std::vector<Stmt>& body) { arm_run(arm, body); }, gate.m_body);
+            } else {
+                push_scope();
+                if (arm.m_binding != INVALID_SYMBOL_ID) {
+                    const LocalId name = declare(arm.m_binding, subject_type, false, false);
+                    gate.m_body.push_back(let_of(name, local_read(held, arm.m_span), arm.m_span));
+                }
+                arm_run(arm, gate.m_body);
+                pop_scope();
+            }
+            chain(k + 1, gate.m_else);
+            into.push_back(std::move(gate));
+        };
+        chain(0, out);
+        return result;
+    }
+
     for (const MatchArm& arm : arms) {
         const bool by_value = arm.m_wildcard || arm.m_binding != INVALID_SYMBOL_ID || !arm.m_alternatives.empty();
         Stmt gate = make_stmt(StmtKind::If, arm.m_span);
@@ -558,8 +728,8 @@ LocalId Lowerer::lower_sequential_match(const ExprNode* subject_node, const std:
 ExprPtr Lowerer::lower_match_expr(const MatchExpr* match, TypeId expected) {
     if (needs_sequential_match(match->m_arms)) {
         if (m_prelude == nullptr) {
-            fail("a 'match' on values or with guards can only be used in a statement that is an expression, a declaration or a return, and not in a condition, "
-                 "a loop head, a match arm or the right side of '&&' / '||': write 'var r = match ...;' first", match->m_span);
+            fail("a 'match' on values or with guards can only be used in a statement that is an expression, a declaration, a return, or the condition of an 'if' or "
+                 "'while', and not in a 'for' head or a match arm: write 'var r = match ...;' first", match->m_span);
         }
         std::vector<Stmt>& out = *m_prelude;
         const LocalId result = lower_sequential_match(match->m_subject, match->m_arms, match->m_span, true, expected, out);
@@ -641,16 +811,20 @@ Stmt Lowerer::lower_match(const MatchStmt* match_stmt) {
     return s;
 }
 
-Stmt Lowerer::lower_if(const IfStmt* if_stmt) {
+void Lowerer::lower_if(const IfStmt* if_stmt, std::vector<Stmt>& out) {
     Stmt s = make_stmt(StmtKind::If, if_stmt->m_span);
-    s.m_expr = as_condition(lower_expr(if_stmt->m_condition, bool_type()), if_stmt->m_condition->m_span);
+    {
+        // what the condition needs first (a `match` on values, `try`) runs just before it: an `else if` puts it in the `else`
+        const PreludeScope in_condition(*this, &out);
+        s.m_expr = as_condition(lower_expr(if_stmt->m_condition, bool_type()), if_stmt->m_condition->m_span);
+    }
     lower_scoped(if_stmt->m_then, s.m_body);
     if (const auto* chained = dynamic_cast<const IfStmt*>(if_stmt->m_else)) {
-        s.m_else.push_back(lower_if(chained));
+        lower_if(chained, s.m_else);
     } else if (const auto* block = dynamic_cast<const BlockStmt*>(if_stmt->m_else)) {
         lower_scoped(block, s.m_else);
     }
-    return s;
+    out.push_back(std::move(s));
 }
 
 void Lowerer::lower_expression_statement(const ExprStmt* expr_stmt, std::vector<Stmt>& out) {

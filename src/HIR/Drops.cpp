@@ -692,6 +692,20 @@ private:
                 emit(out, std::move(stmt));
                 return;
             case StmtKind::Match: {
+                if (stmt.m_inspect) {
+                    // looked at in place: nothing moves, and the bindings are references (nothing of theirs to drop)
+                    eval(*stmt.m_expr, false);
+                    const Flow entry = m_flow;
+                    Flow result = dead_flow();
+                    for (MatchCase& arm : stmt.m_arms) {
+                        m_flow = entry;
+                        walk_scoped(arm.m_body, arm.m_span);
+                        result = join(result, m_flow);
+                    }
+                    m_flow = stmt.m_arms.empty() ? entry : result;
+                    emit(out, std::move(stmt));
+                    return;
+                }
                 eval(*stmt.m_expr, true);
                 const bool owned = kind(stmt.m_expr->m_type) == DropKind::Needs;
                 LocalId held = NO_LOCAL;

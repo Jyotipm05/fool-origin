@@ -50,9 +50,60 @@ fn returns_plain: not lowerable yet: 'try' returns the error to the caller, so t
 
 fn not_a_result: not lowerable yet: 'try' needs a value of type Result<T, E> (written T!E), found 'i32' (line 55)
 
-fn in_condition: not lowerable yet: 'try' can only be used in a statement that is an expression, a declaration or a return, and not in a condition, a loop head, a match arm or the right side of '&&' / '||' (there it would not run exactly once): write 'var r = try f();' first (line 60)
+fn in_condition() -> Result<i32, Small> {
+  const __try3#0: Result<i32, Small> = (call source);
+  let __try3_value#1: i32;
+  match __try3#0 {
+    Result<i32, Small>::Ok(__try3_ok#2) => {
+      (= __try3_value#1 __try3_ok#2);
+    }
+    Result<i32, Small>::Err(__try3_err#3) => {
+      return (variant Result<i32, Small>::Err __try3_err#3);
+    }
+  }
+  if (> __try3_value#1 0:i32) {
+    return (variant Result<i32, Small>::Ok 1:i32);
+  }
+  return (variant Result<i32, Small>::Ok 0:i32);
+}
 
-fn in_loop_head: not lowerable yet: 'try' can only be used in a statement that is an expression, a declaration or a return, and not in a condition, a loop head, a match arm or the right side of '&&' / '||' (there it would not run exactly once): write 'var r = try f();' first (line 67)
+fn in_loop_head() -> Result<i32, Small> {
+  while true {
+    const __try4#0: Result<i32, Small> = (call source);
+    let __try4_value#1: i32;
+    match __try4#0 {
+      Result<i32, Small>::Ok(__try4_ok#2) => {
+        (= __try4_value#1 __try4_ok#2);
+      }
+      Result<i32, Small>::Err(__try4_err#3) => {
+        return (variant Result<i32, Small>::Err __try4_err#3);
+      }
+    }
+    if (not (> __try4_value#1 0:i32)) {
+      break;
+    }
+    return (variant Result<i32, Small>::Ok 1:i32);
+  }
+  return (variant Result<i32, Small>::Ok 0:i32);
+}
 
-fn after_and: not lowerable yet: 'try' can only be used in a statement that is an expression, a declaration or a return, and not in a condition, a loop head, a match arm or the right side of '&&' / '||' (there it would not run exactly once): write 'var r = try f();' first (line 74)
-// 4 of 10 function(s) lowered
+fn after_and(flag: bool) -> Result<bool, Small> {
+  let __cond6#5: bool = flag#0;
+  if __cond6#5 {
+    const __try5#1: Result<i32, Small> = (call source);
+    let __try5_value#2: i32;
+    match __try5#1 {
+      Result<i32, Small>::Ok(__try5_ok#3) => {
+        (= __try5_value#2 __try5_ok#3);
+      }
+      Result<i32, Small>::Err(__try5_err#4) => {
+        return (variant Result<bool, Small>::Err __try5_err#4);
+      }
+    }
+    (= __cond6#5 (> __try5_value#2 0:i32));
+  }
+  return (variant Result<bool, Small>::Ok __cond6#5);
+}
+
+fn in_for_head: not lowerable yet: 'try' can only be used in a statement that is an expression, a declaration, a return, or the condition of an 'if' or 'while', and not in a 'for' head or a match arm (there it would not run exactly once): write 'var r = try f();' first (line 78)
+// 7 of 11 function(s) lowered

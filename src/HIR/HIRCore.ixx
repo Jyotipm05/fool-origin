@@ -162,6 +162,8 @@ struct Stmt {
     std::vector<Stmt> m_body;
     std::vector<Stmt> m_else;
     std::vector<MatchCase> m_arms;    ///< Match
+    bool m_inspect{false};            ///< Match: the subject is a place looked at where it is (nothing moves); each binding is a
+                                      ///< reference to its payload value. A match of patterns on an owned value tests with these.
 };
 
 struct Local {

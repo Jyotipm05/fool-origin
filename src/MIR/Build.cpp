@@ -573,7 +573,7 @@ private:
     }
 
     /// At the start of an arm: copies the payload values the pattern names out of the matched value into their locals.
-    void bind_payload(const Place& held, const hir::EnumInfo* info, const hir::MatchCase& arm) {
+    void bind_payload(const Place& held, const hir::EnumInfo* info, const hir::MatchCase& arm, bool by_address = false) {
         for (size_t slot = 0; slot < arm.m_bindings.size(); ++slot) {
             if (arm.m_bindings[slot] == hir::NO_LOCAL) continue;
             Place payload = held;
@@ -583,6 +583,14 @@ private:
             projection.m_variant = arm.m_variant;
             projection.m_index = slot;
             payload.m_projections.push_back(projection);
+            if (by_address) {
+                Rvalue address;   // an inspecting match: the binding refers to the payload, which stays in the value
+                address.m_kind = RvalueKind::AddrOf;
+                address.m_type = m_fn.m_locals[arm.m_bindings[slot]].m_type;
+                address.m_place = std::move(payload);
+                assign(local_place(arm.m_bindings[slot]), std::move(address), arm.m_span);
+                continue;
+            }
             assign(local_place(arm.m_bindings[slot]), use(read(std::move(payload))), arm.m_span);
         }
     }
@@ -590,8 +598,9 @@ private:
     /// `match`: the value is copied into a temporary, a switch picks the arm by variant, and an arm that names payload
     /// values copies them out of the temporary into its locals before its body runs.
     void lower_match(const HirStmt& s) {
-        Operand subject = spill(lower_value(*s.m_expr), s.m_span);
-        const Place held = subject.m_place;
+        // An inspecting match looks at its subject where it is: its arms bind the addresses of the payload values.
+        Operand subject = s.m_inspect ? read(place_of(*s.m_expr)) : spill(lower_value(*s.m_expr), s.m_span);
+        const Place held = s.m_inspect ? place_of(*s.m_expr) : subject.m_place;
         const hir::Type& enum_type = m_hir.m_types.get(subject.m_type);
         const hir::EnumInfo* info = m_hir.find_enum(enum_type);
 
@@ -599,7 +608,7 @@ private:
         const std::vector<BlockId> arm_blocks = switch_on_variant(subject, s.m_arms, s.m_span);
         for (size_t i = 0; i < s.m_arms.size(); ++i) {
             m_cur = arm_blocks[i];
-            bind_payload(held, info, s.m_arms[i]);
+            bind_payload(held, info, s.m_arms[i], s.m_inspect);
             lower_block(s.m_arms[i].m_body);
             jump(join);
         }

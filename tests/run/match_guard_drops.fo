@@ -1,0 +1,97 @@
+/*
+   Run test: guards, patterns inside patterns, value patterns and binding arms on enums whose payloads need a drop. Each arm is
+   tested where the value is (the guard sees the payload through a reference, a number as a copy); only the arm that matched
+   takes the payload, which is then dropped exactly once. Returns the number of mistakes found.
+*/
+// expect-exit: 0
+
+#import @std:core;
+
+var live: i32 = 0;
+
+class Token {
+    id: i32;
+    pub ctor make(this &out self, id: i32);
+    pub fn value(this &const self) -> i32;
+    dtor(this &self);
+}
+
+impl Token {
+    ctor make(id: i32) { self.id = id; live = live + 1; }
+    fn value() -> i32 { return self.id; }
+    dtor() { live = live - 1; }
+}
+
+enum Shape {
+    Circle(Token),
+    Square(Token, i32),
+    Empty,
+}
+
+enum Slot {
+    Full(Shape),
+    Named(String),
+    Hole,
+}
+
+/* a guard on a droppable payload, then the same variant unguarded, then the rest */
+fn size_of_shape(s: Shape) -> i32 {
+    match s {
+        Shape::Circle(t) if t.value() > 10 => { return 100 + t.value(); }
+        Shape::Circle(t) => { return t.value(); }
+        Shape::Square(t, 0) => { return -1; }                      // a value pattern inside, next to a droppable payload
+        Shape::Square(t, n) if n > 5 => { return t.value() * n; }  // a guard on the number (a copy)
+        Shape::Square(t, n) => { return n; }
+        _ => { return 0; }
+    }
+}
+
+/* patterns inside patterns, on an enum inside an enum, both owning tokens */
+fn classify(slot: Slot) -> i32 {
+    match slot {
+        Slot::Full(Shape::Circle(t)) if t.value() == 3 => { return 1; }
+        Slot::Full(Shape::Circle(t)) => { return 2; }
+        Slot::Full(Shape::Square(t, 4)) => { return 3; }
+        Slot::Full(other) => { return 4; }
+        Slot::Named("bob") => { return 5; }                     // a string pattern on a droppable String
+        Slot::Named(name) if name.len() > 3 => { return 6; }
+        _ => { return 7; }                                       // the rest: the value is dropped whole
+    }
+}
+
+/* a match that is a value, with a guard */
+fn as_value(s: Shape) -> i32 {
+    var n = match s {
+        Shape::Circle(t) if t.value() < 0 => 0,
+        Shape::Circle(t) => t.value(),
+        _ => 9,
+    };
+    return n;
+}
+
+fn main() -> i32 {
+    var bad: i32 = 0;
+    if (size_of_shape(Shape::Circle(Token::make(20))) != 120) { bad = bad + 1; }
+    if (size_of_shape(Shape::Circle(Token::make(4))) != 4) { bad = bad + 1; }
+    if (size_of_shape(Shape::Square(Token::make(2), 0)) != -1) { bad = bad + 1; }
+    if (size_of_shape(Shape::Square(Token::make(2), 7)) != 14) { bad = bad + 1; }
+    if (size_of_shape(Shape::Square(Token::make(2), 3)) != 3) { bad = bad + 1; }
+    if (size_of_shape(Shape::Empty) != 0) { bad = bad + 1; }
+    if (live != 0) { bad = bad + 100; }   // every token dropped once, in the arm that took it
+
+    if (classify(Slot::Full(Shape::Circle(Token::make(3)))) != 1) { bad = bad + 1; }
+    if (classify(Slot::Full(Shape::Circle(Token::make(8)))) != 2) { bad = bad + 1; }
+    if (classify(Slot::Full(Shape::Square(Token::make(1), 4))) != 3) { bad = bad + 1; }
+    if (classify(Slot::Full(Shape::Square(Token::make(1), 5))) != 4) { bad = bad + 1; }
+    if (classify(Slot::Full(Shape::Empty)) != 4) { bad = bad + 1; }
+    if (classify(Slot::Named(String::fromView("bob"))) != 5) { bad = bad + 1; }
+    if (classify(Slot::Named(String::fromView("alice"))) != 6) { bad = bad + 1; }
+    if (classify(Slot::Named(String::fromView("al"))) != 7) { bad = bad + 1; }
+    if (classify(Slot::Hole) != 7) { bad = bad + 1; }
+    if (live != 0) { bad = bad + 1000; }
+
+    if (as_value(Shape::Circle(Token::make(6))) != 6) { bad = bad + 1; }
+    if (as_value(Shape::Empty) != 9) { bad = bad + 1; }
+    if (live != 0) { bad = bad + 10000; }
+    return bad;
+}
