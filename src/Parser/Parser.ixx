@@ -46,6 +46,7 @@ class Parser {
     int m_speculation_depth{0};                    ///< >0: errors are swallowed and flagged instead
     bool m_speculation_failed{false};
     std::map<SymbolID, SymbolID> m_import_aliases;  ///< `#import {a} as {x} from ...`: `x` -> `a` for the names of types and paths of this file
+    std::map<SymbolID, SymbolID> m_import_hidden;   ///< `a` -> `x`: the original names the file may not write
     bool m_no_struct_literal{false};               ///< Inside if/while/for headers: '{' opens the body
     bool m_in_angle_list{false};                   ///< Inside '<...>': '>' closes the list, not an operator
     bool m_in_impl{false};                         ///< Parsing a method of an `impl` block (its receiver is the declaration's)
@@ -148,7 +149,8 @@ private:
     ExprNode* parse_angle_expression();
 
     void collect_import_aliases();                                    ///< reads every `#import {..} as {..}` of the file before it is parsed
-    [[nodiscard]] SymbolID unaliased(SymbolID name) const;            ///< the imported name an alias stands for (or `name` itself)
+    /// The imported name an alias stands for (or `name` itself). A name renamed by `#import {a} as {x}` is written `x`: `a` is an error.
+    [[nodiscard]] SymbolID unaliased(SymbolID name, const SourceSpan& span);
 
     // --- macros (ParserDecl.cpp): a definition is recorded in the module, a call is skipped (the expansion replaces its tokens later)
     [[nodiscard]] bool at_macro_call() const;                          ///< `$name` that is not the `$serialize` directive
@@ -189,6 +191,7 @@ private:
     FunctionDeclNode* parse_ctor_or_dtor(SymbolID owner, const std::vector<GenericArg>& owner_args, bool in_impl);
     BlueprintDeclNode* parse_blueprint();
     NamespaceDeclNode* parse_namespace(bool is_pub, bool is_pkg = false, bool is_mod = false);
+    UseDeclNode* parse_use();
     EnumDeclNode* parse_enum();
     VarDeclNode* parse_var_decl();
     void synchronize_declaration();

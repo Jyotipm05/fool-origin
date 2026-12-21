@@ -1,0 +1,8 @@
+#import geo;
+#import {perimeter} as {around} from geo;   // the rename hides 'perimeter'
+
+use nowhere::area;
+use geometry::volume;
+use geometry::area as size;                  // `use ... as` keeps 'area' too
+
+fn main() -> i32 { return size(1, 1) + area(1, 1) + around(1, 1) + perimeter(1, 1); }

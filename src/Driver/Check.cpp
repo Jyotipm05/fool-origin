@@ -230,6 +230,7 @@ std::unique_ptr<CheckedModule> check_module_group(const fool::ModuleGraphPass1& 
                               graph.import_prefix(imp->m_file, target_module.m_module));
         }
     }
+    table->apply_uses();
     table->check_selective_imports();
     auto checked = std::make_unique<CheckedModule>();
     checked->m_checker = std::make_unique<fool::TypeCheckerPass2>(*table, diag);

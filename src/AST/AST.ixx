@@ -685,6 +685,19 @@ public:
 };
 
 /**
+ * @class UseDeclNode
+ * @brief `use sh::volume;`, `use sh::volume as vol;`, `use sh::*;`, `pub use ...;`: names an imported module's names without
+ *        their prefix. It loads nothing: the path starts with the prefix of an `#import` of the module.
+ */
+class UseDeclNode : public DeclNode {
+public:
+    std::vector<SymbolID> m_path;             ///< `sh::volume` -> {sh, volume}; with `*`, only the prefix
+    bool m_star{false};                       ///< `use sh::*;`
+    SymbolID m_alias{INVALID_SYMBOL_ID};      ///< `as vol`
+    UseDeclNode() = default;
+};
+
+/**
  * @class VarDeclNode
  * @brief Represents a variable declaration, immutable binding, or compile-time constant.
  */

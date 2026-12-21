@@ -1,0 +1,5 @@
+#prefix geometry;
+
+pub struct Size { w: i32; }
+pub fn area(w: i32, h: i32) -> i32 { return w * h; }
+pub fn perimeter(w: i32, h: i32) -> i32 { return 2 * (w + h); }

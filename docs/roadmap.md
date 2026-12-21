@@ -101,6 +101,10 @@ Agreed 2026-12-20; to be written into language.md and design-modules-visibility.
 **Aliases**
 - `use a::b;`, `use a::b as c;` and `use a::*;` name a type, function, constant or namespace already in scope, in a file,
   namespace block or function body. They never load files. An alias is the same entity under another name.
+  Done 2026-12-21: `use a::b;`, `use a::b as c;`, `use a::*;` and `pub use` at the top level of a file, for names of an import
+  (`tests/project/use_forms`, `use_bad`); `pub use` names count in the uniqueness check. Not yet: `use` in a namespace block or
+  a function body, `use` of the module's own namespaces, scoping `use` to one file (it applies to the module, like `#import`),
+  and switching `stdlib/prelude.fo` to `pub use`.
 - `pub use` re-exports; a facade is `pub namespace fs { pub use file::open; pub use path::join; }`.
 - `type Grid = Vec<Vec<f64>>;` and `type Table<V> = Map<String, V>;` are transparent aliases of type expressions.
 
