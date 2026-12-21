@@ -49,6 +49,7 @@ struct Options {
     bool m_quiet{false};
     bool m_verbose{false};                 ///< `-v`: also list the platform files left out for the target
     bool m_check_borrow{false};
+    bool m_prelude{false};                 ///< `--prelude`: every file outside std imports `* from @std:prelude`
     bool m_warn_shadow{false};
     bool m_werror{false};
     bool m_dump_calls{false};

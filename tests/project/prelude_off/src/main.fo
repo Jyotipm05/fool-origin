@@ -1,0 +1,8 @@
+// The prelude is off by default: without an import, Vec is unknown.
+fn run() -> i32 {
+    var numbers: Vec<i32> = Vec<i32>::create();
+    numbers.push(4);
+    var text: String = String::create();
+    text.append("ok");
+    return numbers[0] + @static_cast<i32>(text.len());
+}

@@ -130,6 +130,7 @@ struct Manifest {
     std::string m_name;
     std::string m_version;
     std::string m_prefix;                ///< `[package] prefix`: what other packages call this one in code (empty: its name)
+    bool m_prelude{false};               ///< `[package] prelude = true`: every file of the package imports `* from @std:prelude`
     std::string m_src{"src"};            ///< what `@src:` means inside this project
     std::string m_lib{"lib"};            ///< what `@lib:` means; also the folder of a package that other projects import from
     std::string m_packages{"packages"};  ///< the project's own install folder, relative to `m_dir`

@@ -1,0 +1,1 @@
+pub struct Shape { size: i32; }                     // clashes with c.fo: both are under the package

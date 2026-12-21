@@ -741,6 +741,34 @@ size_t prefix_length(const ImportedModule& imp, const std::vector<SymbolID>& pat
 
 } // namespace
 
+std::vector<std::pair<SymbolID, const DeclNode*>> SymbolTablePass0::public_names() const {
+    std::map<SymbolID, const DeclNode*> names;
+    auto add = [&](SymbolID name, const DeclNode* decl) {
+        if (decl != nullptr && decl->m_is_active && decl->m_is_pub && name != INVALID_SYMBOL_ID) names.try_emplace(name, decl);
+    };
+    for (const auto& [key, fns] : m_functions) {
+        for (const FunctionDeclNode* fn : fns) {
+            if (fn->m_owner != INVALID_SYMBOL_ID) continue;
+            if (fn->m_namespace == INVALID_SYMBOL_ID) {
+                add(key, fn);
+            } else {
+                // a namespace is a name too: `geo` of `geo::area`
+                const std::string_view ns = text_of(fn->m_namespace);
+                add(StringInterner::get().intern(std::string(ns.substr(0, ns.find("::")))), fn);
+            }
+        }
+    }
+    for (const auto& [key, global] : m_globals) {
+        if (global->m_namespace == INVALID_SYMBOL_ID) add(key, global);
+    }
+    for (const auto& [key, decl] : m_classes) add(key, decl);
+    for (const auto& [key, decl] : m_enums) add(key, decl);
+    for (const auto& [key, decl] : m_interfaces) add(key, decl);
+    for (const auto& [key, decl] : m_rulesets) add(key, decl);
+    for (const auto& [key, decl] : m_blueprints) add(key, decl);
+    return {names.begin(), names.end()};
+}
+
 FunctionDeclNode* SymbolTablePass0::find_function(SymbolID name) const {
     auto it = m_functions.find(name);
     if (it != m_functions.end() && !it->second.empty()) return it->second.front();

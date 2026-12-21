@@ -1,0 +1,4 @@
+#import a;
+#import c;
+
+fn run() -> i32 { return geo::only_a(); }

@@ -40,8 +40,9 @@ Agreed 2026-12-20; to be written into language.md and design-modules-visibility.
   package continue the prefix (`gk::edge::deep::twice`, tested in `pkg_prefix`).
 - Done 2026-12-21: `#prefix name;` (main `.fo` only; `tests/project/prefix_not_fo`), shared prefixes, `pkg::prefix::name`, and
   no module-name qualifier outside std (`util::area()` is rejected). An unresolved `prefix::f()` call is an error. Importers
-  with template arguments now see their instantiation's table (`foolc --project`). Not yet: the uniqueness check for names
-  under one prefix.
+  with template arguments now see their instantiation's table (`foolc --project`).
+- Done 2026-12-21: the uniqueness check (`check_prefix_uniqueness`, `tests/project/prefix_clash`), run by `foolc --project`.
+  Not yet: re-exported names (`pub #import`, later `pub use`) do not count; std is exempt; `--build` and single files skip it.
 - Decided 2026-12-21: every module has a main `.fo` (declarations, and bodies too); `.fl` and platform files are optional
   extensions and `.fex` is for interop. The 402 `.fl`-only modules of the tests and `stdlib/math/math_simd` were renamed to
   `.fo`; an `impl` block with bodies is accepted in a `.fo`. Enforced: a `.fl`, `.fex`, platform file or part
@@ -80,8 +81,13 @@ Agreed 2026-12-20; to be written into language.md and design-modules-visibility.
 - Who sets the package part, strongest first: `#import ... as p;` (one file), the user's `[dependencies] shapes = { version =
   "1", prefix = "sh" }` (the whole project, stable when the owner renames), the owner's `[package] prefix`, the package name.
   The package prefix is part of the package's public interface: changing it breaks importers that rely on it.
-- An automatic prelude: every file outside the standard library gets `#import * from @std:prelude;`, a curated facade
-  (`stdlib/prelude.fo`, `pub use` of the everyday names) rather than all of `core`; `#no_prelude;` turns it off.
+- A prelude, off by default (decided 2026-12-21): `stdlib/prelude.fo` is a curated facade of the everyday names. A file
+  opts in with `#import * from @std:prelude;`; a project turns it on for all its files in `fool.toml`, and a flag turns it
+  on for single files (`foolc --prelude file.fo`). Nothing appears in a file that neither the file nor its project asked for.
+  Done 2026-12-21: `stdlib/prelude.fo`, `[package] prelude`, `--prelude` (`tests/project/prelude_on`, `prelude_off`,
+  `tests/prelude/flag.fo`). The facade uses `pub #import {...} from` until `pub use` exists.
+- Later: language editions. A version in `fool.toml` pins the language rules and the prelude's contents, so an addition or
+  a removal reaches a project only when it moves to a new edition.
 - `#import {a, b} from x;` brings exactly those names in unqualified; `#import {a} as {b} from x;` stays, for two imported
   names that collide.
 - `#import * from x;` brings every `pub` name in unqualified. `pub #import * from x;` is allowed with a warning.

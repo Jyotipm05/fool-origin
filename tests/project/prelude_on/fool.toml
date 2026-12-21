@@ -1,0 +1,5 @@
+# The prelude is off by default; this project turns it on for its files.
+[package]
+name = "prelude-app"
+version = "0.1.0"
+prelude = true
