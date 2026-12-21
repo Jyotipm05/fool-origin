@@ -101,6 +101,10 @@ The project root is the nearest folder above the file that holds a `fool.toml`, 
 - **Modules.** Each unit is a module, named by its import path from the package's source root (`src/net/util.fl` is `net:util`;
   a loose file checked on its own is the module of its stem). So `app.fl` and `util.fl` side by side are two modules and `app.fl`
   writes `#import util;`. A module that needs several files splits into parts (below).
+- **Every module has a main `.fo`** (`geo.fo`): its declarations, and its bodies too if you like. A `.fl` (more bodies),
+  a `.fex` (foreign interop), a platform file (`geo@posix.fl`) or a part only extends it; without one they are an error
+  (`'geo.fl' belongs to the module 'geo', which has no main file 'geo.fo'`). A module that exists only for some targets may
+  have only platform `.fo` files (`ffi@posix.fo`).
 - **Inside a module** the `.fo`, `.fl` and platform files see each other's declarations without importing anything, in any
   order. A module cannot import itself; imports between modules may not form a cycle. Files named by an import that were not
   indexed from a search root are loaded from disk.

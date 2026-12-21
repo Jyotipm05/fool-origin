@@ -44,7 +44,8 @@ Agreed 2026-12-20; to be written into language.md and design-modules-visibility.
   under one prefix.
 - Decided 2026-12-21: every module has a main `.fo` (declarations, and bodies too); `.fl` and platform files are optional
   extensions and `.fex` is for interop. The 402 `.fl`-only modules of the tests and `stdlib/math/math_simd` were renamed to
-  `.fo`; an `impl` block with bodies is accepted in a `.fo`. Not yet enforced: foolc still accepts a module without a `.fo` (to do: the error, and the docs' file-role section).
+  `.fo`; an `impl` block with bodies is accepted in a `.fo`. Enforced: a `.fl`, `.fex`, platform file or part
+  without its module's `.fo` is an error (`tests/project/no_main_fo`); stdlib's interop modules got a `.fo` each.
 - Unqualified imported names: 115 plain `#import x;` lines in the stdlib (30 of them `pub` re-exports), 171 in tests
   (134 files), 7 in examples; `#import @std:core;` alone appears 63 times. They keep working through the prelude
   below; and a facade such as `stdlib/core.fo` re-exports with `*`, so the warning on `pub #import * from`
