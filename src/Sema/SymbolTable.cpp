@@ -503,6 +503,12 @@ void SymbolTablePass0::register_declaration(DeclNode* decl) {
         if (!m_blueprints.emplace(blueprint->m_name, blueprint).second) redefinition("blueprint", blueprint->m_name);
     } else if (auto* en = dynamic_cast<EnumDeclNode*>(decl)) {
         if (!m_enums.emplace(en->m_name, en).second) redefinition("enum", en->m_name);
+    } else if (auto* use_decl = dynamic_cast<UseDeclNode*>(decl)) {
+        if (use_decl->m_namespace != INVALID_SYMBOL_ID) {
+            m_diag.error(use_decl->m_span, "'use' is written at the top level of a file for now, not inside a namespace");
+        } else {
+            m_use_decls.push_back(use_decl);
+        }
     } else if (auto* import_decl = dynamic_cast<ImportDeclNode*>(decl)) {
         m_import_decls.push_back(import_decl);
     } else if (auto* var = dynamic_cast<VarDeclNode*>(decl)) {
@@ -576,6 +582,7 @@ ImportedModule compose(const ImportedModule& outer, const ImportedModule& inner)
     view.m_is_pub = outer.m_is_pub;
     view.m_direct = false;
     view.m_aliases = outer.m_aliases;
+    view.m_hidden = outer.m_hidden;
     if (outer.m_selective && inner.m_selective) {
         view.m_selective = true;
         for (const std::string& name : outer.m_only) {
@@ -621,7 +628,10 @@ void SymbolTablePass0::add_import(const ImportDeclNode* decl, SymbolID module, c
     imp.m_selective = decl->m_selective;
     for (size_t i = 0; i < decl->m_names.size(); ++i) {
         imp.m_only.emplace(text_of(decl->m_names[i]));
-        if (i < decl->m_aliases.size() && decl->m_aliases[i] != INVALID_SYMBOL_ID) imp.m_aliases[decl->m_aliases[i]] = decl->m_names[i];
+        if (i < decl->m_aliases.size() && decl->m_aliases[i] != INVALID_SYMBOL_ID) {
+            imp.m_aliases[decl->m_aliases[i]] = decl->m_names[i];
+            if (decl->m_aliases[i] != decl->m_names[i]) imp.m_hidden.insert(decl->m_names[i]);
+        }
     }
     imp.m_is_pub = decl->m_is_pub;
     m_imports.push_back(imp);
@@ -631,6 +641,59 @@ void SymbolTablePass0::add_import(const ImportDeclNode* decl, SymbolID module, c
     for (const ImportedModule& inner : table->m_exports) {
         m_views.push_back(compose(imp, inner));
         if (imp.m_is_pub) m_exports.push_back(compose(imp, inner));
+    }
+}
+
+void SymbolTablePass0::apply_uses() {
+    const std::vector<ImportedModule> views = m_views;   // a `use` takes from the imports, not from another `use`
+    for (const UseDeclNode* use : m_use_decls) {
+        if (!use->m_file.empty()) m_diag.set_current_file(std::string(use->m_file));
+        const size_t prefix_size = use->m_star ? use->m_path.size() : use->m_path.size() - 1;
+        if (prefix_size == 0 || use->m_path.empty()) continue;   // the parser reported it
+        std::string prefix;
+        for (size_t i = 0; i < prefix_size; ++i) prefix += (i == 0 ? "" : "::") + std::string(text_of(use->m_path[i]));
+        const SymbolID name = use->m_star ? INVALID_SYMBOL_ID : use->m_path.back();
+        const SymbolID visible = use->m_alias != INVALID_SYMBOL_ID ? use->m_alias : name;
+        bool prefix_found = false;
+        bool name_found = use->m_star;
+        for (const ImportedModule& view : views) {
+            if (view.m_alias == INVALID_SYMBOL_ID || text_of(view.m_alias) != prefix || view.m_table == nullptr) continue;
+            prefix_found = true;
+            ImportedModule copy = view;
+            copy.m_alias = INVALID_SYMBOL_ID;
+            copy.m_strict_alias = true;
+            copy.m_qualified_only = false;
+            copy.m_is_pub = use->m_is_pub;
+            copy.m_file_cache.clear();
+            const SymbolTablePass0& table = *view.m_table;
+            if (!use->m_star) {
+                if (!view.admits_name(name, true)) continue;
+                const bool declared = table.m_functions.contains(name) || table.m_namespaces.contains(name) || table.find_local_class(name) != nullptr ||
+                                      table.find_local_enum(name) != nullptr || table.find_local_interface(name) != nullptr ||
+                                      table.find_local_ruleset(name) != nullptr || table.find_local_blueprint(name) != nullptr ||
+                                      table.find_local_global(name) != nullptr;
+                if (!declared) continue;
+                name_found = true;
+                copy.m_selective = true;
+                copy.m_only = {std::string(text_of(name))};
+                copy.m_aliases.clear();
+                copy.m_hidden.clear();
+                if (use->m_alias != INVALID_SYMBOL_ID) copy.m_aliases[use->m_alias] = name;
+                if (use->m_is_pub) m_use_exports.emplace_back(visible, use);
+            } else if (use->m_is_pub) {
+                for (const auto& [exported, decl] : table.public_names()) {
+                    if (view.admits_name(exported, true)) m_use_exports.emplace_back(exported, use);
+                }
+            }
+            m_views.push_back(copy);
+            if (use->m_is_pub) m_exports.push_back(copy);
+        }
+        if (!prefix_found) {
+            m_diag.error(use->m_span, "'" + prefix + "' is not the prefix of an import of this module; 'use' takes names from an import "
+                                      "('#import geo; use geometry::area;')");
+        } else if (!name_found) {
+            m_diag.error(use->m_span, "'" + std::string(text_of(name)) + "' is not exported under '" + prefix + "'");
+        }
     }
 }
 
@@ -766,6 +829,7 @@ std::vector<std::pair<SymbolID, const DeclNode*>> SymbolTablePass0::public_names
     for (const auto& [key, decl] : m_interfaces) add(key, decl);
     for (const auto& [key, decl] : m_rulesets) add(key, decl);
     for (const auto& [key, decl] : m_blueprints) add(key, decl);
+    for (const auto& [name, decl] : m_use_exports) names.try_emplace(name, decl);
     return {names.begin(), names.end()};
 }
 
@@ -774,6 +838,7 @@ FunctionDeclNode* SymbolTablePass0::find_function(SymbolID name) const {
     if (it != m_functions.end() && !it->second.empty()) return it->second.front();
     for (const ImportedModule& imp : m_views) {
         if (imp.m_table == nullptr) continue;
+        if (imp.hides(name)) continue;                     // `#import {print} as {lib_print}`: `print` is written `lib_print`
         const SymbolID original = imp.original_of(name);   // `#import {print} as {lib_print}`: `lib_print` is `print` there
         auto imp_it = imp.m_table->m_functions.find(original);
         if (imp_it == imp.m_table->m_functions.end()) continue;
@@ -862,8 +927,8 @@ FunctionDeclNode* SymbolTablePass0::find_method(SymbolID owner, SymbolID name) c
 #define FOOL_FIND_IN_VIEWS(MAP, NAME)                                                  \
     for (const ImportedModule& imp : m_views) {                                         \
         if (imp.m_table == nullptr) continue;                                           \
-        auto imp_it = imp.m_table->MAP.find(NAME);                                      \
-        if (imp_it != imp.m_table->MAP.end() && imp.admits(NAME, imp_it->second)) return imp_it->second; \
+        auto imp_it = imp.m_table->MAP.find(imp.original_of(NAME));                    \
+        if (imp_it != imp.m_table->MAP.end() && imp.admits(imp.original_of(NAME), imp_it->second)) return imp_it->second; \
     }
 
 const SymbolTablePass0* SymbolTablePass0::table_of(SymbolID module) const {
@@ -953,6 +1018,7 @@ VarDeclNode* SymbolTablePass0::find_global(SymbolID name) const {
     if (it != m_globals.end()) return it->second;
     for (const ImportedModule& imp : m_views) {
         if (imp.m_table == nullptr) continue;
+        if (imp.hides(name)) continue;
         const SymbolID original = imp.original_of(name);
         auto imp_it = imp.m_table->m_globals.find(original);
         if (imp_it != imp.m_table->m_globals.end() && imp.admits(original, imp_it->second)) return imp_it->second;
@@ -985,7 +1051,7 @@ bool SymbolTablePass0::is_known_global(SymbolID name) const {
     if (known_locally(*this, name)) return true;
     for (const ImportedModule& imp : m_views) {
         const SymbolID original = imp.original_of(name);
-        if (imp.m_table != nullptr && imp.admits_name(original) && known_locally(*imp.m_table, original)) return true;
+        if (imp.m_table != nullptr && !imp.hides(name) && imp.admits_name(original) && known_locally(*imp.m_table, original)) return true;
     }
     return false;
 }

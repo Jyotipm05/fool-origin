@@ -64,6 +64,7 @@ struct ImportedModule {
     bool m_selective{false};                             ///< `{a, b} from`: only `m_only` is visible
     std::set<std::string, std::less<>> m_only;
     std::map<SymbolID, SymbolID> m_aliases;              ///< `#import {a} as {x}`: `x` -> `a` (functions and variables are found under the new name)
+    std::set<SymbolID> m_hidden;                         ///< `#import {a} as {x}`: `a` is reached only as `x` (`use a as x` hides nothing)
     bool m_is_pub{false};                                ///< `pub #import`: importers of this module see it too
     bool m_direct{true};
     mutable std::unordered_map<std::string_view, bool> m_file_cache;
@@ -73,6 +74,8 @@ struct ImportedModule {
     /// qualified-only import is admitted only `through_prefix` (written `prefix::name`).
     [[nodiscard]] bool admits_name(SymbolID key, bool through_prefix = false) const;
     /// What `name` is called in the imported module: the original of an alias, else `name`.
+    [[nodiscard]] bool hides(SymbolID name) const { return m_hidden.contains(name) && !m_aliases.contains(name); }
+    /// (Types and `::` paths are renamed by the parser, which reports a hidden name; functions and globals are hidden here.)
     [[nodiscard]] SymbolID original_of(SymbolID name) const {
         const auto found = m_aliases.find(name);
         return found == m_aliases.end() ? name : found->second;
@@ -99,6 +102,8 @@ class SymbolTablePass0 {
     ConstFunctions m_const_functions;          ///< `constx fn` declared so far, for the constant expressions that follow them
     std::vector<DeclNode*> m_active_decls;     ///< Flattened, pruned declarations in source order
     std::vector<ImportDeclNode*> m_import_decls;
+    std::vector<const UseDeclNode*> m_use_decls;
+    std::vector<std::pair<SymbolID, const DeclNode*>> m_use_exports;   ///< names a `pub use` re-exports (for the uniqueness check)
     std::vector<ImportedModule> m_imports;     ///< one per resolved `#import` target
     std::vector<ImportedModule> m_views;       ///< what is visible: the imports plus what they re-export
     std::vector<ImportedModule> m_exports;     ///< what importers of this module see through its `pub #import`s
@@ -148,6 +153,8 @@ public:
                     SymbolID prefix = INVALID_SYMBOL_ID);
     /// Checks the names of every `#import {a, b} from path`: each must exist in the imported files and be usable here.
     void check_selective_imports() const;
+    /// After the imports: each `use` adds a view of an import without its prefix (`pub use`: importers see it too).
+    void apply_uses();
     /// Records in each `Path` type of this module's files the module that declares the class, struct or enum it names, looked
     /// up here. Call it once the imports are added; importers then read the type's module instead of resolving its name again.
     void resolve_type_paths() const;

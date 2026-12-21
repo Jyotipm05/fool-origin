@@ -130,6 +130,13 @@ The project root is the nearest folder above the file that holds a `fool.toml`, 
   `prefix` the importer's `fool.toml` gives the dependency (`shapes = { version = "1", prefix = "sh" }`), the `[package] prefix`
   of the package's own `fool.toml`, else the package name (`-` becomes `_`). A prefix is a name (letters, digits, `_`). The
   standard library is the exception: its names stay unqualified.
+- **`use`** names an import's names without its prefix: `use geometry::area;`, `use geometry::perimeter as edge;`,
+  `use geometry::*;` (`use ... as` keeps the original name too; `#import {a} as {x}` hides `a`, so the file writes only `x`:
+  `'Shape' is imported as 'Form' in this file; write 'Form'`).
+  It loads nothing: the path starts with the prefix of one of the module's imports, and the prefixed
+  form still works. Like `#import`, it applies to the whole module. `pub use` re-exports: `#prefix shapes; #import geo;
+  pub use geometry::*;` lets importers write `shapes::area`, and those names count in the uniqueness check. For now `use`
+  is written at the top level of a file (not in a namespace or a function body) and takes names from imports only.
 - **The prelude** (`stdlib/prelude.fo`) holds the everyday names: `Vec`, `String`, `StringView`, `IntoString`, `HashMap`,
   `Result`, `Span`, `Equatable`, `Comparable`, `Hashable`, `Default`, `From` and `Droppable`. It is off by default: a file
   imports it with `#import * from @std:prelude;`, a project turns it on for all its files with `[package] prelude = true`,

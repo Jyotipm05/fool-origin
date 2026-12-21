@@ -330,14 +330,25 @@ void Parser::collect_import_aliases() {
         size_t index = 0;
         for (at += 3; at < m_tokens.size() && m_tokens[at].m_kind != TokenKind::CloseBrace; ++at) {
             if (m_tokens[at].m_kind == TokenKind::Comma) continue;
-            if (index < names.size()) m_import_aliases[StringInterner::get().intern(std::string(m_tokens[at].m_raw_lexeme))] = names[index];
+            if (index < names.size()) {
+                const SymbolID alias = StringInterner::get().intern(std::string(m_tokens[at].m_raw_lexeme));
+                m_import_aliases[alias] = names[index];
+                if (alias != names[index]) m_import_hidden[names[index]] = alias;
+            }
             ++index;
         }
     }
 }
 
-SymbolID Parser::unaliased(SymbolID name) const {
+SymbolID Parser::unaliased(SymbolID name, const SourceSpan& span) {
     if (m_import_aliases.empty()) return name;
+    // `#import {Color} as {Colour}`: the file writes `Colour` (unless `Color` is also the alias of another name).
+    if (const auto hidden = m_import_hidden.find(name); hidden != m_import_hidden.end() && !m_import_aliases.contains(name)) {
+        error(span, "'" + std::string(StringInterner::get().resolve(name)) + "' is imported as '" +
+                    std::string(StringInterner::get().resolve(hidden->second)) + "' in this file; write '" +
+                    std::string(StringInterner::get().resolve(hidden->second)) + "'");
+        return name;
+    }
     const auto found = m_import_aliases.find(name);
     return found == m_import_aliases.end() ? name : found->second;
 }
@@ -981,6 +992,10 @@ DeclNode* Parser::parse_declaration() {
             if (!attrs.empty()) error_here("Attribute is not followed by a declaration");
             return nullptr;
         case TokenKind::Identifier:
+            if (check_identifier("use") && peek().m_kind == TokenKind::Identifier) {
+                decl = parse_use();
+                break;
+            }
             if (peek().m_kind == TokenKind::Equal && looks_like_lambda(2)) {
                 decl = parse_lambda_function_decl();
                 break;
@@ -1023,6 +1038,21 @@ DeclNode* Parser::parse_declaration() {
         decl->m_namespace = m_current_namespace;
     }
     return decl;
+}
+
+/// `use a::b;`, `use a::b as c;`, `use a::*;` (after an optional `pub`); `use` is the current token.
+UseDeclNode* Parser::parse_use() {
+    auto* node = m_arena.create<UseDeclNode>();
+    advance();   // `use`
+    node->m_path.push_back(consume(TokenKind::Identifier, "Expected a name after 'use'").m_symbol_id);
+    while (match(TokenKind::DoubleColon)) {
+        if (match(TokenKind::Star)) { node->m_star = true; break; }
+        node->m_path.push_back(consume(TokenKind::Identifier, "Expected a name or '*' after '::'").m_symbol_id);
+    }
+    if (!node->m_star && node->m_path.size() < 2) error_here("'use' names a prefix and a name: 'use sh::volume;' or 'use sh::*;'");
+    if (!node->m_star && match(TokenKind::KwAs)) node->m_alias = consume(TokenKind::Identifier, "Expected a name after 'as'").m_symbol_id;
+    consume(TokenKind::Semicolon, "Expected ';' after 'use'");
+    return node;
 }
 
 /// `namespace name { fn ...; constx ...; namespace inner { ... } }`; the keyword is already consumed. Members are
@@ -1565,7 +1595,7 @@ RulesetDeclNode* Parser::parse_ruleset() {
                 synchronize_statement();
             } else {
                 auto* owner = new_path_type();
-                owner->m_path.push_back(unaliased(advance().m_symbol_id));
+                { const Token owner_name = advance(); owner->m_path.push_back(unaliased(owner_name.m_symbol_id, owner_name.m_span)); }
                 if (check(TokenKind::Less)) owner->m_generic_args = parse_generic_args();
                 owner->m_span = span_from(item_start);
                 field.m_owner = owner;
@@ -1682,14 +1712,14 @@ ConstraintNode* Parser::parse_constraint_unary() {
         node->m_type = parse_type();
         consume(TokenKind::Colon, "Expected ':'");
         Token name = consume(TokenKind::Identifier, "Expected an interface or a ruleset after ':'");
-        node->m_name = unaliased(name.m_symbol_id);
+        node->m_name = unaliased(name.m_symbol_id, name.m_span);
         if (check(TokenKind::Less)) node->m_args = parse_generic_args();
         node->m_span = span_from(start);
         return node;
     }
     if (check(TokenKind::Identifier)) {
         auto* node = m_arena.create<ConstraintNode>(ConstraintKind::Ruleset);
-        node->m_name = unaliased(advance().m_symbol_id);
+        { const Token ruleset = advance(); node->m_name = unaliased(ruleset.m_symbol_id, ruleset.m_span); }
         if (!check(TokenKind::Less)) {
             error_here("Expected '<' and the types the condition is about, e.g. '" +
                        std::string(StringInterner::get().resolve(node->m_name)) + "<T>' (or 'T: " +
@@ -2114,7 +2144,7 @@ bool Parser::parse_match_pattern_head(MatchArm& arm) {
     while (true) {
         Token segment = consume(TokenKind::Identifier, "Expected a pattern: 'Shape::Circle', a literal value, a name or '_'");
         if (segment.m_kind != TokenKind::Identifier) return false;
-        arm.m_path.push_back(arm.m_path.empty() ? unaliased(segment.symbol_id()) : segment.symbol_id());
+        arm.m_path.push_back(arm.m_path.empty() ? unaliased(segment.symbol_id(), segment.m_span) : segment.symbol_id());
         if (!match(TokenKind::DoubleColon)) break;
     }
     if (arm.m_path.size() != 2) {

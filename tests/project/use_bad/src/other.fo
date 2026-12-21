@@ -1,0 +1,3 @@
+#prefix shapes;
+
+pub fn area() -> i32 { return 0; }   // shapes.fo re-exports geo's area under the same prefix

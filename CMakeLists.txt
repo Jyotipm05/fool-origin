@@ -272,6 +272,9 @@ if (BUILD_TESTING)
     add_project_test(foolc_project_no_main_fo no_main_fo "lone.fl:1:1: error: .lone.fl. belongs to the module .lone., which has no main file .lone.fo." "project;negative")
     # Within a package, two modules under one prefix (a `#prefix`, or none: the package's) may not export the same name.
     add_project_test(foolc_project_prefix_clash prefix_clash "b.fo:3:1: error: 'area' is exported by two modules under the prefix 'geo': 'a' and 'b'.*a.fo:3:1: note: 'area' of 'a' is declared here.*d.fo:1:1: error: 'Shape' is exported by two modules of its package: 'c' and 'd'" "project;negative")
+    # `use` names an import's names without their prefix; `pub use` re-exports them (and counts in the uniqueness check).
+    add_project_test(foolc_project_use_forms use_forms "checked 3 module.* 0 error.s." "project;positive")
+    add_project_test(foolc_project_use_bad use_bad "main.fo:4:1: error: 'nowhere' is not the prefix of an import.*main.fo:5:1: error: 'volume' is not exported under 'geometry'.*main.fo:8:68: error: call to undeclared function 'perimeter'.*shapes.fo:5:1: error: 'area' is exported by two modules under the prefix 'shapes'" "project;negative")
     # The prelude: off by default, on for a project with `[package] prelude = true`.
     add_project_test(foolc_project_prelude_on prelude_on "checked .* 0 error.s., 0 warning" "project;positive")
     add_project_test(foolc_project_prelude_off prelude_off "main.fo:3:5: error: unknown type .Vec." "project;negative")

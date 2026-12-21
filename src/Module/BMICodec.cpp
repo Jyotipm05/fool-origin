@@ -46,7 +46,7 @@ enum Tag : uint8_t {
     // statements
     StmtReturn = 1, StmtExpr, StmtDecl, StmtBlock, StmtIf, StmtWhile, StmtFor, StmtBreak, StmtContinue, StmtConditional, StmtMatch,
     // declarations
-    DeclCondBlock = 1, DeclImport, DeclVar, DeclFunction, DeclInterface, DeclClass, DeclBlueprint, DeclEnum, DeclNamespace, DeclImpl, DeclRuleset
+    DeclCondBlock = 1, DeclImport, DeclVar, DeclFunction, DeclInterface, DeclClass, DeclBlueprint, DeclEnum, DeclNamespace, DeclImpl, DeclRuleset, DeclUse
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -355,6 +355,7 @@ private:
         else if (dynamic_cast<const BlueprintDeclNode*>(d)) tag = DeclBlueprint;
         else if (dynamic_cast<const EnumDeclNode*>(d)) tag = DeclEnum;
         else if (dynamic_cast<const NamespaceDeclNode*>(d)) tag = DeclNamespace;
+        else if (dynamic_cast<const UseDeclNode*>(d)) tag = DeclUse;
         if (tag == 0) { fail(); return; }
 
         u8(tag);
@@ -423,6 +424,13 @@ private:
         case DeclNamespace: {
             const auto* n = static_cast<const NamespaceDeclNode*>(d);
             sym(n->m_name); decls(n->m_declarations);
+            break;
+        }
+        case DeclUse: {
+            const auto* n = static_cast<const UseDeclNode*>(d);
+            count(n->m_path.size());
+            for (SymbolID s : n->m_path) sym(s);
+            boolean(n->m_star); sym(n->m_alias);
             break;
         }
         case DeclImpl: {
@@ -1028,6 +1036,7 @@ private:
         case DeclBlueprint: d = m_arena.create<BlueprintDeclNode>(); break;
         case DeclEnum: d = m_arena.create<EnumDeclNode>(); break;
         case DeclNamespace: d = m_arena.create<NamespaceDeclNode>(); break;
+        case DeclUse: d = m_arena.create<UseDeclNode>(); break;
         default: fail(); return nullptr;
         }
 
@@ -1129,6 +1138,13 @@ private:
             auto* n = static_cast<NamespaceDeclNode*>(d);
             n->m_name = sym();
             n->m_declarations = decls();
+            break;
+        }
+        case DeclUse: {
+            auto* n = static_cast<UseDeclNode*>(d);
+            for (uint32_t i = 0, parts = count(4); i < parts && m_ok; ++i) n->m_path.push_back(sym());
+            n->m_star = boolean();
+            n->m_alias = sym();
             break;
         }
         case DeclImpl: {

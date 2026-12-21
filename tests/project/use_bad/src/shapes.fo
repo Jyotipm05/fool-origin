@@ -1,0 +1,5 @@
+// A facade: `pub use` re-exports geo's names under this module's prefix, so importers write `shapes::area`.
+#prefix shapes;
+#import geo;
+
+pub use geometry::*;

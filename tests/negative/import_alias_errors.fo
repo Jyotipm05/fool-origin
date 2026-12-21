@@ -6,6 +6,9 @@
 #import {value} as {one, two} from lib;                    // expect-error: 'as {...}' has more names than '{...}' has imported names
 #import {value, limit} as {same, same} from lib;           // expect-error: 'same' names two of the imports
 #import {value} as { } from lib;                           // expect-error: 'as { }' names nothing
+#import {Shape} as {Form} from lib;                        // the file writes `Form`; `Shape` is hidden
+
+fn area(s: Shape) -> i32 { return 0; }                      // expect-error: 'Shape' is imported as 'Form' in this file; write 'Form'
 
 fn main() -> i32 {
     return 0;

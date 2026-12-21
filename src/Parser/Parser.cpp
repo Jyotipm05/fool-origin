@@ -656,7 +656,7 @@ ExprNode* Parser::parse_path_expression() {
 
     if (!m_no_struct_literal && looks_like_struct_body()) {
         auto* type = new_path_type();
-        segments.front() = unaliased(segments.front());
+        segments.front() = unaliased(segments.front(), span_from(start));
         type->m_path = segments;
         type->m_generic_args = generic_args;
         type->m_span = span_from(start);
@@ -691,7 +691,7 @@ ExprNode* Parser::parse_path_expression() {
         return id;
     }
     auto* path = m_arena.create<PathExpr>();
-    segments.front() = unaliased(segments.front());   // `Alias::create()`, `Alias::Variant`
+    segments.front() = unaliased(segments.front(), span_from(start));   // `Alias::create()`, `Alias::Variant`
     path->m_segments = std::move(segments);
     path->m_generic_args = std::move(generic_args);
     path->m_span = span_from(start);
@@ -884,7 +884,10 @@ TypeNode* Parser::parse_type_without_optional(bool allow_generic_args) {
     }
 
     auto* path = new_path_type();
-    path->m_path.push_back(unaliased(advance().m_symbol_id));
+    {
+        const Token& name = advance();
+        path->m_path.push_back(unaliased(name.m_symbol_id, name.m_span));
+    }
     while (check(TokenKind::DoubleColon) && peek().m_kind == TokenKind::Identifier) {
         advance();
         path->m_path.push_back(advance().m_symbol_id);
