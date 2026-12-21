@@ -996,6 +996,10 @@ DeclNode* Parser::parse_declaration() {
                 decl = parse_use();
                 break;
             }
+            if (check_identifier("type") && peek().m_kind == TokenKind::Identifier) {
+                decl = parse_type_alias();
+                break;
+            }
             if (peek().m_kind == TokenKind::Equal && looks_like_lambda(2)) {
                 decl = parse_lambda_function_decl();
                 break;
@@ -1038,6 +1042,18 @@ DeclNode* Parser::parse_declaration() {
         decl->m_namespace = m_current_namespace;
     }
     return decl;
+}
+
+/// `type Name = T;`, `type Name<A, B> = T;` (after an optional `pub`); `type` is the current token.
+TypeAliasDeclNode* Parser::parse_type_alias() {
+    auto* node = m_arena.create<TypeAliasDeclNode>();
+    advance();   // `type`
+    node->m_name = consume(TokenKind::Identifier, "Expected the alias's name after 'type'").m_symbol_id;
+    if (check(TokenKind::Less)) node->m_type_params = parse_generic_params();
+    consume(TokenKind::Equal, "Expected '=' and a type: 'type Grid = Vec<Vec<f64>>;'");
+    node->m_type = parse_type();
+    consume(TokenKind::Semicolon, "Expected ';' after the aliased type");
+    return node;
 }
 
 /// `use a::b;`, `use a::b as c;`, `use a::*;` (after an optional `pub`); `use` is the current token.

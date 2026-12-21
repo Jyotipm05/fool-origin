@@ -1,0 +1,14 @@
+#prefix geometry;
+#import @std:core;
+
+pub struct Cell { value: i32; }
+pub type Row = Vec<Cell>;                 // the alias names a type of this module
+pub type Grid = Vec<Row>;                 // an alias of an alias
+pub type Pair<T> = Vec<T>;
+type Hidden = i32;                        // private: only this file
+
+pub fn row_of(n: i32) -> Row {
+    var row: Row = Vec<Cell>::create();
+    row.push(Cell { value: n });
+    return row;
+}

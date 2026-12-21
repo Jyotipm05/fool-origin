@@ -685,6 +685,19 @@ public:
 };
 
 /**
+ * @class TypeAliasDeclNode
+ * @brief `type Grid = Vec<Vec<f64>>;`, `type Table<V> = HashMap<String, V>;`: a transparent alias. Every `Path` type that names
+ *        it is replaced by its type (the parameters by the arguments) when the module's types are resolved.
+ */
+class TypeAliasDeclNode : public DeclNode {
+public:
+    SymbolID m_name{INVALID_SYMBOL_ID};
+    std::vector<GenericParam> m_type_params;
+    TypeNode* m_type{nullptr};
+    TypeAliasDeclNode() = default;
+};
+
+/**
  * @class UseDeclNode
  * @brief `use sh::volume;`, `use sh::volume as vol;`, `use sh::*;`, `pub use ...;`: names an imported module's names without
  *        their prefix. It loads nothing: the path starts with the prefix of an `#import` of the module.

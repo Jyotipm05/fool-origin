@@ -192,6 +192,7 @@ private:
     BlueprintDeclNode* parse_blueprint();
     NamespaceDeclNode* parse_namespace(bool is_pub, bool is_pkg = false, bool is_mod = false);
     UseDeclNode* parse_use();
+    TypeAliasDeclNode* parse_type_alias();
     EnumDeclNode* parse_enum();
     VarDeclNode* parse_var_decl();
     void synchronize_declaration();

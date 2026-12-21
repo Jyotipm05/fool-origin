@@ -275,6 +275,9 @@ if (BUILD_TESTING)
     # `use` names an import's names without their prefix; `pub use` re-exports them (and counts in the uniqueness check).
     add_project_test(foolc_project_use_forms use_forms "checked 3 module.* 0 error.s." "project;positive")
     add_project_test(foolc_project_use_bad use_bad "main.fo:4:1: error: 'nowhere' is not the prefix of an import.*main.fo:5:1: error: 'volume' is not exported under 'geometry'.*main.fo:8:68: error: call to undeclared function 'perimeter'.*shapes.fo:5:1: error: 'area' is exported by two modules under the prefix 'shapes'" "project;negative")
+    # `type` aliases are transparent, through a prefix and with parameters.
+    add_project_test(foolc_project_type_alias type_alias "checked .* 0 error.s." "project;positive")
+    add_project_test(foolc_project_type_alias_bad type_alias_bad "main.fo:4:13: error: the type alias 'Loop' stands for itself.*main.fo:9:12: error: the type alias 'Box' takes 1 type argument.s., not 0.*main.fo:10:12: error: the type alias 'Hidden' is private to 'geo.fo'" "project;negative")
     # The prelude: off by default, on for a project with `[package] prelude = true`.
     add_project_test(foolc_project_prelude_on prelude_on "checked .* 0 error.s., 0 warning" "project;positive")
     add_project_test(foolc_project_prelude_off prelude_off "main.fo:3:5: error: unknown type .Vec." "project;negative")

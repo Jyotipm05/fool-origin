@@ -503,6 +503,12 @@ void SymbolTablePass0::register_declaration(DeclNode* decl) {
         if (!m_blueprints.emplace(blueprint->m_name, blueprint).second) redefinition("blueprint", blueprint->m_name);
     } else if (auto* en = dynamic_cast<EnumDeclNode*>(decl)) {
         if (!m_enums.emplace(en->m_name, en).second) redefinition("enum", en->m_name);
+    } else if (auto* alias = dynamic_cast<TypeAliasDeclNode*>(decl)) {
+        if (alias->m_namespace != INVALID_SYMBOL_ID) {
+            m_diag.error(alias->m_span, "'type' is written at the top level of a file for now, not inside a namespace");
+        } else if (!m_type_aliases.try_emplace(alias->m_name, alias).second) {
+            m_diag.error(alias->m_span, "the type alias '" + std::string(text_of(alias->m_name)) + "' is declared twice");
+        }
     } else if (auto* use_decl = dynamic_cast<UseDeclNode*>(decl)) {
         if (use_decl->m_namespace != INVALID_SYMBOL_ID) {
             m_diag.error(use_decl->m_span, "'use' is written at the top level of a file for now, not inside a namespace");
@@ -671,7 +677,7 @@ void SymbolTablePass0::apply_uses() {
                 const bool declared = table.m_functions.contains(name) || table.m_namespaces.contains(name) || table.find_local_class(name) != nullptr ||
                                       table.find_local_enum(name) != nullptr || table.find_local_interface(name) != nullptr ||
                                       table.find_local_ruleset(name) != nullptr || table.find_local_blueprint(name) != nullptr ||
-                                      table.find_local_global(name) != nullptr;
+                                      table.find_local_global(name) != nullptr || table.find_local_type_alias(name) != nullptr;
                 if (!declared) continue;
                 name_found = true;
                 copy.m_selective = true;
@@ -728,7 +734,8 @@ void SymbolTablePass0::check_selective_imports() const {
                                               static_cast<const DeclNode*>(table.find_local_interface(name)),
                                               static_cast<const DeclNode*>(table.find_local_ruleset(name)),
                                               static_cast<const DeclNode*>(table.find_local_blueprint(name)),
-                                              static_cast<const DeclNode*>(table.find_local_global(name))}) {
+                                              static_cast<const DeclNode*>(table.find_local_global(name)),
+                                              static_cast<const DeclNode*>(table.find_local_type_alias(name))}) {
                     if (hit_exists || other == nullptr || !view->admits_file(other->m_file)) continue;
                     hit_exists = true;
                     hit_decl = other;
@@ -829,6 +836,7 @@ std::vector<std::pair<SymbolID, const DeclNode*>> SymbolTablePass0::public_names
     for (const auto& [key, decl] : m_interfaces) add(key, decl);
     for (const auto& [key, decl] : m_rulesets) add(key, decl);
     for (const auto& [key, decl] : m_blueprints) add(key, decl);
+    for (const auto& [key, decl] : m_type_aliases) add(key, decl);
     for (const auto& [name, decl] : m_use_exports) names.try_emplace(name, decl);
     return {names.begin(), names.end()};
 }
@@ -968,10 +976,71 @@ EnumDeclNode* SymbolTablePass0::find_enum(SymbolID name, SymbolID module) const 
     return found != nullptr ? found : find_enum(name);
 }
 
-void SymbolTablePass0::resolve_type_paths() const {
-    for (const ModuleAST* file : m_files) {
-        for (TypeNode* type : file->m_type_paths) {
-            if (type->m_decl_module != INVALID_SYMBOL_ID || type->m_path.empty()) continue;
+TypeAliasDeclNode* SymbolTablePass0::find_type_alias(SymbolID name) const {
+    auto it = m_type_aliases.find(name);
+    if (it != m_type_aliases.end()) return it->second;
+    FOOL_FIND_IN_VIEWS(m_type_aliases, name)
+    return nullptr;
+}
+
+const TypeAliasDeclNode* SymbolTablePass0::alias_named_by(const TypeNode* type) const {
+    if (type->m_kind != TypeNodeKind::Path || type->m_path.empty() || type->m_decl_module != INVALID_SYMBOL_ID) return nullptr;
+    const SymbolID name = type->m_path.back();
+    if (type->m_path.size() == 1) return find_type_alias(name);
+    for (const ImportedModule& imp : m_views) {   // `geo::Grid`
+        if (imp.m_table == nullptr || prefix_length(imp, type->m_path) + 1 != type->m_path.size()) continue;
+        const TypeAliasDeclNode* alias = imp.m_table->find_local_type_alias(name);
+        if (alias != nullptr && imp.admits(name, alias, true)) return alias;
+    }
+    return nullptr;
+}
+
+TypeNode* SymbolTablePass0::copy_type(const TypeNode* type, const std::map<SymbolID, const TypeNode*>& arguments) const {
+    if (type == nullptr) return nullptr;
+    if (type->m_kind == TypeNodeKind::Path && type->m_path.size() == 1 && type->m_generic_args.empty()) {
+        const auto argument = arguments.find(type->m_path.front());
+        if (argument != arguments.end()) return copy_type(argument->second, {});   // a parameter of the alias
+    }
+    auto copy = std::make_unique<TypeNode>(*type);
+    for (GenericArg& arg : copy->m_generic_args) arg.m_type = copy_type(arg.m_type, arguments);
+    copy->m_inner = copy_type(type->m_inner, arguments);
+    for (TypeNode*& param : copy->m_param_types) param = copy_type(param, arguments);
+    m_alias_nodes.push_back(std::move(copy));
+    return m_alias_nodes.back().get();
+}
+
+void SymbolTablePass0::expand_and_resolve(TypeNode* type, const std::string& file, int depth) const {
+    if (type == nullptr) return;
+    if (type->m_kind == TypeNodeKind::Path) {
+        while (const TypeAliasDeclNode* alias = alias_named_by(type)) {
+            const std::string name(text_of(alias->m_name));
+            if (++depth > 32) {
+                m_diag.error(type->m_span, "the type alias '" + name + "' stands for itself (directly or through other aliases)");
+                return;
+            }
+            if (const SymbolTablePass0* owner = table_of(alias->m_module); owner != nullptr && owner != this && !owner->is_accessible(alias, file)) {
+                m_diag.error(type->m_span, "the type alias '" + name + "' is private to '" +
+                                           std::filesystem::path(std::string(alias->m_file)).filename().string() + "'; declare it `pub` to use it from another module");
+                return;
+            }
+            std::vector<const TypeNode*> given;
+            for (const GenericArg& arg : type->m_generic_args) {
+                if (arg.m_type != nullptr) given.push_back(arg.m_type);
+            }
+            if (given.size() != alias->m_type_params.size() || given.size() != type->m_generic_args.size()) {
+                m_diag.error(type->m_span, "the type alias '" + name + "' takes " + std::to_string(alias->m_type_params.size()) +
+                                           " type argument(s), not " + std::to_string(type->m_generic_args.size()));
+                return;
+            }
+            std::map<SymbolID, const TypeNode*> arguments;
+            for (size_t i = 0; i < given.size(); ++i) arguments[alias->m_type_params[i].m_name] = given[i];
+            const TypeNode* expanded = copy_type(alias->m_type, arguments);
+            if (expanded == nullptr) return;
+            const SourceSpan written = type->m_span;
+            *type = *expanded;   // transparent: from here on the type is what the alias stands for
+            type->m_span = written;
+        }
+        if (type->m_kind == TypeNodeKind::Path && type->m_decl_module == INVALID_SYMBOL_ID && !type->m_path.empty()) {
             const SymbolID name = type->m_path.back();
             const DeclNode* decl = nullptr;
             if (type->m_path.size() >= 2) {
@@ -986,9 +1055,19 @@ void SymbolTablePass0::resolve_type_paths() const {
             }
             if (decl == nullptr) decl = find_class(name);
             if (decl == nullptr) decl = find_enum(name);
-            if (decl == nullptr) continue;
-            type->m_decl_module = decl->m_module;   // the same module HIR gives the type (INVALID when the declaration has none)
+            if (decl != nullptr) type->m_decl_module = decl->m_module;   // the same module HIR gives the type (INVALID when the declaration has none)
         }
+    }
+    for (const GenericArg& arg : type->m_generic_args) expand_and_resolve(arg.m_type, file, depth);
+    expand_and_resolve(type->m_inner, file, depth);
+    for (TypeNode* param : type->m_param_types) expand_and_resolve(param, file, depth);
+}
+
+void SymbolTablePass0::resolve_type_paths() const {
+    for (const ModuleAST* file : m_files) {
+        const std::string path = file->m_declarations.empty() ? std::string() : std::string(file->m_declarations.front()->m_file);
+        if (!path.empty()) m_diag.set_current_file(path);
+        for (TypeNode* type : file->m_type_paths) expand_and_resolve(type, path, 0);
     }
 }
 

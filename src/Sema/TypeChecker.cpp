@@ -227,8 +227,9 @@ namespace fool {
             case TypeNodeKind::Path: {
                 if (type->m_path.empty()) return;
                 const SymbolID name = type->m_path.back();
-                const DeclNode *decl = m_pass0.find_class(name);
-                if (decl == nullptr) decl = m_pass0.find_enum(name);
+                // A path resolved where it was written (an expanded `type` alias, `geo::Cell`) is found in that module.
+                const DeclNode *decl = type->m_decl_module != INVALID_SYMBOL_ID ? m_pass0.find_class(name, type->m_decl_module) : m_pass0.find_class(name);
+                if (decl == nullptr) decl = type->m_decl_module != INVALID_SYMBOL_ID ? m_pass0.find_enum(name, type->m_decl_module) : m_pass0.find_enum(name);
                 if (decl == nullptr) decl = m_pass0.find_interface(name);
                 if (decl == nullptr) decl = m_pass0.find_ruleset(name);
                 if (decl == nullptr) decl = m_pass0.find_blueprint(name);
@@ -238,7 +239,8 @@ namespace fool {
                                           }));
                 if (decl != nullptr && !is_parameter) check_access(decl, span, "type", name_of(name));
                 // With every module loaded, a type that is nothing at all is an error (before, it surfaced as a failure to lower).
-                if (m_strict_types && decl == nullptr && !is_parameter && type->m_path.size() == 1 && !is_primitive_type_name(text_of(name))) {
+                if (m_strict_types && decl == nullptr && !is_parameter && type->m_path.size() == 1 && !is_primitive_type_name(text_of(name)) &&
+                    m_pass0.find_type_alias(name) == nullptr) {   // an alias that did not expand was reported where it was resolved
                     m_diag.error(span, "unknown type '" + name_of(name) + "'");
                 }
                 for (const GenericArg &arg: type->m_generic_args) check_type_access(arg.m_type, span, generics_of);

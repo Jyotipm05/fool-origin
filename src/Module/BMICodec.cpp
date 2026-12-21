@@ -46,7 +46,7 @@ enum Tag : uint8_t {
     // statements
     StmtReturn = 1, StmtExpr, StmtDecl, StmtBlock, StmtIf, StmtWhile, StmtFor, StmtBreak, StmtContinue, StmtConditional, StmtMatch,
     // declarations
-    DeclCondBlock = 1, DeclImport, DeclVar, DeclFunction, DeclInterface, DeclClass, DeclBlueprint, DeclEnum, DeclNamespace, DeclImpl, DeclRuleset, DeclUse
+    DeclCondBlock = 1, DeclImport, DeclVar, DeclFunction, DeclInterface, DeclClass, DeclBlueprint, DeclEnum, DeclNamespace, DeclImpl, DeclRuleset, DeclUse, DeclTypeAlias
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -356,6 +356,7 @@ private:
         else if (dynamic_cast<const EnumDeclNode*>(d)) tag = DeclEnum;
         else if (dynamic_cast<const NamespaceDeclNode*>(d)) tag = DeclNamespace;
         else if (dynamic_cast<const UseDeclNode*>(d)) tag = DeclUse;
+        else if (dynamic_cast<const TypeAliasDeclNode*>(d)) tag = DeclTypeAlias;
         if (tag == 0) { fail(); return; }
 
         u8(tag);
@@ -431,6 +432,11 @@ private:
             count(n->m_path.size());
             for (SymbolID s : n->m_path) sym(s);
             boolean(n->m_star); sym(n->m_alias);
+            break;
+        }
+        case DeclTypeAlias: {
+            const auto* n = static_cast<const TypeAliasDeclNode*>(d);
+            sym(n->m_name); generic_params(n->m_type_params); type(n->m_type);
             break;
         }
         case DeclImpl: {
@@ -1037,6 +1043,7 @@ private:
         case DeclEnum: d = m_arena.create<EnumDeclNode>(); break;
         case DeclNamespace: d = m_arena.create<NamespaceDeclNode>(); break;
         case DeclUse: d = m_arena.create<UseDeclNode>(); break;
+        case DeclTypeAlias: d = m_arena.create<TypeAliasDeclNode>(); break;
         default: fail(); return nullptr;
         }
 
@@ -1145,6 +1152,13 @@ private:
             for (uint32_t i = 0, parts = count(4); i < parts && m_ok; ++i) n->m_path.push_back(sym());
             n->m_star = boolean();
             n->m_alias = sym();
+            break;
+        }
+        case DeclTypeAlias: {
+            auto* n = static_cast<TypeAliasDeclNode*>(d);
+            n->m_name = sym();
+            n->m_type_params = generic_params();
+            n->m_type = type();
             break;
         }
         case DeclImpl: {
