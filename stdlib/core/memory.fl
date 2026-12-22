@@ -31,7 +31,7 @@ impl ArenaAllocator {
     }
 }
 
-impl Allocator for ArenaAllocator {
+impl ArenaAllocator {
     fn allocate(this &self, bytes: usize, alignment: usize) -> *u8 {
         var aligned_offset = (self.offset + alignment - 1) & !(alignment - 1);
         if (aligned_offset + bytes > self.capacity) {

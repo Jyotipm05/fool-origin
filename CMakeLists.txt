@@ -268,7 +268,6 @@ if (BUILD_TESTING)
     add_project_test(foolc_project_parts_args_error parts_args_error "http.impl.fl:6:12: error: .*not_declared.*note: errors above occurred in instantiation 'net:http<FAST=1>@[^']*' .in its part 'net:http\\[impl\\]'" "project;negative")
     # An interface (.fo) without an implementation file (.fl) is valid; calls across the import are still type-checked.
     add_project_test(foolc_project_interface_only interface_only "2 module.s. from 2 file.s.*, 0 error" "project;positive")
-    add_project_test(foolc_project_impl_decl_in_fl impl_decl_in_fl "shape.fl:2:1: error: .impl Marker for Square;. declares the promise in a .fo" "project;negative")
     # Every module has a main `.fo`; a `.fl`, `.fex`, platform file or part only extends it.
     add_project_test(foolc_project_no_main_fo no_main_fo "lone.fl:1:1: error: .lone.fl. belongs to the module .lone., which has no main file .lone.fo." "project;negative")
     # Within a package, two modules under one prefix (a `#prefix`, or none: the package's) may not export the same name.
@@ -317,9 +316,9 @@ if (BUILD_TESTING)
     # Path imports: roots (@src, @lib, @sup, @std, relative), `{a, b} from`, `pub #import`, files loaded on demand.
     add_project_test(foolc_project_import_forms import_forms "checked [0-9]+ module.s. from [0-9]+ file.s. for linux-x86_64 .0 instantiation.s.., 0 error" "project;positive")
     add_project_test(foolc_project_import_lazy lazy/app "2 module.s. from 2 file.s.*, 0 error" "project;positive")
-    # `impl I for T` coherence: a .fo declaration needs its block; the orphan rule keeps std's types and interfaces to std.
-    add_project_test(foolc_project_impl_missing_block impl_coherence "shapes.fo:[0-9]+:[0-9]+: error: 'impl Shape for Circle;' is declared, but no 'impl Shape for Circle [{] ... [}]' block" "project;negative")
-    add_project_test(foolc_project_impl_orphan impl_coherence "main.fo:[0-9]+:[0-9]+: error: 'impl Default for i32' must be written in the package of the interface 'Default' [(]the standard library[)] or of the type 'i32' [(]the standard library[)], not in this program" "project;negative")
+    # `impl T { ... }` and `fn T::name` belong to the module that declares the class or struct.
+    add_project_test(foolc_project_impl_other_module impl_coherence "main.fo:9:[0-9]+: error: 'area' cannot be a member of 'Square', which belongs to another module" "project;negative")
+    add_project_test(foolc_project_impl_std_type impl_coherence "main.fo:12:[0-9]+: error: 'total' cannot be a member of 'Vec', which belongs to another module" "project;negative")
     add_project_test(foolc_project_import_missing_name import_names "'nothing' is not declared in 'math'" "project;negative")
     add_project_test(foolc_project_import_private_name import_names "'hidden' is private to 'math.fo'" "project;negative")
     add_project_test(foolc_project_import_not_selected import_names "main.fo:6:[0-9]+: error: .*'mul'" "project;negative")
@@ -353,13 +352,13 @@ if (BUILD_TESTING)
     add_package_test(foolc_pkg_vis_macro pkg_vis_macro "main.fo:6:12: error: unknown macro '.area_twice' .*`pkg` in a module of this package" "project;packages;negative")
     # A member is never more visible than its type; the functions of an `impl` of a `pkg` interface are package-only (classes and enums).
     add_package_test(foolc_pkg_type_ok pkg_type_ok "checked 2 module.s. from 2 file.s.*, 0 error" "project;packages;positive")
-    add_package_test(foolc_pkg_type_bad pkg_type_bad "7 error.*main.fo:8:12: error: field 'value' of 'Hidden' is visible only in its package, because the class 'Hidden' is written `pkg`.*main.fo:8:27: error: method 'Hidden::twice' is visible only in its package.*main.fo:8:44: error: method 'Shape::rawSide' keeps the promise of 'pkg interface Internals' and is visible only in its package.*main.fo:8:62: error: field 'n' of 'Cell' is visible only in its module 'type_app:util', because the class 'Cell' is written `mod`.*main.fo:8:71: error: method 'Cell::get' is visible only in its module 'type_app:util'.*main.fo:14:12: error: method 'Kind::rawSide' keeps the promise of 'pkg interface Internals'.*main.fo:14:26: error: method 'Secret::code' is visible only in its package, because the enum 'Secret' is written `pkg`" "project;packages;negative")
+    add_package_test(foolc_pkg_type_bad pkg_type_bad "5 error.*main.fo:8:12: error: field 'value' of 'Hidden' is visible only in its package, because the class 'Hidden' is written `pkg`.*main.fo:8:27: error: method 'Hidden::twice' is visible only in its package.*main.fo:8:44: error: method 'Shape::rawSide' is visible only in its package.*main.fo:8:62: error: field 'n' of 'Cell' is visible only in its module 'type_app:util', because the class 'Cell' is written `mod`.*main.fo:8:71: error: method 'Cell::get' is visible only in its module 'type_app:util'" "project;packages;negative")
     # D5: `#friend` / `#grant` are removed; `pkg` members and a `pkg interface` open a type to the other modules of its package.
     add_package_test(foolc_pkg_iface_ok pkg_iface_ok "checked 3 module.s. from 3 file.s.*, 0 error" "project;packages;positive")
     add_package_test(foolc_pkg_iface_bad_private pkg_iface_bad "main.fo:8:22: error: field 'id' of 'Token' is private" "project;packages;negative")
     add_package_test(foolc_pkg_iface_bad_pkg_field pkg_iface_bad "main.fo:8:29: error: field 'tag' of 'Token' is visible only in its package" "project;packages;negative")
     add_package_test(foolc_pkg_iface_bad_pkg_method pkg_iface_bad "main.fo:8:37: error: method 'Token::label' is visible only in its package" "project;packages;negative")
-    add_package_test(foolc_pkg_iface_bad_iface pkg_iface_bad "main.fo:8:49: error: method 'Token::secret' keeps the promise of 'pkg interface TokenInternals'" "project;packages;negative")
+    add_package_test(foolc_pkg_iface_bad_iface pkg_iface_bad "main.fo:8:49: error: method 'Token::secret' is visible only in its package" "project;packages;negative")
     add_package_test(foolc_pkg_iface_bad_function pkg_iface_bad "main.fo:8:62: error: .*function 'helper'" "project;packages;negative")
     add_package_test(foolc_pkg_global pkg_global "collections:.*pkg_global/collection.*mathx 2 -> tests/project/pkg_global/collection/mathx.*localtool [*] -> tests/project/pkg_global/packages/localtool.*checked 3 module.s. from 3 file.s.*, 0 error" "project;packages;positive")
     add_package_test(foolc_pkg_override pkg_override "tools -> tests/project/pkg_override/checkout/tools.*checked 2 module.s. from 2 file.s.*, 0 error" "project;packages;positive")
@@ -491,7 +490,7 @@ if (BUILD_TESTING)
     fool_case(llvm fail "a hash map key must be Hashable"
               @FOOLC@ --build "${CMAKE_SOURCE_DIR}/tests/build_fail/hashmap_key.fo"
               -o "${CMAKE_BINARY_DIR}/tests_llvm/hashmap_key${CMAKE_EXECUTABLE_SUFFIX}"
-              EXTRA "type 'Plain' does not implement interface 'Hashable', which 'K' of")
+              EXTRA "type 'Plain' does not meet ruleset 'Hashable', which 'K' of")
     # `for (x in v)` over a `Vec`: `&x` needs a mutable `Vec`, and the read-only forms (and `constIter()`'s `next()`) never change an element.
     foreach(FOR_IN_ERROR "for_in_vec.fo:10:[0-9]+: error: cannot loop with '&x' over 'Vec': it is read-only here"
                          "for_in_vec.fo:18:[0-9]+: error: cannot assign through 'x': it is a const reference"

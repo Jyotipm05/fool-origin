@@ -59,25 +59,45 @@ std::vector<TypeId> Lowerer::lower_type_arguments(const DeclNode* owner, const s
     return args;
 }
 
-SymbolID Lowerer::impl_owner_name(TypeId type) const {
-    const Type& shape = ty(type);
-    if (shape.m_kind != TypeKind::Named) return StringInterner::get().intern(m_module.m_types.text(type));
-    if (const ClassInstance* instance = m_module.find_instance(shape.m_name)) return instance->m_decl->m_name;
-    return shape.m_name;
+bool Lowerer::implements(TypeId type, const InterfaceDeclNode* interface, const std::vector<TypeId>& args) {
+    const Type shape = ty(type);   // a copy: lowering the arguments of an interface may add types
+    if (shape.m_kind == TypeKind::Reference || shape.m_kind == TypeKind::Pointer) return implements(shape.m_inner, interface, args);
+    if (shape.m_kind != TypeKind::Named) {
+        const std::string rule = name_of(interface->m_name);
+        return rule == "Equatable" || rule == "Comparable" || rule == "Numeric" || rule == "Droppable";   // what the language gives its scalars
+    }
+    const std::optional<ClassView> view = lookup_class(type);
+    if (!view.has_value()) return false;
+    const ClassDeclNode* cls = view->m_decl;
+    Bindings bindings = view->m_bindings;
+    for (int depth = 0; cls != nullptr && depth < 64; ++depth) {   // what the base class promises, the derived class keeps
+        const ContextScope context(*this, cls);
+        const SubstScope scope(*this, bindings);
+        for (const TypeNode* entry : cls->m_interfaces) {
+            if (m_pass0->header_interface(entry) != interface) continue;
+            bool same = true;
+            for (size_t k = 0; k < args.size() && k < entry->m_generic_args.size(); ++k) {
+                same = same && entry->m_generic_args[k].m_type != nullptr && lower_type(entry->m_generic_args[k].m_type) == args[k];
+            }
+            if (same) return true;
+        }
+        cls = m_pass0->base_class(cls);
+        bindings.clear();   // a base class is not generic
+    }
+    return false;
 }
 
-bool Lowerer::implements(TypeId type, SymbolID interface) const {
-    const Type& shape = ty(type);
-    if (shape.m_kind == TypeKind::Reference || shape.m_kind == TypeKind::Pointer) return implements(shape.m_inner, interface);
-    const SymbolID owner = impl_owner_name(type);
-    for (const ModuleContext& context : m_contexts) {
-        for (const ImplDeclNode* impl : context.m_pass0->impls()) {
-            if (impl->m_interface == interface && impl->m_owner == owner) return true;
-        }
-    }
-    if (shape.m_kind == TypeKind::Named) return false;
-    const std::string rule = name_of(interface);
-    return rule == "Equatable" || rule == "Comparable" || rule == "Numeric" || rule == "Droppable";   // what the language gives its scalars
+std::optional<bool> Lowerer::builtin_ruleset(std::string_view name, const std::vector<TypeId>& types) const {
+    if (name == "Implements" || builtin_ruleset_arity(name) == 0 || types.size() != builtin_ruleset_arity(name)) return std::nullopt;
+    const Type& type = ty(types.front());
+    const std::string text = m_module.m_types.text(types.front());
+    const bool character = type.m_kind == TypeKind::Int && text.starts_with("char");
+    if (name == "IsSame") return types[0] == types[1];
+    if (name == "IsInteger") return type.m_kind == TypeKind::Int && !character;
+    if (name == "IsChar") return character;
+    if (name == "IsFloat") return type.m_kind == TypeKind::Float;
+    if (name == "IsBool") return type.m_kind == TypeKind::Bool;
+    return type.m_kind == TypeKind::Pointer;
 }
 
 void Lowerer::require_bounds(const std::vector<GenericParam>& params, const std::vector<TypeId>& args, const std::string& what, SourceSpan span) {
@@ -102,11 +122,26 @@ void Lowerer::require_bounds(const std::vector<GenericParam>& params, const std:
             }
             continue;
         }
-        const SymbolID interface = bound->m_path.back();
-        if (m_pass0->find_interface(interface) == nullptr) continue;
-        if (!implements(args[k], interface)) {
-            fail("type '" + m_module.m_types.text(args[k]) + "' does not implement interface '" + name_of(interface) + "', which '" + name_of(params[k].m_name) +
-                     "' of " + what + " requires (write 'impl " + name_of(interface) + " for " + m_module.m_types.text(args[k]) + " { ... }')",
+        const InterfaceDeclNode* interface = m_pass0->header_interface(bound);
+        if (interface == nullptr) {
+            if (const std::optional<bool> met = builtin_ruleset(name_of(bound->m_path.back()), {args[k]}); met.has_value() && !*met) {
+                fail("type '" + m_module.m_types.text(args[k]) + "' does not meet ruleset '" + type_to_string(bound) + "', which '" + name_of(params[k].m_name) + "' of " +
+                         what + " requires", span);
+            }
+            continue;
+        }
+        std::vector<TypeId> interface_args;
+        {
+            Bindings earlier;
+            for (size_t j = 0; j < params.size() && j < args.size(); ++j) earlier[params[j].m_name] = args[j];
+            const SubstScope scope(*this, std::move(earlier));
+            for (const GenericArg& arg : bound->m_generic_args) {
+                if (arg.m_type != nullptr) interface_args.push_back(lower_type(arg.m_type));
+            }
+        }
+        if (!implements(args[k], interface, interface_args)) {
+            fail("type '" + m_module.m_types.text(args[k]) + "' does not implement interface '" + type_to_string(bound) + "', which '" + name_of(params[k].m_name) +
+                     "' of " + what + " requires" + interface_advice(args[k], type_to_string(bound)),
                  span);
         }
     }
@@ -134,16 +169,19 @@ std::string Lowerer::constraint_text(const ConstraintNode* c) {
 
 bool Lowerer::satisfies_named(SymbolID name, const std::vector<TypeId>& types, std::string& why, SourceSpan span) {
     if (const RulesetDeclNode* ruleset = m_pass0->find_ruleset(name)) return satisfies_ruleset(ruleset, types, why);
-    if (m_pass0->find_interface(name) != nullptr) {
-        if (types.empty()) {
-            why = "interface '" + name_of(name) + "' needs the type that implements it";
-            return false;
-        }
-        if (implements(types.front(), name)) return true;
+    if (const InterfaceDeclNode* interface = m_pass0->find_interface(name)) {   // `T: Shape`, `T: Convert<i32>`
+        if (types.empty()) fail("interface '" + name_of(name) + "' needs the type that implements it", span);
+        if (implements(types.front(), interface, std::vector<TypeId>(types.begin() + 1, types.end()))) return true;
         why = "type '" + m_module.m_types.text(types.front()) + "' does not implement interface '" + name_of(name) + "'";
         return false;
     }
-    fail("'" + name_of(name) + "' is neither a ruleset nor an interface", span);
+    if (const std::optional<bool> met = builtin_ruleset(name_of(name), types); met.has_value()) {
+        if (*met) return true;
+        if (types.size() == 2) why = "'" + m_module.m_types.text(types[0]) + "' and '" + m_module.m_types.text(types[1]) + "' are different types";
+        else why = "it is '" + m_module.m_types.text(types.front()) + "'";
+        return false;
+    }
+    fail("'" + name_of(name) + "' is not a ruleset", span);
 }
 
 bool Lowerer::satisfies(const ConstraintNode* c, std::string& why) {
@@ -159,6 +197,22 @@ bool Lowerer::satisfies(const ConstraintNode* c, std::string& why) {
     switch (c->m_kind) {
         case ConstraintKind::Ruleset: {
             std::string inner;
+            if (m_pass0->find_ruleset(c->m_name) == nullptr) {
+                if (m_pass0->find_interface(c->m_name) != nullptr) {
+                    fail("'" + name_of(c->m_name) + "' is an interface, not a ruleset: write 'Implements<" +
+                             (c->m_args.empty() || c->m_args.front().m_type == nullptr ? std::string("T") : type_to_string(c->m_args.front().m_type)) + ", " + name_of(c->m_name) + ">'", c->m_span);
+                }
+                if (name_of(c->m_name) == "Implements") {
+                    if (c->m_args.size() != 2 || c->m_args[0].m_type == nullptr || c->m_args[1].m_type == nullptr) fail("'Implements' takes a type and an interface", c->m_span);
+                    const TypeNode* wanted = c->m_args[1].m_type;
+                    const InterfaceDeclNode* interface = m_pass0->header_interface(wanted);
+                    if (interface == nullptr) fail("'" + type_to_string(wanted) + "' is not an interface", c->m_span);
+                    const TypeId subject = lower_type(c->m_args[0].m_type);
+                    if (implements(subject, interface, lower_args(wanted->m_generic_args, c->m_span))) return true;
+                    why = "type '" + m_module.m_types.text(subject) + "' does not implement interface '" + type_to_string(wanted) + "'";
+                    return false;
+                }
+            }
             if (satisfies_named(c->m_name, lower_args(c->m_args, c->m_span), inner, c->m_span)) return true;
             why = "'" + constraint_text(c) + "' is not met: " + inner;
             return false;
@@ -230,10 +284,114 @@ bool Lowerer::satisfies_ruleset(const RulesetDeclNode* ruleset, const std::vecto
     return reason.empty();
 }
 
+std::string Lowerer::interface_advice(TypeId type, const std::string& interface) const {
+    const std::optional<ClassView> view = lookup_class(type);
+    if (!view.has_value()) return " (only a class or struct can list an interface)";
+    return " (list it after the type's name: '" + std::string(view->m_decl->m_is_struct ? "struct " : "class ") + name_of(view->m_decl->m_name) + ": " + interface + "')";
+}
+
+std::string Lowerer::signature_text(const FunctionDeclNode* fn, const std::vector<TypeId>& types) {
+    std::string out;
+    switch (fn->m_receiver.m_kind) {
+        case ReceiverKind::None: break;
+        case ReceiverKind::ByValue: out = "this self"; break;
+        case ReceiverKind::ByConstRef: out = "this &const self"; break;
+        case ReceiverKind::Deduced: out = "this &auto self"; break;
+        default: out = "this &self"; break;
+    }
+    for (size_t k = 0; k + 1 < types.size(); ++k) out += (out.empty() ? "" : ", ") + m_module.m_types.text(types[k]);
+    return "(" + out + ") -> " + m_module.m_types.text(types.back());
+}
+
+bool Lowerer::has_function(const RulesetDeclNode* ruleset, const FunctionDeclNode* wanted, std::string& reason) {
+    const SymbolID self = StringInterner::get().intern("Self");
+    const SymbolID param = wanted->m_owner != INVALID_SYMBOL_ID ? wanted->m_owner : ruleset->m_type_params.front().m_name;
+    const TypeId written = m_subst.at(param);
+    // a method is called through a pointer or a reference too; a static function is the type's own
+    const TypeId subject = wanted->m_receiver.m_kind == ReceiverKind::None ? written : value_type(written);
+    const std::string type_text = m_module.m_types.text(written);
+    const std::string where = "function '" + name_of(wanted->m_name) + "'";
+    const std::optional<ClassView> view = lookup_class(subject);
+    if (!view.has_value()) {
+        reason = where + ": '" + type_text + "' is not a class or struct, so it has no member functions";
+        return false;
+    }
+    const FunctionDeclNode* given = nullptr;
+    const ClassDeclNode* holder = view->m_decl;
+    for (int depth = 0; holder != nullptr && given == nullptr && depth < 64; ++depth) {
+        for (const FunctionDeclNode* method : holder->m_methods) {
+            if (method->m_name == wanted->m_name && !method->m_is_ctor && !method->m_is_dtor) given = method;
+        }
+        if (given == nullptr) {
+            const ContextScope context(*this, holder);
+            holder = m_pass0->base_class(holder);
+        }
+    }
+    if (given == nullptr) {
+        reason = where + ": '" + type_text + "' has no function of that name";
+        return false;
+    }
+    if (!given->m_is_pub && !given->m_is_pkg && !given->m_is_mod) {
+        reason = where + ": '" + type_text + "' keeps it private (declare it 'pub')";
+        return false;
+    }
+    if (given->m_type_params.size() != wanted->m_type_params.size()) {
+        reason = where + ": '" + type_text + "' has it with " + std::to_string(given->m_type_params.size()) + " type parameter(s), not " + std::to_string(wanted->m_type_params.size());
+        return false;
+    }
+    // The type parameters of the function itself correspond by position: both signatures are read with the same made-up types.
+    Bindings asked = m_subst;
+    Bindings have = holder == view->m_decl ? view->m_bindings : Bindings{};
+    asked[self] = subject;
+    have[self] = holder == view->m_decl ? subject : named(holder->m_name, holder->m_module);
+    for (size_t k = 0; k < wanted->m_type_params.size(); ++k) {
+        const std::string asks = type_to_string(wanted->m_type_params[k].m_constraint);
+        const std::string gives = type_to_string(given->m_type_params[k].m_constraint);
+        if (wanted->m_type_params[k].m_constraint != nullptr ? asks != gives : given->m_type_params[k].m_constraint != nullptr) {
+            reason = where + ": the bound of its type parameter '" + name_of(given->m_type_params[k].m_name) + "' differs from the ruleset's";
+            return false;
+        }
+        const TypeId stand_in = named(wanted->m_type_params[k].m_name, INVALID_SYMBOL_ID);
+        asked[wanted->m_type_params[k].m_name] = stand_in;
+        have[given->m_type_params[k].m_name] = stand_in;
+    }
+    const auto signature = [this](const FunctionDeclNode* fn, TypeId receiver) {
+        const SignatureScope scope(*this, fn, receiver);
+        std::vector<TypeId> types;
+        for (const ParameterDecl& p : fn->m_params) types.push_back(lower_type(p.m_type));
+        types.push_back(lower_type(fn->m_return_type));
+        return types;
+    };
+    std::vector<TypeId> asked_types;
+    std::vector<TypeId> given_types;
+    {
+        const SubstScope scope(*this, std::move(asked));
+        asked_types = signature(wanted, subject);
+    }
+    {
+        const ContextScope context(*this, holder);
+        const SubstScope scope(*this, std::move(have));
+        given_types = signature(given, subject);
+        if (given->m_where != nullptr) {   // `pub fn heavy(...) requires Big<T>;`: the type has it only where that holds
+            std::string why;
+            if (!satisfies(given->m_where, why)) {
+                reason = where + ": '" + type_text + "' has it only when its condition holds: " + why;
+                return false;
+            }
+        }
+    }
+    if (given->m_receiver.m_kind == wanted->m_receiver.m_kind && asked_types == given_types) return true;
+    reason = where + ": '" + type_text + "' has it as '" + signature_text(given, given_types) + "', not '" + signature_text(wanted, asked_types) + "'";
+    return false;
+}
+
 void Lowerer::check_ruleset_requirements(const RulesetDeclNode* ruleset, std::string& reason) {
     if (ruleset->m_alias != nullptr && !satisfies(ruleset->m_alias, reason)) return;
     for (const ConstraintNode* constraint : ruleset->m_constraints) {
         if (!satisfies(constraint, reason)) return;
+    }
+    for (const FunctionDeclNode* wanted : ruleset->m_methods) {
+        if (!has_function(ruleset, wanted, reason)) return;
     }
     for (const FieldRequirement& field : ruleset->m_fields) {
         const TypeId owner = lower_type(field.m_owner);

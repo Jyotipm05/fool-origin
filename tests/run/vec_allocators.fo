@@ -9,20 +9,18 @@
 /* An allocator of the program's own: the C heap, plus a count of the requests (the count lives behind a pointer so copies agree). */
 class Counting {
     pub requests: *i64;
-}
 
-impl Allocator for Counting {
-    fn allocate(this &self, bytes: usize, alignment: usize) -> *u8 {
+    pub fn allocate(this &self, bytes: usize, alignment: usize) -> *u8 {
         *self.requests = *self.requests + 1;
         return Global { }.allocate(bytes, alignment);
     }
 
-    fn reallocate(this &self, block: *u8, old_bytes: usize, bytes: usize, alignment: usize) -> *u8 {
+    pub fn reallocate(this &self, block: *u8, old_bytes: usize, bytes: usize, alignment: usize) -> *u8 {
         *self.requests = *self.requests + 1;
         return Global { }.reallocate(block, old_bytes, bytes, alignment);
     }
 
-    fn deallocate(this &self, block: *u8, bytes: usize, alignment: usize) {
+    pub fn deallocate(this &self, block: *u8, bytes: usize, alignment: usize) {
         *self.requests = *self.requests + 100;
         Global { }.deallocate(block, bytes, alignment);
     }

@@ -1,0 +1,47 @@
+// A ruleset's function is met by one with the same signature; the message says what the type has instead.
+
+// (module named by its path)
+
+interface Shape {
+    fn area(this &const self) -> i64;
+}
+
+ruleset Sized<C> {
+    fn len(this &const self) -> usize;
+}
+
+ruleset Makes<T> {
+    static fn create(size: i32) -> T;
+}
+
+class Rope {
+    pub size: i64;
+    pub fn len(this &const self) -> i64 { return self.size; }
+    pub fn create(this &const self, size: i32) -> Rope { return Rope { size: 1 }; }
+}
+
+class Hidden {
+    size: usize;
+    fn len(this &const self) -> usize { return self.size; }
+}
+
+class Plain {
+    size: i64;
+}
+
+fn length_of<C: Sized>(c: &const C) -> usize { return c.len(); }
+fn make<T: Makes>(like: &const T) -> T { return T::create(1); }
+fn whole<T: IsInteger>(x: T) -> i64 { return x as i64; }
+fn both<A, B>(a: A, b: B) requires IsSame<A, B> { }
+fn area_of<T>(x: &const T) -> i64 requires Implements<T, Shape> { return x.area(); }
+fn shape_of<T: Shape>(x: &const T) -> i64 { return x.area(); }
+
+fn other_result(r: &const Rope) -> usize { return length_of(r); }
+fn private_function(h: &const Hidden) -> usize { return length_of(h); }
+fn no_function(p: &const Plain) -> usize { return length_of(p); }
+fn no_members(n: &const i32) -> usize { return length_of(n); }
+fn not_static(r: &const Rope) -> Rope { return make(r); }
+fn not_integer(x: f64) -> i64 { return whole(x); }
+fn not_same(a: i32, b: i64) { both(a, b); }
+fn not_shape(p: &const Plain) -> i64 { return area_of(p); }
+fn not_listed(p: &const Plain) -> i64 { return shape_of(p); }

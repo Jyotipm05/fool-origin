@@ -38,7 +38,7 @@ impl HashMap<K, V, H, A> {
 
     fn hashKey(key: &const K) -> u64 {
         var state = H::start();
-        key.hashInto(&state);
+        hashInto(key, &state);
         return state.finish();
     }
 
@@ -55,7 +55,7 @@ impl HashMap<K, V, H, A> {
             if (state == 0) {
                 return self.slots;
             }
-            if (state == 1 && self.keys[index].sameKey(key)) {
+            if (state == 1 && sameKey(&self.keys[index], key)) {
                 return index;
             }
             index = (index + 1) & mask;

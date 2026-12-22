@@ -180,7 +180,7 @@ namespace fool {
             if (decl != nullptr && !decl->m_file.empty()) diag.set_current_file(std::string(decl->m_file));
         }
 
-        /// A type as written, with the names of `substitution` replaced: how an interface's signature reads for one `impl`.
+        /// A type as written, with the names of `substitution` replaced: how an interface's signature reads for one class.
         std::string render_type(const TypeNode *type, const std::unordered_map<SymbolID, std::string> &substitution) {
             if (type == nullptr) return "()";
             std::string out;
@@ -214,52 +214,12 @@ namespace fool {
             return out;
         }
 
-        /// `Interface<Args> for Owner<Args>`: the pair an `impl` promises, as written; two `impl`s with the same text are the same promise.
-        std::string impl_pair_text(const ImplDeclNode &impl) {
-            auto with_args = [](const SymbolID name, const std::vector<GenericArg> &args) {
-                std::string out = name_of(name);
-                if (args.empty()) return out;
-                out += "<";
-                for (size_t k = 0; k < args.size(); ++k) out += (k == 0 ? "" : ", ") + render_type(args[k].m_type, {});
-                return out + ">";
-            };
-            return with_args(impl.m_interface, impl.m_interface_args) + " for " + with_args(impl.m_owner, impl.m_owner_args);
-        }
-
-        std::string file_and_line(const DeclNode &decl) {
-            const std::string file = decl.m_file.empty() ? std::string("<input>") : std::filesystem::path(decl.m_file).filename().string();
-            return file + ":" + std::to_string(decl.m_span.m_start.m_line);
-        }
-
-        bool has_extension(const DeclNode &decl, const std::string_view extension) {
-            return !decl.m_file.empty() && std::filesystem::path(decl.m_file).extension() == std::filesystem::path(extension);
-        }
-
-        /// The package a declaration belongs to, for the orphan rule: the standard library (a module named `std` or `std:...`, which also
-        /// owns the scalar types) is one package; any other file belongs to the folder of the nearest `fool.toml` above it, and files
-        /// with no `fool.toml` above them all belong to the one program being built (the empty key).
-        std::string package_of(const DeclNode &decl) {
-            const std::string_view module = text_of(decl.m_module);
-            if (module == "std" || module.starts_with("std:")) return "@std";
-            if (decl.m_file.empty()) return {};
-            static std::unordered_map<std::string, std::string> cache;   // folder -> its package
-            std::error_code ec;
-            const std::filesystem::path start = std::filesystem::absolute(std::filesystem::path(decl.m_file), ec).parent_path();
-            const std::string start_key = start.string();
-            if (const auto found = cache.find(start_key); found != cache.end()) return found->second;
-            std::string package;
-            for (std::filesystem::path dir = start; !dir.empty(); dir = dir.parent_path()) {
-                if (std::filesystem::exists(dir / "fool.toml", ec)) { package = dir.lexically_normal().string(); break; }
-                if (dir == dir.parent_path()) break;
-            }
-            cache.emplace(start_key, package);
-            return package;
-        }
-
-        std::string describe_package(const std::string &package) {
-            if (package == "@std") return "the standard library";
-            if (package.empty()) return "this program";
-            return "the package in '" + package + "'";
+        /// `Ok(T)` of a generic enum holds nothing where `T` is `void` (`void!E`), so `Result::Ok()` may be written: the instance decides.
+        bool may_be_empty(const EnumDeclNode *en, const EnumVariant *variant) {
+            return std::ranges::all_of(variant->m_payload, [en](const TypeNode *payload) {
+                return payload != nullptr && payload->m_kind == TypeNodeKind::Path && payload->m_path.size() == 1 &&
+                       std::ranges::any_of(en->m_type_params, [payload](const GenericParam &p) { return p.m_name == payload->m_path[0]; });
+            });
         }
 
         std::string receiver_words(const ReceiverKind kind) {
@@ -454,32 +414,14 @@ namespace fool {
     }
 
     bool TypeCheckerPass2::check_method_ceiling(const FunctionDeclNode *method, const DeclNode *type, const std::string &method_name,
-                                                const SourceSpan span, bool &settled) const {
-        settled = false;
+                                                const SourceSpan span) const {
         // A member is never more visible than its type.
         if (is_limited_by_type(type)) {
             m_diag.error(span, "method '" + method_name + "' is " + type_limit_words(type) + ": a member is never more visible than its type");
             note_declared_here(type->m_file, type->m_span, type_name(type), type_limit_mark(type));
             return true;
         }
-        // The functions of `impl Interface for Type` are as visible as the interface: callable wherever its name is.
-        if (method->m_implements == INVALID_SYMBOL_ID) return false;
-        settled = true;
-        const InterfaceDeclNode *interface = m_pass0.find_interface(method->m_implements, method->m_module);
-        if (interface == nullptr || m_pass0.is_accessible(interface, m_diag.current_file())) return false;
-        const std::string interface_name = name_of(method->m_implements);
-        if (m_pass0.is_package_visible(interface)) {
-            m_diag.error(span, "method '" + method_name + "' keeps the promise of 'pkg interface " + interface_name + "' and is visible only in its package");
-            note_declared_here(interface->m_file, interface->m_span, interface_name, "`pkg`");
-        } else if (m_pass0.is_module_visible(interface)) {
-            m_diag.error(span, "method '" + method_name + "' keeps the promise of 'mod interface " + interface_name + "' and is visible only in its module");
-            note_declared_here(interface->m_file, interface->m_span, interface_name, "`mod`");
-        } else {
-            m_diag.error(span, "method '" + method_name + "' keeps the promise of interface '" + interface_name + "', which is private to '" +
-                               std::filesystem::path(std::string(interface->m_file)).filename().string() + "'");
-            note_declared_here(interface->m_file, interface->m_span, interface_name);
-        }
-        return true;
+        return false;
     }
 
     void TypeCheckerPass2::check_field_access(const ClassDeclNode *cls, const ParameterDecl &field,
@@ -518,18 +460,12 @@ namespace fool {
         const std::string method_name = name_of(owner) + "::" + name_of(method->m_name);
         const ClassDeclNode *cls = m_pass0.find_class(owner, method->m_module);
         if (cls == nullptr) {
-            // An enum's methods follow the same two rules as a class's before their own mark.
-            bool settled = false;
-            if (const EnumDeclNode *en = m_pass0.find_enum(owner, method->m_module); en != nullptr && !method->m_file.empty()) {
-                if (check_method_ceiling(method, en, method_name, span, settled) || settled) return;
-            }
             check_access(method, span, "method", method_name);
             return;
         }
         // Like a field: without `pub` a method is private to its class's file unit.
         if (method->m_file.empty() || sees_private_members(cls)) return;
-        bool settled = false;
-        if (check_method_ceiling(method, cls, method_name, span, settled) || settled) return;
+        if (check_method_ceiling(method, cls, method_name, span)) return;
         if (m_pass0.is_public(method)) return;
         // `mod` is written on the declaration in the class body; an `impl` definition of it follows it.
         const bool is_mod = method->m_is_mod || std::ranges::any_of(cls->m_methods, [&](const FunctionDeclNode *declared) {
@@ -817,7 +753,8 @@ namespace fool {
         }
         if (base_cls == nullptr) {
             if (m_pass0.find_enum(base->m_path.back()) != nullptr) m_diag.error(base->m_span, "the base of '" + name_of(cls->m_name) + "' must be a class, not an enum");
-            else if (m_strict_names) m_diag.error(base->m_span, "unknown base class '" + name_of(base->m_path.back()) + "' of '" + name_of(cls->m_name) + "'");
+            else if (m_pass0.find_ruleset(base->m_path.back()) != nullptr) m_diag.error(base->m_span, "'" + name_of(base->m_path.back()) + "' is a ruleset: a type meets it by having what it asks for, so it is not listed; remove it");
+            else if (m_strict_names) m_diag.error(base->m_span, "unknown base class or interface '" + name_of(base->m_path.back()) + "' of '" + name_of(cls->m_name) + "'");
             return;
         }
         // a chain of bases that comes back to this class never ends
@@ -909,6 +846,7 @@ namespace fool {
             if (const auto *cls = dynamic_cast<ClassDeclNode *>(decl)) {
                 std::set<SymbolID> fields;
                 if (cls->m_base != nullptr) check_base_class(cls);
+                check_class_interfaces(cls);
                 check_dispatch_modifiers(cls);
                 for (const ParameterDecl &field: cls->m_fields) {
                     check_type_access(field.m_type, field.m_span, cls);
@@ -950,139 +888,154 @@ namespace fool {
         }
     }
 
-    /// `impl Interface<A> for Type { ... }` keeps the promise: the interface exists, and the block defines every function it declares, with the
-    /// receiver, parameters and result the interface spells (its type parameters read as the arguments of the `impl`).
-    void TypeCheckerPass2::check_interface_impls() const {
-        check_impl_coherence();
-        for (const ImplDeclNode *impl: m_pass0.impls()) {
-            use_file(m_diag, impl);
-            const std::string interface_name = name_of(impl->m_interface);
-            const std::string owner_name = name_of(impl->m_owner);
-            const InterfaceDeclNode *interface = m_pass0.find_interface(impl->m_interface);
+    /// `class Dog: Animal, Shape<i32>` promises every function of the interfaces it lists: a member (its own or inherited) with the
+    /// receiver, parameters and result the interface spells, where `Self` is the class and the interface's parameters are the arguments given.
+    void TypeCheckerPass2::check_class_interfaces(const ClassDeclNode *cls) const {
+        const std::string owner_name = name_of(cls->m_name);
+        std::set<std::string> listed;
+        for (const TypeNode *entry: cls->m_interfaces) {
+            if (entry->m_kind != TypeNodeKind::Path || entry->m_path.empty()) {
+                m_diag.error(entry->m_span, "after '" + owner_name + ":' come the base class and the interfaces, by name");
+                continue;
+            }
+            const SymbolID name = entry->m_path.back();
+            const std::string interface_name = name_of(name);
+            const InterfaceDeclNode *interface = m_pass0.header_interface(entry);
             if (interface == nullptr) {
-                // a file checked alone does not see the other units: an unknown name is only an error once every unit is known
-                if (m_strict_names || m_pass0.find_class(impl->m_interface) != nullptr) m_diag.error(impl->m_span, "'" + interface_name + "' is not an interface");
+                if (m_pass0.find_class(name, entry->m_decl_module) != nullptr) {
+                    m_diag.error(entry->m_span, "'" + owner_name + "' has two base classes, '" + type_to_string(cls->m_base) + "' and '" + interface_name +
+                                                "': one entry of the list is a class at most, the others are interfaces");
+                } else if (m_pass0.find_ruleset(name) != nullptr) {
+                    m_diag.error(entry->m_span, "'" + interface_name + "' is a ruleset: a type meets it by having what it asks for, so it is not listed; remove it");
+                } else if (m_strict_names || m_pass0.find_enum(name) != nullptr) {
+                    m_diag.error(entry->m_span, "'" + interface_name + "' is not an interface");
+                }
                 continue;
             }
-            if (interface->m_type_params.size() != impl->m_interface_args.size()) {
-                m_diag.error(impl->m_span, "interface '" + interface_name + "' takes " + std::to_string(interface->m_type_params.size()) + " type argument(s), 'impl' gives " +
-                                           std::to_string(impl->m_interface_args.size()));
+            check_access(interface, entry->m_span, "type", interface_name);
+            const std::string written = render_type(entry, {});
+            if (!listed.insert(written).second) {
+                m_diag.error(entry->m_span, "'" + owner_name + "' lists the interface '" + written + "' twice");
                 continue;
             }
-            if (impl->m_is_declaration) continue;   // `impl I for T;` promises; its block (checked below) keeps the promise
-            std::unordered_map<SymbolID, std::string> substitution;
-            {
-                // `Self` in the interface is the type that keeps the promise
-                std::string self_text = owner_name;
-                if (!impl->m_owner_args.empty()) {
-                    self_text += "<";
-                    for (size_t k = 0; k < impl->m_owner_args.size(); ++k) self_text += (k == 0 ? "" : ", ") + render_type(impl->m_owner_args[k].m_type, {});
-                    self_text += ">";
-                }
-                substitution[StringInterner::get().intern("Self")] = self_text;
+            if (interface->m_type_params.size() != entry->m_generic_args.size()) {
+                m_diag.error(entry->m_span, "interface '" + interface_name + "' takes " + std::to_string(interface->m_type_params.size()) + " type argument(s), '" + owner_name +
+                                            "' gives " + std::to_string(entry->m_generic_args.size()));
+                continue;
             }
-            for (size_t k = 0; k < interface->m_type_params.size(); ++k) {
-                substitution[interface->m_type_params[k].m_name] = render_type(impl->m_interface_args[k].m_type, {});
+            std::unordered_map<SymbolID, std::string> promised;
+            std::string self_text = owner_name;
+            if (!cls->m_type_params.empty()) {
+                self_text += "<";
+                for (size_t k = 0; k < cls->m_type_params.size(); ++k) self_text += (k == 0 ? "" : ", ") + name_of(cls->m_type_params[k].m_name);
+                self_text += ">";
             }
-            // The functions this block defines: the definitions of the owner that name this interface.
-            std::unordered_map<SymbolID, const FunctionDeclNode *> defined;
-            if (const auto methods = m_pass0.methods().find(impl->m_owner); methods != m_pass0.methods().end()) {
-                for (const FunctionDeclNode *fn: methods->second) {
-                    if (fn->m_implements != impl->m_interface) continue;
-                    if (std::ranges::find(impl->m_functions, fn->m_name) != impl->m_functions.end()) defined.emplace(fn->m_name, fn);
-                }
-            }
+            const SymbolID self = StringInterner::get().intern("Self");
+            promised[self] = self_text;
+            for (size_t k = 0; k < interface->m_type_params.size(); ++k) promised[interface->m_type_params[k].m_name] = render_type(entry->m_generic_args[k].m_type, {});
+
             for (const FunctionDeclNode *required: interface->m_methods) {
                 if (required->m_has_body) continue;   // a function with a body is the default of the interface
-                const auto found = defined.find(required->m_name);
-                if (found == defined.end()) {
-                    m_diag.error(impl->m_span, "'impl " + interface_name + " for " + owner_name + "' is missing the function '" + name_of(required->m_name) + "'");
+                const FunctionDeclNode *given = nullptr;
+                const ClassDeclNode *holder = cls;
+                for (int depth = 0; holder != nullptr && given == nullptr && depth < 64; ++depth) {
+                    for (const FunctionDeclNode *method: holder->m_methods) {
+                        if (method->m_name == required->m_name && !method->m_is_ctor && !method->m_is_dtor) given = method;
+                    }
+                    if (given == nullptr) holder = m_pass0.base_class(holder);
+                }
+                const std::string function_name = name_of(required->m_name);
+                if (given == nullptr) {
+                    m_diag.error(entry->m_span, "'" + owner_name + "' lists the interface '" + interface_name + "' but does not declare its function '" + function_name + "'");
                     continue;
                 }
-                const FunctionDeclNode *given = found->second;
-                use_file(m_diag, given);
-                const std::string where = "'" + name_of(required->m_name) + "' of 'impl " + interface_name + " for " + owner_name + "'";
+                // an inherited function is reported at the header, where the promise is made
+                const SourceSpan at = holder == cls ? given->m_span : entry->m_span;
+                const std::string where = "'" + function_name + "' of '" + owner_name + "'";
+                const std::string wants = ", the interface '" + interface_name + "' declares ";
                 if (given->m_receiver.m_kind != required->m_receiver.m_kind) {
-                    m_diag.error(given->m_span, where + " has " + receiver_words(given->m_receiver.m_kind) + ", the interface declares " + receiver_words(required->m_receiver.m_kind));
+                    m_diag.error(at, where + " has " + receiver_words(given->m_receiver.m_kind) + wants + receiver_words(required->m_receiver.m_kind));
                     continue;
                 }
                 if (given->m_params.size() != required->m_params.size()) {
-                    m_diag.error(given->m_span, where + " takes " + std::to_string(given->m_params.size()) + " parameter(s), the interface declares " + std::to_string(required->m_params.size()));
+                    m_diag.error(at, where + " takes " + std::to_string(given->m_params.size()) + " parameter(s)" + wants + std::to_string(required->m_params.size()));
                     continue;
                 }
+                if (given->m_type_params.size() != required->m_type_params.size()) {
+                    m_diag.error(at, where + " has " + std::to_string(given->m_type_params.size()) + " type parameter(s)" + wants + std::to_string(required->m_type_params.size()));
+                    continue;
+                }
+                const std::unordered_map<SymbolID, std::string> own{{self, holder == cls ? self_text : name_of(holder->m_name)}};
+                std::unordered_map<SymbolID, std::string> wanted = promised;
+                for (size_t k = 0; k < given->m_type_params.size(); ++k) wanted[required->m_type_params[k].m_name] = name_of(given->m_type_params[k].m_name);
                 for (size_t k = 0; k < given->m_params.size(); ++k) {
-                    const std::string want = render_type(required->m_params[k].m_type, substitution);
-                    const std::string have = render_type(given->m_params[k].m_type, {});
-                    if (want != have) {
-                        m_diag.error(given->m_span, where + ": parameter '" + name_of(given->m_params[k].m_name) + "' is '" + have + "', the interface declares '" + want + "'");
-                    }
+                    const std::string want = render_type(required->m_params[k].m_type, wanted);
+                    const std::string have = render_type(given->m_params[k].m_type, own);
+                    if (want != have) m_diag.error(at, where + ": parameter '" + name_of(given->m_params[k].m_name) + "' is '" + have + "'" + wants + "'" + want + "'");
                 }
-                const std::string want_result = render_type(required->m_return_type, substitution);
-                const std::string have_result = render_type(given->m_return_type, {});
-                if (want_result != have_result) {
-                    m_diag.error(given->m_span, where + " returns '" + have_result + "', the interface declares '" + want_result + "'");
-                }
-            }
-            for (const auto &[name, fn]: defined) {
-                const bool declared = std::ranges::any_of(interface->m_methods, [name](const FunctionDeclNode *m) { return m->m_name == name; });
-                if (!declared) {
-                    use_file(m_diag, fn);
-                    m_diag.error(fn->m_span, "interface '" + interface_name + "' has no function '" + name_of(name) + "': move it into a plain 'impl " + owner_name + "' block");
+                const std::string want_result = render_type(required->m_return_type, wanted);
+                const std::string have_result = render_type(given->m_return_type, own);
+                if (want_result != have_result) m_diag.error(at, where + " returns '" + have_result + "'" + wants + "'" + want_result + "'");
+                // whoever sees the interface may call its functions
+                const bool visible = given->m_is_pub || (!interface->m_is_pub && (given->m_is_pkg || (!interface->m_is_pkg && (given->m_is_mod || !interface->m_is_mod))));
+                if (!visible) {
+                    const std::string level = interface->m_is_pub ? "pub" : interface->m_is_pkg ? "pkg" : "mod";
+                    m_diag.error(at, where + " is less visible than the interface '" + interface_name + "' that declares it: write '" + level + " " +
+                                     (required->m_receiver.m_kind == ReceiverKind::None ? "static fn " : "fn ") + function_name + "'");
                 }
             }
         }
     }
 
-    /// Coherence of `impl Interface for Type` (roadmap section 1b, phase A1):
-    /// - `impl I for T;` (the promise) is written in a `.fo`; the `impl I for T { ... }` block (the functions) in the `.fo` or a `.fl`;
-    /// - every declaration has its block in the module, and a module writes each block and each declaration once;
-    /// - orphan rule: the `impl` is in the package that declares the interface or the type (the standard library owns the scalars),
-    ///   so two packages can never give the same type two different promises of one interface.
-    void TypeCheckerPass2::check_impl_coherence() const {
-        std::unordered_map<std::string, const ImplDeclNode *> blocks;
-        std::unordered_map<std::string, const ImplDeclNode *> declarations;
-        for (const ImplDeclNode *impl: m_pass0.impls()) {
-            use_file(m_diag, impl);
-            const std::string pair = impl_pair_text(*impl);
-
-            if (impl->m_is_declaration && !impl->m_file.empty() && !has_extension(*impl, ".fo")) {
-                m_diag.error(impl->m_span, "'impl " + pair + ";' declares the promise in a .fo; in a .fl write the block 'impl " + pair + " { ... }'");
+    /// A condition is made of rulesets: `requires Implements<T, Shape>` rather than `Shape<T>`, and no name that is not a ruleset.
+    void TypeCheckerPass2::check_condition(const ConstraintNode *condition) const {
+        if (condition == nullptr) return;
+        check_condition(condition->m_lhs);
+        check_condition(condition->m_rhs);
+        if (condition->m_kind != ConstraintKind::Ruleset && condition->m_kind != ConstraintKind::Implements) return;
+        const std::string name = name_of(condition->m_name);
+        if (m_pass0.find_ruleset(condition->m_name) != nullptr) return;
+        if (condition->m_kind == ConstraintKind::Implements && m_pass0.find_interface(condition->m_name) != nullptr) return;   // `T: Shape`
+        if (const size_t arity = builtin_ruleset_arity(name); arity != 0) {
+            if (condition->m_kind == ConstraintKind::Implements ? arity != 1 : condition->m_args.size() != arity) {
+                m_diag.error(condition->m_span, "'" + name + "' takes " + std::to_string(arity) + " type(s)");
+                return;
             }
-
-            auto &seen = impl->m_is_declaration ? declarations : blocks;
-            if (const auto [first, fresh] = seen.emplace(pair, impl); !fresh) {
-                m_diag.error(impl->m_span, std::string(impl->m_is_declaration ? "'impl " + pair + ";' is declared" : "'impl " + pair + "' is written") +
-                                           " twice in this module (first at " + file_and_line(*first->second) + ")");
+            if (name != "Implements") return;
+            const TypeNode *entry = condition->m_args[1].m_type;
+            if (entry != nullptr && entry->m_kind == TypeNodeKind::Path && !entry->m_path.empty() && m_pass0.header_interface(entry) == nullptr) {
+                const std::string given = name_of(entry->m_path.back());
+                if (m_pass0.find_ruleset(entry->m_path.back()) != nullptr) m_diag.error(condition->m_span, "'" + given + "' is a ruleset, not an interface: write '" + given + "<...>'");
+                else if (m_strict_names) m_diag.error(condition->m_span, "'" + given + "' is not an interface");
             }
-
-            // Orphan rule. A name that cannot be found is left alone (it is reported elsewhere, or the file is checked alone).
-            const InterfaceDeclNode *interface = m_pass0.find_interface(impl->m_interface);
-            if (interface == nullptr) continue;
-            const std::string here = package_of(*impl);
-            const std::string interface_package = package_of(*interface);
-            if (here == interface_package) continue;
-            std::optional<std::string> owner_package;
-            if (const ClassDeclNode *cls = m_pass0.find_class(impl->m_owner)) owner_package = package_of(*cls);
-            else if (const EnumDeclNode *en = m_pass0.find_enum(impl->m_owner)) owner_package = package_of(*en);
-            else if (is_primitive_type_name(text_of(impl->m_owner))) owner_package = std::string("@std");
-            if (!owner_package.has_value() || here == *owner_package) continue;
-            m_diag.error(impl->m_span, "'impl " + pair + "' must be written in the package of the interface '" + name_of(impl->m_interface) + "' (" +
-                                       describe_package(interface_package) + ") or of the type '" + name_of(impl->m_owner) + "' (" +
-                                       describe_package(*owner_package) + "), not in " + describe_package(here) +
-                                       "; wrap the type in one of your own to give it the interface");
+            return;
         }
-        // A promise declared in the .fo must be kept by a block somewhere in the module. A file checked alone may not see the .fl.
-        if (!m_strict_names) return;
-        for (const auto &[pair, declaration]: declarations) {
-            if (blocks.contains(pair)) continue;
-            use_file(m_diag, declaration);
-            m_diag.error(declaration->m_span, "'impl " + pair + ";' is declared, but no 'impl " + pair + " { ... }' block in the module defines it");
+        if (m_pass0.find_interface(condition->m_name) != nullptr) {
+            const std::string subject = condition->m_args.empty() ? "T" : type_to_string(condition->m_args.front().m_type);
+            m_diag.error(condition->m_span, "'" + name + "' is an interface, not a ruleset: write 'Implements<" + subject + ", " + name + ">'");
+        } else if (m_strict_names) {
+            m_diag.error(condition->m_span, "'" + name + "' is not a ruleset");
+        }
+    }
+
+    void TypeCheckerPass2::check_condition_names() const {
+        for (const DeclNode *decl: m_pass0.active_declarations()) {
+            use_file(m_diag, decl);
+            if (const auto *fn = dynamic_cast<const FunctionDeclNode *>(decl)) {
+                check_condition(fn->m_where);
+            } else if (const auto *cls = dynamic_cast<const ClassDeclNode *>(decl)) {
+                for (const ParameterDecl &field: cls->m_fields) check_condition(field.m_where);
+                for (const FunctionDeclNode *method: cls->m_methods) check_condition(method->m_where);
+            } else if (const auto *ruleset = dynamic_cast<const RulesetDeclNode *>(decl)) {
+                check_condition(ruleset->m_alias);
+                for (const ConstraintNode *condition: ruleset->m_constraints) check_condition(condition);
+            }
         }
     }
 
     /// Interface (.fo) versus definition (.fl) agreement, redefinitions and owner checks.
     void TypeCheckerPass2::check_declaration_consistency() const {
-        check_interface_impls();
+        check_condition_names();
         auto check_group = [&](const std::vector<FunctionDeclNode *> &group) {
             std::vector<const FunctionDeclNode *> plain;
             for (const FunctionDeclNode *fn: group) {
@@ -1145,8 +1098,15 @@ namespace fool {
                         m_diag.error(impl->m_span, "functions of namespace '" + name_of(owner) + "' are written inside its block, not as 'fn " +
                                                    name_of(owner) + "::" + name_of(method_name) + "'");
                     }
+                    const bool foreign = cls != nullptr && !cls->m_file.empty() && !m_pass0.is_own_module(cls->m_module);
+                    if (foreign || (cls == nullptr && (m_pass0.find_enum(owner) != nullptr || is_primitive_type_name(text_of(owner))))) {
+                        const std::string what = foreign ? "belongs to another module" : m_pass0.find_enum(owner) != nullptr ? "is an enum" : "is a built-in type";
+                        m_diag.error(impl->m_span, "'" + name_of(method_name) + "' cannot be a member of '" + name_of(owner) + "', which " + what +
+                                                   ": members are defined for a class or struct, in the module that declares it (write a function that takes the value)");
+                        continue;
+                    }
                     if (cls != nullptr) {
-                        bool declared = impl->m_implements != INVALID_SYMBOL_ID;   // declared by its `impl Interface for Type` block
+                        bool declared = false;
                         for (const FunctionDeclNode *method: cls->m_methods)
                             declared = declared || method->m_name == method_name;
                         if (!declared) {
@@ -1724,7 +1684,8 @@ namespace fool {
                 }
                 if (inner_variant == nullptr) m_diag.error(pattern.m_span, "enum '" + name_of(pattern.m_path[0]) + "' has no variant '" + name_of(pattern.m_path[1]) + "'");
             }
-            if (inner_variant != nullptr && pattern.m_has_bindings && pattern.m_bindings.size() != inner_variant->m_payload.size()) {
+            if (inner_variant != nullptr && pattern.m_has_bindings && pattern.m_bindings.size() != inner_variant->m_payload.size() &&
+                !(pattern.m_bindings.empty() && may_be_empty(inner_enum, inner_variant))) {
                 m_diag.error(pattern.m_span, "variant '" + name_of(pattern.m_path[0]) + "::" + name_of(pattern.m_path[1]) + "' carries " + std::to_string(inner_variant->m_payload.size()) +
                                              " value(s), but the pattern binds " + std::to_string(pattern.m_bindings.size()));
             }
@@ -1818,7 +1779,8 @@ namespace fool {
                 }
             }
 
-            if (variant != nullptr && arm.m_has_bindings && arm.m_bindings.size() != variant->m_payload.size()) {
+            if (variant != nullptr && arm.m_has_bindings && arm.m_bindings.size() != variant->m_payload.size() &&
+                !(arm.m_bindings.empty() && may_be_empty(arm_enum, variant))) {
                 m_diag.error(arm.m_span, "variant '" + name_of(arm.m_path[0]) + "::" + name_of(arm.m_path[1]) + "' carries " +
                                          std::to_string(variant->m_payload.size()) + " value(s), but the pattern binds " +
                                          std::to_string(arm.m_bindings.size()));

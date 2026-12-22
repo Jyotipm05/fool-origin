@@ -18,7 +18,7 @@ pub class String<A: Allocator = Global> {
     capacity: usize;
     alloc: A;
 
-    pub ctor create(this &out self) where Default<A>;
+    pub ctor create(this &out self) requires Default<A>;
     pub ctor fromView(this &out self, view: StringView);
     pub ctor withAllocator(this &out self, alloc: A);
     pub fn len(this &const self) -> usize;
@@ -32,6 +32,9 @@ pub class String<A: Allocator = Global> {
     pub fn appendI64(this &self, value: i64) -> &String<A>;
     pub fn equals(this &const self, other: StringView) -> bool;
     pub fn clear(this &self);
+    /* What a hash map asks of its key (the ruleset `Hashable`). */
+    pub fn hashInto<H: Hasher>(this &const self, state: &H);
+    pub fn sameKey(this &const self, other: &const String<A>) -> bool;
     dtor(this &self);
 
     /* Operators: `text << "a" << "b"` appends both (it returns the string), `text += "a"` appends one, `text[i]` is a byte
@@ -45,12 +48,7 @@ pub class String<A: Allocator = Global> {
     pub fn operator!=(this &const self, other: StringView) -> bool;
 }
 
-/* `view.toString()` copies a view into a new `String`. The interface lives here, not in `string_view`, so that `StringView` mentions no
-   `String`: the dependency runs from `string` to `string_view` only. */
-pub interface IntoString {
+/// A type that can be written out as a new `String`: `value.toString()` (a view becomes one with `String::fromView(view)`).
+pub ruleset IntoString<T> {
     fn toString(this &const self) -> String;
 }
-
-// The promises this unit keeps (the blocks are in string.fl).
-impl Hashable for String<A>;
-impl IntoString for StringView;

@@ -1,23 +1,29 @@
-/// Nominal contract for types supporting equality comparisons
-pub interface Equatable<T> {
-    fn operator==(this &const self, other: &const T) -> bool;
-    fn operator!=(this &const self, other: &const T) -> bool;
+/*
+   The interfaces and rulesets the standard library builds on (docs/language.md, "Interfaces" and "Rulesets").
+   An interface is listed by the types that keep it: `class Money: Equatable { ... }`; `Self` is the type that lists it. A ruleset is
+   met by any type that has what it asks for; nothing is written at the type.
+*/
+
+/// Equality. The numbers, `bool` and the characters satisfy it.
+pub interface Equatable {
+    fn operator==(this &const self, other: &const Self) -> bool;
+    fn operator!=(this &const self, other: &const Self) -> bool;
 }
 
-/// Nominal contract for ordering relations
-pub interface Comparable<T: Equatable> {
-    fn operator<(this &const self, other: &const T) -> bool;
-    fn operator<=(this &const self, other: &const T) -> bool;
-    fn operator>(this &const self, other: &const T) -> bool;
-    fn operator>=(this &const self, other: &const T) -> bool;
+/// Order. The numbers and the characters satisfy it.
+pub interface Comparable {
+    fn operator<(this &const self, other: &const Self) -> bool;
+    fn operator<=(this &const self, other: &const Self) -> bool;
+    fn operator>(this &const self, other: &const Self) -> bool;
+    fn operator>=(this &const self, other: &const Self) -> bool;
 }
 
-/// Arithmetic capability bounds
-pub interface Numeric<T> {
-    fn operator+(this &const self, other: &const T) -> T;
-    fn operator-(this &const self, other: &const T) -> T;
-    fn operator*(this &const self, other: &const T) -> T;
-    fn operator/(this &const self, other: &const T) -> T;
+/// Arithmetic. The numbers satisfy it.
+pub interface Numeric {
+    fn operator+(this &const self, other: &const Self) -> Self;
+    fn operator-(this &const self, other: &const Self) -> Self;
+    fn operator*(this &const self, other: &const Self) -> Self;
+    fn operator/(this &const self, other: &const Self) -> Self;
 }
 
 /// Custom cleanup hook for non-trivial types
@@ -25,9 +31,12 @@ pub interface Droppable {
     fn drop(this &self);
 }
 
+/// The types whose values are compared and hashed as numbers: integers, characters and `bool`.
+pub ruleset IsScalar<T> = IsInteger<T> || IsChar<T> || IsBool<T>;
+
 /// A type that can make a value of itself without arguments (`A::default()` in generic code)
-pub interface Default {
-    static fn default() -> Self;
+pub ruleset Default<T> {
+    static fn default() -> T;
 }
 
 /*
@@ -36,39 +45,32 @@ pub interface Default {
    `allocate` returned (the old contents are kept up to the smaller size; the old block is no longer valid when it succeeds, and stays
    valid when it returns null); `deallocate` gives a block back with the size and alignment it was allocated with.
 */
-pub interface Allocator {
+pub ruleset Allocator<A> {
     fn allocate(this &self, bytes: usize, alignment: usize) -> *u8;
     fn reallocate(this &self, block: *u8, old_bytes: usize, bytes: usize, alignment: usize) -> *u8;
     fn deallocate(this &self, block: *u8, bytes: usize, alignment: usize);
 }
 
 /*
-   A hash generator: the state of one hash computation. `start` makes a fresh one, the bytes and numbers of a key are fed to it
-   (`Hashable::hashInto`), and `finish` gives the 64-bit hash. A hash map is generic over it (`HashMap<K, V, H: Hasher = DefaultHasher>`),
-   so a map can use a seeded, a faster or a keyed (collision-resistant) generator instead of the default one.
+   A hash generator: the state of one hash computation. `start` makes a fresh one, the bytes and numbers of a key are fed to it, and
+   `finish` gives the 64-bit hash. A hash map is generic over it (`HashMap<K, V, H: Hasher = DefaultHasher>`), so a map can use a seeded,
+   a faster or a keyed (collision-resistant) generator instead of the default one.
 */
-pub interface Hasher {
-    static fn start() -> Self;
+pub ruleset Hasher<H> {
+    static fn start() -> H;
     fn writeBytes(this &self, bytes: *const u8, length: usize);
     fn writeU64(this &self, value: u64);
     fn finish(this &const self) -> u64;
 }
 
 /*
-   A type that can be a key of a hash map: it feeds itself to any hash generator and says when two values are the same key. Values that
-   are the same key must write the same hash (`key.hashInto(&state)` writes what identifies the value; a class writes its fields in
-   turn: `self.a.hashInto(state); self.b.hashInto(state);`). The two promises are one interface because they must agree.
+   What a class needs to be a key of a hash map: it feeds itself to any hash generator and says when two values are the same key. Values
+   that are the same key must write the same hash; a class writes its fields in turn: `hashInto(&self.a, state); hashInto(&self.b, state);`.
 */
-pub interface Hashable {
+pub ruleset HasHash<K> {
     fn hashInto<H: Hasher>(this &const self, state: &H);
-    fn sameKey(this &const self, other: &const Self) -> bool;
+    fn sameKey(this &const self, other: &const K) -> bool;
 }
 
-/*
-   `From<T>` says that a value of type `T` can become a value of the implementing type: `impl From<IoError> for AppError { static fn
-   from(error: IoError) -> AppError { ... } }`. `try` uses it to pass an error of one type on as another (`i32!IoError` -> `i32!AppError`).
-   A type has one `From` for now (functions are not overloaded by argument type yet).
-*/
-pub interface From<T> {
-    static fn from(value: T) -> Self;
-}
+/// A type that can be a key of a hash map: a scalar, or a type with `hashInto` and `sameKey`.
+pub ruleset Hashable<K> = IsScalar<K> || HasHash<K>;

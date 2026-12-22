@@ -1,0 +1,58 @@
+#import interfaces;
+#import string;
+#import string_view;
+
+impl Error {
+    static fn new(message: StringView) -> Error {
+        return Error { text: String::fromView(message), type_name: "", variant_name: "" };
+    }
+
+    static fn convert<E>(error: E, type_name: StringView, variant_name: StringView) -> Error {
+        var text: String = String::create();
+        @if IsSame<E, String> {
+            text.append(error.asView());
+        } @else {
+            @if IsSame<E, StringView> {
+                text.append(error);
+            } @else {
+                @if MessageString<E> {
+                    var message: String = error.message();
+                    text.append(message.asView());
+                } @else {
+                    @if MessageView<E> {
+                        text.append(error.message());
+                    }
+                }
+            }
+        }
+        return Error { text: text, type_name: type_name, variant_name: variant_name };
+    }
+
+    fn message() -> StringView {
+        return self.text.asView();
+    }
+
+    fn typeName() -> StringView {
+        return self.type_name;
+    }
+
+    fn variantName() -> StringView {
+        return self.variant_name;
+    }
+
+    fn toString() -> String {
+        var out: String = String::create();
+        out.append(self.type_name);
+        if (self.variant_name.len() != 0) {
+            out.append("::");
+            out.append(self.variant_name);
+        }
+        if (!self.text.isEmpty()) {
+            if (!out.isEmpty()) {
+                out.append(": ");
+            }
+            out.append(self.text.asView());
+        }
+        return out;
+    }
+}

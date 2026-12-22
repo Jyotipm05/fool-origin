@@ -1,9 +1,17 @@
 /*
-   Negative test: only `impl Interface for Type;` can be written without a block.
+   Negative test: an `impl` has a block, and an interface is listed in the header of the class, not written as `impl Interface for Type`.
 */
+
+interface Marker {
+}
 
 class Square {
     side: i64;
 }
 
-impl Square;                    // expect-error: only 'impl Interface for Type;' can be declared without a block
+impl Square;                    // expect-error: an 'impl' holds the bodies of a type's methods, so it has a block
+
+impl Marker for Square {        // expect-error: 'impl Interface for Type' is not a part of Fool: list the interface after the type's name, 'class Dog: Marker'
+}
+
+impl Marker for i32;            // expect-error: 'impl Interface for Type' is not a part of Fool

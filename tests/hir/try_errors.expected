@@ -1,13 +1,17 @@
-enum Big { B }
 enum Small { A }
 enum Result<i32, Small> { Ok(i32), Err(Small) }
+enum Big { B, Wrapped(Small) }
 enum Result<i32, Big> { Ok(i32), Err(Big) }
 enum Other { C }
 enum Result<i32, Other> { Ok(i32), Err(Other) }
+enum Twice { First(Small), Second(Small) }
+enum Result<i32, Twice> { Ok(i32), Err(Twice) }
+enum Result<i32, Report> { Ok(i32), Err(Report) }
+enum Result<i32, Silent> { Ok(i32), Err(Silent) }
 enum Result<bool, Small> { Ok(bool), Err(Small) }
 
-fn Big::from(error: Small) -> Big {
-  return (variant Big::B);
+fn Report::from(error: Small) -> Report {
+  return (new Report 1:i32);
 }
 
 fn source() -> Result<i32, Small> {
@@ -37,31 +41,50 @@ fn converts() -> Result<i32, Big> {
       (= __try1_value#1 __try1_ok#2);
     }
     Result<i32, Small>::Err(__try1_err#3) => {
-      return (variant Result<i32, Big>::Err (call Big::from __try1_err#3));
+      return (variant Result<i32, Big>::Err (variant Big::Wrapped __try1_err#3));
     }
   }
   let v#4: i32 = __try1_value#1;
   return (variant Result<i32, Big>::Ok v#4);
 }
 
-fn no_conversion: not lowerable yet: 'try' cannot turn an error of type 'Small' into the function's 'Other': write 'impl From<Small> for Other { static fn from(error: Small) -> Other { ... } }' (line 45)
+fn no_conversion: not lowerable yet: 'try' cannot turn an error of type 'Small' into the function's 'Other': add a variant that holds only 'Small' to 'Other', or return 'T!' (any error) (line 54)
 
-fn returns_plain: not lowerable yet: 'try' returns the error to the caller, so the function must return a Result<T, E> (written T!E), not 'i32' (line 50)
+fn two_variants_fit: not lowerable yet: 'try' cannot turn an error of type 'Small' into the function's 'Twice': more than one variant fits ('First', 'Second'), so match on the result and choose one, or return 'T!' (any error) (line 59)
 
-fn not_a_result: not lowerable yet: 'try' needs a value of type Result<T, E> (written T!E), found 'i32' (line 55)
-
-fn in_condition() -> Result<i32, Small> {
-  const __try3#0: Result<i32, Small> = (call source);
-  let __try3_value#1: i32;
-  match __try3#0 {
-    Result<i32, Small>::Ok(__try3_ok#2) => {
-      (= __try3_value#1 __try3_ok#2);
+fn converts_with_from() -> Result<i32, Report> {
+  const __try4#0: Result<i32, Small> = (call source);
+  let __try4_value#1: i32;
+  match __try4#0 {
+    Result<i32, Small>::Ok(__try4_ok#2) => {
+      (= __try4_value#1 __try4_ok#2);
     }
-    Result<i32, Small>::Err(__try3_err#3) => {
-      return (variant Result<i32, Small>::Err __try3_err#3);
+    Result<i32, Small>::Err(__try4_err#3) => {
+      return (variant Result<i32, Report>::Err (call Report::from __try4_err#3));
     }
   }
-  if (> __try3_value#1 0:i32) {
+  let v#4: i32 = __try4_value#1;
+  return (variant Result<i32, Report>::Ok v#4);
+}
+
+fn class_without_from: not lowerable yet: 'try' cannot turn an error of type 'Small' into the function's 'Silent': declare 'static fn from(error: Small) -> Silent' in 'Silent', or return 'T!' (any error) (line 69)
+
+fn returns_plain: not lowerable yet: 'try' returns the error to the caller, so the function must return a Result<T, E> (written T!E), not 'i32' (line 74)
+
+fn not_a_result: not lowerable yet: 'try' needs a value of type Result<T, E> (written T!E), found 'i32' (line 79)
+
+fn in_condition() -> Result<i32, Small> {
+  const __try7#0: Result<i32, Small> = (call source);
+  let __try7_value#1: i32;
+  match __try7#0 {
+    Result<i32, Small>::Ok(__try7_ok#2) => {
+      (= __try7_value#1 __try7_ok#2);
+    }
+    Result<i32, Small>::Err(__try7_err#3) => {
+      return (variant Result<i32, Small>::Err __try7_err#3);
+    }
+  }
+  if (> __try7_value#1 0:i32) {
     return (variant Result<i32, Small>::Ok 1:i32);
   }
   return (variant Result<i32, Small>::Ok 0:i32);
@@ -69,17 +92,17 @@ fn in_condition() -> Result<i32, Small> {
 
 fn in_loop_head() -> Result<i32, Small> {
   while true {
-    const __try4#0: Result<i32, Small> = (call source);
-    let __try4_value#1: i32;
-    match __try4#0 {
-      Result<i32, Small>::Ok(__try4_ok#2) => {
-        (= __try4_value#1 __try4_ok#2);
+    const __try8#0: Result<i32, Small> = (call source);
+    let __try8_value#1: i32;
+    match __try8#0 {
+      Result<i32, Small>::Ok(__try8_ok#2) => {
+        (= __try8_value#1 __try8_ok#2);
       }
-      Result<i32, Small>::Err(__try4_err#3) => {
-        return (variant Result<i32, Small>::Err __try4_err#3);
+      Result<i32, Small>::Err(__try8_err#3) => {
+        return (variant Result<i32, Small>::Err __try8_err#3);
       }
     }
-    if (not (> __try4_value#1 0:i32)) {
+    if (not (> __try8_value#1 0:i32)) {
       break;
     }
     return (variant Result<i32, Small>::Ok 1:i32);
@@ -88,22 +111,22 @@ fn in_loop_head() -> Result<i32, Small> {
 }
 
 fn after_and(flag: bool) -> Result<bool, Small> {
-  let __cond6#5: bool = flag#0;
-  if __cond6#5 {
-    const __try5#1: Result<i32, Small> = (call source);
-    let __try5_value#2: i32;
-    match __try5#1 {
-      Result<i32, Small>::Ok(__try5_ok#3) => {
-        (= __try5_value#2 __try5_ok#3);
+  let __cond10#5: bool = flag#0;
+  if __cond10#5 {
+    const __try9#1: Result<i32, Small> = (call source);
+    let __try9_value#2: i32;
+    match __try9#1 {
+      Result<i32, Small>::Ok(__try9_ok#3) => {
+        (= __try9_value#2 __try9_ok#3);
       }
-      Result<i32, Small>::Err(__try5_err#4) => {
-        return (variant Result<bool, Small>::Err __try5_err#4);
+      Result<i32, Small>::Err(__try9_err#4) => {
+        return (variant Result<bool, Small>::Err __try9_err#4);
       }
     }
-    (= __cond6#5 (> __try5_value#2 0:i32));
+    (= __cond10#5 (> __try9_value#2 0:i32));
   }
-  return (variant Result<bool, Small>::Ok __cond6#5);
+  return (variant Result<bool, Small>::Ok __cond10#5);
 }
 
-fn in_for_head: not lowerable yet: 'try' can only be used in a statement that is an expression, a declaration, a return, or the condition of an 'if' or 'while', and not in a 'for' head or a match arm (there it would not run exactly once): write 'var r = try f();' first (line 78)
-// 7 of 11 function(s) lowered
+fn in_for_head: not lowerable yet: 'try' can only be used in a statement that is an expression, a declaration, a return, or the condition of an 'if' or 'while', and not in a 'for' head or a match arm (there it would not run exactly once): write 'var r = try f();' first (line 102)
+// 8 of 14 function(s) lowered

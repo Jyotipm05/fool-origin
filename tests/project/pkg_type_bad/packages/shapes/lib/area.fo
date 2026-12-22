@@ -1,5 +1,5 @@
 /* A `pub` function hands out a value of a `pkg` type: the type's `pub` members stay unusable outside the package, and so do the
-   methods of an impl of a `pkg` interface. */
+   functions of a `pkg` interface. */
 
 pkg interface Internals {
     fn rawSide(this &const self) -> i32;
@@ -13,16 +13,14 @@ pkg class Hidden {
     }
 }
 
-pub class Shape {
+pub class Shape: Internals {
     side: i32;
 
     pub ctor make(this &out self, side: i32) {
         self.side = side;
     }
-}
 
-impl Internals for Shape {
-    fn rawSide(this &const self) -> i32 {
+    pkg fn rawSide(this &const self) -> i32 {
         return self.side;
     }
 }
@@ -33,33 +31,4 @@ pub fn newShape(side: i32) -> Shape {
 
 pub fn leak(n: i32) -> Hidden {
     return Hidden { value: n };
-}
-
-// Enums follow both rules: the `pkg interface` impl of a `pub enum`, and a `pkg enum` whose `pub interface` impl is leaked.
-pub enum Kind { Square, Circle }
-
-impl Internals for Kind {
-    fn rawSide(this &const self) -> i32 {
-        return 1;
-    }
-}
-
-pub interface Coded {
-    fn code(this &const self) -> i32;
-}
-
-pkg enum Secret { A, B }
-
-impl Coded for Secret {
-    fn code(this &const self) -> i32 {
-        return 9;
-    }
-}
-
-pub fn kind() -> Kind {
-    return Kind::Square;
-}
-
-pub fn secret() -> Secret {
-    return Secret::A;
 }

@@ -1,0 +1,47 @@
+/*
+   Run test: `ResourceRef`, a handle to an allocator that lives elsewhere (like `std::pmr`). Containers of one type use the C heap
+   or a shared arena; `create()` follows the default resource, which `setDefaultResource` changes and puts back. Returns the number
+   of mistakes found.
+*/
+// expect-exit: 0
+
+#import @std:core;
+
+fn main() -> i32 {
+    var bad: i32 = 0;
+
+    /* the default resource is the C heap */
+    var plain = Vec<i32, ResourceRef>::create();
+    plain << 1 << 2 << 3;
+    if (plain.len() != 3 || plain[2] != 3) { bad = bad + 1; }
+
+    /* one arena, shared by a vector, a string and a map */
+    var arena = ArenaAllocator::create(1 << 16);
+    {
+        var numbers = Vec<i64, ResourceRef>::withAllocator(ResourceRef::arena(&arena));
+        for (var i: i64 = 0; i < 100; i = i + 1) { numbers << i; }
+        var text = String<ResourceRef>::withAllocator(ResourceRef::arena(&arena));
+        text.append("shared arena");
+        var map = HashMap<u32, u32, DefaultHasher, ResourceRef>::withAllocator(ResourceRef::arena(&arena));
+        map.insert(7, 49);
+        if (numbers.len() != 100 || numbers[99] != 99) { bad = bad + 10; }
+        if (!text.equals("shared arena")) { bad = bad + 100; }
+        if (arena.offset == 0) { bad = bad + 1000; }   // the memory came from the arena
+    }
+
+    /* create() follows the default resource */
+    const used = arena.offset;
+    const previous = setDefaultResource(ResourceRef::arena(&arena));
+    {
+        var through_default = Vec<i32, ResourceRef>::create();
+        through_default << 5;
+        if (through_default[0] != 5) { bad = bad + 10000; }
+        if (arena.offset == used) { bad = bad + 100000; }   // it allocated in the arena (given back when it is dropped)
+    }
+    setDefaultResource(previous);
+    var back = Vec<i32, ResourceRef>::create();
+    const before = arena.offset;
+    back << 1;
+    if (arena.offset != before) { bad = bad + 1000000; }   // the heap again
+    return bad;
+}

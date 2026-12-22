@@ -1,19 +1,12 @@
 /*
-   `impl Interface for Type;` declares a promise in the .fo; the block that keeps it is in the .fl. A declaration without a block is
-   an error (Circle), one with its block is fine (Square).
+   The class lists its interface in the .fo; the body of its function is in the .fl of the same module.
 */
 
 pub interface Shape {
     fn area(this &const self) -> i64;
 }
 
-pub class Square {
+pub class Square: Shape {
     pub side: i64;
+    pub fn area(this &const self) -> i64;
 }
-
-pub class Circle {
-    pub radius: i64;
-}
-
-impl Shape for Square;
-impl Shape for Circle;

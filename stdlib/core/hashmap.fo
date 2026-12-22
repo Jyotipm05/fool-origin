@@ -4,7 +4,7 @@
    have defaults, so `HashMap<String, i32>` is `HashMap<String, i32, DefaultHasher, Global>`:
    - `H: Hasher` is the hash generator (the default is `DefaultHasher`); a map starts a fresh `H::start()` for each key it hashes.
    - `A: Allocator` is where the arrays live (`Global`, the C heap, unless another is named, such as an `ArenaAllocator`); the map owns it.
-   - `K: Hashable` means the key is `Hashable` and `Equatable<K>`.
+   - `K: Hashable` means the key is an integer, a character or a `bool`, or has the functions `hashInto` and `sameKey`.
    The map grows before it is seven eighths full. It owns its keys and values and drops them when they are removed, replaced or the map is
    dropped. A reference to a value is valid until the map grows (an `insert` may) or the entry is removed.
    There is no `for` loop over a collection yet: `nextSlot` walks the entries (`var s = map.nextSlot(0); while (s != map.slotCount())
@@ -25,8 +25,8 @@ pub class HashMap<K: Hashable, V, H: Hasher = DefaultHasher, A: Allocator = Glob
     used: usize;        /* the full and the deleted slots: what the load is measured by */
     alloc: A;
 
-    pub ctor create(this &out self) where Default<A>;
-    pub ctor withCapacity(this &out self, capacity: usize) where Default<A>;
+    pub ctor create(this &out self) requires Default<A>;
+    pub ctor withCapacity(this &out self, capacity: usize) requires Default<A>;
     pub ctor withAllocator(this &out self, alloc: A);
     pub ctor withCapacityIn(this &out self, capacity: usize, alloc: A);
     pub fn len(this &const self) -> usize;

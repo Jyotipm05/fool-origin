@@ -1,0 +1,37 @@
+/*
+   `Error` is any error at all: `T!` is `Result<T, Error>`. It keeps text only: the name of the error's type, the name of the variant when
+   that type is an enum, and the message. `try` turns an error of another type into one (docs/language.md, "Errors"); a function that has no
+   error type of its own writes `return Result::Err(Error::new("no such user"));`.
+*/
+#import interfaces;
+#import string;
+#import string_view;
+
+/// An error type with a message of its own, which an `Error` made from it keeps.
+pub ruleset HasMessage<E> = MessageString<E> || MessageView<E>;
+
+pub ruleset MessageString<E> {
+    fn message(this &const self) -> String;
+}
+
+pub ruleset MessageView<E> {
+    fn message(this &const self) -> StringView;
+}
+
+pub class Error {
+    text: String;
+    type_name: StringView;
+    variant_name: StringView;
+
+    pub static fn new(message: StringView) -> Error;
+    /// What `try` calls: the names are those of the error's type and, for an enum, of its variant.
+    pub static fn convert<E>(error: E, type_name: StringView, variant_name: StringView) -> Error;
+    /// The message; empty when the error's type has none.
+    pub fn message(this &const self) -> StringView;
+    /// The name of the type the error had; empty for one made by `Error::new`.
+    pub fn typeName(this &const self) -> StringView;
+    /// The name of the enum variant the error was; empty when its type is not an enum.
+    pub fn variantName(this &const self) -> StringView;
+    /// `ParseError::Bad: message`, with the parts there are.
+    pub fn toString(this &const self) -> String;
+}

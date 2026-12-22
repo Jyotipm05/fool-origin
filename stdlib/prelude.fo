@@ -6,5 +6,6 @@ pub #import {String, IntoString} from core:string;
 pub #import {StringView} from core:string_view;
 pub #import {HashMap} from core:hashmap;
 pub #import {Result} from core:result;
+pub #import {Error} from core:error;
 pub #import {Span} from core:span;
-pub #import {Equatable, Comparable, Hashable, Default, From, Droppable} from core:interfaces;
+pub #import {Equatable, Comparable, Hashable, Default, Droppable} from core:interfaces;

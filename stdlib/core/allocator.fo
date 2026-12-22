@@ -6,8 +6,8 @@
 #import interfaces;
 
 pub struct Global {
+    fn allocate(this &self, bytes: usize, alignment: usize) -> *u8;
+    fn reallocate(this &self, block: *u8, old_bytes: usize, bytes: usize, alignment: usize) -> *u8;
+    fn deallocate(this &self, block: *u8, bytes: usize, alignment: usize);
+    static fn default() -> Global;
 }
-
-// The promises this unit keeps (the blocks are in allocator.fl).
-impl Allocator for Global;
-impl Default for Global;

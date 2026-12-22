@@ -1,2 +1,0 @@
-// The promise `impl I for T;` is written in the .fo.
-impl Marker for Square;

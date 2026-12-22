@@ -1,13 +1,13 @@
 /*
-   Run test: interfaces and generics. `impl Interface for Type { ... }` makes a class or a scalar keep an interface's promise; a generic
-   function or class with a bound (`K: Hashable`) calls the interface's functions on its type arguments; type arguments may be written
+   Run test: interfaces and generics. A class or struct lists the interfaces it keeps in its header; a generic
+   function or class with a bound (`K: Coded`) calls the interface's functions on its type arguments; type arguments may be written
    at a call (`zero<i64>()`); a type parameter may have a default type (`A = Plain`), used when the argument is left out.
 */
 // expect-exit: 0
 
 #import @std:core;
 
-interface Hashable {
+interface Coded {
     fn hash(this &const self) -> u64;
 }
 
@@ -15,29 +15,24 @@ interface Scaled<T> {
     fn scale(this &const self, by: T) -> T;
 }
 
-class Point {
+class Point: Coded, Scaled<i32> {
     pub x: i32;
     pub y: i32;
+    pub fn hash(this &const self) -> u64 { return (self.x as u64) * 31 + (self.y as u64); }
+    pub fn scale(this &const self, by: i32) -> i32 { return (self.x + self.y) * by; }
 }
 
-impl Hashable for Point {
-    fn hash(this &const self) -> u64 { return (self.x as u64) * 31 + (self.y as u64); }
+struct Number: Coded {
+    value: i32;
+    fn hash(this &const self) -> u64 { return (self.value as u64) * 2; }
 }
 
-impl Hashable for i32 {
-    fn hash(this &const self) -> u64 { return (*self as u64) * 2; }
-}
-
-impl Scaled<i32> for Point {
-    fn scale(this &const self, by: i32) -> i32 { return (self.x + self.y) * by; }
-}
-
-fn hash_of<K: Hashable>(key: &const K) -> u64 {
+fn hash_of<K: Coded>(key: &const K) -> u64 {
     return key.hash();
 }
 
 /* A generic class with a bound: the key's function is called through a field. */
-class Slot<K: Hashable> {
+class Slot<K: Coded> {
     key: K;
     hits: i32;
 
@@ -73,14 +68,14 @@ fn widen<T, U>(x: T) -> U {
 fn main() -> i32 {
     var bad: i32 = 0;
     var p: Point = Point { x: 1, y: 2 };
-    var n: i32 = 7;
+    var n: Number = Number { value: 7 };
     if (hash_of(&p) != 33) { bad = bad + 1; }
     if (hash_of(&n) != 14) { bad = bad + 1; }
-    if (p.hash() != 33) { bad = bad + 1; }                      /* the functions of an impl are ordinary methods */
+    if (p.hash() != 33) { bad = bad + 1; }                      /* the functions of an interface are ordinary methods */
     if (p.scale(4) != 12) { bad = bad + 1; }
     var slot: Slot<Point> = Slot<Point>::make(p);
     if (slot.code() != 34) { bad = bad + 1; }
-    var count: Slot<i32> = Slot<i32>::make(5);
+    var count: Slot<Number> = Slot<Number>::make(Number { value: 5 });
     if (count.code() != 11) { bad = bad + 1; }
     if (zero<i64>() != 0) { bad = bad + 1; }
     var big: i64 = widen<i32, i64>(40);

@@ -3,12 +3,12 @@
 // Interface blueprint: nominal capability bounds (interface) and templates (blueprint).
 //
 
-// Nominal capability contract (concept / trait equivalent, no class inheritance)
-pub interface Equatable<T> {
-    fn equals(this &const self, other: &const T) -> bool;
+// Nominal capability contract: a class lists it in its header and declares its functions (`Self` is that class)
+pub interface Equatable {
+    fn equals(this &const self, other: &const Self) -> bool;
 }
 
-pub interface Printable<T: Equatable> {
+pub interface Printable {
     fn to_string(this &const self) -> StringView;
 }
 
@@ -18,7 +18,7 @@ pub blueprint VectorMath<SIMD: bool = false> {
     fn scale_vector(data: *f32, len: usize, factor: f32);
 }
 
-pub class Point2D {
+pub class Point2D: Equatable {
     pub x: f32;
     pub y: f32;
 

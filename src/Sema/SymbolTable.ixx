@@ -112,7 +112,6 @@ class SymbolTablePass0 {
     std::unordered_map<SymbolID, ClassDeclNode*> m_classes;
     std::unordered_map<SymbolID, InterfaceDeclNode*> m_interfaces;
     std::unordered_map<SymbolID, RulesetDeclNode*> m_rulesets;   ///< `ruleset Name<T> { ... }`: conditions on types
-    std::vector<ImplDeclNode*> m_impls;                      ///< every `impl Interface for Type` of this module
     std::unordered_map<SymbolID, BlueprintDeclNode*> m_blueprints;
     std::unordered_map<SymbolID, EnumDeclNode*> m_enums;
     std::unordered_map<SymbolID, TypeAliasDeclNode*> m_type_aliases;   ///< `type Grid = ...;`
@@ -160,6 +159,8 @@ public:
     /// Records in each `Path` type of this module's files the module that declares the class, struct or enum it names, looked
     /// up here. Call it once the imports are added; importers then read the type's module instead of resolving its name again.
     void resolve_type_paths() const;
+    /// `class Dog: Shape, Animal`: the one class of the header is the base (field `super`), the rest are interfaces.
+    void sort_class_header(ClassDeclNode* cls) const;
     /// Removes the import prefix from an expression path that names a type of that import (`kit::Stack<i32>::of`), keeping
     /// the type's module in the path.
     void resolve_expr_path(PathExpr* path) const;
@@ -194,6 +195,8 @@ public:
     /// The class `name` declared in `module` (INVALID: looked up by name, as find_class).
     [[nodiscard]] ClassDeclNode* find_class(SymbolID name, SymbolID module) const;
     [[nodiscard]] InterfaceDeclNode* find_interface(SymbolID name) const;
+    /// The interface that an entry of a class's header names (`class Dog: Animal, zoo::Shape`); null when it is not one.
+    [[nodiscard]] InterfaceDeclNode* header_interface(const TypeNode* entry) const;
     /// An interface seen from `module` (its own table first): a name a qualified-only import hides from this file.
     [[nodiscard]] InterfaceDeclNode* find_interface(SymbolID name, SymbolID module) const;
     /// The class named by `cls`'s base (`class Dog: Animal`), or nullptr when it has none or the base is not a visible class.
@@ -203,7 +206,6 @@ public:
     /// The same, starting at the class `cls` (of whichever module declares it).
     [[nodiscard]] FunctionDeclNode* find_method_inherited(const ClassDeclNode* cls, SymbolID name, SymbolID* declared_in = nullptr) const;
     [[nodiscard]] RulesetDeclNode* find_ruleset(SymbolID name) const;
-    [[nodiscard]] const std::vector<ImplDeclNode*>& impls() const { return m_impls; }
     [[nodiscard]] BlueprintDeclNode* find_blueprint(SymbolID name) const;
     [[nodiscard]] EnumDeclNode* find_enum(SymbolID name) const;
     /// The enum `name` declared in `module` (INVALID: looked up by name, as find_enum).

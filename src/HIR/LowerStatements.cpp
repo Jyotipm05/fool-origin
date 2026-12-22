@@ -213,6 +213,10 @@ MatchCase Lowerer::lower_match_pattern(const MatchArm& arm, const EnumInfo& info
     }
     if (!known) fail("variant '" + name_of(arm.m_path.back()) + "' of '" + name_of(info.m_name) + "'", arm.m_span);
     const EnumVariantInfo& variant = info.m_variants[lowered.m_variant];
+    if (arm.m_has_bindings && arm.m_bindings.size() != variant.m_payload.size()) {
+        fail("variant '" + name_of(info.m_name) + "::" + name_of(variant.m_name) + "' carries " + std::to_string(variant.m_payload.size()) + " value(s), but the pattern binds " +
+                 std::to_string(arm.m_bindings.size()), arm.m_span);
+    }
     if (arm.m_has_bindings && arm.m_bindings.size() == variant.m_payload.size()) {
         for (size_t i = 0; i < arm.m_bindings.size(); ++i) {
             lowered.m_bindings.push_back(arm.m_bindings[i].m_ignored ? NO_LOCAL
@@ -231,12 +235,12 @@ std::optional<Lowerer::ResultShape> Lowerer::result_shape(TypeId type) {
     bool err = false;
     for (size_t i = 0; i < 2; ++i) {
         const EnumVariantInfo& variant = info->m_variants[i];
-        if (variant.m_payload.size() != 1) return std::nullopt;
+        if (variant.m_payload.size() > 1) return std::nullopt;
         if (name_of(variant.m_name) == "Ok") {
             shape.m_ok = i;
-            shape.m_ok_type = variant.m_payload[0];
+            shape.m_ok_type = variant.m_payload.empty() ? void_type() : variant.m_payload[0];   // `void!E`: nothing in it
             ok = true;
-        } else if (name_of(variant.m_name) == "Err") {
+        } else if (name_of(variant.m_name) == "Err" && !variant.m_payload.empty()) {
             shape.m_err = i;
             shape.m_err_type = variant.m_payload[0];
             err = true;
@@ -278,8 +282,9 @@ ExprPtr Lowerer::lower_try(const IntrinsicCallExpr* intrinsic) {
         let.m_expr = std::move(inner);
         out.push_back(std::move(let));
     }
-    const LocalId value = declare(StringInterner::get().intern("__try" + std::to_string(number) + "_value"), from.m_ok_type, true, false);
-    {
+    const bool empty = ty(from.m_ok_type).m_kind == TypeKind::Void;
+    const LocalId value = empty ? NO_LOCAL : declare(StringInterner::get().intern("__try" + std::to_string(number) + "_value"), from.m_ok_type, true, false);
+    if (!empty) {
         Stmt let = make_stmt(StmtKind::Let, span);
         let.m_local = value;
         out.push_back(std::move(let));
@@ -290,15 +295,17 @@ ExprPtr Lowerer::lower_try(const IntrinsicCallExpr* intrinsic) {
         MatchCase arm;
         arm.m_span = span;
         arm.m_variant = from.m_ok;
-        push_scope();
-        const LocalId payload = declare(StringInterner::get().intern("__try" + std::to_string(number) + "_ok"), from.m_ok_type, false, false);
-        arm.m_bindings.push_back(payload);
-        Stmt assign = make_stmt(StmtKind::Expr, span);
-        assign.m_expr = node(ExprKind::Assign, void_type(), span);
-        assign.m_expr->m_operands.push_back(local_read(value, span));
-        assign.m_expr->m_operands.push_back(local_read(payload, span));
-        arm.m_body.push_back(std::move(assign));
-        pop_scope();
+        if (!empty) {
+            push_scope();
+            const LocalId payload = declare(StringInterner::get().intern("__try" + std::to_string(number) + "_ok"), from.m_ok_type, false, false);
+            arm.m_bindings.push_back(payload);
+            Stmt assign = make_stmt(StmtKind::Expr, span);
+            assign.m_expr = node(ExprKind::Assign, void_type(), span);
+            assign.m_expr->m_operands.push_back(local_read(value, span));
+            assign.m_expr->m_operands.push_back(local_read(payload, span));
+            arm.m_body.push_back(std::move(assign));
+            pop_scope();
+        }
         match.m_arms.push_back(std::move(arm));
     }
     {   // Err(e) => return Err(e converted)
@@ -310,7 +317,7 @@ ExprPtr Lowerer::lower_try(const IntrinsicCallExpr* intrinsic) {
         const LocalId payload = declare(error_name, from.m_err_type, false, false);
         arm.m_bindings.push_back(payload);
         ExprPtr error = local_read(payload, span);
-        if (from.m_err_type != to.m_err_type) error = convert_error(std::move(error), error_name, to.m_err_type, span);
+        if (from.m_err_type != to.m_err_type) error = convert_error(std::move(error), error_name, to.m_err_type, span, arm.m_body);
         ExprPtr failure = node(ExprKind::EnumLit, m_fn->m_return, span);
         failure->m_index = to.m_err;
         failure->m_text = name_of(ty(m_fn->m_return).m_name) + "::Err";
@@ -322,39 +329,130 @@ ExprPtr Lowerer::lower_try(const IntrinsicCallExpr* intrinsic) {
         match.m_arms.push_back(std::move(arm));
     }
     out.push_back(std::move(match));
+    if (empty) return node(ExprKind::IntLit, void_type(), span);   // no value: only a statement of its own can hold it, and it does nothing more
     return local_read(value, span);
 }
 
-ExprPtr Lowerer::convert_error(ExprPtr error, SymbolID name, TypeId target, SourceSpan span) {
-    const SymbolID from = StringInterner::get().intern("from");
-    const FunctionDeclNode* function = bound_function(target, from);
-    if (function == nullptr || function->m_receiver.m_kind != ReceiverKind::None || function->m_params.size() != 1) {
-        fail("'try' cannot turn an error of type '" + m_module.m_types.text(error->m_type) + "' into the function's '" + m_module.m_types.text(target) +
-                 "': write 'impl From<" + m_module.m_types.text(error->m_type) + "> for " + m_module.m_types.text(target) + " { static fn from(error: " +
-                 m_module.m_types.text(error->m_type) + ") -> " + m_module.m_types.text(target) + " { ... } }'",
-             span);
-    }
-    const SymbolID alias = StringInterner::get().intern("__target" + std::to_string(m_try_count));
+bool Lowerer::is_general_error(TypeId type) const {
+    if (ty(type).m_kind != TypeKind::Named || name_of(ty(type).m_name) != "Error") return false;
+    const std::string module = name_of(ty(type).m_module);
+    return module == "std" || module.starts_with("std:");
+}
+
+ExprPtr Lowerer::call_static(TypeId target, SymbolID function, const std::vector<SymbolID>& names, SourceSpan span) {
+    const SymbolID alias = StringInterner::get().intern("__target" + std::to_string(m_try_count++));
     auto path = std::make_unique<PathExpr>();
-    path->m_segments = {alias, from};
+    path->m_segments = {alias, function};
     path->m_span = span;
-    auto argument = std::make_unique<IdentifierExpr>(name);
-    argument->m_span = span;
     auto call = std::make_unique<CallExpr>();
     call->m_callee = path.get();
-    call->m_args.emplace_back(INVALID_SYMBOL_ID, argument.get());
     call->m_span = span;
+    for (const SymbolID name : names) {
+        auto argument = std::make_unique<IdentifierExpr>(name);
+        argument->m_span = span;
+        call->m_args.emplace_back(INVALID_SYMBOL_ID, argument.get());
+        m_synthetic.push_back(std::move(argument));
+    }
     const CallExpr* call_ptr = call.get();
     m_synthetic.push_back(std::move(path));
-    m_synthetic.push_back(std::move(argument));
     m_synthetic.push_back(std::move(call));
     m_subst[alias] = target;
-    ExprPtr converted = lower_call(call_ptr, target);
+    ExprPtr result = lower_call(call_ptr, target);
     m_subst.erase(alias);
-    if (converted->m_type != target) {
-        fail("'" + m_module.m_types.text(target) + "::from' returns '" + m_module.m_types.text(converted->m_type) + "', not '" + m_module.m_types.text(target) + "'", span);
+    if (result->m_type != target) {
+        fail("'" + m_module.m_types.text(target) + "::" + name_of(function) + "' returns '" + m_module.m_types.text(result->m_type) + "', not '" + m_module.m_types.text(target) + "'", span);
     }
-    return converted;
+    return result;
+}
+
+ExprPtr Lowerer::to_general_error(SymbolID name, TypeId source, LocalId holder, TypeId target, SourceSpan span, std::vector<Stmt>& out) {
+    const SymbolID convert = StringInterner::get().intern("convert");
+    const FunctionDeclNode* function = bound_function(target, convert);
+    if (function == nullptr || function->m_params.size() != 3) fail("the standard library's 'Error' has no 'convert'", span);
+    TypeId text_type = NO_TYPE;
+    {
+        const ContextScope context(*this, function);
+        text_type = lower_type(function->m_params[1].m_type);
+    }
+    const auto text = [&](const std::string& value) {
+        ExprPtr literal = node(ExprKind::StrLit, text_type, span);
+        literal->m_text = "\"" + value + "\"";
+        return literal;
+    };
+    const auto variable = [&](const std::string& stem, const std::string& value) {
+        const SymbolID variable_name = StringInterner::get().intern("__" + stem + std::to_string(m_try_count++));
+        Stmt let = make_stmt(StmtKind::Let, span);
+        let.m_local = declare(variable_name, text_type, true, false);
+        let.m_expr = text(value);
+        const LocalId local = let.m_local;
+        out.push_back(std::move(let));
+        return std::make_pair(variable_name, local);
+    };
+    const SymbolID type_name = variable("type", m_module.m_types.text(source)).first;
+    const auto [variant_name, variant_local] = variable("variant", "");
+    if (const EnumInfo* info = ty(source).m_kind == TypeKind::Named ? m_module.find_enum(ty(source)) : nullptr) {
+        // which variant it is, while the error is still whole
+        Stmt look = make_stmt(StmtKind::Match, span);
+        look.m_inspect = true;
+        look.m_expr = local_read(holder, span);
+        for (size_t i = 0; i < info->m_variants.size(); ++i) {
+            MatchCase arm;
+            arm.m_span = span;
+            arm.m_variant = i;
+            Stmt set = make_stmt(StmtKind::Expr, span);
+            set.m_expr = node(ExprKind::Assign, void_type(), span);
+            set.m_expr->m_operands.push_back(local_read(variant_local, span));
+            set.m_expr->m_operands.push_back(text(name_of(info->m_variants[i].m_name)));
+            arm.m_body.push_back(std::move(set));
+            look.m_arms.push_back(std::move(arm));
+        }
+        out.push_back(std::move(look));
+    }
+    return call_static(target, convert, {name, type_name, variant_name}, span);
+}
+
+ExprPtr Lowerer::convert_error(ExprPtr error, SymbolID name, TypeId target, SourceSpan span, std::vector<Stmt>& out) {
+    const TypeId source = error->m_type;
+    const LocalId holder = error->m_local;
+    if (is_general_error(target)) return to_general_error(name, source, holder, target, span, out);
+    const std::string source_text = m_module.m_types.text(source);
+    const std::string target_text = m_module.m_types.text(target);
+    std::string advice = "add a variant that holds only '" + source_text + "' to '" + target_text + "'";
+    if (const EnumInfo* info = ty(target).m_kind == TypeKind::Named ? m_module.find_enum(ty(target)) : nullptr) {
+        const std::vector<EnumVariantInfo> variants = info->m_variants;   // a copy: the conversion may register more enums
+        std::vector<size_t> own;
+        std::vector<size_t> general;
+        for (size_t i = 0; i < variants.size(); ++i) {
+            if (variants[i].m_payload.size() != 1) continue;
+            if (variants[i].m_payload[0] == source) own.push_back(i);
+            else if (is_general_error(variants[i].m_payload[0])) general.push_back(i);
+        }
+        const auto wrap = [&](size_t index, ExprPtr payload) {
+            ExprPtr wrapped = node(ExprKind::EnumLit, target, span);
+            wrapped->m_index = index;
+            wrapped->m_text = target_text + "::" + name_of(variants[index].m_name);
+            wrapped->m_operands.push_back(std::move(payload));
+            return wrapped;
+        };
+        if (own.size() == 1) return wrap(own.front(), std::move(error));
+        if (own.empty() && general.size() == 1) {
+            const TypeId payload = variants[general.front()].m_payload[0];
+            return wrap(general.front(), to_general_error(name, source, holder, payload, span, out));
+        }
+        const std::vector<size_t>& several = own.empty() ? general : own;
+        if (!several.empty()) {
+            advice = "more than one variant fits ('" + name_of(variants[several[0]].m_name) + "', '" + name_of(variants[several[1]].m_name) +
+                     "'), so match on the result and choose one";
+        }
+    } else if (lookup_class(target).has_value()) {
+        const SymbolID from = StringInterner::get().intern("from");
+        const FunctionDeclNode* function = bound_function(target, from);
+        if (function != nullptr && function->m_receiver.m_kind == ReceiverKind::None && function->m_params.size() == 1) return call_static(target, from, {name}, span);
+        advice = "declare 'static fn from(error: " + source_text + ") -> " + target_text + "' in '" + target_text + "'";
+    } else {
+        advice = "return an error enum with a variant that holds only '" + source_text + "'";
+    }
+    fail("'try' cannot turn an error of type '" + source_text + "' into the function's '" + target_text + "': " + advice + ", or return 'T!' (any error)", span);
 }
 
 bool Lowerer::needs_sequential_match(const std::vector<MatchArm>& arms) {
@@ -830,6 +928,7 @@ void Lowerer::lower_if(const IfStmt* if_stmt, std::vector<Stmt>& out) {
 void Lowerer::lower_expression_statement(const ExprStmt* expr_stmt, std::vector<Stmt>& out) {
     Stmt s = make_stmt(StmtKind::Expr, expr_stmt->m_span);
     s.m_expr = lower_expr(expr_stmt->m_expr, NO_TYPE);
+    if (s.m_expr->m_kind == ExprKind::IntLit && ty(s.m_expr->m_type).m_kind == TypeKind::Void) return;   // `try f();` of a `void!E`
     out.push_back(std::move(s));
 }
 

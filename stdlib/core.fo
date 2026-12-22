@@ -2,6 +2,7 @@
 // public names. Import one of them ('#import @std:core:allocator;') to take only that one.
 pub #import core:allocator;
 pub #import core:atomic;
+pub #import core:error;
 pub #import core:hash;
 pub #import core:hashmap;
 pub #import core:heap;
@@ -10,6 +11,7 @@ pub #import core:iter;
 pub #import core:memory;
 pub #import core:panic;
 pub #import core:parse;
+pub #import core:resource;
 pub #import core:result;
 pub #import core:span;
 pub #import core:string;

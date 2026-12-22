@@ -221,11 +221,8 @@ private:
     [[nodiscard]] bool is_limited_by_type(const DeclNode* type) const;
     [[nodiscard]] std::string type_limit_words(const DeclNode* type) const;
     [[nodiscard]] std::string type_limit_mark(const DeclNode* type) const;
-    /// The rules every method of a class, struct or enum follows before its own mark: not more visible than its type, and a function
-    /// of `impl Interface for Type` as visible as the interface. Reports and returns true when one of them refuses the use; sets
-    /// `settled` when a rule allowed it and the method's own mark must not be checked.
-    bool check_method_ceiling(const FunctionDeclNode* method, const DeclNode* type, const std::string& method_name, SourceSpan span,
-                              bool& settled) const;
+    /// A method is not more visible than its type, whatever its own mark: reports the use and returns true when that refuses it.
+    bool check_method_ceiling(const FunctionDeclNode* method, const DeclNode* type, const std::string& method_name, SourceSpan span) const;
     void check_method_access(const FunctionDeclNode* method, SymbolID owner, SourceSpan span) const;
     /// The own code of `cls`: its methods, constructors and destructor (in the class body or any `impl` of it), the lambdas inside
     /// them and the initializers of its statics. Only there are its members without `pub` usable.
@@ -235,9 +232,11 @@ private:
 
     // declarations
     void check_declaration_consistency() const;
-    void check_interface_impls() const;
-    /// `impl I for T` coherence: `.fo` declarations against `.fl` blocks, one `impl` per pair in a module, and the orphan rule.
-    void check_impl_coherence() const;
+    /// The interfaces a class lists in its header: each function is declared, with the same signature.
+    void check_class_interfaces(const ClassDeclNode* cls) const;
+    /// The names in `requires` conditions: rulesets, not interfaces.
+    void check_condition(const ConstraintNode* condition) const;
+    void check_condition_names() const;
     void check_type_declarations() const;
     void check_base_class(const ClassDeclNode* cls) const;
     void check_dispatch_modifiers(const ClassDeclNode* cls) const;
@@ -297,6 +296,7 @@ private:
     enum class BoundUse : uint8_t { Method, Field, Static };
     [[nodiscard]] BoundUses provided_by_bounds(SymbolID param) const;
     void add_constraint(const ConstraintNode* constraint, SymbolID param, BoundUses& out, int depth) const;
+    void add_interface(const InterfaceDeclNode* interface, BoundUses& out) const;
     void add_bound(SymbolID name, BoundUses& out, int depth) const;
     void collect_requirement_uses(const ExprNode* expr, SymbolID subject, const std::set<SymbolID>& values, BoundUses& out) const;
     /// The type parameter `expr`'s type is (a variable or a `self` field declared `T`, `&T`, ...), or INVALID.

@@ -1,6 +1,6 @@
 /*
    Run test: `HashMap<K, V, H: Hasher = DefaultHasher, A: Allocator = Global>`. Keys are `Hashable` (numbers, `bool`, characters and
-   `String` are; a class of the program writes its own `impl Hashable`). The hash generator and the allocator are type parameters with
+   `String` are; a class of the program has the functions `hashInto` and `sameKey`). The hash generator and the allocator are type parameters with
    defaults that a program replaces: here by a generator that hashes everything to one value (all keys collide, the map still works) and
    one that counts its uses, by an arena and by an allocator that counts requests. Values and keys that need dropping are dropped when
    removed, replaced, cleared or when the map goes.
@@ -40,15 +40,13 @@ impl Token {
 class Point {
     pub x: i32;
     pub y: i32;
-}
 
-impl Hashable for Point {
-    fn hashInto<H: Hasher>(this &const self, state: &H) {
-        self.x.hashInto(state);
-        self.y.hashInto(state);
+    pub fn hashInto<H: Hasher>(this &const self, state: &H) {
+        hashInto(&self.x, state);
+        hashInto(&self.y, state);
     }
 
-    fn sameKey(this &const self, other: &const Point) -> bool {
+    pub fn sameKey(this &const self, other: &const Point) -> bool {
         return self.x == other.x && self.y == other.y;
     }
 }
@@ -56,9 +54,7 @@ impl Hashable for Point {
 /* A generator that sends every key to the same hash: the worst case, every key collides. */
 struct Collide {
     unused: u64;
-}
 
-impl Hasher for Collide {
     static fn start() -> Collide {
         return Collide { unused: 0 };
     }
@@ -77,9 +73,7 @@ impl Hasher for Collide {
 /* A generator that counts how many hashes were asked for, and otherwise hashes like the default one. */
 struct Counted {
     inner: DefaultHasher;
-}
 
-impl Hasher for Counted {
     static fn start() -> Counted {
         return Counted { inner: DefaultHasher::start() };
     }
@@ -101,20 +95,18 @@ impl Hasher for Counted {
 /* An allocator of the program: counts the requests (behind a pointer, so that copies agree). */
 class Counting {
     pub requests: *i64;
-}
 
-impl Allocator for Counting {
-    fn allocate(this &self, bytes: usize, alignment: usize) -> *u8 {
+    pub fn allocate(this &self, bytes: usize, alignment: usize) -> *u8 {
         *self.requests = *self.requests + 1;
         return Global { }.allocate(bytes, alignment);
     }
 
-    fn reallocate(this &self, block: *u8, old_bytes: usize, bytes: usize, alignment: usize) -> *u8 {
+    pub fn reallocate(this &self, block: *u8, old_bytes: usize, bytes: usize, alignment: usize) -> *u8 {
         *self.requests = *self.requests + 1;
         return Global { }.reallocate(block, old_bytes, bytes, alignment);
     }
 
-    fn deallocate(this &self, block: *u8, bytes: usize, alignment: usize) {
+    pub fn deallocate(this &self, block: *u8, bytes: usize, alignment: usize) {
         *self.requests = *self.requests + 1000;
         Global { }.deallocate(block, bytes, alignment);
     }

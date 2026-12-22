@@ -45,7 +45,7 @@ enum class TokenKind : uint16_t {
     KwPkg,           ///< 'pkg' a declaration or member usable in every module of its package
     KwNamespace,     ///< 'namespace'
     KwClass,         ///< 'class'
-    KwInterface,     ///< 'interface' a nominal set of functions a type promises with `impl Interface for Type`
+    KwInterface,     ///< 'interface' a nominal set of functions a type promises by listing it in its header
     KwRuleset,       ///< 'ruleset' a compile-time condition on types, met structurally (like a C++ concept)
     KwBlueprint,     ///< 'blueprint'
     KwEnum,          ///< 'enum'

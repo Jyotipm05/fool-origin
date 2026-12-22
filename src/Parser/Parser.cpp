@@ -780,6 +780,19 @@ ExprNode* Parser::parse_primary() {
 // Types and generics
 // ---------------------------------------------------------------------------------------------
 
+/// After the `!` of `T!E`: does a type follow, or does `T!` stand alone (`-> i32! {`, `Vec<i32!>`, `-> i32! requires Small<T>`)?
+bool Parser::starts_error_type() const {
+    switch (current().m_kind) {
+        case TokenKind::Identifier: return !check_identifier("requires") && !check_identifier("where");
+        case TokenKind::Star:
+        case TokenKind::Ampersand:
+        case TokenKind::KwFn:
+        case TokenKind::At:
+        case TokenKind::Dollar: return true;
+        default: return false;
+    }
+}
+
 /// A type followed by any number of `?` suffixes. The suffix applies to the whole type to its left, so
 /// `*Entity?` is an optional pointer; the inner type of a pointer or reference is parsed without it.
 TypeNode* Parser::parse_type(bool allow_generic_args) {
@@ -788,8 +801,16 @@ TypeNode* Parser::parse_type(bool allow_generic_args) {
     if (type != nullptr && check(TokenKind::Bang)) {
         // `T!E`: a value of type T or an error of type E, written for `Result<T, E>`
         advance();
-        TypeNode* error = parse_type_without_optional(allow_generic_args);
-        if (error == nullptr) return nullptr;
+        TypeNode* error = nullptr;
+        if (starts_error_type()) {
+            error = parse_type_without_optional(allow_generic_args);
+            if (error == nullptr) return nullptr;
+        } else {
+            // `T!`: any error at all, the standard library's `Error`
+            error = new_path_type();
+            error->m_path.push_back(StringInterner::get().intern("Error"));
+            error->m_span = span_from(start);
+        }
         auto* result = new_path_type();
         result->m_path.push_back(StringInterner::get().intern("Result"));
         GenericArg ok_arg;

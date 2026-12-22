@@ -1,5 +1,9 @@
 # Design note: modules, visibility and platform files
 
+> 2026-12-22: `impl Interface for Type` no longer exists. An interface is listed in the header (`class Store: StoreInternals`) and its
+> functions are ordinary members, at least as visible as the interface; `IntoString` is a ruleset and `StringView` has no `toString`. The
+> passages below that use the old form are kept as the record of what was decided then.
+
 Status: **accepted; D1 and D3 revised a second time on 2026-12-19, partly built.** Built so far: declared module names and
 partitions (steps 1a′, 1a″, 2026-12-18), `pkg` and top-level `mod` (1b), 1c, and 2a, the file-name grammar, `@` platform files
 and dot-named parts (2026-12-19, §13), `#params` (2b, §14), the standard library as one module per unit (2c, §15), editor support (2d, §16), imports that name units only, with `module` lines gone (2e, §17), and the removal of `#friend` / `#grant` (D5, §18). The 2026-12-19 revision

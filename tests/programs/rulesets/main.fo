@@ -1,28 +1,26 @@
 /*
-   Program test: an interface and its generic users are declared in one module, the types that keep the promise in another (and in the
-   program's own module). The generic code runs the functions of the `impl` blocks of the module that instantiates it.
+   Program test: an interface and its generic users are declared in one module, the types that list it in another (the
+   program's own module). The generic code runs the functions of the type that instantiates it.
 */
 // expect-exit: 0
 
 #import @std:core;
 #import lib;
 
-class Id {
+class Id: Fingerprint {
     pub value: u64;
+    pub fn hash(this &const self) -> u64 { return self.value * 3; }
 }
 
-impl Fingerprint for Id {
-    fn hash(this &const self) -> u64 { return self.value * 3; }
-}
-
-impl Fingerprint for u8 {
-    fn hash(this &const self) -> u64 { return (*self as u64) + 100; }
+struct Byte: Fingerprint {
+    value: u8;
+    fn hash(this &const self) -> u64 { return (self.value as u64) + 100; }
 }
 
 fn main() -> i32 {
     var bad: i32 = 0;
     var id: Id = Id { value: 5 };
-    var byte: u8 = 4;
+    var byte: Byte = Byte { value: 4 };
     if (fingerprint_of(&id) != 15) { bad = bad + 1; }
     if (fingerprint_of(&byte) != 104) { bad = bad + 1; }
     var table: Table<Id> = Table<Id>::make(id);

@@ -157,6 +157,12 @@ std::string old_platform_file_rename(const std::filesystem::path& path) {
 // type_to_string
 // ---------------------------------------------------------------------------------------------
 
+size_t builtin_ruleset_arity(std::string_view name) {
+    if (name == "IsSame" || name == "Implements") return 2;
+    if (name == "IsInteger" || name == "IsFloat" || name == "IsChar" || name == "IsBool" || name == "IsPointer") return 1;
+    return 0;
+}
+
 std::string expression_to_string(const ExprNode* expr) {
     if (expr == nullptr) return "";
     if (const auto* id = dynamic_cast<const IdentifierExpr*>(expr)) return std::string(text_of(id->m_identifier));
@@ -497,8 +503,6 @@ void SymbolTablePass0::register_declaration(DeclNode* decl) {
         if (!m_interfaces.emplace(interface->m_name, interface).second) redefinition("interface", interface->m_name);
     } else if (auto* ruleset = dynamic_cast<RulesetDeclNode*>(decl)) {
         if (!m_rulesets.emplace(ruleset->m_name, ruleset).second) redefinition("ruleset", ruleset->m_name);
-    } else if (auto* impl = dynamic_cast<ImplDeclNode*>(decl)) {
-        m_impls.push_back(impl);
     } else if (auto* blueprint = dynamic_cast<BlueprintDeclNode*>(decl)) {
         if (!m_blueprints.emplace(blueprint->m_name, blueprint).second) redefinition("blueprint", blueprint->m_name);
     } else if (auto* en = dynamic_cast<EnumDeclNode*>(decl)) {
@@ -1049,6 +1053,7 @@ void SymbolTablePass0::expand_and_resolve(TypeNode* type, const std::string& fil
                     if (imp.m_table == nullptr || prefix_length(imp, type->m_path) + 1 != type->m_path.size()) continue;
                     decl = imp.m_table->find_local_class(name);
                     if (decl == nullptr) decl = imp.m_table->find_local_enum(name);
+                    if (decl == nullptr) decl = imp.m_table->find_local_interface(name);
                     if (decl != nullptr && imp.admits(name, decl, true)) break;
                     decl = nullptr;
                 }
@@ -1094,6 +1099,34 @@ void SymbolTablePass0::resolve_type_paths() const {
         for (TypeNode* type : file->m_type_paths) expand_and_resolve(type, path, 0);
         for (PathExpr* expr : file->m_expr_paths) resolve_expr_path(expr);
     }
+    for (DeclNode* decl : m_active_decls) {
+        if (auto* cls = dynamic_cast<ClassDeclNode*>(decl)) sort_class_header(cls);
+    }
+}
+
+InterfaceDeclNode* SymbolTablePass0::header_interface(const TypeNode* entry) const {
+    if (entry == nullptr || entry->m_kind != TypeNodeKind::Path || entry->m_path.empty()) return nullptr;
+    if (find_class(entry->m_path.back(), entry->m_decl_module) != nullptr) return nullptr;
+    return find_interface(entry->m_path.back(), entry->m_decl_module);
+}
+
+void SymbolTablePass0::sort_class_header(ClassDeclNode* cls) const {
+    const SymbolID super = StringInterner::get().intern("super");
+    if (cls->m_base != nullptr && header_interface(cls->m_base) != nullptr) {
+        cls->m_interfaces.insert(cls->m_interfaces.begin(), cls->m_base);
+        cls->m_base = nullptr;
+        if (!cls->m_fields.empty() && cls->m_fields.front().m_name == super) cls->m_fields.erase(cls->m_fields.begin());
+    }
+    if (cls->m_base != nullptr) return;
+    const auto base = std::ranges::find_if(cls->m_interfaces, [this](const TypeNode* entry) {
+        return entry->m_kind == TypeNodeKind::Path && !entry->m_path.empty() && find_class(entry->m_path.back(), entry->m_decl_module) != nullptr;
+    });
+    if (base == cls->m_interfaces.end()) return;
+    cls->m_base = *base;
+    cls->m_interfaces.erase(base);
+    ParameterDecl super_field(super, cls->m_base);
+    super_field.m_span = cls->m_base->m_span;
+    cls->m_fields.insert(cls->m_fields.begin(), super_field);
 }
 
 ClassDeclNode* SymbolTablePass0::find_class(SymbolID name) const {

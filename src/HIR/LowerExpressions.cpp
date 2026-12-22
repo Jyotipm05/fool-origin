@@ -604,7 +604,7 @@ void Lowerer::require_present(const ClassView& cls, const ParameterDecl& field, 
         for (size_t k = 0; k < cls.m_args.size(); ++k) instance += (k == 0 ? "" : ", ") + m_module.m_types.text(cls.m_args[k]);
         instance += ">";
     }
-    fail("field '" + name_of(field.m_name) + "' of '" + instance + "' exists only 'where " + constraint_text(field.m_where) + "': " + why, span);
+    fail("field '" + name_of(field.m_name) + "' of '" + instance + "' exists only when '" + constraint_text(field.m_where) + "': " + why, span);
 }
 
 ExprPtr Lowerer::project_base(ExprPtr value, const ClassView& cls, SourceSpan span) {
@@ -685,18 +685,7 @@ ExprPtr Lowerer::lower_index(const IndexExpr* index) {
 const FunctionDeclNode* Lowerer::bound_function(TypeId type, SymbolID name) {
     if (const std::optional<ClassView> holder = lookup_class(type); holder.has_value()) {
         const ContextScope context(*this, holder->m_decl);
-        return m_pass0->find_method(holder->m_decl, name);
-    }
-    if (ty(type).m_kind == TypeKind::Named && m_module.find_enum(ty(type).m_name) != nullptr) {
-        for (const ModuleContext& context : m_contexts) {   // `impl From<E> for MyEnum { static fn from(...) }`
-            if (const FunctionDeclNode* method = context.m_pass0->find_method(ty(type).m_name, name, ty(type).m_module)) return method;
-        }
-    }
-    if (const TypeKind kind = ty(type).m_kind; kind != TypeKind::Named && kind != TypeKind::Optional) {
-        const SymbolID scalar = impl_owner_name(type);
-        for (const ModuleContext& context : m_contexts) {
-            if (const FunctionDeclNode* method = context.m_pass0->find_method(scalar, name)) return method;
-        }
+        return m_pass0->find_method_inherited(holder->m_decl, name);   // its own, or one of its base class
     }
     return nullptr;
 }
@@ -917,7 +906,7 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
         const ContextScope context(*this, callee);
         require_bounds(callee->m_type_params, arguments, "'" + resolved->m_display + "'", call->m_span);
     }
-    // `where ...` on the declaration (in the class body, with the class's names) or on the definition (with its own)
+    // `requires ...` on the declaration (in the class body, with the class's names) or on the definition (with its own)
     std::vector<const FunctionDeclNode*> conditions{declaration};
     if (callee != declaration) conditions.push_back(callee);
     for (const FunctionDeclNode* written : conditions) {
@@ -932,7 +921,7 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
         const SubstScope scope(*this, std::move(condition_bindings));
         std::string why;
         if (!satisfies(written->m_where, why)) {
-            fail("'" + resolved->m_display + "' can only be called 'where " + constraint_text(written->m_where) + "': " + why, call->m_span);
+            fail("'" + resolved->m_display + "' can only be called when '" + constraint_text(written->m_where) + "': " + why, call->m_span);
         }
     }
 
@@ -940,7 +929,7 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
     TypeId return_type = NO_TYPE;
     std::vector<TypeId> param_types(count, NO_TYPE);
     {
-        const ContextScope context(*this, callee);   /* the signature is spelled in the callee's module (`impl Hashable for Point` in the program's) */
+        const ContextScope context(*this, callee);   /* the signature is spelled in the callee's module (a key type of the program) */
         SubstScope scope(*this, bindings);
         const SignatureScope signature(*this, callee);
         return_type = lower_type(callee->m_return_type);
@@ -967,7 +956,7 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
             }
             display += "::";
         } else if (callee->m_owner != INVALID_SYMBOL_ID) {
-            display = name_of(callee->m_owner) + "::";   // `impl Hashable for u32 { fn hashInto<H>... }`: each owner has its own instances
+            display = name_of(callee->m_owner) + "::";
         } else if (callee->m_namespace != INVALID_SYMBOL_ID) {
             display = name_of(callee->m_namespace) + "::";
         }

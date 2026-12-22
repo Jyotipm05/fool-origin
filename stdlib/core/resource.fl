@@ -1,0 +1,72 @@
+#import interfaces;
+#import allocator;
+#import memory;
+
+/* The C heap, seen through a handle: the state is not used. */
+fn global_allocate(state: *u8, bytes: usize, alignment: usize) -> *u8 {
+    return Global { }.allocate(bytes, alignment);
+}
+
+fn global_reallocate(state: *u8, block: *u8, old_bytes: usize, bytes: usize, alignment: usize) -> *u8 {
+    return Global { }.reallocate(block, old_bytes, bytes, alignment);
+}
+
+fn global_deallocate(state: *u8, block: *u8, bytes: usize, alignment: usize) {
+    Global { }.deallocate(block, bytes, alignment);
+}
+
+/* An arena, seen through a handle: the state is the arena's address. */
+fn arena_allocate(state: *u8, bytes: usize, alignment: usize) -> *u8 {
+    var target = @reinterpret_cast<*ArenaAllocator>(state);
+    return (*target).allocate(bytes, alignment);
+}
+
+fn arena_reallocate(state: *u8, block: *u8, old_bytes: usize, bytes: usize, alignment: usize) -> *u8 {
+    var target = @reinterpret_cast<*ArenaAllocator>(state);
+    return (*target).reallocate(block, old_bytes, bytes, alignment);
+}
+
+fn arena_deallocate(state: *u8, block: *u8, bytes: usize, alignment: usize) {
+    var target = @reinterpret_cast<*ArenaAllocator>(state);
+    (*target).deallocate(block, bytes, alignment);
+}
+
+var current_resource: ResourceRef = ResourceRef::global();
+
+fn ResourceRef::global() -> ResourceRef {
+    return ResourceRef { state: @reinterpret_cast<*u8>(0), allocateFn: global_allocate, reallocateFn: global_reallocate,
+                         deallocateFn: global_deallocate };
+}
+
+fn ResourceRef::arena(target: &ArenaAllocator) -> ResourceRef {
+    return ResourceRef { state: @reinterpret_cast<*u8>(target), allocateFn: arena_allocate, reallocateFn: arena_reallocate,
+                         deallocateFn: arena_deallocate };
+}
+
+fn defaultResource() -> ResourceRef {
+    return current_resource;
+}
+
+fn setDefaultResource(resource: ResourceRef) -> ResourceRef {
+    var previous = current_resource;
+    current_resource = resource;
+    return previous;
+}
+
+impl ResourceRef {
+    fn allocate(this &self, bytes: usize, alignment: usize) -> *u8 {
+        return self.allocateFn(self.state, bytes, alignment);
+    }
+
+    fn reallocate(this &self, block: *u8, old_bytes: usize, bytes: usize, alignment: usize) -> *u8 {
+        return self.reallocateFn(self.state, block, old_bytes, bytes, alignment);
+    }
+
+    fn deallocate(this &self, block: *u8, bytes: usize, alignment: usize) {
+        self.deallocateFn(self.state, block, bytes, alignment);
+    }
+
+    static fn default() -> ResourceRef {
+        return current_resource;
+    }
+}
