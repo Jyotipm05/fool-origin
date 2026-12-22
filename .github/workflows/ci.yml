@@ -55,7 +55,7 @@ jobs:
 
   macos:
     name: macOS (clang)
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       # The repository uses SHA-256 object IDs, and actions/checkout always creates a SHA-1 repository, so it cannot fetch the
       # commit. Fetch it into a SHA-256 repository instead (the token goes in a header, not into .git/config).
