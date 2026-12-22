@@ -2184,7 +2184,24 @@ bool Parser::parse_match_pattern_head(MatchArm& arm) {
         }
         return true;
     }
-    // `Enum::Variant` with an optional `(a, b, _)`
+    if (!parse_variant_pattern(arm)) return false;
+    // `Mode::Read | Mode::Write`: several variants with one action
+    while (match(TokenKind::Pipe)) {
+        if (!check(TokenKind::Identifier) || peek().m_kind != TokenKind::DoubleColon) {
+            error_here("Expected another variant after '|', e.g. 'Mode::Read | Mode::Write', found '" + describe(current()) + "'");
+            return false;
+        }
+        auto* other = m_arena.create<MatchArm>();
+        const SourceLocation other_start = current().m_span.m_start;
+        if (!parse_variant_pattern(*other)) return false;
+        other->m_span = span_from(other_start);
+        arm.m_others.push_back(other);
+    }
+    return true;
+}
+
+bool Parser::parse_variant_pattern(MatchArm& arm) {
+    const SourceLocation arm_start = current().m_span.m_start;
     while (true) {
         Token segment = consume(TokenKind::Identifier, "Expected a pattern: 'Shape::Circle', a literal value, a name or '_'");
         if (segment.m_kind != TokenKind::Identifier) return false;

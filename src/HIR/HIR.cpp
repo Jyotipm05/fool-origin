@@ -129,6 +129,7 @@ private:
             text += join(arm.m_bindings, ", ", [this](LocalId id) { return id == NO_LOCAL ? std::string("_") : local_text(id); });
             text += ")";
         }
+        for (const size_t other : arm.m_also) text += " | " + name_of(subject.m_name) + "::" + name_of(info->m_variants[other].m_name);
         return text;
     }
 

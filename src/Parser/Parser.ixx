@@ -211,6 +211,7 @@ private:
     StmtNode* parse_match();
     bool parse_match_pattern(MatchArm& arm);
     bool parse_match_pattern_head(MatchArm& arm);   ///< `_`, a name, scalar values or `Enum::Variant(...)`
+    bool parse_variant_pattern(MatchArm& arm);      ///< `Enum::Variant` with an optional `(a, _, 0)`
     bool parse_match_guard(MatchArm& arm);          ///< an optional `if condition`                           ///< the pattern of one arm; false after a reported error
     StmtNode* parse_conditional_stmt();
     void synchronize_statement();

@@ -405,6 +405,10 @@ private:
                 return unit(e.m_type);
             case hir::ExprKind::Call:
             case hir::ExprKind::CallValue:
+                if (never(e.m_type)) {
+                    lower_ending_call(e);
+                    return unit(e.m_type);
+                }
                 if (m_hir.m_types.get(e.m_type).m_kind == hir::TypeKind::Void) {
                     evaluate(lower_rvalue(e), e.m_span);
                     return unit(e.m_type);
@@ -413,6 +417,20 @@ private:
             default: break;
         }
         return spill_rvalue(lower_rvalue(e), e.m_span);
+    }
+
+    [[nodiscard]] bool never(TypeId type) const { return m_hir.m_types.get(type).m_kind == hir::TypeKind::Never; }
+
+    /// `@unreachable()` or a call of a function declared `-> !`: the block ends here, and whatever follows is dead code.
+    void lower_ending_call(const HirExpr& e) {
+        const bool written = e.m_kind == hir::ExprKind::Call && e.m_callee == nullptr && e.m_text == "@unreachable";
+        if (!written) evaluate(lower_rvalue(e), e.m_span);
+        Terminator end;
+        end.m_kind = TerminatorKind::Unreachable;
+        end.m_span = e.m_span;
+        end.m_trap = written;
+        terminate(std::move(end));
+        m_cur = new_block();
     }
 
     void evaluate(Rvalue value, SourceSpan span) {
@@ -437,6 +455,8 @@ private:
     void lower_effect(const HirExpr& e) {
         if (e.m_kind == hir::ExprKind::Assign) {
             lower_assignment(e);
+        } else if (never(e.m_type)) {
+            (void)lower_value(e);
         } else if (e.m_kind == hir::ExprKind::Call || e.m_kind == hir::ExprKind::CallValue) {
             evaluate(lower_rvalue(e), e.m_span);
         } else {
@@ -559,6 +579,7 @@ private:
                 bool seen = false;
                 for (const SwitchCase& earlier : pick.m_cases) seen = seen || earlier.m_variant == arm.m_variant;
                 if (!seen) pick.m_cases.push_back({arm.m_variant, block});
+                for (const size_t other : arm.m_also) pick.m_cases.push_back({other, block});
             }
         }
         if (fallback == NO_BLOCK) {   // nothing else can arrive
@@ -631,6 +652,7 @@ private:
             m_cur = arm_blocks[i];
             bind_payload(held, info, arm);
             Operand value = lower_value(*arm.m_value);
+            if (never(arm.m_value->m_type)) continue;   // the arm ended: nothing arrives at the join from it
             if (!is_void) assign(local_place(result), use(std::move(value)), arm.m_span);
             jump(join);
         }

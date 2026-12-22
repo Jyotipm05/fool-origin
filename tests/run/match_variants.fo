@@ -1,0 +1,89 @@
+// Several variants with one action (`Mode::Read | Mode::Write`), and arms that never return (`@unreachable()`, a call of a `-> !` function).
+#import @std:core;
+
+enum Mode { Read, Write, Send, Close }
+enum Sh { C(i32), Sq(i32), E }
+enum Bx { F(Sh), P(Sh, i32), N }
+
+class Tok {
+    id: i32;
+    pub ctor make(this &out self, id: i32) { self.id = id; live = live + 1; }
+    pub fn value(this &const self) -> i32 { return self.id; }
+    dtor(this &self) { live = live - 1; }
+}
+enum Msg { Text(Tok), Code(i32), Pair(Tok, Tok), Quit }
+enum Slot { Full(Msg, i32), Free }
+
+var live: i32 = 0;
+
+fn kind(m: Mode) -> i32 {
+    match m {
+        Mode::Read | Mode::Write => { return 1; }
+        Mode::Send => { return 2; }
+        Mode::Close => { return 3; }
+    }
+}
+fn value(m: Mode) -> i32 { return match m { Mode::Send | Mode::Close | Mode::Read => 5, Mode::Write => 6 }; }
+fn guarded(m: Mode, on: bool) -> i32 { return match m { Mode::Read | Mode::Write if on => 1, Mode::Read => 2, _ => 3 }; }
+
+fn inner(b: Bx) -> i32 {
+    match b {
+        Bx::F(Sh::C(_) | Sh::Sq(_)) => { return 1; }
+        Bx::P(Sh::C(_) | Sh::E, n) if n > 5 => { return n; }
+        Bx::F(Sh::E) | Bx::N => { return 2; }
+        Bx::P(_, 1 | 2) => { return 3; }
+        Bx::P(_, _) => { return 4; }
+    }
+}
+
+fn owned(m: Msg) -> i32 {
+    match m {
+        Msg::Text(_) | Msg::Pair(_, _) => { return 1; }
+        Msg::Code | Msg::Quit => { return 2; }
+    }
+}
+fn owned_value(m: Msg) -> i32 { return match m { Msg::Pair(a, b) => a.value() * 10 + b.value(), Msg::Text | Msg::Quit => 7, Msg::Code(n) => n }; }
+fn owned_inner(s: Slot) -> i32 {
+    match s {
+        Slot::Full(Msg::Text(_) | Msg::Pair(_, _), n) if n > 1 => { return n; }
+        Slot::Full(Msg::Text(t), n) => { return t.value() + n; }
+        Slot::Full(Msg::Pair(a, _) , _) => { return a.value(); }
+        Slot::Full(_, _) | Slot::Free => { return 9; }
+    }
+}
+
+fn day(n: i32) -> i32 {
+    match n % 3 {
+        0 => { return 10; }
+        1 => { return 11; }
+        2 => { return 12; }
+        _ => { @unreachable(); }
+    }
+}
+fn day_value(n: i32) -> i32 { return match n % 2 { 0 => 1, 1 => 2, _ => @unreachable() }; }
+fn first_never(m: Mode) -> i32 { return match m { Mode::Close => Panic::abort("closed"), Mode::Read | Mode::Write => 4, Mode::Send => 5 }; }
+fn sign(n: i32) -> i32 {
+    if (n > 0) { return 1; } else if (n <= 0) { return 0; } else { @unreachable(); }
+}
+fn owned_never(m: Msg) -> i32 {
+    var t = Tok::make(100);
+    var n = match m { Msg::Text(x) if x.value() > 0 => x.value(), Msg::Code(c) => c, _ => @unreachable() };
+    return n + t.value();
+}
+
+fn main() -> i32 {
+    if (kind(Mode::Read) != 1 || kind(Mode::Write) != 1 || kind(Mode::Send) != 2 || kind(Mode::Close) != 3) { return 1; }
+    if (value(Mode::Read) != 5 || value(Mode::Write) != 6 || value(Mode::Close) != 5) { return 2; }
+    if (guarded(Mode::Write, true) != 1 || guarded(Mode::Read, false) != 2 || guarded(Mode::Write, false) != 3) { return 3; }
+    if (inner(Bx::F(Sh::C(1))) != 1 || inner(Bx::F(Sh::Sq(1))) != 1 || inner(Bx::F(Sh::E)) != 2 || inner(Bx::N) != 2) { return 4; }
+    if (inner(Bx::P(Sh::E, 8)) != 8 || inner(Bx::P(Sh::Sq(1), 8)) != 4 || inner(Bx::P(Sh::E, 2)) != 3) { return 5; }
+    if (owned(Msg::Text(Tok::make(1))) != 1 || owned(Msg::Pair(Tok::make(1), Tok::make(2))) != 1 || owned(Msg::Quit) != 2) { return 6; }
+    if (owned_value(Msg::Pair(Tok::make(1), Tok::make(2))) != 12 || owned_value(Msg::Text(Tok::make(1))) != 7 || owned_value(Msg::Code(3)) != 3) { return 7; }
+    if (live != 0) { return 8; }
+    if (owned_inner(Slot::Full(Msg::Text(Tok::make(1)), 5)) != 5 || owned_inner(Slot::Full(Msg::Pair(Tok::make(3), Tok::make(4)), 1)) != 3) { return 9; }
+    if (owned_inner(Slot::Full(Msg::Text(Tok::make(1)), 1)) != 2 || owned_inner(Slot::Full(Msg::Quit, 7)) != 9 || owned_inner(Slot::Free) != 9) { return 10; }
+    if (live != 0) { return 11; }
+    if (day(4) != 11 || day_value(3) != 2 || first_never(Mode::Write) != 4 || sign(-1) != 0) { return 12; }
+    if (owned_never(Msg::Text(Tok::make(5))) != 105 || owned_never(Msg::Code(2)) != 102 || live != 0) { return 13; }
+    return 0;
+}

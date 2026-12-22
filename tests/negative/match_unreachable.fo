@@ -1,0 +1,65 @@
+// Arms and parts of patterns that can never match, `|` between variants, and where `@unreachable()` may stand.
+
+enum Mode { Read, Write, Send }
+enum Sh { C(i32), Sq(i32), E }
+enum Bx { F(Sh), N }
+enum Flags { V(bool, bool) }
+
+fn nested(b: Bx) -> i32 {
+    match b {
+        Bx::F(Sh::C(r)) => { return r; }
+        Bx::F(Sh::C(0)) => { return 2; }          // expect-error: this arm can never run
+        Bx::F(Sh::Sq(_)) => { return 3; }
+        Bx::F(Sh::E) => { return 4; }
+        Bx::F(_) => { return 5; }                 // expect-error: this arm can never run
+        Bx::N => { return 6; }
+    }
+}
+
+fn flags(f: Flags) -> i32 {
+    match f {
+        Flags::V(true, _) => { return 1; }
+        Flags::V(_, true) => { return 2; }
+        Flags::V(true, false) if f() > 0 => { return 3; }   // expect-error: this arm can never run
+        Flags::V(false, false) => { return 4; }
+    }
+}
+fn f() -> i32 { return 1; }
+
+fn numbers(n: i32) -> i32 {
+    return match n {
+        1..=9 => 1,
+        5 => 2,                                   // expect-error: this arm can never run
+        -3 | 20 | -3 => 3,                        // expect-error: this part of the pattern can never match
+        k if k > 100 => 4,
+        20 | 9 => 5,                              // expect-error: this arm can never run
+        _ => 6,
+    };
+}
+
+fn joined(m: Mode) -> i32 {
+    match m {
+        Mode::Read | Mode::Write => { return 1; }
+        Mode::Write => { return 2; }              // expect-error: this arm can never run
+        Mode::Send | Mode::Read => { return 3; }  // expect-error: this part of the pattern can never match
+    }
+}
+
+fn missing(m: Mode) -> i32 {
+    match m {                                     // expect-error: match is not exhaustive: missing Mode::Send
+        Mode::Read | Mode::Write => { return 1; }
+    }
+}
+
+fn names(b: Bx) -> i32 {
+    match b {
+        Bx::F(Sh::C(r) | Sh::Sq(r)) => { return 1; }   // expect-error: 'r' cannot be named in a pattern with '|'
+        Bx::F(Sh::E) | Mode::Read => { return 2; }     // expect-error: the variants joined with '|' must be of one enum
+        _ => { return 3; }
+    }
+}
+
+fn positions(n: i32) -> i32 {
+    var x = @unreachable();                       // expect-error: '@unreachable()' gives no value
+    @unreachable(1);                              // expect-error: '@unreachable()' takes no arguments
+}

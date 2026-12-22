@@ -213,6 +213,7 @@ private:
             state.m_dead = true;
         } else if (const auto* expr_stmt = dynamic_cast<const ExprStmt*>(stmt)) {
             expression(expr_stmt->m_expr, state);
+            if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(expr_stmt->m_expr); intrinsic != nullptr && name_of(intrinsic->m_name) == "unreachable") state.m_dead = true;
         } else if (const auto* decl = dynamic_cast<const DeclStmt*>(stmt)) {
             if (const auto* var = dynamic_cast<const VarDeclNode*>(decl->m_decl)) expression(var->m_initializer, state);
         } else if (const auto* block = dynamic_cast<const BlockStmt*>(stmt)) {
