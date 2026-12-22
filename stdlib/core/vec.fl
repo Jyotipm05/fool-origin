@@ -1,5 +1,6 @@
 #import allocator;
 #import heap;
+#import init_list;
 #import interfaces;
 #import iter;
 #import panic;
@@ -11,6 +12,13 @@ impl Vec<T, A> {
 
     ctor withCapacity(capacity: usize) {
         self = Vec<T, A>::withCapacityIn(capacity, A::default());
+    }
+
+    ctor list(items: InitList<T>) {
+        self = Vec<T, A>::withCapacity(items.len());
+        while (!items.isEmpty()) {
+            self.push(items.take());
+        }
     }
 
     ctor withAllocator(alloc: A) {
@@ -42,7 +50,7 @@ impl Vec<T, A> {
             self.capacity = capacity;   /* nothing to store: no memory */
             return;
         }
-        var most: usize = (!(0 as usize)) / element;
+        var most: usize = (~(0 as usize)) / element;
         if (capacity > most) {
             Panic::abort("Vec::reserve: the capacity overflows the address space");
         }

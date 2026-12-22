@@ -7,6 +7,6 @@
 
 fn main() -> i32 {
     var v: Vec<i64> = Vec<i64>::create();
-    v.reserve(!(0 as usize));
+    v.reserve(~(0 as usize));
     return 0;
 }

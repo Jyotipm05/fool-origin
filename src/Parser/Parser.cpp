@@ -221,6 +221,10 @@ ExprNode* Parser::parse_expression(int min_precedence) {
             continue;
         }
 
+        if (op == TokenKind::DotDot) {
+            error(span_from(start), "a range is not a value: write it in a 'for' loop, 'for (i in a..b)' or 'for (i in a..=b)', or in a 'match' pattern");
+            match(TokenKind::Equal);
+        }
         bool right_assoc = is_assignment_token(op);
         ExprNode* rhs = parse_expression(right_assoc ? prec - 1 : prec);
         if (rhs == nullptr) return lhs;
@@ -260,7 +264,7 @@ ExprNode* Parser::parse_unary() {
         call->m_span = span_from(start);
         return call;
     }
-    if (k == TokenKind::Bang || k == TokenKind::Minus || k == TokenKind::Ampersand ||
+    if (k == TokenKind::Bang || k == TokenKind::Tilde || k == TokenKind::Minus || k == TokenKind::Ampersand ||
         k == TokenKind::Star || k == TokenKind::KwAwait) {
         advance();
         const NestingScope nesting(*this);   // `- - - x` recurses here, not through parse_expression
@@ -644,7 +648,7 @@ ExprNode* Parser::parse_path_expression() {
         std::vector<GenericArg> args = parse_generic_args();
         bool ok = end_speculation();
         ok = ok && (check(TokenKind::DoubleColon) || check(TokenKind::OpenParen) ||
-                    (!m_no_struct_literal && looks_like_struct_body()));
+                    (!m_no_struct_literal && check(TokenKind::OpenBrace)));
         if (ok) {
             generic_args = std::move(args);
             generic_at = static_cast<uint32_t>(segments.size() - 1);
@@ -660,24 +664,82 @@ ExprNode* Parser::parse_path_expression() {
         try_generic_args();
     }
 
-    if (!m_no_struct_literal && looks_like_struct_body()) {
+    if (!m_no_struct_literal && check(TokenKind::OpenBrace)) {
         if (!generic_args.empty() && generic_at + 1 != segments.size()) {
             error_here("the type arguments of a struct literal follow the type's name: '" + std::string(StringInterner::get().resolve(segments.back())) + "<...> { ... }'");
         }
-        auto* type = new_path_type();
         segments.front() = unaliased(segments.front(), span_from(start));
-        type->m_path = segments;
-        type->m_generic_args = generic_args;
-        type->m_span = span_from(start);
 
+        // `Type { a, b }` is the call `Type::list(a, b)` of the type's list constructor. Its argument is an intrinsic no program can
+        // write (named '{}'), which gathers the values into an `InitList`.
+        const bool names_fields = looks_like_struct_body();
+        const bool empty = names_fields && peek().m_kind == TokenKind::CloseBrace;
+        const auto list_call = [&](std::vector<ExprNode*> values) {
+            auto* items = m_arena.create<IntrinsicCallExpr>();
+            items->m_name = StringInterner::get().intern("{}");
+            items->m_args = std::move(values);
+            items->m_span = span_from(start);
+            auto* path = m_arena.create<PathExpr>();
+            path->m_segments = segments;
+            path->m_segments.push_back(StringInterner::get().intern("list"));
+            path->m_generic_args = generic_args;
+            path->m_generic_at = generic_at;
+            path->m_span = items->m_span;
+            if (m_current_module != nullptr) m_current_module->m_expr_paths.push_back(path);
+            auto* call = m_arena.create<CallExpr>();
+            call->m_callee = path;
+            CallArg arg;
+            arg.m_expr = items;
+            arg.m_span = items->m_span;
+            call->m_args.push_back(arg);
+            call->m_span = items->m_span;
+            return call;
+        };
+        TypeNode* type = names_fields ? new_path_type() : nullptr;   // a list names its type in the path of the call
+        if (type != nullptr) {
+            type->m_path = segments;
+            type->m_generic_args = generic_args;
+            type->m_span = span_from(start);
+        }
         auto* lit = m_arena.create<StructLiteralExpr>();
         lit->m_type = type;
         advance(); // '{'
         bool saved_angle = m_in_angle_list;
         m_in_angle_list = false;
+        if (!names_fields) {
+            std::vector<ExprNode*> values;
+            while (!check(TokenKind::CloseBrace) && !is_at_end()) {
+                if (check(TokenKind::Identifier) && peek().m_kind == TokenKind::Colon) {
+                    error_here("'{ }' holds either values (a list) or 'field: value' pairs, not both");
+                    advance();
+                    advance();
+                } else if (check(TokenKind::OpenBrace)) {
+                    error_here("write the type of the inner list before its braces, e.g. 'Vec<i32> { 1, 2 }'");
+                    int depth = 1;   // go on after the outer braces
+                    while (!is_at_end() && depth > 0) {
+                        if (check(TokenKind::OpenBrace)) ++depth;
+                        if (check(TokenKind::CloseBrace)) --depth;
+                        if (depth > 0) advance();
+                    }
+                    break;
+                }
+                ExprNode* value = parse_expression();
+                if (value == nullptr) break;
+                values.push_back(value);
+                if (!match(TokenKind::Comma)) break;
+            }
+            m_in_angle_list = saved_angle;
+            consume(TokenKind::CloseBrace, "Expected ',' or '}' after a value of the list");
+            return list_call(std::move(values));
+        }
         while (!check(TokenKind::CloseBrace) && !is_at_end()) {
             FieldInit field;
             field.m_span.m_start = current().m_span.m_start;
+            if (!check(TokenKind::Identifier) || peek().m_kind != TokenKind::Colon) {
+                error_here("'{ }' holds either values (a list) or 'field: value' pairs, not both");
+                while (!is_at_end() && !check(TokenKind::CloseBrace) && !check(TokenKind::Semicolon)) advance();
+                break;
+            }
             Token name = consume(TokenKind::Identifier, "Expected field name in struct literal");
             if (name.m_kind == TokenKind::Invalid) break;
             field.m_name = name.m_symbol_id;
@@ -690,6 +752,7 @@ ExprNode* Parser::parse_path_expression() {
         }
         m_in_angle_list = saved_angle;
         consume(TokenKind::CloseBrace, "Expected '}' after struct literal");
+        if (empty) lit->m_empty_list = list_call({});
         lit->m_span = span_from(start);
         return lit;
     }

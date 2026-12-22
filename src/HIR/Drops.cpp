@@ -357,6 +357,7 @@ private:
             case ExprKind::Call:
             case ExprKind::CallValue:
             case ExprKind::StructLit:
+            case ExprKind::ListItems:
             case ExprKind::EnumLit:
             case ExprKind::Match: return true;
             default: return false;

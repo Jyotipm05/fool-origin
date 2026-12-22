@@ -3,7 +3,7 @@
 impl Heap<T> {
     fn allocate(count: usize) -> *T {
         var size: usize = @size_of<T>();
-        if (size != 0 && count > (!(0 as usize)) / size) {
+        if (size != 0 && count > (~(0 as usize)) / size) {
             return @reinterpret_cast<*T>(0);
         }
         return @reinterpret_cast<*T>(sys_heap::heap_alloc(count * size));
@@ -11,7 +11,7 @@ impl Heap<T> {
 
     fn reallocate(block: *T, count: usize) -> *T {
         var size: usize = @size_of<T>();
-        if (size != 0 && count > (!(0 as usize)) / size) {
+        if (size != 0 && count > (~(0 as usize)) / size) {
             return @reinterpret_cast<*T>(0);
         }
         return @reinterpret_cast<*T>(sys_heap::heap_resize(@reinterpret_cast<*u8>(block), count * size));

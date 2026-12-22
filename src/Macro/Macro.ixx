@@ -54,8 +54,11 @@ struct MacroValue {
     enum class Kind : uint8_t { Int, Float, Bool };
     Kind m_kind{Kind::Int};
     int64_t m_int{0};
+    bool m_unsigned{false};   ///< Int: `m_int` holds the bits of an unsigned value
     double m_float{0.0};
     bool m_bool{false};
+
+    [[nodiscard]] bool is_negative() const { return m_kind == Kind::Float ? m_float < 0 : m_kind == Kind::Int && !m_unsigned && m_int < 0; }
 };
 
 /// Runs a `$( ... )` expression of a macro defined in `file` (its `constx fn` and constants are what the expression may use). On failure the

@@ -140,9 +140,9 @@ The project root is the nearest folder above the file that holds a `fool.toml`, 
 - **`type` aliases** are transparent: `type Grid = Vec<Vec<f64>>;` and `type Table<V> = HashMap<String, V>;` give a type
   expression a name, and `Grid` is the same type as `Vec<Vec<f64>>` everywhere. `pub type` exports one (`geometry::Grid`,
   or after `use geometry::Grid;`). Errors: an alias that stands for itself, the wrong number of type arguments, a private
-  alias from another module. For now an alias is written at the top level of a file and expands where a type is written
-  (`var g: Grid`, parameters, results, type arguments), not in an expression path: `Vec<Vec<f64>>::create()`, not
-  `Grid::create()`.
+  alias from another module. An alias is written at the top level of a file and expands where a type is written
+  (`var g: Grid`, parameters, results, type arguments) and in front of `::` and braces (`Grid::create()`, `Table<i32>::create()`,
+  `Ints { 1, 2 }`). `match` patterns name the enum itself.
 - **Forwarding functions** give a function another signature without another body: `fn area_hw(h: i32, w: i32) -> i32 =
   area(w, h);`. The body is one call of a named function whose arguments are the function's parameters (reordered or
   repeated), literals or `constx` constants. Callers pass any expressions, each evaluated once, in the order written. A
@@ -1104,8 +1104,8 @@ different ways to build a value have different names. The checker proves, per pa
 | an assignment in a loop does not count after it; in `if` / `match` it counts when every branch does it | `... before the field(s) ... are initialized` |
 | `self = Other::make(...)` builds the whole object, and only while no field is set yet | `'self' is assigned as a whole after some of its fields are initialized` |
 
-**Braces never call a constructor.** `Type { field: value }` always means "these named fields" (there are no positional braces and
-no list-initializer behaviour, so `{}` can never silently pick another meaning). A type that declares a constructor or a
+**Braces with names never call a constructor.** `Type { field: value }` always means "these named fields"; braces with plain values,
+`Type { a, b }`, are a list and call one constructor, `list` ([Lists](#lists)). The two never mix. A type that declares a constructor or a
 destructor can only be written as a literal inside its own methods and constructors; everyone else goes through a constructor, so
 the invariants of its private fields hold. A type without them is built with a literal as before, by any code that may use
 the fields it names: outside its own code every field it names must be public (`struct Point { x: i32; y: i32; }` can be
@@ -1183,7 +1183,10 @@ var arena: Vec<i64, ArenaAllocator> = Vec<i64, ArenaAllocator>::withAllocator(Ar
 `create` and `withCapacity` make the allocator with `A::default()` (the ruleset `Default`: `static fn default() -> T`), so they
 exist for allocators that have one; `withAllocator(alloc)` and `withCapacityIn(capacity, alloc)` take it. A program's own allocator
 is any type with the three functions of the ruleset `Allocator` (`allocate`, `reallocate`, `deallocate`). `ArenaAllocator` is a bump allocator: it grows its newest block in place, copies
-other blocks, and frees everything at once when it is dropped (the containers that hold it go with it).
+other blocks, and frees everything at once when it is dropped (the containers that hold it go with it). Its size is fixed: when it is full,
+`allocate` returns null. `GrowingArena::create(first)` is the arena without that limit: when a chunk is full it takes another, twice as
+large, and blocks already handed out stay where they are. It has `default()` (a first chunk of 64 KiB, taken at the first allocation), so
+`Vec<T, GrowingArena>::create()` works. `reset()` frees everything and keeps the largest chunk; `reserved()` is the memory it holds.
 
 A container that shares a memory source holds a `ResourceRef` instead: a handle to an allocator that lives elsewhere, like C++'s
 `std::pmr::polymorphic_allocator`. One container type then serves the heap and an arena, and many containers can share one arena:
@@ -1199,6 +1202,7 @@ var scratch = Vec<i32, ResourceRef>::create();            // now in the arena
 setDefaultResource(previous);
 ```
 
+- `ResourceRef::growingArena(&arena)` is the same handle for a `GrowingArena`.
 - `ResourceRef` implements `Default`: `default()` gives the current default resource, so `create()` works for it.
 - Each allocation is one indirect call. The arena must outlive the containers that use it (not checked yet).
 - The default resource is one setting for the program, not per thread yet.
@@ -1331,7 +1335,24 @@ for (;;) { ... }                                          // until `break` or `r
   optional); `step` is an expression run after every iteration, including after `continue`.
 - The variable declared in `init` is visible in the condition, the step and the body, and ends with the loop.
   A `const` loop variable cannot be stepped.
-- Over a collection: `for (x in v)`, below.
+- Over a range of integers: `for (i in 0..n)`, and over a collection: `for (x in v)`, both below.
+
+#### `for (i in a..b)`
+
+Counts up by one. `a..b` stops before `b`, `a..=b` includes it, as in `match` patterns:
+
+```fool
+for (i in 0..v.len()) { ... }     // 0, 1, ... len - 1; `i` is a `usize`, like `v.len()`
+for (i in 1..=10) { ... }         // 1 to 10
+for (const i in 0..n) { ... }     // `i` cannot be changed in the body
+```
+
+- Both ends are integers of the same type; convert one with `as` when they differ. A literal takes the type of the other end. When both
+  are literals, `i` takes the integer type its uses ask for, otherwise `i32`.
+- Each end is evaluated once, before the loop, `a` first. A range with nothing in it (`3..3`, `5..0`) runs zero times: to count down or by
+  another step, write the three-part `for`.
+- `i` is a copy of the counter: changing it does not change the walk. `a..=b` may end at the largest value of the type (`0..=255` for a `u8`).
+- A range has no elements to refer to (`&i` is an error), and it is not a value: it is written only here and in `match` patterns.
 
 #### `for (x in collection)`
 
@@ -1377,7 +1398,7 @@ for (x: &const auto in v) { ... } // the same, spelled with the type
   is not written. `HashMap` cannot be looped over yet.
 - `break` and `continue` work as in every loop. The iterator points into the collection: adding or removing elements while
   looping over it is a mistake the compiler does not catch yet.
-- Not yet: ranges (`a..b`), a ruleset (`Iterable`) that names the protocol, and iterator adaptors (`map`, `filter`, `enumerate`).
+- Not yet: a ruleset (`Iterable`) that names the protocol, and iterator adaptors (`map`, `filter`, `enumerate`).
 - Single-file checking (`foolc file.fl`) loads the modules the file imports, so these rules are reported there too.
 
 ### Errors
@@ -1635,7 +1656,8 @@ The condition is a compile-time constant. Only the selected branch is compiled a
 | 13 | `..` (parsed; has no meaning now that `for` does not use it) |
 | 14 | `=  +=  -=  *=  /=  %=  &=  \|=  ^=  <<=  >>=` assignments, right associative |
 
-`!` is logical not on a `bool` and bitwise complement on an integer. There is no `++` / `--`: write `i += 1`.
+`!` is logical not and takes a `bool`; `~` flips the bits of an integer. Each refuses the other's operand: `!count` is an error, write
+`count == 0`. `~` keeps the type, so `~(0 as usize)` is the largest `usize`; in `x & ~7` the literal takes the type of `x`. There is no `++` / `--`: write `i += 1`.
 
 `<<` and `>>` shift an integer (`>>` keeps the sign of a signed value). The amount may be of any integer type; it is taken modulo
 the width of the value, so a shift is never undefined. The lexer keeps `>>` as two `>` so that `Vec<Vec<T>>` closes two lists;
@@ -1714,10 +1736,46 @@ the lambda's parameter names; through any other function value it is positional.
 
 ### Struct literals
 
-`Type { field: value, ... }` or `Type<Args> { ... }`. Braces always name fields and never call a constructor; a type that
+`Type { field: value, ... }` or `Type<Args> { ... }`. Braces with field names never call a constructor; a type that
 declares a constructor or a destructor is built by them, and a literal of it is only allowed in its own code (see
 [Constructors and destructors](#constructors-and-destructors)). A struct literal is not allowed where it would be read as a block,
-for instance directly in an `if` / `while` condition.
+for instance directly in an `if` / `while` condition. A declaration with a type may leave it out of the braces:
+`var p: Point = { x: 1, y: 2 };`.
+
+### Lists
+
+Braces with plain values build a value from a list:
+
+```fool
+var v = Vec<i32> { 1, 2, 3 };
+var names: Vec<String> = { first, second };       // the declaration gives the type
+var empty = Vec<i32> {};
+var grid = Vec<Vec<i32>> { Vec<i32> { 1, 2 }, Vec<i32> { 3 } };
+```
+
+A type accepts a list when it declares the constructor `list` with one `InitList<T>` parameter (`@std:core`):
+
+```fool
+class Path {
+    pub points: Vec<Point>;
+    pub ctor list(this &out self, items: InitList<Point>) {
+        self.points = Vec<Point>::withCapacity(items.len());
+        while (!items.isEmpty()) { self.points.push(items.take()); }
+    }
+}
+var path = Path { a, b, c };                      // Path::list(...)
+```
+
+- The values are evaluated left to right and **moved** into the list; `take()` moves them out again, first to last. Nothing is copied, so
+  types with a destructor work, and values the constructor does not take are dropped.
+- Each value must fit the element type (`value 2 of the list`), and a literal takes that type.
+- `Type {}` is an empty list for a type with a list constructor, and a literal that names no field for any other type.
+- A type without that constructor is an error: `'Plain' cannot be built from a list of values`. For a small struct, name the fields or
+  give it a `list` constructor.
+- Values and `field: value` pairs cannot be mixed, and an inner list writes its own type. The type may be left out only in a
+  declaration, not in an argument, an assignment or a `return`. A macro written `for Type` ([macros.md](macros.md)) takes the braces of a
+  declaration first.
+- An `InitList` lives in the function that wrote the braces: use it up in the constructor and do not store it.
 
 ---
 

@@ -132,6 +132,7 @@ private:
     ExprNode* parse_match_expression();                                ///< `match v { Enum::Variant(a) => expr, _ => expr }`
     ExprNode* parse_named_cast(SourceLocation start, std::string_view name, CastKind kind);
     ExprNode* parse_number();
+    /// Is the '{' here the start of `{}` or `{ field: value }`? Any other '{' after a type's name starts a list of values.
     [[nodiscard]] bool looks_like_struct_body() const;
     void parse_call_arguments(CallExpr* call);
     [[nodiscard]] bool looks_like_lambda(size_t paren_offset) const;   ///< `(` at peek(offset) starts `(name: T` or `() ->` / `() {`
@@ -207,6 +208,8 @@ private:
     StmtNode* parse_if();
     StmtNode* parse_while();
     StmtNode* parse_for();
+    /// The rest of `for (i in a..b)` / `for (i in a..=b)`, from the '..' on: written as a loop over a counter.
+    StmtNode* parse_for_range(SourceLocation start, ForStmt* stmt, ExprNode* low, SymbolID name, SourceSpan name_span, bool read_only);
     StmtNode* parse_for_in(SourceLocation start, ForStmt* stmt);   ///< the `for (x in v)` forms, written as a loop over an iterator; null when not one
     StmtNode* parse_match();
     bool parse_match_pattern(MatchArm& arm);

@@ -31,6 +31,22 @@ fn arena_deallocate(state: *u8, block: *u8, bytes: usize, alignment: usize) {
     (*target).deallocate(block, bytes, alignment);
 }
 
+/* The same for an arena that grows. */
+fn growing_allocate(state: *u8, bytes: usize, alignment: usize) -> *u8 {
+    var target = @reinterpret_cast<*GrowingArena>(state);
+    return (*target).allocate(bytes, alignment);
+}
+
+fn growing_reallocate(state: *u8, block: *u8, old_bytes: usize, bytes: usize, alignment: usize) -> *u8 {
+    var target = @reinterpret_cast<*GrowingArena>(state);
+    return (*target).reallocate(block, old_bytes, bytes, alignment);
+}
+
+fn growing_deallocate(state: *u8, block: *u8, bytes: usize, alignment: usize) {
+    var target = @reinterpret_cast<*GrowingArena>(state);
+    (*target).deallocate(block, bytes, alignment);
+}
+
 var current_resource: ResourceRef = ResourceRef::global();
 
 fn ResourceRef::global() -> ResourceRef {
@@ -41,6 +57,11 @@ fn ResourceRef::global() -> ResourceRef {
 fn ResourceRef::arena(target: &ArenaAllocator) -> ResourceRef {
     return ResourceRef { state: @reinterpret_cast<*u8>(target), allocateFn: arena_allocate, reallocateFn: arena_reallocate,
                          deallocateFn: arena_deallocate };
+}
+
+fn ResourceRef::growingArena(target: &GrowingArena) -> ResourceRef {
+    return ResourceRef { state: @reinterpret_cast<*u8>(target), allocateFn: growing_allocate, reallocateFn: growing_reallocate,
+                         deallocateFn: growing_deallocate };
 }
 
 fn defaultResource() -> ResourceRef {

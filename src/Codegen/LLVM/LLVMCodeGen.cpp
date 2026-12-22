@@ -503,6 +503,7 @@ private:
             case mir::RvalueKind::Unwrap: return unwrap(rv);
             case mir::RvalueKind::Wrap: return wrap(rv);
             case mir::RvalueKind::Aggregate: return aggregate(rv);
+            case mir::RvalueKind::ListItems: return list_items(rv);
             case mir::RvalueKind::Variant: return variant(rv);
             case mir::RvalueKind::SizeOf: return size_of(rv);
             case mir::RvalueKind::FuncRef: return function_ref(rv);
@@ -595,8 +596,8 @@ private:
         const mir::Operand& operand = rv.m_operands[0];
         const std::string v = value(operand);
         const std::string result = temp();
-        if (rv.m_op == TokenKind::Bang && is_int(operand.m_type)) {
-            line(result + " = xor " + type(operand.m_type) + " " + v + ", -1");   // `!` on an integer is the bitwise complement
+        if (rv.m_op == TokenKind::Tilde) {
+            line(result + " = xor " + type(operand.m_type) + " " + v + ", -1");
         } else if (rv.m_op == TokenKind::Bang) {
             line(result + " = xor i1 " + v + ", true");
         } else if (is_float(operand.m_type)) {
@@ -825,6 +826,22 @@ private:
             m_thunks[thunk] = std::move(definition);
         }
         return {"{ ptr " + thunk + ", ptr null }"};
+    }
+
+    /// The values of a `{ a, b }` list in a row of slots, allocated once in the entry block like a closure's environment: the list is
+    /// used up by the constructor it is passed to, so a loop can use the same slots again.
+    Value list_items(const mir::Rvalue& rv) {
+        if (rv.m_operands.empty()) return {"null"};
+        const std::string element = type(rv.m_operands[0].m_type);
+        const std::string slots = "%env" + std::to_string(m_next_env++);
+        m_entry_allocas += "  " + slots + " = alloca [" + std::to_string(rv.m_operands.size()) + " x " + element + "]\n";
+        for (size_t i = 0; i < rv.m_operands.size(); ++i) {
+            const std::string item = value(rv.m_operands[i]);
+            const std::string slot = temp();
+            line(slot + " = getelementptr " + element + ", ptr " + slots + ", i64 " + std::to_string(i));
+            line("store " + element + " " + item + ", ptr " + slot);
+        }
+        return {slots};
     }
 
     /// A lambda as a value: the address of its hidden function, and an environment: one slot per captured variable holding

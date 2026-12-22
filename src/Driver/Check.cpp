@@ -296,7 +296,7 @@ void check_single_file(const fs::path& path, const std::string& source, const fo
             if (!value) return std::nullopt;
             fool::MacroValue out;
             switch (value->m_kind) {
-                case fool::ConstValue::Kind::Int: out.m_kind = fool::MacroValue::Kind::Int; out.m_int = value->m_int; break;
+                case fool::ConstValue::Kind::Int: out.m_kind = fool::MacroValue::Kind::Int; out.m_int = value->m_int; out.m_unsigned = value->m_unsigned; break;
                 case fool::ConstValue::Kind::Float: out.m_kind = fool::MacroValue::Kind::Float; out.m_float = value->m_float; break;
                 case fool::ConstValue::Kind::Bool: out.m_kind = fool::MacroValue::Kind::Bool; out.m_bool = value->m_bool; break;
             }

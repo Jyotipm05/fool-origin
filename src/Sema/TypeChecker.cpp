@@ -849,12 +849,7 @@ namespace fool {
                 m_diag.error(span, "cannot initialize " + subject + " with a boolean value");
             } else {
                 const int64_t v = value.m_int;
-                bool fits = true;
-                if (is_signed) {
-                    if (bits < 64) fits = v >= -(int64_t{1} << (bits - 1)) && v <= (int64_t{1} << (bits - 1)) - 1;
-                } else {
-                    fits = v >= 0 && (bits >= 63 || v <= (int64_t{1} << bits) - 1);
-                }
+                const bool fits = value.fits(bits, is_signed);
                 if (name == "char8" && fits && v > 0x7F) {
                     m_diag.error(span, "value " + value.to_string() + " is not one UTF-8 code unit (a 'char8' holds 0..0x7F alone; a longer character is several code units: write it in a string)");
                 } else if (name == "char" && fits && (v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF))) {
@@ -1538,6 +1533,29 @@ namespace fool {
         } else if (const auto *decl_stmt = dynamic_cast<const DeclStmt *>(stmt)) {
             if (const auto *var = dynamic_cast<const VarDeclNode *>(decl_stmt->m_decl)) check_var_decl(var);
         } else if (const auto *block = dynamic_cast<const BlockStmt *>(stmt)) {
+            // `for (i in a..b)` is a block with the two ends, then the loop (see Parser::parse_for_range): a literal end must fit the other one
+            const auto *loop = block->m_statements.size() == 3 ? dynamic_cast<const ForStmt *>(block->m_statements[2]) : nullptr;
+            if (loop != nullptr && loop->m_each == ForEachForm::Range) {
+                const auto end = [&](const size_t i) {
+                    const auto *decl = dynamic_cast<const DeclStmt *>(block->m_statements[i]);
+                    const auto *var = decl != nullptr ? dynamic_cast<const VarDeclNode *>(decl->m_decl) : nullptr;
+                    return var != nullptr ? var->m_initializer : nullptr;
+                };
+                for (const auto &[literal, other] : {std::pair{end(0), end(1)}, std::pair{end(1), end(0)}}) {
+                    if (literal == nullptr || other == nullptr) continue;
+                    const StaticType written = infer_type(literal);
+                    const StaticType type = infer_type(other);
+                    if (!written.m_literal || written.m_kind != StaticType::Kind::Int || type.m_literal || type.m_kind != StaticType::Kind::Int || type.m_char) continue;
+                    const ConstTable constants = visible_constants();
+                    const ConstEvaluator evaluator(constants, m_diag, m_pass0.target().m_pointer_width, m_namespace);
+                    const auto value = evaluator.evaluate(literal, /*report=*/false);
+                    if (!value || value->m_kind != ConstValue::Kind::Int) continue;
+                    if (!value->fits(type.m_bits, type.m_signed)) {
+                        m_diag.error(literal->m_span, "the end " + value->to_string() + " of the range does not fit in '" + describe(type) +
+                                                      "', the type of the other end");
+                    }
+                }
+            }
             check_block_scoped(block);
         } else if (const auto *if_stmt = dynamic_cast<const IfStmt *>(stmt)) {
             check_expression(if_stmt->m_condition);
@@ -1577,11 +1595,12 @@ namespace fool {
             --m_loop_depth;
             unnarrow_to(mark);
         } else if (const auto *for_stmt = dynamic_cast<const ForStmt *>(stmt)) {
+            if (for_stmt->m_each == ForEachForm::Range && !check_range_loop(for_stmt)) return;   // the rest would repeat the error
             kill_assigned_in(for_stmt->m_body); // later iterations see what the earlier ones assigned
             kill_assigned_in(for_stmt->m_step);
             kill_assigned_in(for_stmt->m_condition);
             push_scope(); // the initializer's variable lives in a scope around the condition, the step and the body
-            if (for_stmt->m_each != ForEachForm::None) choose_for_each_iterator(for_stmt);
+            if (for_stmt->m_each != ForEachForm::None && for_stmt->m_each != ForEachForm::Range) choose_for_each_iterator(for_stmt);
             check_statement(for_stmt->m_init);
             std::vector<SymbolID> holds_value;
             if (for_stmt->m_condition != nullptr) {
@@ -1631,7 +1650,7 @@ namespace fool {
             if (var->m_initializer != nullptr) {
                 if (const auto value = evaluator.evaluate(var->m_initializer)) {
                     check_const_fits_type(var->m_type, *value, var->m_span, "constant");
-                    constant = *value;
+                    constant = with_declared_type(*value, var->m_type, m_pass0.target().m_pointer_width);
                 }
             }
         } else if (var->m_type != nullptr && var->m_initializer != nullptr) {
@@ -1719,6 +1738,33 @@ namespace fool {
         }
         SymbolBinding *declared = declare(binding);
         if (declared->m_narrowed) { declared->m_narrowed = false; narrow({var->m_name}); }
+    }
+
+    bool TypeCheckerPass2::check_range_loop(const ForStmt *loop) {
+        // `__from < __to` is the condition of `a..b`, `__from <= __to` starts `a..=b` (see Parser::parse_for_range)
+        const auto *test = dynamic_cast<const BinaryExpr *>(loop->m_condition);
+        if (test == nullptr) {
+            const auto *decl = dynamic_cast<const DeclStmt *>(loop->m_init);
+            const auto *more = decl != nullptr ? dynamic_cast<const VarDeclNode *>(decl->m_decl) : nullptr;
+            test = more != nullptr ? dynamic_cast<const BinaryExpr *>(more->m_initializer) : nullptr;
+        }
+        if (test == nullptr) return true;
+        const StaticType from = infer_type(test->m_lhs);
+        const StaticType to = infer_type(test->m_rhs);
+        for (const StaticType *end: {&from, &to}) {
+            if (!end->known()) continue;   // a type parameter: checked in each instance
+            if (end->m_kind == StaticType::Kind::Int && !end->m_char) continue;
+            m_diag.error(test->m_span, "a range in a 'for' loop counts integers, found '" + describe(*end) + "'" +
+                                       (end->m_kind == StaticType::Kind::Int ? "; loop over 'c as u32' and turn the number back with 'as'" : ""));
+            return false;
+        }
+        const bool same = from.m_literal || to.m_literal || (from.m_bits == to.m_bits && from.m_signed == to.m_signed);
+        if (from.known() && to.known() && !same) {
+            m_diag.error(test->m_span, "the two ends of a range must have the same type, found '" + describe(from) + "' and '" + describe(to) +
+                                       "'; convert one with 'as'");
+            return false;
+        }
+        return true;
     }
 
     void TypeCheckerPass2::choose_for_each_iterator(const ForStmt *loop) {

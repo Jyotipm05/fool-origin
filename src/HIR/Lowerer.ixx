@@ -108,7 +108,7 @@ bool is_untyped(const ExprNode* node) {
         return true;
     }
     if (const auto* unary = dynamic_cast<const UnaryExpr*>(node)) {
-        return unary->m_op == TokenKind::Minus && is_untyped(unary->m_operand);
+        return (unary->m_op == TokenKind::Minus || unary->m_op == TokenKind::Tilde) && is_untyped(unary->m_operand);
     }
     if (const auto* binary = dynamic_cast<const BinaryExpr*>(node)) {
         return is_arithmetic(binary->m_op) && is_untyped(binary->m_lhs) && is_untyped(binary->m_rhs);
@@ -167,6 +167,7 @@ class Lowerer final : public DropHost {
     Function* m_ctor_fn{nullptr};                    ///< the function that constructor is (a lambda inside it has its own returns)
     std::unordered_set<LocalId> m_settled;           ///< compiler-made locals that are written once, before anything reads them
     std::unordered_set<LocalId> m_defaulted;         ///< locals of the current attempt whose type came from an untyped literal
+    std::unordered_map<LocalId, LocalId> m_counters; ///< `i` of `for (i in 0..9)` -> the counter it copies: a use of `i` as another integer type retypes that
     std::vector<std::unique_ptr<BinaryExpr>> m_compound_nodes;   ///< `a += b` read as `a = a + b`: the `a + b` the lowering builds
     Bindings m_subst;                                ///< type arguments of the function being lowered
     std::vector<Instantiation> m_queue;              ///< instantiations requested so far; lowered after the non-generic functions
@@ -497,6 +498,7 @@ private:
         for (size_t attempt = 0;; ++attempt) {
             m_scopes.clear();
             m_defaulted.clear();
+            m_counters.clear();
             m_settled.clear();
             m_isolated = false;
             m_subst = bindings;
@@ -745,6 +747,8 @@ private:
     [[nodiscard]] ExprPtr lower_call(const CallExpr* call, TypeId expected = NO_TYPE);
 
     [[nodiscard]] ExprPtr lower_struct_literal(const StructLiteralExpr* literal);
+    /// The argument of a list constructor: an `InitList<T>` (`type`) over the values, which are moved into slots of this function's frame.
+    [[nodiscard]] ExprPtr lower_list_items(const IntrinsicCallExpr* items, TypeId type);
 };
 
 } // namespace fool::hir::lower_detail

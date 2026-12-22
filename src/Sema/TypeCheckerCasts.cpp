@@ -244,9 +244,8 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
                 return operand.known() ? make_view(Kind::Reference, false, std::move(operand)) : StaticType{};
             case TokenKind::Star:
                 return (operand.is_view() && operand.m_pointee) ? *operand.m_pointee : StaticType{};
+            case TokenKind::Tilde: return operand.m_kind == Kind::Int ? operand : StaticType{};
             case TokenKind::Bang: {
-                // `!` is logical not on a bool and bitwise complement on an integer (the stdlib relies on it).
-                if (operand.m_kind == Kind::Int) return operand;
                 if (operand.m_kind != Kind::Bool) return {};
                 StaticType type;
                 type.m_kind = Kind::Bool;
@@ -684,16 +683,6 @@ void TypeCheckerPass2::check_operands(const BinaryExpr* binary) {
 // Named casts
 // ---------------------------------------------------------------------------------------------
 
-namespace {
-
-bool int_value_fits(int64_t value, unsigned bits, bool is_signed) {
-    if (bits >= 64) return is_signed || value >= 0;
-    if (is_signed) return value >= -(int64_t{1} << (bits - 1)) && value <= (int64_t{1} << (bits - 1)) - 1;
-    return value >= 0 && value <= (int64_t{1} << bits) - 1;
-}
-
-} // namespace
-
 bool TypeCheckerPass2::check_enum_cast(const CastExpr* cast) {
     using Kind = StaticType::Kind;
     if (cast->m_cast_kind != CastKind::Unchecked && cast->m_cast_kind != CastKind::Static) return false;
@@ -727,13 +716,11 @@ bool TypeCheckerPass2::check_enum_cast(const CastExpr* cast) {
         const EnumValues values = evaluate_enum_values(*from, visible_constants(), m_pass0.target().m_pointer_width, m_diag);
         for (size_t i = 0; i < values.m_values.size(); ++i) {
             if (!values.m_known[i]) continue;
-            const int64_t value = values.m_values[i];
-            const bool fits = target.m_bits >= 64 ? (target.m_signed || value >= 0)
-                              : target.m_signed ? (value >= -(int64_t{1} << (target.m_bits - 1)) && value <= (int64_t{1} << (target.m_bits - 1)) - 1)
-                                                : (value >= 0 && value <= (int64_t{1} << target.m_bits) - 1);
-            if (!fits) {
+            ConstValue value = ConstValue::from_int(values.m_values[i]);
+            value.m_unsigned = values.m_unsigned;
+            if (!value.fits(target.m_bits, target.m_signed)) {
                 m_diag.error(cast->m_span, "@static_cast of enum '" + std::string(text_of(from->m_name)) + "' to '" + describe(target) + "' would lose the value " +
-                                               std::to_string(value) + " of variant '" + std::string(text_of(from->m_variants[i].m_name)) + "'; use 'as' to wrap explicitly");
+                                               value.to_string() + " of variant '" + std::string(text_of(from->m_variants[i].m_name)) + "'; use 'as' to wrap explicitly");
                 break;
             }
         }
@@ -794,11 +781,9 @@ void TypeCheckerPass2::check_named_cast(const CastExpr* cast) {
                 const ConstTable constants = visible_constants();
                 const ConstEvaluator evaluator(constants, m_diag, pointer_bits, m_namespace);
                 if (auto value = evaluator.evaluate(cast->m_operand, /*report=*/false)) {
-                    int64_t integer = value->m_kind == ConstValue::Kind::Float ? static_cast<int64_t>(value->m_float)
-                                                                                : (value->m_kind == ConstValue::Kind::Bool ? (value->m_bool ? 1 : 0)
-                                                                                                                           : value->m_int);
-                    if (!int_value_fits(integer, target.m_bits, target.m_signed)) {
-                        fail("constant " + std::to_string(integer) + " does not fit in '" + describe(target) + "' (" + name +
+                    const ConstValue integer = value->m_kind == ConstValue::Kind::Int ? *value : ConstValue::from_int(value->as_int());
+                    if (!integer.fits(target.m_bits, target.m_signed)) {
+                        fail("constant " + integer.to_string() + " does not fit in '" + describe(target) + "' (" + name +
                              " never truncates constants; use '" + "as" + "' to wrap explicitly)");
                     }
                 }

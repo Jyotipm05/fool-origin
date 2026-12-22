@@ -3,7 +3,8 @@
    that holds one (`Vec<T, ResourceRef>`) does not own the memory source, so many containers can share one arena, and the arena gives
    everything back at once when it is reset or dropped. The arena must outlive every container that uses it.
 
-   - `ResourceRef::global()` is the C heap; `ResourceRef::arena(&arena)` points at an `ArenaAllocator`.
+   - `ResourceRef::global()` is the C heap; `ResourceRef::arena(&arena)` points at an `ArenaAllocator`,
+     `ResourceRef::growingArena(&arena)` at a `GrowingArena`.
    - `ResourceRef::default()` (what the ruleset `Default` asks for) is the current default resource, the C heap unless `setDefaultResource`
      changed it, so `Vec<T, ResourceRef>::create()` works and follows that setting.
    - Every call goes through a function value: one indirect call per allocation, the price of not knowing the allocator's type.
@@ -21,6 +22,7 @@ pub struct ResourceRef {
 
     pub static fn global() -> ResourceRef;
     pub static fn arena(target: &ArenaAllocator) -> ResourceRef;
+    pub static fn growingArena(target: &GrowingArena) -> ResourceRef;
     pub static fn default() -> ResourceRef;
     pub fn allocate(this &self, bytes: usize, alignment: usize) -> *u8;
     pub fn reallocate(this &self, block: *u8, old_bytes: usize, bytes: usize, alignment: usize) -> *u8;

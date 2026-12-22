@@ -1,4 +1,4 @@
-// The loop is written `for (var i: T = start; condition; step)`; `for (x in collection)` takes parentheses; there is no `for i in a..b` form.
+// The loop is written `for (var i: T = start; condition; step)`; `for (x in collection)` takes parentheses; so does `for (i in a..b)`.
 
 fn sum(n: usize) -> usize {
     var total: usize = 0;

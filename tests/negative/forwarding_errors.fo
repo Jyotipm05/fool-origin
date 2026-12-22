@@ -7,6 +7,9 @@ constx LIMIT: i32 = 10;
 fn add(a: i32, b: i32) -> i32 { return a + b; }
 
 fn ok(a: i32) -> i32 = add(a, LIMIT);
+fn below(a: i32) -> i32 = add(a, -5);                         // a negative literal is a literal
+fn negated(a: i32) -> i32 = add(-a, 1);                       // expect-error: an argument of a forwarding call is a parameter, a literal or a 'constx' constant
+fn negated_constant(a: i32) -> i32 = add(a, -LIMIT);          // expect-error: an argument of a forwarding call is a parameter, a literal or a 'constx' constant
 fn sum3(a: i32) -> i32 = add(a, a + 1);                       // expect-error: an argument of a forwarding call is a parameter, a literal or a 'constx' constant
 fn not_call(a: i32) -> i32 = a;                               // expect-error: a forwarding function's body is one call of a named function
 

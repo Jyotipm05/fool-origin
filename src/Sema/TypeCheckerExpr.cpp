@@ -170,6 +170,16 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
     } else if (const auto* unary = dynamic_cast<const UnaryExpr*>(expr)) {
         check_expression(unary->m_operand);
         if (unary->m_op == TokenKind::Star) require_non_null(unary->m_operand, unary->m_span);
+        if (unary->m_op == TokenKind::Bang || unary->m_op == TokenKind::Tilde) {
+            const StaticType operand = infer_type(unary->m_operand);   // unknown (a generic parameter): checked after instantiation
+            if (unary->m_op == TokenKind::Bang && operand.is_numeric()) {
+                m_diag.error(expr->m_span, "'!' needs a 'bool', found '" + describe(operand) + "': compare with '== 0'" +
+                                               (operand.m_kind == StaticType::Kind::Int ? ", or write '~' to flip the bits" : ""));
+            } else if (unary->m_op == TokenKind::Tilde && operand.known() && operand.m_kind != StaticType::Kind::Int) {
+                m_diag.error(expr->m_span, "'~' flips the bits of an integer, found '" + describe(operand) + "'" +
+                                               (operand.m_kind == StaticType::Kind::Bool ? ": write '!' for logical not" : ""));
+            }
+        }
     } else if (const auto* binary = dynamic_cast<const BinaryExpr*>(expr)) {
         const bool overloadable = binary->m_op != TokenKind::Equal && binary->m_op != TokenKind::AmpAmp && binary->m_op != TokenKind::PipePipe;
         bool lhs_checked = false;
@@ -237,7 +247,8 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
         }
         for (const ExprNode* arg : intrinsic->m_args) {
             // Reflection such as &field_count(T) takes type names, which are not value expressions.
-            if (dynamic_cast<const IdentifierExpr*>(arg) != nullptr || dynamic_cast<const PathExpr*>(arg) != nullptr) continue;
+            const bool list = intrinsic->m_type == nullptr && text_of(intrinsic->m_name) == "{}";
+            if (!list && (dynamic_cast<const IdentifierExpr*>(arg) != nullptr || dynamic_cast<const PathExpr*>(arg) != nullptr)) continue;
             check_expression(arg);
         }
         if (intrinsic->m_type == nullptr && text_of(intrinsic->m_name) == "unreachable") {
@@ -293,6 +304,59 @@ void TypeCheckerPass2::check_member_access(const MemberExpr* member) {
     if (binding != nullptr) m_diag.error(member->m_span, "'" + name_of(cls->m_name) + "' has no field '" + name_of(member->m_member) + "'");
 }
 
+const FunctionDeclNode* list_constructor(const ClassDeclNode* cls) {
+    if (cls == nullptr) return nullptr;
+    for (const FunctionDeclNode* method : cls->m_methods) {
+        if (!method->m_is_ctor || name_of(method->m_name) != "list" || method->m_params.size() != 1) continue;
+        const TypeNode* items = method->m_params.front().m_type;
+        if (items != nullptr && items->m_kind == TypeNodeKind::Path && !items->m_path.empty() && name_of(items->m_path.back()) == "InitList" &&
+            items->m_generic_args.size() == 1) return method;
+    }
+    return nullptr;
+}
+
+bool TypeCheckerPass2::check_list(const PathExpr* path, const IntrinsicCallExpr* items) {
+    const ClassDeclNode* cls = path->m_segments.size() == 2 ? m_pass0.find_class(path->m_segments[0], path->m_decl_module) : nullptr;
+    const FunctionDeclNode* ctor = list_constructor(cls);
+    if (ctor == nullptr) {
+        for (const ExprNode* value : items->m_args) check_expression(value);
+        const std::string type = name_of(path->m_segments[path->m_segments.size() - 2]);
+        std::string constructors;
+        if (cls != nullptr) {
+            for (const FunctionDeclNode* method : cls->m_methods) {
+                if (method->m_is_ctor) constructors += (constructors.empty() ? "" : ", ") + name_of(method->m_name);
+            }
+        }
+        m_diag.error(items->m_span, "'" + type + "' cannot be built from a list of values: it has no constructor 'list(this &out self, items: InitList<T>)'; " +
+                                    (constructors.empty() ? "name the fields: '" + type + " { field: value }'" : "use one of its constructors (" + constructors + ")"));
+        return false;
+    }
+    // the element type: written in the constructor, or one of the type arguments written before the braces
+    const TypeNode* element = ctor->m_params.front().m_type->m_generic_args.front().m_type;
+    if (element == nullptr) return true;
+    if (!cls->m_type_params.empty()) {
+        if (element->m_kind != TypeNodeKind::Path || element->m_path.size() != 1) return true;   // checked in each instance
+        size_t index = 0;
+        while (index < cls->m_type_params.size() && cls->m_type_params[index].m_name != element->m_path[0]) ++index;
+        if (index < cls->m_type_params.size()) {
+            if (index >= path->m_generic_args.size() || path->m_generic_args[index].m_type == nullptr) return true;
+            element = path->m_generic_args[index].m_type;
+        }
+    }
+    const StaticType type = static_type_of(element);
+    const ConstTable constants = visible_constants();
+    const ConstEvaluator evaluator(constants, m_diag, m_pass0.target().m_pointer_width, m_namespace, &m_pass0.const_functions());
+    for (size_t i = 0; i < items->m_args.size(); ++i) {
+        const ExprNode* item = items->m_args[i];
+        const auto errors = m_diag.error_count();
+        if (dynamic_cast<const CastExpr*>(item) == nullptr) {   // as for a variable: an explicit cast may wrap
+            if (const auto value = evaluator.evaluate(item, /*report=*/false)) check_const_fits_type(element, *value, item->m_span, "list element");
+        }
+        if (m_diag.error_count() == errors) check_assignable(type, item, "value " + std::to_string(i + 1) + " of the list");
+    }
+    return true;
+}
+
 void TypeCheckerPass2::check_struct_literal(const StructLiteralExpr* lit) {
     for (const FieldInit& field : lit->m_fields) check_expression(field.m_value);
     check_type_access(lit->m_type, lit->m_span);
@@ -300,8 +364,12 @@ void TypeCheckerPass2::check_struct_literal(const StructLiteralExpr* lit) {
     SymbolID type_name = nominal_name(lit->m_type);
     const ClassDeclNode* cls = type_name != INVALID_SYMBOL_ID ? m_pass0.find_class(type_name, lit->m_type->m_decl_module) : nullptr;
     if (cls == nullptr) return;
+    if (lit->m_empty_list != nullptr && list_constructor(cls) != nullptr) {   // `Vec<i32> {}`: an empty list
+        check_expression(lit->m_empty_list);
+        return;
+    }
 
-    // Braces only ever say "these named fields": they never call a constructor. A type with constructors or a destructor keeps its
+    // Braces with field names never call a constructor. A type with constructors or a destructor keeps its
     // invariants by being built through them, so only its own code (its methods and constructors) may write a literal of it.
     const bool own_code = is_own_code(cls);
     if (!own_code) {
@@ -690,6 +758,8 @@ void TypeCheckerPass2::check_call(const CallExpr* call) {
             m_diag.error(call->m_callee->m_span, "call to undeclared function '" + display + "'");
         }
     } else if (const auto* path = dynamic_cast<const PathExpr*>(call->m_callee)) {
+        const auto* items = call->m_args.size() == 1 ? dynamic_cast<const IntrinsicCallExpr*>(call->m_args[0].m_expr) : nullptr;
+        if (items != nullptr && text_of(items->m_name) == "{}" && !check_list(path, items)) return;
         check_expression(call->m_callee);
         for (SymbolID segment : path->m_segments) display += (display.empty() ? "" : "::") + name_of(segment);
         const FunctionDeclNode* method = path->m_segments.size() == 2 ? m_pass0.find_method(path->m_segments[0], path->m_segments[1], path->m_decl_module) : nullptr;

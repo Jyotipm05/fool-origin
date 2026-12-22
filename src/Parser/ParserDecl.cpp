@@ -57,6 +57,7 @@ bool is_operator_token(TokenKind k) {
         case TokenKind::Pipe:
         case TokenKind::Caret:
         case TokenKind::Bang:
+        case TokenKind::Tilde:
         case TokenKind::LessLess:
         case TokenKind::PlusEqual:
         case TokenKind::MinusEqual:
@@ -1328,7 +1329,12 @@ void Parser::parse_forwarding_body(FunctionDeclNode* fn) {
     }
     for (const CallArg& arg : call->m_args) {
         const ExprNode* value = arg.m_expr;
-        if (const auto* negated = dynamic_cast<const UnaryExpr*>(value); negated != nullptr && negated->m_op == TokenKind::Minus) value = negated->m_operand;
+        // `-5` and `-1.5` are literals; `-s` is an expression
+        if (const auto* negated = dynamic_cast<const UnaryExpr*>(value); negated != nullptr && negated->m_op == TokenKind::Minus &&
+                                                                         (dynamic_cast<const IntegerLiteralExpr*>(negated->m_operand) != nullptr ||
+                                                                          dynamic_cast<const FloatLiteralExpr*>(negated->m_operand) != nullptr)) {
+            value = negated->m_operand;
+        }
         const bool plain = dynamic_cast<const IdentifierExpr*>(value) != nullptr || dynamic_cast<const IntegerLiteralExpr*>(value) != nullptr ||
                            dynamic_cast<const FloatLiteralExpr*>(value) != nullptr || dynamic_cast<const StringLiteralExpr*>(value) != nullptr ||
                            dynamic_cast<const BooleanLiteralExpr*>(value) != nullptr || dynamic_cast<const NullLiteralExpr*>(value) != nullptr;
@@ -2328,6 +2334,95 @@ StmtNode* Parser::parse_match() {
     return stmt;
 }
 
+/// `for (i in a..b)` and, with b included, `for (i in a..=b)`. Written as the loop over a counter it stands for:
+///     { var __from = a; const __to = b; for (; __from < __to; ) { var i = __from; __from = __from + 1; ... } }
+///     { var __from = a; const __to = b;
+///       for (var __more = __from <= __to; __more; ) { var i = __from; if (__from == __to) { __more = false; } else { __from = __from + 1; } ... } }
+/// The counter moves before the body runs, so `continue` needs no step, and it never moves past `b`: `0..=255` ends on a `u8`.
+/// `a` and `b` are evaluated once, in that order. `i` is a copy: changing it does not change the walk.
+/// The checker (`check_range_loop`) reads the two ends from the names in the first comparison.
+StmtNode* Parser::parse_for_range(SourceLocation start, ForStmt* stmt, ExprNode* low, SymbolID name, SourceSpan name_span, bool read_only) {
+    const auto failed = [&]() -> StmtNode* {
+        m_for_in_failed = true;
+        return nullptr;
+    };
+    advance(); // '..'
+    const bool inclusive = match(TokenKind::Equal);
+    ExprNode* high = parse_expression(get_precedence(TokenKind::DotDot));
+    if (high == nullptr) {
+        synchronize_statement();
+        return failed();
+    }
+    const SourceSpan ends{low->m_span.m_start, high->m_span.m_end};
+    consume(TokenKind::CloseParen, "Expected ')' after the range of the 'for' loop");
+    BlockStmt* body = parse_block();
+    if (body == nullptr) return failed();
+
+    const SourceSpan span = span_from(start);
+    auto& interner = StringInterner::get();
+    const std::string number = std::to_string(start.m_offset);
+    const SymbolID from = interner.intern("__from" + number);
+    const SymbolID to = interner.intern("__to" + number);
+    const SymbolID more = interner.intern("__more" + number);
+    const auto identifier = [&](SymbolID id) {
+        auto* node = m_arena.create<IdentifierExpr>(id);
+        node->m_span = ends;
+        return node;
+    };
+    const auto binary = [&](TokenKind op, ExprNode* lhs, ExprNode* rhs) {
+        auto* node = m_arena.create<BinaryExpr>(op, lhs, rhs);
+        node->m_span = ends;
+        return node;
+    };
+    const auto run = [&](ExprNode* expr) {
+        auto* node = m_arena.create<ExprStmt>(expr);
+        node->m_span = ends;
+        return node;
+    };
+    const auto declare = [&](SymbolID id, ExprNode* value, BindingKind kind, const SourceSpan& where) {
+        auto* var = m_arena.create<VarDeclNode>(id, nullptr, value, kind);
+        var->m_span = where;
+        auto* decl = m_arena.create<DeclStmt>(var);
+        decl->m_span = where;
+        return decl;
+    };
+    auto* one = m_arena.create<IntegerLiteralExpr>(int64_t{1});
+    one->m_span = ends;
+    StmtNode* forward = run(binary(TokenKind::Equal, identifier(from), binary(TokenKind::Plus, identifier(from), one)));
+
+    if (inclusive) {
+        stmt->m_init = declare(more, binary(TokenKind::LessEqual, identifier(from), identifier(to)), BindingKind::Mutable, ends);
+        stmt->m_condition = identifier(more);
+        auto* no = m_arena.create<BooleanLiteralExpr>(false);
+        no->m_span = ends;
+        auto* at_end = m_arena.create<IfStmt>();
+        at_end->m_span = ends;
+        at_end->m_condition = binary(TokenKind::EqualEqual, identifier(from), identifier(to));
+        at_end->m_then = m_arena.create<BlockStmt>();
+        at_end->m_then->m_span = ends;
+        at_end->m_then->m_statements.push_back(run(binary(TokenKind::Equal, identifier(more), no)));
+        auto* otherwise = m_arena.create<BlockStmt>();
+        otherwise->m_span = ends;
+        otherwise->m_statements.push_back(forward);
+        at_end->m_else = otherwise;
+        forward = at_end;
+    } else {
+        stmt->m_condition = binary(TokenKind::Less, identifier(from), identifier(to));
+    }
+    StmtNode* counter = declare(name, identifier(from), read_only ? BindingKind::Immutable : BindingKind::Mutable, name_span);
+    body->m_statements.insert(body->m_statements.begin(), {counter, forward});
+    stmt->m_body = body;
+    stmt->m_each = ForEachForm::Range;
+    stmt->m_span = span;
+
+    auto* whole = m_arena.create<BlockStmt>();
+    whole->m_span = span;
+    whole->m_statements.push_back(declare(from, low, BindingKind::Mutable, low->m_span));
+    whole->m_statements.push_back(declare(to, high, BindingKind::Immutable, high->m_span));
+    whole->m_statements.push_back(stmt);
+    return whole;
+}
+
 /// `for (x in v)`, `for (const x in v)`, `for (&x in v)` / `for (x: &auto in v)`, `for (&const x in v)` / `for (x: &const auto in v)`.
 /// Written as the loop over an iterator it stands for:
 ///     for (var __it = v.iter(); __it.hasNext(); ) { var x = *__it.next(); ... }
@@ -2365,11 +2460,15 @@ StmtNode* Parser::parse_for_in(SourceLocation start, ForStmt* stmt) {
     const SourceSpan name_span = (name_at == 0 ? current() : peek(name_at)).m_span;
     while (!check(TokenKind::KwIn)) advance();
     advance(); // 'in'
-    ExprNode* iterable = parse_expression();
+    ExprNode* iterable = parse_expression(get_precedence(TokenKind::DotDot));   // stops before '..'
     if (iterable == nullptr) {
         synchronize_statement();
         m_for_in_failed = true;
         return nullptr;
+    }
+    if (check(TokenKind::DotDot)) {
+        if (!by_value) error(name_span, "a range has no elements to refer to: write 'for (i in a..b)' or 'for (const i in a..b)'");
+        return parse_for_range(start, stmt, iterable, name, name_span, read_only);
     }
     consume(TokenKind::CloseParen, "Expected ')' after the collection of the 'for' loop");
     BlockStmt* body = parse_block();

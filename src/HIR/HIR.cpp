@@ -67,6 +67,7 @@ std::string op_text(TokenKind op, bool unary) {
         case TokenKind::AmpAmp: return "&&";
         case TokenKind::PipePipe: return "||";
         case TokenKind::Bang: return "not";
+        case TokenKind::Tilde: return "~";
         default: return "?";
     }
 }
@@ -188,6 +189,11 @@ private:
                 for (const MatchCase& arm : e.m_arms) {
                     text += " [" + pattern_text(arm, subject, info) + " => " + expr_text(*arm.m_value) + "]";
                 }
+                return text + ")";
+            }
+            case ExprKind::ListItems: {
+                std::string text = "(list";
+                for (size_t i = 0; i < e.m_operands.size(); ++i) text += " " + operand(i);
                 return text + ")";
             }
             case ExprKind::StructLit: {

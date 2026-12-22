@@ -1,0 +1,21 @@
+/* `Type { a, b }` needs a constructor `list(this &out self, items: InitList<T>)`, and values of its element type. */
+
+#import @std:core;
+
+struct Plain { a: i32; b: i32; }
+
+class Counter {
+    n: i32;
+    pub ctor from(this &out self, n: i32) { self.n = n; }
+}
+
+fn main() -> i32 {
+    var plain: Plain = {1, 2};               // expect-error: 'Plain' cannot be built from a list of values
+    var other = Plain { 1, 2 };              // expect-error: name the fields: 'Plain { field: value }'
+    var counter = Counter { 1 };             // expect-error: use one of its constructors (from)
+    var flag = true;
+    var wrong = Vec<i32> { 1, flag };        // expect-error: value 2 of the list
+    var small: Vec<u8> = { 1, 300 };         // expect-error: value 300 does not fit in list element of type 'u8'
+    var fine = Vec<i32> { 1, 2 };
+    return 0;
+}

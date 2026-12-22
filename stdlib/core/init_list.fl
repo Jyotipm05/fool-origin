@@ -1,0 +1,26 @@
+#import panic;
+
+impl InitList<T> {
+    fn len() -> usize {
+        return self.count - self.taken;
+    }
+
+    fn isEmpty() -> bool {
+        return self.taken == self.count;
+    }
+
+    fn take() -> T {
+        if (self.taken == self.count) {
+            Panic::abort("InitList::take: no value is left");
+        }
+        self.taken = self.taken + 1;
+        return @ptr_read(&self.data[self.taken - 1]);
+    }
+
+    dtor() {
+        while (self.taken < self.count) {
+            self.taken = self.taken + 1;
+            @drop_in_place(&self.data[self.taken - 1]);
+        }
+    }
+}

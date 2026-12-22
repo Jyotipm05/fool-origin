@@ -245,7 +245,7 @@ public:
 class UnaryExpr : public ExprNode {
 public:
     // 1. Member variables
-    TokenKind m_op{TokenKind::Invalid}; ///< Bang, Minus, Ampersand (address-of), Star (dereference)
+    TokenKind m_op{TokenKind::Invalid}; ///< Bang, Tilde, Minus, Ampersand (address-of), Star (dereference)
     ExprNode* m_operand{nullptr};
 
     // 2. Constructors
@@ -357,6 +357,7 @@ public:
     // 1. Member variables
     TypeNode* m_type{nullptr};
     std::vector<FieldInit> m_fields;
+    ExprNode* m_empty_list{nullptr};   ///< `Type {}`: the call `Type::list(...)` it is when the type has a list constructor (else no field is named)
 
     // 2. Constructors
     StructLiteralExpr() = default;
@@ -440,6 +441,7 @@ enum class ForEachForm : uint8_t {
     ConstCopy,   ///< `for (const x in v)`: an immutable copy
     Ref,         ///< `for (&x in v)` / `for (x: &auto in v)`: changes the elements, needs the mutable `iter()`
     ConstRef,    ///< `for (&const x in v)` / `for (x: &const auto in v)`: a read-only reference
+    Range,       ///< `for (i in a..b)` / `for (i in a..=b)`: counts up, no iterator (see Parser::parse_for_range)
 };
 
 class ForStmt : public StmtNode {

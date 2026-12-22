@@ -20,7 +20,11 @@ const MAP_PRIVATE_ANON: i32 = 0x1002;
 
 pub fn os_alloc_pages(bytes: usize) -> *u8 {
     // PROT_READ | PROT_WRITE (3)
-    return c_mmap(0 as*void, bytes, 3, MAP_PRIVATE_ANON, -1, 0);
+    var pages = c_mmap(0 as*void, bytes, 3, MAP_PRIVATE_ANON, -1, 0);
+    if (@reinterpret_cast<usize>(pages) == ~(0 as usize)) {
+        return @reinterpret_cast<*u8>(0);   // MAP_FAILED is -1, not null
+    }
+    return pages;
 }
 
 pub fn os_free_pages(ptr: *u8, bytes: usize) {

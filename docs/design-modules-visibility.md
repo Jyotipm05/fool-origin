@@ -285,7 +285,7 @@ Counted on 2026-12-18 (456 `.fo` / `.fl` / `.fex` files under `stdlib/`, `exampl
 - **Golden files.** LLVM symbols are `<module>.<function>` (`LLVMCodeGen`), and the HIR / MIR / types dumps print module names,
   so the `.expected` files of `hir`, `mir`, `types`, `calls`, `llvm` are regenerated and the diff reviewed for names only.
 - **Codec.** `ModuleAST::m_module_sections` stays (now always one entry); the codec gains `m_module_span`, where the `module`
-  line is, so its errors point at it. `BMI_FORMAT_VERSION` stays 1 until release; the cache key's front-end fingerprint already
+  line is, so its errors point at it. The BMI format version stays 0.1 until release; the cache key's front-end fingerprint already
   changes with the AST.
 
 ## 8. How step 1a (folder version) was done

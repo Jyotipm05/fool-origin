@@ -1,0 +1,25 @@
+/* `for (i in a..b)`: integers of one type, no reference to an element, and a range is not a value. */
+
+fn ends(small: i32, big: i64, unsigned: u32, x: f64, c: char) {
+    for (i in small..big) { }              // expect-error: the two ends of a range must have the same type, found 'i32' and 'i64'
+    for (i in small..=unsigned) { }        // expect-error: the two ends of a range must have the same type
+    for (i in 0..x) { }                    // expect-error: a range in a 'for' loop counts integers, found 'f64'
+    for (i in 0.5..2) { }                  // expect-error: a range in a 'for' loop counts integers
+    for (i in 'a'..=c) { }                 // expect-error: a range in a 'for' loop counts integers, found 'char literal'; loop over 'c as u32'
+    for (i in small..big as i32) { }
+}
+
+fn literals(byte: u8, n: usize) {
+    for (i in byte..300) { }               // expect-error: the end 300 of the range does not fit in 'u8'
+    for (i in byte..=255) { }
+    for (i in -1..n) { }                   // expect-error: the end -1 of the range does not fit in 'usize'
+    for (i in 0..n) { }
+}
+
+fn changes() {
+    for (const i in 0..3) { i = 1; }       // expect-error: cannot assign twice to immutable binding 'i'
+}
+
+fn main() -> i32 {
+    return 0;
+}

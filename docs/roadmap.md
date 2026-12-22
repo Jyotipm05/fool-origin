@@ -12,7 +12,7 @@ Priorities: **P1** blocks real programs or self-hosting, **P2** is needed for a 
 Working notes: build with `cmake --build build/release-LLVM --target foolc` and run the suite with `ctest` in that folder
 (`-R foolc_project --output-on-failure` for one group; failing case names are in `Testing/Temporary/LastTest.log`). Run `foolc`
 from the repository root, since `@std:` resolves against `--std-root` (default `stdlib`). Class members come first with the
-`m_` prefix; keep `BMI_FORMAT_VERSION` at 1 until release; source files mix CRLF and LF, so keep each file's line endings.
+`m_` prefix; keep the BMI format version at 0.1 until release (then minor for small changes, major for major ones); source files mix CRLF and LF, so keep each file's line endings.
 
 ---
 
@@ -192,7 +192,7 @@ See section 1b below: it replaces the old P2 item "virtual dispatch through inte
 P2 item "bounds on `impl Interface for Box<T>`".
 
 ### Control flow and patterns
-- **P1** Iteration over collections: `for (x in v)` done for `Vec` and `Span` (four forms; `iter()` is the one required walk, mutable or read-only; `constIter()` is the extra read-only walk beside a mutable `iter()`). `HashMap` too (`for (&const e in map)`, `e.key()`, `e.value()`). Left: ranges (`a..b`), a ruleset (`Iterable`) naming the protocol, adaptors (`map`, `filter`, `enumerate`).
+- **P1** Iteration over collections: `for (x in v)` done for `Vec` and `Span` (four forms; `iter()` is the one required walk, mutable or read-only; `constIter()` is the extra read-only walk beside a mutable `iter()`). `HashMap` too (`for (&const e in map)`, `e.key()`, `e.value()`). Integer ranges too, `for (i in a..b)` / `a..=b` (2026-12-22; `tests/run/for_range`). Lists too: `Vec<i32> { 1, 2 }` through `ctor list(items: InitList<T>)` (2026-12-22; `tests/run/list_literal`); left there: maps (`{ k => v }`), braces without a type in arguments, assignments and `return`, and in inner lists. Left: a ruleset (`Iterable`) naming the protocol, adaptors (`map`, `filter`, `enumerate`).
 - **P1** Matching: done 2026-12-21. Integers, characters, booleans, strings, ranges, `|`, guards and nested patterns work, also on enums whose payloads need a drop (each arm is tested in place, then the matching arm takes the payload; test `tests/run/match_guard_drops.fo`). Exhaustiveness looks inside patterns and names the first missing value (`tests/negative/nested_pattern_errors.fo`). A match value (and `try`) may be in an `if` / `while` condition and on the right of `&&` / `||` (`tests/run/match_conditions.fo`). Done 2026-12-22: `match` and `try` run in written order, arms that can never run are errors, `|` joins variants (`Mode::Read | Mode::Write`), and `@unreachable()` (`tests/run/match_order`, `tests/run/match_variants`, `tests/negative/match_unreachable`).
 - **P2** Later for matching: full number ranges as complete coverage (`0..=127` and `128..=255` of a `u8`), nested patterns and guards on a borrowed enum (`&const Shape`), payload names in `|` patterns when every variant has them with one type.
 - **P2** Enums with an underlying type other than an integer: `enum Name: StringView { Get = "GET", ... }`, `char`, `bool`. Integers work already (`enum Mode: u8 { Read = 2 }`). To decide: how a value turns back into a variant (`Mode::from(n)` giving an optional).
@@ -283,6 +283,10 @@ self-hosted compiler is built on enums and `match`, not on class hierarchies.
 - **Conversions:** `ctor from(this &out self, x: T)` implements `From<T>` (so `try` gets several `From`s per type). Conversions
   are **explicit** (`Type::from(x)`) unless marked `@implicit`, which is meant for cheap, lossless ones; at most one user conversion
   per expression, and several matching candidates are an ambiguity error, never ranked.
+- **User-defined `as`** (planned 2026-12-22, not needed yet): a class or struct says what `x as T` does for it, like C++'s
+  `operator T()`, but it only runs when `as` is written, never implicitly. `as` on the built-in types keeps its meaning. To decide:
+  the syntax (for example `fn operator as(this &const self) -> T;`, one per target type), whether the target type may define it
+  instead (`ctor from`) and which one `x as T` uses when both exist, and whether such a conversion may fail (`T!E`).
 
 ### Phases
 | Phase | Priority | Contents |
@@ -295,7 +299,7 @@ self-hosted compiler is built on enums and `match`, not on class hierarchies.
 | **A6. `override` / `shadow` / `virtual` as checks** | P1 | **Done:** parsed and checked only (`check_dispatch_modifiers` in `TypeChecker.cpp`; tests `dispatch_modifiers.fl` in `tests/positive` and `tests/negative`), plus `final`; stored in the BMI's async flag byte. |
 | **B1. Interface dispatch** | P2 | Fat pointers and vtables in HIR, MIR and LLVM; `&I` / `*I` views; the run-time test behind `@dynamic_cast`; interface default methods; conditional conformance `impl<T> I for Box<T> where I<T>`. |
 | **B2. Virtual dispatch** | P2 | vptr layout, virtual `dtor`, `@slice` resetting the vptr; then `Box<Base>` owning a derived value. |
-| **C. Conversions** | P2 | Overloading by argument type (moved up from P3), `ctor from`, `@implicit`, one-hop and ambiguity checks, `From<T>` through `ctor from`. |
+| **C. Conversions** | P2 | Overloading by argument type (moved up from P3), `ctor from`, `@implicit`, one-hop and ambiguity checks, `From<T>` through `ctor from`, user-defined `as`. |
 
 ---
 
@@ -401,7 +405,9 @@ Steps 1–2 first (they make "hello world" independent of the C runtime), then 8
 - **Generics checked against bounds and usable across modules** (`Vec<Node>` defined in `std:core`, used everywhere).
 - **Arena allocation** through the `Allocator` work, for AST and HIR nodes. Done 2026-12-21: `ResourceRef`, a pmr-style handle,
   lets many containers share one `ArenaAllocator`, and `create()` follows a default resource (`setDefaultResource`). Test:
-  `tests/run/resource_ref.fo`. Left: checking that the arena outlives its handles, and a per-thread default.
+  `tests/run/resource_ref.fo`. `GrowingArena` (2026-12-22, `tests/run/growing_arena.fo`) takes larger chunks as it fills. Left: checking that the arena outlives its handles, and a per-thread default.
+- **Bitwise complement `~`** (2026-12-22): `!` is for `bool` only, `~` for integers, and a constant keeps its integer type, so unsigned
+  ones above the largest `i64` work. Tests: `tests/run/unsigned_constants.fo`, `tests/negative/bitwise_and_logical_not.fo`.
 - **Strings:** formatting (`format`/`print` with arguments), building, UTF-8 iteration, number ↔ text conversion.
 - **Code generation for everything the compiler uses**: optionals, computed globals, lambdas with captured state.
 

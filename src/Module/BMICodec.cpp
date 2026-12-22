@@ -272,6 +272,7 @@ private:
             u8(ExprStruct); span(n->m_span); type(n->m_type);
             count(n->m_fields.size());
             for (const FieldInit& f : n->m_fields) { sym(f.m_name); expr(f.m_value); span(f.m_span); }
+            expr(n->m_empty_list);
         } else if (auto* n = dynamic_cast<const MatchExpr*>(e)) {
             u8(ExprMatch); span(n->m_span); expr(n->m_subject);
             match_arms(n->m_arms);
@@ -853,6 +854,7 @@ private:
                 f.m_span = span();
                 n->m_fields.push_back(f);
             }
+            n->m_empty_list = expr();
             result = n;
             break;
         }
@@ -966,7 +968,7 @@ private:
             n->m_condition = expr();
             n->m_step = expr();
             n->m_body = block();
-            n->m_each = enum8<ForEachForm>(static_cast<uint8_t>(ForEachForm::ConstRef));
+            n->m_each = enum8<ForEachForm>(static_cast<uint8_t>(ForEachForm::Range));
             result = n;
             break;
         }

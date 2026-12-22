@@ -202,17 +202,28 @@ std::optional<bool> Lowerer::place_is_const(const Expr& e) const {
 }
 
 std::optional<int64_t> Lowerer::fold_constant(const Expr& e) const {
+    // An integer is kept as its bits, cut to its type; an unsigned one is compared and divided as unsigned.
+    const auto cut = [&](int64_t bits) -> int64_t {
+        const Type& type = ty(e.m_type);
+        if (type.m_kind != TypeKind::Int || type.m_bits == 0) return bits;
+        return ConstValue::from_bits(static_cast<uint64_t>(bits), type.m_bits, type.m_signed).m_int;
+    };
+    const auto wrapping = [&](uint64_t bits) { return cut(static_cast<int64_t>(bits)); };
     switch (e.m_kind) {
         case ExprKind::IntLit:
         case ExprKind::BoolLit: return e.m_int;
         case ExprKind::Convert:
-        case ExprKind::Cast: return e.m_operands.empty() ? std::nullopt : fold_constant(*e.m_operands.front());
+        case ExprKind::Cast: {
+            const auto operand = e.m_operands.empty() ? std::nullopt : fold_constant(*e.m_operands.front());
+            return operand ? std::optional(cut(*operand)) : std::nullopt;
+        }
         case ExprKind::Unary: {
             if (e.m_operands.empty()) return std::nullopt;
             const auto operand = fold_constant(*e.m_operands.front());
             if (!operand) return std::nullopt;
             if (e.m_op == TokenKind::Bang) return *operand == 0 ? 1 : 0;
-            if (e.m_op == TokenKind::Minus) return -*operand;
+            if (e.m_op == TokenKind::Tilde) return cut(~*operand);
+            if (e.m_op == TokenKind::Minus) return wrapping(0 - static_cast<uint64_t>(*operand));
             return std::nullopt;
         }
         case ExprKind::Binary: {
@@ -220,20 +231,30 @@ std::optional<int64_t> Lowerer::fold_constant(const Expr& e) const {
             const auto a = fold_constant(*e.m_operands[0]);
             const auto b = fold_constant(*e.m_operands[1]);
             if (!a || !b) return std::nullopt;
+            const Type& operands = ty(e.m_operands[0]->m_type);
+            const bool is_unsigned = operands.m_kind == TypeKind::Int && !operands.m_signed;
+            const auto ua = static_cast<uint64_t>(*a);
+            const auto ub = static_cast<uint64_t>(*b);
             switch (e.m_op) {
                 case TokenKind::EqualEqual: return *a == *b;
                 case TokenKind::ExclaimEqual: return *a != *b;
-                case TokenKind::Less: return *a < *b;
-                case TokenKind::LessEqual: return *a <= *b;
-                case TokenKind::Greater: return *a > *b;
-                case TokenKind::GreaterEqual: return *a >= *b;
+                case TokenKind::Less: return is_unsigned ? ua < ub : *a < *b;
+                case TokenKind::LessEqual: return is_unsigned ? ua <= ub : *a <= *b;
+                case TokenKind::Greater: return is_unsigned ? ua > ub : *a > *b;
+                case TokenKind::GreaterEqual: return is_unsigned ? ua >= ub : *a >= *b;
                 case TokenKind::AmpAmp: return (*a != 0 && *b != 0) ? 1 : 0;
                 case TokenKind::PipePipe: return (*a != 0 || *b != 0) ? 1 : 0;
-                case TokenKind::Plus: return *a + *b;
-                case TokenKind::Minus: return *a - *b;
-                case TokenKind::Star: return *a * *b;
-                case TokenKind::Slash: return *b == 0 ? std::nullopt : std::optional<int64_t>(*a / *b);
-                case TokenKind::Percent: return *b == 0 ? std::nullopt : std::optional<int64_t>(*a % *b);
+                case TokenKind::Plus: return wrapping(ua + ub);
+                case TokenKind::Minus: return wrapping(ua - ub);
+                case TokenKind::Star: return wrapping(ua * ub);
+                case TokenKind::Slash:
+                case TokenKind::Percent: {
+                    if (*b == 0) return std::nullopt;
+                    const bool divide = e.m_op == TokenKind::Slash;
+                    if (is_unsigned) return wrapping(divide ? ua / ub : ua % ub);
+                    if (*b == -1) return divide ? wrapping(0 - ua) : 0;   // INT64_MIN / -1 is not defined in C++
+                    return divide ? *a / *b : *a % *b;
+                }
                 default: return std::nullopt;
             }
         }
