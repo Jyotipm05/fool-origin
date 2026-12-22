@@ -374,7 +374,8 @@ void Lowerer::register_global(const VarDeclNode* global, SymbolID key, TypeId ty
                     info.m_has_value = true;
                     info.m_value_kind = value->m_kind;
                     info.m_value_type = value->m_type;
-                    info.m_int = negate ? -value->m_int : value->m_int;
+                    // Negate through unsigned so the smallest i64 wraps to itself instead of overflowing.
+                    info.m_int = negate ? static_cast<int64_t>(0ULL - static_cast<uint64_t>(value->m_int)) : value->m_int;
                     info.m_float = negate ? -value->m_float : value->m_float;
                     info.m_text = value->m_text;
                     break;
