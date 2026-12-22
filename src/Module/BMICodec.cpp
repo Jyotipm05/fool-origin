@@ -229,6 +229,8 @@ private:
             boolean(binding.m_nested != nullptr);
             if (binding.m_nested != nullptr) { span(binding.m_nested->m_span); pattern(*binding.m_nested); }
         }
+        count(arm.m_others.size());
+        for (const MatchArm* other : arm.m_others) { span(other->m_span); pattern(*other); }
     }
 
     void expr(const ExprNode* e) {
@@ -896,6 +898,13 @@ private:
                 pattern(*binding.m_nested, depth + 1);
             }
             arm.m_bindings.push_back(binding);
+        }
+        uint32_t others = count(8);
+        for (uint32_t j = 0; j < others && m_ok; ++j) {
+            auto* other = m_arena.create<MatchArm>();
+            other->m_span = span();
+            pattern(*other, depth + 1);
+            arm.m_others.push_back(other);
         }
     }
 

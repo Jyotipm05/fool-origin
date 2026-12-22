@@ -240,6 +240,9 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
             if (dynamic_cast<const IdentifierExpr*>(arg) != nullptr || dynamic_cast<const PathExpr*>(arg) != nullptr) continue;
             check_expression(arg);
         }
+        if (intrinsic->m_type == nullptr && text_of(intrinsic->m_name) == "unreachable") {
+            m_diag.error(intrinsic->m_span, "'@unreachable()' gives no value: it is a statement of its own ('@unreachable();') or the whole value of a match arm ('_ => @unreachable()')");
+        }
         check_reflection_intrinsic(intrinsic);
         if (intrinsic->m_type != nullptr && text_of(intrinsic->m_name) == "slice") check_slice(intrinsic);
     }

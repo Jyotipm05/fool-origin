@@ -1,0 +1,99 @@
+// `match` and `try` inside a larger expression run in written order: what stands to their left is evaluated first.
+#import @std:core;
+
+enum Fault { Bad }
+
+class Tok {
+    id: i32;
+    pub ctor make(this &out self, id: i32) { self.id = id; live = live + 1; }
+    pub fn value(this &const self) -> i32 { return self.id; }
+    pub fn plus(this &const self, other: i32) -> i32 { return self.id * 10 + other; }
+    dtor(this &self) { live = live - 1; }
+}
+
+struct Pair { a: i32; b: i32; }
+
+enum Two { Both(i32, i32) }
+
+var live: i32 = 0;
+var log: i32 = 0;
+
+fn step(digit: i32) -> i32 { log = log * 10 + digit; return digit; }
+fn risky(digit: i32) -> i32!Fault { log = log * 10 + digit; return Result::Ok(digit); }
+fn fails(digit: i32) -> i32!Fault { log = log * 10 + digit; return Result::Err(Fault::Bad); }
+fn three(a: i32, b: i32, c: i32) -> i32 { return a * 100 + b * 10 + c; }
+fn take(t: Tok, n: i32) -> i32 { return t.value() * 10 + n; }
+
+fn operators() -> bool!Fault {
+    log = 0;
+    var a = step(1) + match step(2) { 2 => 5, _ => 6 };
+    if (log != 12 || a != 6) { return Result::Ok(false); }
+    log = 0;
+    var b = step(1) + try risky(2) * step(3) - try risky(4);
+    if (log != 1234 || b != 3) { return Result::Ok(false); }
+    log = 0;
+    var c = step(1) < try risky(2) && step(3) == 3 && try risky(4) == 4;
+    if (log != 1234 || !c) { return Result::Ok(false); }
+    log = 0;
+    var d = 10 - try risky(1);
+    return Result::Ok(d == 9);
+}
+
+fn arguments() -> bool!Fault {
+    log = 0;
+    var a = three(step(1), try risky(2), step(3));
+    if (log != 123 || a != 123) { return Result::Ok(false); }
+    log = 0;
+    var b = three(step(1), step(2), match step(3) { 3 => 7, _ => 0 });
+    if (log != 123 || b != 127) { return Result::Ok(false); }
+    log = 0;
+    var p = Pair { a: step(1), b: try risky(2) };
+    if (log != 12 || p.a != 1 || p.b != 2) { return Result::Ok(false); }
+    log = 0;
+    match Two::Both(step(1), try_two()) { Two::Both(x, y) => { if (x != 1 || y != 2) { return Result::Ok(false); } } }
+    var f = three;
+    log = 0;
+    var g = f(step(1), step(2), try risky(3));
+    return Result::Ok(log == 123 && g == 123);
+}
+
+fn try_two() -> i32 { return 2; }
+
+// The value of a variable is the one it had when its turn came.
+fn variables() -> bool!Fault {
+    var shared: i32 = 1;
+    var bump = (m: i32) -> i32 capture=[shared] { shared = shared + m; return shared; };
+    var a = shared * 100 + match bump(1) { 2 => shared, _ => 0 };
+    if (a != 102) { return Result::Ok(false); }
+    var i: usize = 0;
+    var v = Vec<i32>::create();
+    v.push(try risky(7));
+    v.push(match shared { 2 => 8, _ => 9 });
+    v[try index()] = step(5);
+    return Result::Ok(v[i] == 7 && v[1] == 5);
+}
+
+fn index() -> usize!Fault { return Result::Ok(1); }
+
+// Values that own something: moved in their turn, dropped once, also when `try` leaves in the middle.
+fn owned(fail: bool) -> i32!Fault {
+    var t = Tok::make(1);
+    var a = take(t, try risky(2));                          // `t` is moved before `risky` runs
+    var b = Tok::make(3).plus(match step(4) { 4 => 4, _ => 0 });   // the temporary lives until the call
+    if (fail) {
+        var c = take(Tok::make(5), try fails(6));
+        return Result::Ok(c);
+    }
+    return Result::Ok(a * 100 + b);
+}
+
+fn main() -> i32 {
+    match operators() { Result::Ok(ok) => { if (!ok) { return 1; } } Result::Err(_) => { return 2; } }
+    match arguments() { Result::Ok(ok) => { if (!ok) { return 3; } } Result::Err(_) => { return 4; } }
+    match variables() { Result::Ok(ok) => { if (!ok) { return 5; } } Result::Err(_) => { return 6; } }
+    match owned(false) { Result::Ok(n) => { if (n != 1234) { return 7; } } Result::Err(_) => { return 8; } }
+    if (live != 0) { return 9; }
+    match owned(true) { Result::Ok(_) => { return 10; } Result::Err(_) => { } }
+    if (live != 0) { return 11; }
+    return 0;
+}

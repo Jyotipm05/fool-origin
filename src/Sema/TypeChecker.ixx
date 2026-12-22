@@ -262,6 +262,10 @@ private:
     void check_match_arms(const ExprNode* subject, const std::vector<MatchArm>& arms, const SourceSpan& span, const MatchExpr* value);
     [[nodiscard]] bool always_returns(const std::vector<StmtNode*>& stmts) const;
     [[nodiscard]] bool stmt_always_returns(const StmtNode* stmt) const;
+    /// `@unreachable()` or a call of a function declared `-> !`: nothing after it runs, and it gives no value.
+    [[nodiscard]] bool never_returns(const ExprNode* expr) const;
+    /// Checks an expression where one that never returns may stand: a statement of its own, or the value of a match arm.
+    void check_final_expression(const ExprNode* expr);
     [[nodiscard]] bool stmt_always_exits(const StmtNode* stmt) const;   ///< returns, breaks, continues or calls a `-> !` function
 
     // Optional types: flow narrowing (TypeCheckerOptional.cpp)

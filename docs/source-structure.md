@@ -266,8 +266,8 @@ A change that adds or alters syntax touches the same places in the same order:
 2. **AST** (`AST.ixx`): the node and its fields.
 3. **Parser** (`Parser.cpp` / `ParserDecl.cpp`): parse it, with recovery that consumes tokens and a clear message for
    the old spelling if one is being replaced.
-4. **BMI codec** (`BMICodec.cpp`): write and read every new field, then **bump `BMI_FORMAT_VERSION`**
-   (`BMICache.ixx`). `--bmi-roundtrip` runs the whole suite through the codec, so a forgotten field shows up as a diff.
+4. **BMI codec** (`BMICodec.cpp`): write and read every new field. **Leave `BMI_FORMAT_VERSION` at 1**
+   (`BMICache.ixx`) until release: the front-end fingerprint already changes the cache keys. `--bmi-roundtrip` runs the whole suite through the codec, so a forgotten field shows up as a diff.
 5. **Pass 0** if the feature affects pruning or constants; **Pass 2** for the checks (scopes, types, narrowing). Every
    walker that switches over statement or expression kinds needs the new case: the type checker, `kill_assigned_in`
    in `TypeCheckerOptional.cpp`, the borrow checker.

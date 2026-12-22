@@ -91,8 +91,8 @@ private:
 /// Lower-case hexadecimal rendering of a digest (64 characters).
 [[nodiscard]] std::string to_hex(const Digest& digest);
 
-/// Bumped whenever the byte layout of an entry changes.
-constexpr uint32_t BMI_FORMAT_VERSION = 4;   // 2: #prefix, use, type aliases, forwarding functions; 3: generic arguments on any path segment
+/// Stays 1 until release. The frontend fingerprint already gives every change of the layout new cache keys.
+constexpr uint32_t BMI_FORMAT_VERSION = 1;
 
 /// Fingerprint of the frontend (lexer + parser + AST) this compiler was built with.
 [[nodiscard]] std::string_view frontend_fingerprint();

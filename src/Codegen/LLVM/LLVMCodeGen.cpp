@@ -936,7 +936,13 @@ private:
                 }
                 break;
             case mir::TerminatorKind::Switch: switch_on_tag(t); break;
-            case mir::TerminatorKind::Unreachable: line("unreachable"); break;
+            case mir::TerminatorKind::Unreachable:
+                if (t.m_trap && !m_options.m_release) {
+                    m_externs.emplace("llvm.trap", "declare void @llvm.trap()");
+                    line("call void @llvm.trap()");
+                }
+                line("unreachable");
+                break;
         }
     }
 

@@ -486,6 +486,7 @@ struct MatchArm {
     bool m_wildcard{false};
     bool m_has_bindings{false};              ///< parentheses were written (possibly empty)
     std::vector<MatchBinding> m_bindings;
+    std::vector<MatchArm*> m_others;         ///< `Mode::Read | Mode::Write`: the variants after the first (only their pattern fields are used)
     BlockStmt* m_body{nullptr};              ///< statement form
     ExprNode* m_value{nullptr};              ///< expression form: the arm's result
     SourceSpan m_span;

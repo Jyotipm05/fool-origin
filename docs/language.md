@@ -1420,8 +1420,8 @@ fn run(n: i32) -> void! {                       // `T!`: any error; `void`: no v
 - `try` can stand in a declaration (`var a = try f();`), an assignment, an argument, inside a `return` (`return Result::Ok(try f());`) or
   alone as a statement (`try f();`). It may also be in the condition of an `if`, `else if` or `while` (tested again on every
   turn) and on the right side of `&&` / `||`, where it runs only when that side does. It does **not** stand in a `for` head or a
-  `match` arm: write `var r = try f();` first. The `try`s of a statement run before the rest of the statement,
-  from left to right.
+  `match` arm: write `var r = try f();` first. Everything runs in written order: in
+  `f(a(), try b())` the call of `a` comes first, and it has already run when `b` gives an error.
 - Not yet: `try { ... } catch (e: E) { ... }` blocks, getting the original value back from an `Error` (`error.as<ParseError>()`), panics caught at task boundaries, and fallible allocation
   (`try v.push(x)`).
 
@@ -1479,9 +1479,54 @@ match found {
 - Coverage looks inside the patterns: `Some(Shape::Circle(r))` and `Some(Shape::Empty)` together cover `Some`. When values
   are left out, the error names the first one of each variant: `match is not exhaustive: missing Found::Some(Shape::Empty)`.
   An arm with a guard covers nothing, and numbers and strings are covered only by `_` or a name.
+- An arm that can never run, because the arms before it take everything it matches, is an error, and so is one part of a
+  `|` pattern. A `_` after every variant is allowed: it stands for variants added later.
 - Guards and patterns inside patterns work on an enum that owns a value needing a drop (a `String` or a class with a
   destructor in a payload). Each arm is first tested where the value is: a guard sees such a payload through a `&const`
   reference and a number as a copy. Only the arm that matched takes the payload, which is dropped once, as usual.
+
+#### Several variants with one action
+
+`|` joins variants of one enum that share an arm, also inside another pattern:
+
+```fool
+match mode {
+    Mode::Read | Mode::Write => { open(); }
+    Mode::Send => { send(); }
+}
+
+match found {
+    Found::Some(Shape::Circle(_) | Shape::Empty) => { round(); }
+    Found::Some(_) | Found::Nothing => { }
+}
+```
+
+- The arm's code exists once; it runs when any of the variants matches. A guard after them belongs to all of them.
+- Such a pattern cannot name payload values, because the variants need not carry the same ones: write `_` (or leave the
+  parentheses out), or give each variant its own arm.
+- There is no fall-through from one arm to the next.
+
+#### `@unreachable()`
+
+`@unreachable()` marks a place the program never gets to, where the compiler cannot see that for itself:
+
+```fool
+match n % 3 {                     // n: u32
+    0 => { return "low"; }
+    1 => { return "mid"; }
+    2 => { return "high"; }
+    _ => { @unreachable(); }      // the compiler does not know that `n % 3` has no other value here
+}
+
+const step = match n % 2 { 0 => 1, 1 => 2, _ => @unreachable() };
+```
+
+- It is a statement of its own, or the whole value of a match arm. Nothing after it runs, so a function may end with it
+  without a `return`, and an arm with it has no say in the type of the match.
+- A debug build stops the program there (a trap). A `--release` build trusts it, and the optimizer removes the checks that
+  lead to it: **reaching it then is undefined behaviour**, as with `std::unreachable()` in C++. When you are not certain, use
+  `Panic::abort("...")`, which stops with a message in every build. A call like that (a function that returns `!`) may also be the
+  value of an arm.
 
 #### Matching on values, and guards
 
@@ -1520,6 +1565,7 @@ match command {          // a `StringView` or `String`
 - Arms are tried in order and only the first whose pattern and guard hold runs. Both forms work (statement with blocks,
   value with expressions).
 - Strings are compared with `equals`, so the value must be a `String` or `StringView`.
+- A match on values or with guards runs in its turn, after what is written to its left: in `a() + match b() { ... }`, `a` runs first.
 - A match on values or with guards is written out as a sequence of tests, so as a value it follows the same rule as `try`: it
   may be in an expression statement, a declaration, a `return`, or the condition of an `if`, `else if` or `while`. A `while`
   runs it again before every test. It may also be on the right of `&&` / `||`, where it runs only when the left side does

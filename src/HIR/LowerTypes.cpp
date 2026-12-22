@@ -400,6 +400,7 @@ const EnumDeclNode* Lowerer::variant_path(const PathExpr* path, size_t& index) c
 
 ExprPtr Lowerer::lower_enum_value(const EnumDeclNode* en, size_t index, const std::vector<CallArg>& args, SourceSpan span, const PathExpr* path, TypeId expected) {
     const std::string full_base = name_of(en->m_name) + "::" + name_of(en->m_variants[index].m_name);
+    std::vector<Steps> steps(args.size());
     std::vector<ExprPtr> early(args.size());   // payload values already lowered while inferring type arguments
     TypeId type = NO_TYPE;
     if (en->m_type_params.empty()) {
@@ -422,7 +423,7 @@ ExprPtr Lowerer::lower_enum_value(const EnumDeclNode* en, size_t index, const st
                 if (slot == nullptr || slot->m_kind != TypeNodeKind::Path || slot->m_path.size() != 1 || !slot->m_generic_args.empty()) continue;
                 for (size_t p = 0; p < type_args.size(); ++p) {
                     if (en->m_type_params[p].m_name != slot->m_path[0] || type_args[p] != NO_TYPE || args[i].m_label != INVALID_SYMBOL_ID) continue;
-                    early[i] = lower_expr(args[i].m_expr, NO_TYPE);
+                    early[i] = lower_operand(args[i].m_expr, NO_TYPE, steps[i]);
                     type_args[p] = early[i]->m_type;
                 }
             }
@@ -446,9 +447,10 @@ ExprPtr Lowerer::lower_enum_value(const EnumDeclNode* en, size_t index, const st
     out->m_text = full;
     for (size_t i = 0; i < args.size(); ++i) {
         if (args[i].m_label != INVALID_SYMBOL_ID) fail("a labelled payload value of '" + full + "' (not lowerable yet)", args[i].m_span);
-        ExprPtr value = early[i] != nullptr ? std::move(early[i]) : lower_expr(args[i].m_expr, variant.m_payload[i]);
+        ExprPtr value = early[i] != nullptr ? std::move(early[i]) : lower_operand(args[i].m_expr, variant.m_payload[i], steps[i]);
         out->m_operands.push_back(coerce(std::move(value), variant.m_payload[i], args[i].m_span));
     }
+    run_in_order(operand_list(*out), steps);
     return out;
 }
 

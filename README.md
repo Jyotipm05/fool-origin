@@ -923,8 +923,8 @@ key = SHA-256( format version || frontend fingerprint || source text || import t
 - `--bmi-roundtrip` runs a file on the tree decoded from its own encoding (what a hit would produce); `--bmi-selftest`
   checks SHA-256 against the FIPS test vectors, the key, the codec and the on-disk behaviour. Both are used by the test suite.
 
-Caveat for compiler developers: when you add a field to an AST node, add it to `src/Module/BMICodec.cpp` as well and bump
-`BMI_FORMAT_VERSION`. The round-trip test compares encodings, so a field the codec never writes is not caught by it.
+Caveat for compiler developers: when you add a field to an AST node, add it to `src/Module/BMICodec.cpp` as well. Leave
+`BMI_FORMAT_VERSION` at 1 until release; the front-end fingerprint already changes the cache keys. The round-trip test compares encodings, so a field the codec never writes is not caught by it.
 
 ### Opt-in borrow checker
 

@@ -35,6 +35,7 @@ struct EmitOptions {
     // 1. Member variables FIRST
     std::string m_module_name{"main"};    ///< prefix of every Fool symbol (`<module>.<function>`) when a declaration names no module
     std::string m_target_triple;          ///< written as `target triple` when not empty; otherwise clang uses the host's
+    bool m_release{false};                ///< `@unreachable()` is a promise to the optimizer; otherwise reaching it stops the program
     int m_init_priority{1000};            ///< `@llvm.global_ctors` priority of `__init_globals` (lower runs first; 0-100 are reserved)
 };
 

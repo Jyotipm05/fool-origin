@@ -606,7 +606,7 @@ private:
         std::vector<Stmt> out;
         m_scopes.emplace_back();
         const EnumInfo* en = m_module.find_enum(m_module.m_types.get(enum_type));
-        if (arm.m_wildcard) {
+        if (arm.m_wildcard || !arm.m_also.empty()) {   // nothing of the payload has a name
             if (m_dry == 0) glue(out, [&]() { return local_expr(held, span); }, enum_type, span);
         } else if (en != nullptr && arm.m_variant < en->m_variants.size()) {
             const std::vector<TypeId> payload = en->m_variants[arm.m_variant].m_payload;
@@ -769,8 +769,10 @@ private:
             glue(out, [&]() { return local_expr(temp, span); }, type, span);
             return;
         }
+        const bool ends = m_module.m_types.get(e.m_type).m_kind == TypeKind::Never;   // `Panic::abort(...)`, `@unreachable()`
         emit(out, std::move(stmt));
         flush(out, span);
+        if (ends) m_flow = dead_flow();
     }
 
     /// Root variable of a place (`a`, `a.b.c`), or NO_LOCAL when the place goes through a reference, pointer or element.

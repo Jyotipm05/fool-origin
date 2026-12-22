@@ -200,7 +200,7 @@ private:
                 });
                 return text + "], else bb" + std::to_string(end.m_else);
             }
-            case TerminatorKind::Unreachable: return "unreachable";
+            case TerminatorKind::Unreachable: return end.m_trap ? "unreachable (trap)" : "unreachable";
         }
         return "?";
     }

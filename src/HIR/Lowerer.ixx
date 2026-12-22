@@ -165,6 +165,7 @@ class Lowerer final : public DropHost {
     std::unordered_map<LocalId, TypeId> m_retypes;   ///< literal-initialized locals of the current function and the type their uses demand
     LocalId m_ctor_self{NO_LOCAL};                   ///< the object a constructor under lowering builds
     Function* m_ctor_fn{nullptr};                    ///< the function that constructor is (a lambda inside it has its own returns)
+    std::unordered_set<LocalId> m_settled;           ///< compiler-made locals that are written once, before anything reads them
     std::unordered_set<LocalId> m_defaulted;         ///< locals of the current attempt whose type came from an untyped literal
     std::vector<std::unique_ptr<BinaryExpr>> m_compound_nodes;   ///< `a += b` read as `a = a + b`: the `a + b` the lowering builds
     Bindings m_subst;                                ///< type arguments of the function being lowered
@@ -496,6 +497,7 @@ private:
         for (size_t attempt = 0;; ++attempt) {
             m_scopes.clear();
             m_defaulted.clear();
+            m_settled.clear();
             m_isolated = false;
             m_subst = bindings;
             m_fn->m_locals.clear();
@@ -585,6 +587,31 @@ private:
 
     [[nodiscard]] ExprPtr local_read(LocalId local, SourceSpan span);
 
+    /// Statements an operand needs before it (a `match` on values, `try`), kept apart so that they can be put in written order.
+    using Steps = std::vector<Stmt>;
+
+    /// Lowers one operand of several; what it needs first goes to `steps` (nowhere when such statements are not allowed here).
+    [[nodiscard]] ExprPtr lower_operand(const ExprNode* e, TypeId expected, Steps& steps);
+
+    /// Puts the steps of the operands in front of the statement so that the operands still run from left to right: an operand
+    /// with a later one that has steps is evaluated into a local before those steps. `operands` are finished (converted) values.
+    void run_in_order(const std::vector<ExprPtr*>& operands, std::vector<Steps>& steps);
+
+    [[nodiscard]] static std::vector<ExprPtr*> operand_list(Expr& e) {
+        std::vector<ExprPtr*> out;
+        for (ExprPtr& operand : e.m_operands) out.push_back(&operand);
+        return out;
+    }
+
+    /// Evaluates `value` now, into a local it then reads (unless running other code cannot change it).
+    void hold_value(ExprPtr& value, Steps& out);
+    /// The same for the place `&place` or a member call works on: the place stays, what computes its address runs now.
+    void hold_place(ExprPtr& place, Steps& out);
+    /// Gives a local to every temporary inside `value` that has a destructor and is borrowed: it must outlive the statement that holds `value`.
+    void hold_temporaries(ExprPtr& value, Steps& out);
+    [[nodiscard]] bool borrows_temporary(const Expr& value);
+    void hold_in_local(ExprPtr& value, Steps& out);
+
     /// `try expr`: `expr` is a `Result<T, E>`. When it holds a value, that is the result; when it holds an error, the function returns that
     /// error as its own (`Result<_, E2>`; `E2::from(error)` when `E2` is not `E`). Lowered into statements before the one it is in:
     ///     let r = expr;  let value: T;  match r { Ok(v) => value = v, Err(e) => return Err(convert(e)) }
@@ -606,6 +633,11 @@ private:
 
     /// A `match` that is not a plain switch on enum variants: a match on numbers, characters, booleans or strings, or one with guards.
     [[nodiscard]] static bool needs_sequential_match(const std::vector<MatchArm>& arms);
+    [[nodiscard]] static bool has_inner_pattern(const MatchArm& pattern);   ///< `Some(0)`, `Some(Shape::Circle(r))`
+    [[nodiscard]] static bool joins_variants(const MatchArm& pattern);      ///< `A | B`, also inside: `Some(A | B)`
+
+    /// `result = value;` of an arm that gives a value (or just the value when it never returns); the first arm that gives one sets the type.
+    [[nodiscard]] Stmt store_arm_value(const MatchArm& arm, LocalId result, TypeId& result_type);
 
     [[nodiscard]] ExprPtr bool_value(bool value, SourceSpan span);
 

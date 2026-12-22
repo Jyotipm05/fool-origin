@@ -142,6 +142,13 @@ ExprPtr Lowerer::lower_expr(const ExprNode* e, TypeId expected) {
         return out;
     }
     if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(e); intrinsic != nullptr && intrinsic->m_type == nullptr) {
+        if (name_of(intrinsic->m_name) == "unreachable") {
+            Type never;
+            never.m_kind = TypeKind::Never;
+            ExprPtr out = node(ExprKind::Call, m_module.m_types.intern(std::move(never)), e->m_span);
+            out->m_text = "@unreachable";
+            return out;
+        }
         if (ExprPtr out = lower_pointer_intrinsic(intrinsic)) return out;
     }
     if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(e); intrinsic != nullptr && intrinsic->m_type != nullptr) {
@@ -162,13 +169,104 @@ ExprPtr Lowerer::lower_expr(const ExprNode* e, TypeId expected) {
     fail("unsupported expression", e->m_span);
 }
 
+ExprPtr Lowerer::lower_operand(const ExprNode* e, TypeId expected, Steps& steps) {
+    const PreludeScope apart(*this, m_prelude != nullptr ? &steps : nullptr);
+    return lower_expr(e, expected);
+}
+
+void Lowerer::run_in_order(const std::vector<ExprPtr*>& operands, std::vector<Steps>& steps) {
+    size_t end = steps.size();
+    while (end > 0 && steps[end - 1].empty()) --end;
+    for (size_t i = 0; i < end; ++i) {
+        for (Stmt& step : steps[i]) m_prelude->push_back(std::move(step));
+        if (i + 1 < end) hold_value(*operands[i], *m_prelude);
+    }
+}
+
+void Lowerer::hold_in_local(ExprPtr& value, Steps& out) {
+    const SourceSpan span = value->m_span;
+    const LocalId local = declare(StringInterner::get().intern("__held" + std::to_string(m_try_count++)), value->m_type, true, false);
+    m_settled.insert(local);
+    Stmt let = make_stmt(StmtKind::Let, span);
+    let.m_local = local;
+    let.m_expr = std::move(value);
+    out.push_back(std::move(let));
+    value = local_read(local, span);
+}
+
+void Lowerer::hold_value(ExprPtr& value, Steps& out) {
+    if (value == nullptr) return;
+    switch (value->m_kind) {
+        case ExprKind::IntLit:
+        case ExprKind::FloatLit:
+        case ExprKind::BoolLit:
+        case ExprKind::StrLit:
+        case ExprKind::NullLit:
+        case ExprKind::FuncRef:
+        case ExprKind::SizeOf: return;
+        case ExprKind::Local:
+            if (m_settled.contains(value->m_local) || !m_fn->m_locals[value->m_local].m_mutable) return;
+            break;
+        case ExprKind::AddrOf: hold_place(value->m_operands[0], out); return;
+        case ExprKind::StructLit:
+        case ExprKind::EnumLit:
+            if (value->m_operands.empty()) return;
+            break;
+        case ExprKind::Convert:
+        case ExprKind::Cast:
+            if (value->m_operands[0]->m_kind == ExprKind::AddrOf) { hold_value(value->m_operands[0], out); return; }
+            break;
+        default: break;
+    }
+    if (const TypeKind kind = ty(value->m_type).m_kind; kind == TypeKind::Void || kind == TypeKind::Never) return;
+    hold_temporaries(value, out);
+    hold_in_local(value, out);
+}
+
+void Lowerer::hold_place(ExprPtr& place, Steps& out) {
+    switch (place->m_kind) {
+        case ExprKind::Local:
+        case ExprKind::Global: return;
+        case ExprKind::Field:
+        case ExprKind::Unwrap: hold_place(place->m_operands[0], out); return;
+        case ExprKind::Deref: hold_value(place->m_operands[0], out); return;
+        case ExprKind::Index:
+            hold_value(place->m_operands[0], out);
+            hold_value(place->m_operands[1], out);
+            return;
+        default:   // a temporary: it lives in a local from here on
+            hold_temporaries(place, out);
+            hold_in_local(place, out);
+    }
+}
+
+bool Lowerer::borrows_temporary(const Expr& value) {
+    if (value.m_kind == ExprKind::Lambda) return false;
+    if (value.m_kind == ExprKind::AddrOf) {
+        const Expr* place = value.m_operands[0].get();
+        while (place->m_kind == ExprKind::Field || place->m_kind == ExprKind::Unwrap) place = place->m_operands[0].get();
+        const bool stays = place->m_kind == ExprKind::Local || place->m_kind == ExprKind::Global || place->m_kind == ExprKind::Deref || place->m_kind == ExprKind::Index;
+        if (!stays && m_drops.kind_of(place->m_type) != DropKind::None) return true;
+    }
+    return std::ranges::any_of(value.m_operands, [this](const ExprPtr& operand) { return borrows_temporary(*operand); });
+}
+
+void Lowerer::hold_temporaries(ExprPtr& value, Steps& out) {
+    const TypeKind kind = ty(value->m_type).m_kind;
+    if (kind == TypeKind::Int || kind == TypeKind::Float || kind == TypeKind::Bool) return;   // the result cannot refer to a temporary
+    size_t end = value->m_operands.size();
+    while (end > 0 && !borrows_temporary(*value->m_operands[end - 1])) --end;
+    for (size_t i = 0; i < end; ++i) hold_value(value->m_operands[i], out);   // the ones before it too: they run first
+}
+
 ExprPtr Lowerer::lower_pointer_intrinsic(const IntrinsicCallExpr* intrinsic) {
     const std::string name = name_of(intrinsic->m_name);
     const bool write = name == "ptr_write";
     if (!write && name != "ptr_read" && name != "drop_in_place") return nullptr;
     const size_t expected = write ? 2 : 1;
     if (intrinsic->m_args.size() != expected) fail("'@" + name + "' takes " + std::to_string(expected) + " argument(s)", intrinsic->m_span);
-    ExprPtr pointer = lower_expr(intrinsic->m_args[0], NO_TYPE);
+    std::vector<Steps> steps(2);   // the value, then the pointer: the order of an assignment
+    ExprPtr pointer = lower_operand(intrinsic->m_args[0], NO_TYPE, steps[1]);
     const TypeKind pointer_kind = ty(pointer->m_type).m_kind;
     if (pointer_kind != TypeKind::Pointer && pointer_kind != TypeKind::Reference) fail("'@" + name + "' needs a pointer", intrinsic->m_span);
     const TypeId element = ty(pointer->m_type).m_inner;
@@ -176,12 +274,17 @@ ExprPtr Lowerer::lower_pointer_intrinsic(const IntrinsicCallExpr* intrinsic) {
         ExprPtr out = node(ExprKind::Call, void_type(), intrinsic->m_span);
         out->m_text = "@drop_in_place";
         out->m_operands.push_back(std::move(pointer));
+        run_in_order({}, steps);
         return out;
     }
     ExprPtr place = wrap_one(ExprKind::Deref, element, std::move(pointer));
     place->m_index = 1;   // raw: the value is not dropped / moved by the usual rules
-    if (!write) return place;
-    ExprPtr value = coerce(lower_expr(intrinsic->m_args[1], element), element, intrinsic->m_args[1]->m_span);
+    if (!write) {
+        run_in_order({}, steps);
+        return place;
+    }
+    ExprPtr value = coerce(lower_operand(intrinsic->m_args[1], element, steps[0]), element, intrinsic->m_args[1]->m_span);
+    run_in_order({&value, &place}, steps);
     ExprPtr out = node(ExprKind::Assign, void_type(), intrinsic->m_span);
     out->m_index = 1;
     out->m_operands.push_back(std::move(place));
@@ -350,7 +453,8 @@ ExprPtr Lowerer::lower_lambda(const LambdaExpr* lambda) {
 }
 
 ExprPtr Lowerer::lower_value_call(const CallExpr* call, const ResolvedCall* resolved) {
-    ExprPtr callee = lower_expr(call->m_callee, NO_TYPE);
+    std::vector<Steps> steps(call->m_args.size() + 1 + (resolved != nullptr ? resolved->m_slots.size() : 0));
+    ExprPtr callee = lower_operand(call->m_callee, NO_TYPE, steps[0]);
     if (ty(callee->m_type).m_kind != TypeKind::Function) {
         fail("call that is not bound to a function (built-ins and calls into unseen modules are not lowerable yet)", call->m_span);
     }
@@ -365,7 +469,7 @@ ExprPtr Lowerer::lower_value_call(const CallExpr* call, const ResolvedCall* reso
             const ResolvedArgument& slot = resolved->m_slots[i];
             const bool saved_isolated = m_isolated;
             m_isolated = slot.m_is_default;
-            ExprPtr value = lower_expr(slot.m_value, params[i]);
+            ExprPtr value = lower_operand(slot.m_value, params[i], steps[i + 1]);
             m_isolated = saved_isolated;
             out->m_operands.push_back(coerce(std::move(value), params[i], slot.m_value != nullptr ? slot.m_value->m_span : call->m_span));
         }
@@ -373,10 +477,11 @@ ExprPtr Lowerer::lower_value_call(const CallExpr* call, const ResolvedCall* reso
         if (call->m_args.size() != params.size()) fail("call of a function value with the wrong number of arguments", call->m_span);
         for (size_t i = 0; i < params.size(); ++i) {
             if (call->m_args[i].m_label != INVALID_SYMBOL_ID) fail("a labelled argument in a call of a function value", call->m_args[i].m_span);
-            ExprPtr value = lower_expr(call->m_args[i].m_expr, params[i]);
+            ExprPtr value = lower_operand(call->m_args[i].m_expr, params[i], steps[i + 1]);
             out->m_operands.push_back(coerce(std::move(value), params[i], call->m_args[i].m_span));
         }
     }
+    run_in_order(operand_list(*out), steps);
     return out;
 }
 
@@ -450,6 +555,7 @@ ExprPtr Lowerer::lower_binary(const BinaryExpr* binary, TypeId expected) {
         if (!side.empty()) {
             // `var c = lhs; if (c) { side; c = rhs; }` for `&&`, `if (!c)` for `||`
             const LocalId held = declare(StringInterner::get().intern("__cond" + std::to_string(m_try_count++)), bool_type(), true, false);
+            m_settled.insert(held);
             Stmt let = make_stmt(StmtKind::Let, span);
             let.m_local = held;
             let.m_expr = std::move(lhs);
@@ -479,11 +585,12 @@ ExprPtr Lowerer::lower_binary(const BinaryExpr* binary, TypeId expected) {
     }
     const bool comparison = is_comparison(binary->m_op);
     if (!comparison && !is_arithmetic(binary->m_op)) fail("unsupported binary operator", span);
+    std::vector<Steps> steps(2);
     if (is_shift(binary->m_op)) {
         // The amount may be of another integer type than the value that is shifted; the result has the value's type.
-        ExprPtr value = lower_expr(binary->m_lhs, expected);
+        ExprPtr value = lower_operand(binary->m_lhs, expected, steps[0]);
         if (ty(value->m_type).m_kind != TypeKind::Int) fail("a shift of '" + m_module.m_types.text(value->m_type) + "' (only integers can be shifted)", span);
-        ExprPtr amount = lower_expr(binary->m_rhs, value->m_type);
+        ExprPtr amount = lower_operand(binary->m_rhs, value->m_type, steps[1]);
         if (ty(amount->m_type).m_kind != TypeKind::Int) fail("a shift by '" + m_module.m_types.text(amount->m_type) + "' (the amount must be an integer)", binary->m_rhs->m_span);
         if (amount->m_type != value->m_type) {
             ExprPtr cast = node(ExprKind::Cast, value->m_type, binary->m_rhs->m_span);
@@ -491,6 +598,7 @@ ExprPtr Lowerer::lower_binary(const BinaryExpr* binary, TypeId expected) {
             cast->m_operands.push_back(std::move(amount));
             amount = std::move(cast);
         }
+        run_in_order({&value, &amount}, steps);
         ExprPtr out = node(ExprKind::Binary, value->m_type, span);
         out->m_op = binary->m_op;
         out->m_operands.push_back(std::move(value));
@@ -505,11 +613,11 @@ ExprPtr Lowerer::lower_binary(const BinaryExpr* binary, TypeId expected) {
     ExprPtr lhs;
     ExprPtr rhs;
     if (lhs_untyped && !rhs_untyped) {
-        rhs = lower_expr(binary->m_rhs, NO_TYPE);
-        lhs = lower_expr(binary->m_lhs, rhs->m_type);
+        rhs = lower_operand(binary->m_rhs, NO_TYPE, steps[1]);
+        lhs = lower_operand(binary->m_lhs, rhs->m_type, steps[0]);
     } else {
-        lhs = lower_expr(binary->m_lhs, lhs_untyped ? hint : NO_TYPE);
-        rhs = lower_expr(binary->m_rhs, lhs->m_type);
+        lhs = lower_operand(binary->m_lhs, lhs_untyped ? hint : NO_TYPE, steps[0]);
+        rhs = lower_operand(binary->m_rhs, lhs->m_type, steps[1]);
     }
     const bool equality = binary->m_op == TokenKind::EqualEqual || binary->m_op == TokenKind::ExclaimEqual;
     unify(lhs, rhs, equality, span);
@@ -518,6 +626,7 @@ ExprPtr Lowerer::lower_binary(const BinaryExpr* binary, TypeId expected) {
         if (!equality) fail("ordering of enum values (not defined)", span);
         if (!info->is_plain()) fail("comparing values of enum '" + name_of(info->m_name) + "', whose variants carry payloads (equality is not defined for them)", span);
     }
+    run_in_order({&lhs, &rhs}, steps);
     const TypeId type = comparison ? bool_type() : lhs->m_type;
     ExprPtr out = node(ExprKind::Binary, type, span);
     out->m_op = binary->m_op;
@@ -542,11 +651,16 @@ ExprPtr Lowerer::lower_assignment(const BinaryExpr* assign) {
         id != nullptr && !find_local(id->m_identifier) && m_pass0->find_global_from(current_namespace(), id->m_identifier) == nullptr) {
         fail("declaration '" + name_of(id->m_identifier) + " = ...' used as a value", assign->m_span);
     }
-    ExprPtr place = lower_place(assign->m_lhs);
-    // The value is evaluated first (as in the checker), then the place is written.
-    ExprPtr value = lower_expr(assign->m_rhs, place->m_type);
+    std::vector<Steps> steps(2);   // the value is evaluated first (as in the checker), then the place is written
+    ExprPtr place;
+    {
+        const PreludeScope apart(*this, m_prelude != nullptr ? &steps[1] : nullptr);
+        place = lower_place(assign->m_lhs);
+    }
+    ExprPtr value = lower_operand(assign->m_rhs, place->m_type, steps[0]);
     if (value->m_type != place->m_type && !convertible(value->m_type, place->m_type)) maybe_retype(*place, value->m_type);
     value = coerce(std::move(value), place->m_type, assign->m_rhs->m_span);
+    run_in_order({&value, &place}, steps);
     ExprPtr out = node(ExprKind::Assign, void_type(), assign->m_span);
     out->m_operands.push_back(std::move(place));
     out->m_operands.push_back(std::move(value));
@@ -664,7 +778,8 @@ ExprPtr Lowerer::lower_index(const IndexExpr* index) {
         const TypeId element = reference_type.m_inner;
         return wrap_one(ExprKind::Deref, element, std::move(reference));
     }
-    ExprPtr base = lower_expr(index->m_base, NO_TYPE);
+    std::vector<Steps> steps(2);
+    ExprPtr base = lower_operand(index->m_base, NO_TYPE, steps[0]);
     if (ty(base->m_type).m_kind == TypeKind::Optional) {
         const TypeId inner = ty(base->m_type).m_inner;
         base = wrap_one(ExprKind::Unwrap, inner, std::move(base));
@@ -674,8 +789,9 @@ ExprPtr Lowerer::lower_index(const IndexExpr* index) {
         fail("indexing a value of type '" + m_module.m_types.text(base->m_type) + "' (only pointers and references can be indexed)", index->m_span);
     }
     const TypeId element = ty(base->m_type).m_inner;   // copied: interning below may move the type table
-    ExprPtr position = lower_expr(index->m_index, prim("usize"));
+    ExprPtr position = lower_operand(index->m_index, prim("usize"), steps[1]);
     if (ty(position->m_type).m_kind != TypeKind::Int) fail("an index must be an integer", index->m_index->m_span);
+    run_in_order({&base, &position}, steps);
     ExprPtr out = node(ExprKind::Index, element, index->m_span);
     out->m_operands.push_back(std::move(base));
     out->m_operands.push_back(std::move(position));
@@ -737,6 +853,7 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
     }
     const ResolvedCall* resolved = m_checker->find_resolved_call(call);
     ExprPtr early_receiver;
+    Steps early_steps;
     if (resolved == nullptr) {
         // `A::default()` where `A` is a type parameter here: a function of the type argument without a receiver.
         if (const auto* path = dynamic_cast<const PathExpr*>(call->m_callee); path != nullptr && path->m_segments.size() == 2 && path->m_generic_args.empty()) {
@@ -754,7 +871,7 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
             (!m_subst.empty() || dynamic_cast<const IdentifierExpr*>(member->m_object) != nullptr || dynamic_cast<const CallExpr*>(member->m_object) != nullptr ||
              dynamic_cast<const IndexExpr*>(member->m_object) != nullptr)) {
             /* also a variable, a call or an index whose type the checker could not name (`s` bound by `var s = it.next()`, `e.key().len()`, `map[k].len()`) */
-            ExprPtr object = lower_expr(member->m_object, NO_TYPE);
+            ExprPtr object = lower_operand(member->m_object, NO_TYPE, early_steps);
             const FunctionDeclNode* method = bound_function(value_type(object->m_type), member->m_member);
             if (method != nullptr && method->m_receiver.m_kind != ReceiverKind::None && !method->m_is_ctor && !method->m_is_dtor) {
                 resolved = bind_late(call, method, member->m_object);
@@ -776,11 +893,15 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
     const FunctionDeclNode* declaration = resolved->m_callee;
     const ReceiverKind kind = declaration->m_receiver.m_kind;
 
+    std::vector<Steps> steps((resolved->m_receiver != nullptr ? 1 : 0) + resolved->m_slots.size());   // the receiver, then the arguments
+    const size_t first_argument = steps.size() - resolved->m_slots.size();
+
     // The receiver is lowered first: its type also tells which instance of a generic owner is meant.
     ExprPtr receiver;
     if (resolved->m_receiver != nullptr) {
         if (kind == ReceiverKind::None) fail("method call of '" + resolved->m_display + "', which has no receiver", call->m_span);
-        receiver = early_receiver != nullptr ? std::move(early_receiver) : lower_expr(resolved->m_receiver, NO_TYPE);
+        if (early_receiver != nullptr) steps[0] = std::move(early_steps);
+        receiver = early_receiver != nullptr ? std::move(early_receiver) : lower_operand(resolved->m_receiver, NO_TYPE, steps[0]);
         if (ty(receiver->m_type).m_kind == TypeKind::Optional) {
             const TypeId inner = ty(receiver->m_type).m_inner;
             receiver = wrap_one(ExprKind::Unwrap, inner, std::move(receiver));
@@ -875,9 +996,9 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
             m_isolated = slot.m_is_default;   // a default is written in the callee's world: no locals of the caller
             if (slot.m_is_default) {
                 SubstScope scope(*this, bindings);
-                values[i] = lower_expr(slot.m_value, expected);
+                values[i] = lower_operand(slot.m_value, expected, steps[first_argument + i]);
             } else {
-                values[i] = lower_expr(slot.m_value, expected);
+                values[i] = lower_operand(slot.m_value, expected, steps[first_argument + i]);
             }
             m_isolated = saved_isolated;
             if (unbound) infer(param_node, values[i]->m_type, bindings, generics);
@@ -991,6 +1112,7 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
         const SourceSpan span = resolved->m_slots[i].m_value != nullptr ? resolved->m_slots[i].m_value->m_span : call->m_span;
         out->m_operands.push_back(coerce(std::move(values[i]), param_types[i], span));
     }
+    run_in_order(operand_list(*out), steps);
     return out;
 }
 
@@ -998,6 +1120,7 @@ ExprPtr Lowerer::lower_struct_literal(const StructLiteralExpr* literal) {
     const TypeId type = lower_type(literal->m_type);
     const ClassView cls = class_view(type, literal->m_span);
     ExprPtr out = node(ExprKind::StructLit, type, literal->m_span);
+    std::vector<Steps> steps(cls.m_decl->m_fields.size());   // one per operand
     for (const ParameterDecl& field : cls.m_decl->m_fields) {
         const TypeId declared = field_type(cls, field);
         const FieldInit* init = nullptr;
@@ -1010,13 +1133,14 @@ ExprPtr Lowerer::lower_struct_literal(const StructLiteralExpr* literal) {
             continue;
         }
         if (init != nullptr) {
-            out->m_operands.push_back(coerce(lower_expr(init->m_value, declared), declared, init->m_span));
+            out->m_operands.push_back(coerce(lower_operand(init->m_value, declared, steps[out->m_operands.size()]), declared, init->m_span));
         } else if (ty(declared).m_kind == TypeKind::Optional) {
             out->m_operands.push_back(node(ExprKind::NullLit, declared, literal->m_span));   // an omitted optional field starts as null
         } else {
             fail("missing initializer for field '" + name_of(field.m_name) + "'", literal->m_span);
         }
     }
+    run_in_order(operand_list(*out), steps);
     return out;
 }
 

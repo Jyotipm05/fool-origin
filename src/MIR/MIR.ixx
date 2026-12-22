@@ -164,6 +164,7 @@ struct Terminator {
     BlockId m_target{NO_BLOCK};
     BlockId m_else{NO_BLOCK};
     std::vector<SwitchCase> m_cases;   ///< Switch
+    bool m_trap{false};                ///< Unreachable: written as `@unreachable()`, so a debug build stops there
 };
 
 struct Block {

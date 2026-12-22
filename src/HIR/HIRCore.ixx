@@ -114,6 +114,7 @@ struct MatchCase {
     // 1. Member variables
     bool m_wildcard{false};
     size_t m_variant{0};                 ///< index into the enum's variants
+    std::vector<size_t> m_also;          ///< `A | B => ...`: the other variants this arm handles; such an arm binds nothing
     std::vector<LocalId> m_bindings;     ///< one per payload value (NO_LOCAL for `_`); empty when the pattern named no payload
     std::vector<Stmt> m_body;            ///< statement form
     std::unique_ptr<Expr> m_value;       ///< expression form: the arm's result, already converted to the type of the match
