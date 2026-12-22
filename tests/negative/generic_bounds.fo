@@ -1,5 +1,5 @@
 // A generic body is checked once, against the bounds of its type parameters: a method, a field or a function used through a
-// type parameter must come from one of its bounds (its own `T: Bound`, the `where` clause, an enclosing `@if Ruleset<T>`).
+// type parameter must come from one of its bounds (its own `T: Bound`, the `requires` clause, an enclosing `@if Ruleset<T>`).
 // None of these generics is ever instantiated: the errors come from the bodies alone.
 
 interface Shape {
@@ -39,11 +39,11 @@ fn statics<T: Shape>() -> i64 {
     return T::make();                                  // expect-error: no bound of 'T' provides the function 'T::make'
 }
 
-fn sized<C>(c: &const C) -> usize where Sized<C> {
+fn sized<C>(c: &const C) -> usize requires Sized<C> {
     return c.len() + c.cap + c.size;                   // expect-error: no bound of 'C' provides the field 'size'
 }
 
-fn either<T>(x: &const T) -> i64 where Named<T> || Labelled<T> {
+fn either<T>(x: &const T) -> i64 requires Named<T> || Labelled<T> {
     return x.name() + x.label();                       // expect-error: no bound of 'T' provides the method 'label'
 }
 
@@ -57,7 +57,7 @@ fn branches<T>(x: &const T) -> i64 {
 
 class Box<T> {
     pub item: T;
-    pub fn named(this &const self) -> i64 where Named<T>;
+    pub fn named(this &const self) -> i64 requires Named<T>;
     pub fn bad(this &const self) -> i64;
 }
 

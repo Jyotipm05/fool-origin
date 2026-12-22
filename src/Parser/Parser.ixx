@@ -141,6 +141,7 @@ private:
     FunctionDeclNode* parse_lambda_function_decl();                    ///< `name = (params) -> R { body };` at module level
 
     // --- types and generics (Parser.cpp)
+    [[nodiscard]] bool starts_error_type() const;
     TypeNode* parse_type(bool allow_generic_args = true);
     TypeNode* parse_type_without_optional(bool allow_generic_args);
     TypeNode* parse_computed_type(bool allow_generic_args);
@@ -183,6 +184,8 @@ private:
     InterfaceDeclNode* parse_interface();
     RulesetDeclNode* parse_ruleset();                                  ///< `ruleset Name<T> { requires ...; }` / `ruleset Name<T> = ...;`
     [[nodiscard]] bool looks_like_requires_params() const;            ///< `requires (name: T, ...)` rather than `requires (N > 0)`
+    /// `requires <condition>` after a signature or a field; null when there is none.
+    ConstraintNode* parse_condition_clause();
     ConstraintNode* parse_constraint();                                ///< `A<T> || B<T>`, `&&`, `!`, `T: Shape`, `(const expr)`
     ConstraintNode* parse_constraint_and();
     ConstraintNode* parse_constraint_unary();

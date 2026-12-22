@@ -15,16 +15,25 @@ enum Small {
 
 enum Big {
     B,
+    Wrapped(Small),
 }
 
 enum Other {
     C,
 }
 
-impl From<Small> for Big {
-    static fn from(error: Small) -> Big {
-        return Big::B;
-    }
+enum Twice {
+    First(Small),
+    Second(Small),
+}
+
+class Report {
+    pub code: i32;
+    pub static fn from(error: Small) -> Report { return Report { code: 1 }; }
+}
+
+class Silent {
+    pub code: i32;
 }
 
 fn source() -> Result<i32, Small> {
@@ -42,6 +51,21 @@ fn converts() -> Result<i32, Big> {
 }
 
 fn no_conversion() -> Result<i32, Other> {
+    var v = try source();
+    return Result::Ok(v);
+}
+
+fn two_variants_fit() -> Result<i32, Twice> {
+    var v = try source();
+    return Result::Ok(v);
+}
+
+fn converts_with_from() -> Result<i32, Report> {
+    var v = try source();
+    return Result::Ok(v);
+}
+
+fn class_without_from() -> Result<i32, Silent> {
     var v = try source();
     return Result::Ok(v);
 }

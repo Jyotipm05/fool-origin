@@ -1,5 +1,6 @@
 /*
-   Negative test: `impl Interface for Type` must keep the whole promise of the interface: every function, with its receiver, parameters and result.
+   Negative test: a class that lists an interface in its header declares every function of it, with the interface's receiver, parameters and
+   result; the list holds one class at most, and each interface once.
 */
 
 interface Shape {
@@ -11,58 +12,66 @@ interface Convert<T> {
     fn convert(this &const self) -> T;
 }
 
-class Square {
+interface Same {
+    fn same(this &const self, other: &const Self) -> bool;
+    static fn make() -> Self;
+}
+
+ruleset Sized<T> {
+    field T::side: i64;
+}
+
+class Square: Shape {                           // expect-error: 'Square' lists the interface 'Shape' but does not declare its function 'grow'
+    side: i64;
+    pub fn area(this &const self) -> i64 { return self.side * self.side; }
+}
+
+class Circle: Shape {
+    radius: i64;
+    pub fn area(this &self) -> i64 { return self.radius; }              // expect-error: has 'this &self', the interface 'Shape' declares 'this &const self'
+    pub fn grow(this &self, by: i64) { self.radius = self.radius + by; }
+}
+
+class Dot: Shape {
+    at: i64;
+    pub fn area(this &const self) -> i32 { return 0; }                  // expect-error: returns 'i32', the interface 'Shape' declares 'i64'
+    pub fn grow(this &self, by: i32) { }                                // expect-error: parameter 'by' is 'i32', the interface 'Shape' declares 'i64'
+}
+
+class Line: Shape {
+    len: i64;
+    pub fn area(this &const self) -> i64 { return self.len; }
+    pub fn grow(this &self, by: i64, extra: i64) { }                    // expect-error: takes 2 parameter(s), the interface 'Shape' declares 1
+}
+
+class Two: Line, Dot {                          // expect-error: 'Two' has two base classes, 'Line' and 'Dot'
+}
+
+class Rule: Sized {                             // expect-error: 'Sized' is a ruleset: a type meets it by having what it asks for
     side: i64;
 }
 
-class Circle {
-    radius: i64;
-}
-
-class Dot {
-    at: i64;
-}
-
-class Line {
+class Arc: Convert {                            // expect-error: interface 'Convert' takes 1 type argument(s), 'Arc' gives 0
     len: i64;
+    pub fn convert(this &const self) -> i64 { return self.len; }
 }
 
-class Ray {
+class Bow: Convert<i64>, Convert<i64> {         // expect-error: 'Bow' lists the interface 'Convert<i64>' twice
     len: i64;
+    pub fn convert(this &const self) -> i32 { return 0; }               // expect-error: returns 'i32', the interface 'Convert' declares 'i64'
 }
 
-class Arc {
+class Twin: Same {
     len: i64;
+    pub fn same(this &const self, other: &const Line) -> bool { return true; }   // expect-error: parameter 'other' is '&const Line', the interface 'Same' declares '&const Twin'
+    pub static fn make() -> Twin { return Twin { len: 0 }; }
 }
 
-impl Shape for Square {                       // expect-error: is missing the function 'grow'
-    fn area(this &const self) -> i64 { return self.side * self.side; }
+pub interface Open {
+    fn open(this &const self) -> i64;
 }
 
-impl Shape for Circle {
-    fn area(this &self) -> i64 { return self.radius; }              // expect-error: has 'this &self', the interface declares 'this &const self'
-    fn grow(this &self, by: i64) { self.radius = self.radius + by; }
-}
-
-impl Shape for Dot {
-    fn area(this &const self) -> i32 { return 0; }                  // expect-error: returns 'i32', the interface declares 'i64'
-    fn grow(this &self, by: i32) { }                                // expect-error: parameter 'by' is 'i32', the interface declares 'i64'
-}
-
-impl Shape for Line {
-    fn area(this &const self) -> i64 { return self.len; }
-    fn grow(this &self, by: i64, extra: i64) { }                    // expect-error: takes 2 parameter(s), the interface declares 1
-    fn shrink(this &self) { }                                       // expect-error: interface 'Shape' has no function 'shrink'
-}
-
-impl Dot for Ray {                            // expect-error: 'Dot' is not an interface
-    fn area(this &const self) -> i64 { return 0; }
-}
-
-impl Convert for Arc {                        // expect-error: takes 1 type argument(s), 'impl' gives 0
-    fn convert(this &const self) -> i64 { return self.len; }
-}
-
-impl Convert<i64> for Square {
-    fn convert(this &const self) -> i32 { return 0; }               // expect-error: returns 'i32', the interface declares 'i64'
+pub class Door: Open {
+    len: i64;
+    fn open(this &const self) -> i64 { return 0; }                      // expect-error: 'open' of 'Door' is less visible than the interface 'Open' that declares it: write 'pub fn open'
 }

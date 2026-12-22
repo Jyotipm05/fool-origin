@@ -1,0 +1,160 @@
+/*
+   Run test: the general `Error`, `T!`, `void!` and `void!E`. `try` passes an error on as the function's error type: the same type as it is,
+   any type as an `Error`, one that a single variant holds wrapped in that variant, any other through a variant that holds an `Error`.
+*/
+// expect-exit: 0
+
+#import @std:core;
+
+var live: i32 = 0;
+
+enum ParseError {
+    Empty,
+    Bad(i32),
+}
+
+enum IoError {
+    Closed,
+}
+
+/* An error with a message of its own, and a destructor to see that nothing leaks. */
+class Refused {
+    who: i32;
+    pub ctor make(this &out self, who: i32) {
+        self.who = who;
+        live = live + 1;
+    }
+    pub fn message(this &const self) -> String {
+        var text: String = String::fromView("refused by ");
+        text.appendI64(self.who as i64);
+        return text;
+    }
+    dtor(this &self) {
+        live = live - 1;
+    }
+}
+
+struct Plain {
+    code: i32;
+    fn message(this &const self) -> StringView { return "plain"; }
+}
+
+enum AppError {
+    Parse(ParseError),
+    Other(Error),
+    Stopped,
+}
+
+class Report {
+    pub code: i32;
+    pub static fn from(error: ParseError) -> Report { return Report { code: 77 }; }
+}
+
+fn parse(n: i32) -> i32!ParseError {
+    if (n == 0) { return Result::Err(ParseError::Empty); }
+    if (n < 0) { return Result::Err(ParseError::Bad(n)); }
+    return Result::Ok(n);
+}
+
+fn check(n: i32) -> void!ParseError {
+    try parse(n);
+    return Result::Ok();
+}
+
+fn ask(n: i32) -> i32!Refused {
+    if (n > 10) { return Result::Err(Refused::make(n)); }
+    return Result::Ok(n);
+}
+
+fn read(open: bool) -> void!IoError {
+    if (!open) { return Result::Err(IoError::Closed); }
+    return Result::Ok();
+}
+
+fn plain() -> i32!Plain { return Result::Err(Plain { code: 1 }); }
+fn text() -> i32!String { return Result::Err(String::fromView("just text")); }
+fn number() -> i32!i32 { return Result::Err(5); }
+
+/* T!: every error type becomes an Error */
+fn any(which: i32, n: i32) -> i32! {
+    if (which == 0) { return Result::Ok(try parse(n)); }
+    if (which == 1) { return Result::Ok(try ask(n)); }
+    if (which == 2) { try read(false); }
+    if (which == 3) { return Result::Ok(try plain()); }
+    if (which == 4) { return Result::Ok(try text()); }
+    if (which == 5) { return Result::Ok(try number()); }
+    return Result::Err(Error::new("nothing to do"));
+}
+
+/* void!, and an Error passed on as it is */
+fn all(which: i32, n: i32) -> void! {
+    var got = try any(which, n);
+    if (got != n) { return Result::Err(Error::new("changed")); }
+    return Result::Ok();
+}
+
+fn app(which: i32, n: i32) -> i32!AppError {
+    try check(n);
+    if (which == 1) { return Result::Ok(try ask(n)); }
+    if (which == 2) { try read(false); }
+    if (which == 3) { try all(9, n); }
+    return Result::Ok(n);
+}
+
+fn reported(n: i32) -> i32!Report { return Result::Ok(try parse(n)); }
+
+fn says(which: i32, n: i32, expected: StringView) -> bool {
+    match all(which, n) {
+        Result::Ok() => { return expected.equals("ok"); }
+        Result::Err(error) => {
+            var words: String = error.toString();
+            return words.equals(expected);
+        }
+    }
+}
+
+fn app_code(which: i32, n: i32) -> i32 {
+    match app(which, n) {
+        Result::Ok(v) => { return v; }
+        Result::Err(AppError::Parse(ParseError::Bad(k))) => { return k - 100; }
+        Result::Err(AppError::Parse(ParseError::Empty)) => { return -1; }
+        Result::Err(AppError::Other(error)) => {
+            if (error.typeName().equals("Refused") && error.message().equals("refused by 11") && error.variantName().len() == 0) { return -2; }
+            if (error.typeName().equals("IoError") && error.variantName().equals("Closed") && error.message().len() == 0) { return -3; }
+            if (error.message().equals("nothing to do")) { return -4; }
+            return -5;
+        }
+        Result::Err(AppError::Stopped) => { return -6; }
+    }
+}
+
+var failures: i32 = 0;
+
+fn expect(ok: bool) {
+    if (!ok) { failures = failures + 1; }
+}
+
+fn main() -> i32 {
+    expect(says(0, 4, "ok"));
+    expect(says(0, 0, "ParseError::Empty"));
+    expect(says(0, -3, "ParseError::Bad"));
+    expect(says(1, 3, "ok"));
+    expect(says(1, 12, "Refused: refused by 12"));
+    expect(says(2, 1, "IoError::Closed"));
+    expect(says(3, 1, "Plain: plain"));
+    expect(says(4, 1, "String<Global>: just text"));
+    expect(says(5, 1, "i32"));
+    expect(says(6, 1, "nothing to do"));
+    expect(app_code(0, 5) == 5);
+    expect(app_code(0, 0) == -1);
+    expect(app_code(0, -7) == -107);
+    expect(app_code(1, 11) == -2);
+    expect(app_code(2, 1) == -3);
+    expect(app_code(3, 1) == -4);
+    match reported(-1) {
+        Result::Ok(v) => { expect(false); }
+        Result::Err(report) => { expect(report.code == 77); }
+    }
+    expect(live == 0);
+    return failures;
+}

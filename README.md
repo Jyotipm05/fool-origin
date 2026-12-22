@@ -363,23 +363,27 @@ Inside a call's argument list `name = value` is always a label, never an assignm
 
 ### 5. Interfaces, Rulesets & Blueprints
 
-Fool has single inheritance for classes (`class Dog: Animal`, static dispatch) and otherwise relies on pure data structures, nominal interfaces (`interface`, kept with
-`impl Interface for Type`) and structural conditions on generic types (`ruleset`, like C++ concepts):
+Fool has single inheritance for classes (`class Dog: Animal`, static dispatch) and otherwise relies on pure data structures, nominal interfaces (`interface`, listed
+after the type's name) and structural conditions on generic types (`ruleset`, like C++ concepts):
 
 ```fool
-// interface: what a type promises (Rust trait equivalent)
-interface Equatable<T> {
-    fn equals(this &const self, other: &const T) -> bool;
+// interface: what a type promises; listed in its header, like a base class
+interface Shape {
+    fn area(this &const self) -> f64;
+}
+class Circle: Shape {
+    pub radius: f64;
+    pub fn area(this &const self) -> f64 { return self.radius * self.radius * 3.14; }
 }
 
-// ruleset: what must compile for a type (C++ concept equivalent); met by every type that satisfies it
+// ruleset: what a type must have (C++ concept equivalent); met by every type that satisfies it
 ruleset HasLen<C> {
-    requires (c: &const C) { c.len() -> usize; }
+    fn len(this &const self) -> usize;
 }
-ruleset Key<T> = Hashable<T> && !Pointer<T>;
+ruleset Key<T> = Hashable<T> && !IsPointer<T>;
 
 fn length_of<C: HasLen>(c: &const C) -> usize { return c.len(); }
-fn sort<T>(v: &Vec<T>) where Comparable<T>;
+fn sort<T>(v: &Vec<T>) requires Key<T>;
 
 // Monomorphized compile-time template
 blueprint VectorMath<SIMD: bool = false> {
@@ -748,7 +752,7 @@ is a `clang` (`--clang <path>`, else `$FOOL_CLANG`, else `clang` on the PATH; `-
 | Pass 2 checks listed above, named casts | Implemented (name/type resolution is structural, not a full type system) |
 | Expression types and implicit-conversion checks (`--dump-types`) | Implemented (conservative, see above) |
 | Generics instantiation | Implemented in HIR lowering (monomorphization, see "HIR v1"); the checker still treats generic parameters as unknown types |
-| Rulesets (`ruleset`, `requires`, `field`, `&&`/`||`/`!`), bounds, `where` on functions, methods and fields, `@if Ruleset<T>` | Implemented (checked at instantiation; no associated types, `nothrow` or overloading by condition yet) |
+| Rulesets (`ruleset`, `requires`, `field`, `&&`/`||`/`!`), bounds, `requires` on functions, methods and fields, `@if Ruleset<T>` | Implemented (checked at instantiation; no associated types, `nothrow` or overloading by condition yet) |
 | Computed types: `@type_of`, `@ref_type_of`, `@declval`, `@remove_ref`, `@remove_const`, `@pointee`, `@result_of`, `@if_type` | Implemented |
 | Opt-in borrow checker (`--check-borrow`) | Implemented (intra-procedural, see below) |
 | BMI cache (`.flbmi`): SHA-256 keyed parse-tree cache (`--cache`) | Implemented (see below) |

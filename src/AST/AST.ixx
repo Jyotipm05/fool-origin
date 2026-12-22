@@ -529,7 +529,7 @@ enum class ConstraintKind : uint8_t {
 
 /**
  * @class ConstraintNode
- * @brief A condition on types, checked when a generic is instantiated: `where Key<T> && !Pointer<T>`, `ruleset Key<T> = ...`,
+ * @brief A condition on types, checked when a generic is instantiated: `requires Key<T> && !Pointer<T>`, `ruleset Key<T> = ...`,
  *        `@if Hashable<T> { ... }`.
  */
 class ConstraintNode : public ASTNode {
@@ -767,8 +767,6 @@ public:
     SymbolID m_owner{INVALID_SYMBOL_ID};        ///< 'Owner' in `fn Owner::name(...)`
     std::vector<GenericArg> m_owner_args;       ///< `fn Owner<T>::name` / `fn Owner<SIMD = true>::name`
     std::vector<GenericParam> m_type_params;    ///< `fn name<T>(...)`
-    SymbolID m_implements{INVALID_SYMBOL_ID};   ///< the interface of `impl Interface for Owner { fn name(...) }` that this function is a part of
-    std::vector<GenericArg> m_implements_args;  ///< `impl Equatable<Pt> for Pt`: the interface's type arguments
     bool m_is_async{false};                     ///< Lowers to a poll-based state machine
     bool m_is_virtual{false};                   ///< `virtual fn` in a class body: opts into run-time dispatch (checked only, no code yet)
     bool m_is_override{false};                  ///< `override fn`: overrides a `virtual` method of a base class
@@ -783,7 +781,7 @@ public:
     ReceiverDecl m_receiver;
     std::vector<ParameterDecl> m_params;
     TypeNode* m_return_type{nullptr};           ///< nullptr means void
-    ConstraintNode* m_where{nullptr};           ///< `where Comparable<T>`: callable only when it holds (a method of a generic type exists only then)
+    ConstraintNode* m_where{nullptr};           ///< `requires Comparable<T>`: callable only when it holds (a method of a generic type exists only then)
     std::vector<StmtNode*> m_body;
 
     // 2. Constructors
@@ -864,32 +862,12 @@ public:
     std::vector<GenericParam> m_type_params;
     ConstraintNode* m_alias{nullptr};               ///< `= Hashable<T> && Small<T>`
     std::vector<RequiresBlock> m_blocks;
-    std::vector<ConstraintNode*> m_constraints;     ///< `requires Movable<C>;`, `requires (@size_of<C>() <= 64);`, `requires C: Shape;`
+    std::vector<ConstraintNode*> m_constraints;     ///< `requires Movable<C>;`, `requires (@size_of<C>() <= 64);`, `requires Implements<C, Shape>;`
     std::vector<FieldRequirement> m_fields;
+    std::vector<FunctionDeclNode*> m_methods;       ///< `fn len(this &const self) -> usize;`: a member function the first type parameter has (`fn T::name(...)`: that `T` has)
 
     // 2. Constructors
     RulesetDeclNode() = default;
-};
-
-/**
- * @class ImplDeclNode
- * @brief The header of `impl Interface<Args> for Owner<Args> { fn ... }`: the type `Owner` promises every function of the interface.
- * @details The functions of the block are ordinary definitions of `Owner` (owner set, `m_implements` naming the interface); this node
- *          records that the promise was made, also for an interface without functions. `impl Interface for Owner;` (no block) is the
- *          declaration of the promise in a `.fo`: `m_is_declaration` is set and `m_functions` is empty.
- */
-class ImplDeclNode : public DeclNode {
-public:
-    // 1. Member variables
-    SymbolID m_interface{INVALID_SYMBOL_ID};
-    std::vector<GenericArg> m_interface_args;
-    SymbolID m_owner{INVALID_SYMBOL_ID};
-    std::vector<GenericArg> m_owner_args;
-    std::vector<SymbolID> m_functions;   ///< names of the functions the block defines
-    bool m_is_declaration{false};        ///< `impl I for T;`: the promise only, its block is elsewhere in the module
-
-    // 2. Constructors
-    ImplDeclNode() = default;
 };
 
 class ClassDeclNode : public DeclNode {
@@ -899,6 +877,8 @@ public:
     bool m_is_struct{false};
     std::vector<GenericParam> m_type_params;
     TypeNode* m_base{nullptr};             ///< `class Dog: Animal`: the base class, kept as the first field `super` (private to the file unit)
+    std::vector<TypeNode*> m_interfaces;   ///< `class Dog: Animal, Shape`: the interfaces it promises. The parser cannot tell a class from an interface: it
+                                           ///< takes the first name for the base, and SymbolTablePass0::resolve_type_paths sorts them
     std::vector<ParameterDecl> m_fields;
     std::vector<FunctionDeclNode*> m_methods;
     std::vector<VarDeclNode*> m_statics;   ///< `static var` / `static const` / `static constx` members: module-level variables named `Class::name`

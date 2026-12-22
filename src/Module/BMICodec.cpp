@@ -46,7 +46,7 @@ enum Tag : uint8_t {
     // statements
     StmtReturn = 1, StmtExpr, StmtDecl, StmtBlock, StmtIf, StmtWhile, StmtFor, StmtBreak, StmtContinue, StmtConditional, StmtMatch,
     // declarations
-    DeclCondBlock = 1, DeclImport, DeclVar, DeclFunction, DeclInterface, DeclClass, DeclBlueprint, DeclEnum, DeclNamespace, DeclImpl, DeclRuleset, DeclUse, DeclTypeAlias
+    DeclCondBlock = 1, DeclImport, DeclVar, DeclFunction, DeclInterface, DeclClass, DeclBlueprint, DeclEnum, DeclNamespace, DeclRuleset, DeclUse, DeclTypeAlias
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -350,7 +350,6 @@ private:
         else if (dynamic_cast<const FunctionDeclNode*>(d)) tag = DeclFunction;
         else if (dynamic_cast<const InterfaceDeclNode*>(d)) tag = DeclInterface;
         else if (dynamic_cast<const RulesetDeclNode*>(d)) tag = DeclRuleset;
-        else if (dynamic_cast<const ImplDeclNode*>(d)) tag = DeclImpl;
         else if (dynamic_cast<const ClassDeclNode*>(d)) tag = DeclClass;
         else if (dynamic_cast<const BlueprintDeclNode*>(d)) tag = DeclBlueprint;
         else if (dynamic_cast<const EnumDeclNode*>(d)) tag = DeclEnum;
@@ -409,7 +408,6 @@ private:
         case DeclFunction: {
             const auto* n = static_cast<const FunctionDeclNode*>(d);
             sym(n->m_name); sym(n->m_owner); generic_args(n->m_owner_args); generic_params(n->m_type_params);
-            sym(n->m_implements); generic_args(n->m_implements_args);
             // bit 0: async; bits 1..4: `virtual` / `override` / `shadow` / `final` (a file written before them holds 0 or 1 here)
             u8(static_cast<uint8_t>((n->m_is_async ? 1u : 0u) | (n->m_is_virtual ? 2u : 0u) | (n->m_is_override ? 4u : 0u) |
                                     (n->m_is_shadow ? 8u : 0u) | (n->m_is_final ? 16u : 0u)));
@@ -439,14 +437,6 @@ private:
             sym(n->m_name); generic_params(n->m_type_params); type(n->m_type);
             break;
         }
-        case DeclImpl: {
-            const auto* n = static_cast<const ImplDeclNode*>(d);
-            sym(n->m_interface); generic_args(n->m_interface_args); sym(n->m_owner); generic_args(n->m_owner_args);
-            count(n->m_functions.size());
-            for (SymbolID s : n->m_functions) sym(s);
-            boolean(n->m_is_declaration);
-            break;
-        }
         case DeclInterface: {
             const auto* n = static_cast<const InterfaceDeclNode*>(d);
             sym(n->m_name); generic_params(n->m_type_params); methods(n->m_methods);
@@ -466,11 +456,14 @@ private:
             for (const ConstraintNode* c : n->m_constraints) constraint(c);
             count(n->m_fields.size());
             for (const FieldRequirement& f : n->m_fields) { type(f.m_owner); sym(f.m_field); type(f.m_type); span(f.m_span); }
+            methods(n->m_methods);
             break;
         }
         case DeclClass: {
             const auto* n = static_cast<const ClassDeclNode*>(d);
             sym(n->m_name); boolean(n->m_is_struct); generic_params(n->m_type_params); type(n->m_base);
+            count(n->m_interfaces.size());
+            for (const TypeNode* i : n->m_interfaces) type(i);
             parameters(n->m_fields); methods(n->m_methods); variables(n->m_statics);
             break;
         }
@@ -1042,7 +1035,6 @@ private:
         case DeclFunction: d = m_arena.create<FunctionDeclNode>(); break;
         case DeclInterface: d = m_arena.create<InterfaceDeclNode>(); break;
         case DeclRuleset: d = m_arena.create<RulesetDeclNode>(); break;
-        case DeclImpl: d = m_arena.create<ImplDeclNode>(); break;
         case DeclClass: d = m_arena.create<ClassDeclNode>(); break;
         case DeclBlueprint: d = m_arena.create<BlueprintDeclNode>(); break;
         case DeclEnum: d = m_arena.create<EnumDeclNode>(); break;
@@ -1122,8 +1114,6 @@ private:
             n->m_owner = sym();
             n->m_owner_args = generic_args();
             n->m_type_params = generic_params();
-            n->m_implements = sym();
-            n->m_implements_args = generic_args();
             {
                 const uint8_t flags = u8();
                 if (flags > 31) fail();
@@ -1167,16 +1157,6 @@ private:
             n->m_type = type();
             break;
         }
-        case DeclImpl: {
-            auto* n = static_cast<ImplDeclNode*>(d);
-            n->m_interface = sym();
-            n->m_interface_args = generic_args();
-            n->m_owner = sym();
-            n->m_owner_args = generic_args();
-            for (uint32_t i = 0, names = count(4); i < names && m_ok; ++i) n->m_functions.push_back(sym());
-            n->m_is_declaration = boolean();
-            break;
-        }
         case DeclInterface: {
             auto* n = static_cast<InterfaceDeclNode*>(d);
             n->m_name = sym();
@@ -1211,6 +1191,7 @@ private:
                 f.m_span = span();
                 n->m_fields.push_back(f);
             }
+            n->m_methods = methods();
             break;
         }
         case DeclClass: {
@@ -1219,6 +1200,7 @@ private:
             n->m_is_struct = boolean();
             n->m_type_params = generic_params();
             n->m_base = type();
+            for (uint32_t i = 0, listed = count(1); i < listed && m_ok; ++i) n->m_interfaces.push_back(type());
             n->m_fields = parameters();
             n->m_methods = methods();
             n->m_statics = variables();

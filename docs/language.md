@@ -157,7 +157,7 @@ The project root is the nearest folder above the file that holds a `fool.toml`, 
   each other freely, and an exported file can `pub #import` a closed one to expose its names. A program's entry is `main.fo` in the src folder:
   `foolc --build <project folder>` builds it, and `[package] main_file = "app.fo"` names another.
 - **The prelude** (`stdlib/prelude.fo`) holds the everyday names: `Vec`, `String`, `StringView`, `IntoString`, `HashMap`,
-  `Result`, `Span`, `Equatable`, `Comparable`, `Hashable`, `Default`, `From` and `Droppable`. It is off by default: a file
+  `Result`, `Error`, `Span`, `Equatable`, `Comparable`, `Hashable`, `Default` and `Droppable`. It is off by default: a file
   imports it with `#import * from @std:prelude;`, a project turns it on for all its files with `[package] prelude = true`,
   and `foolc --prelude` turns it on for a file checked on its own. Anything else comes from its module
   (`#import @std:core:atomic;`).
@@ -527,14 +527,11 @@ pub class Counter { ... }
 - **A member is never more visible than its type.** The keyword on a member is a ceiling the type's own keyword lowers: a `pub`
   field or method of a `pkg class` is usable only inside the package, of a `mod class` only inside the module, and of a class
   without `pub` only in its file unit, even when a `pub` function hands out a value of the type
-  (`field 'value' of 'Hidden' is visible only in its package, because the class 'Hidden' is written `pkg``). The methods of an
-  enum follow the same rule.
-- **`impl Interface for Type`.** The functions of the block are as visible as the interface: callable wherever the interface's name
-  is usable (a `pub interface`: everywhere; a `pkg interface`: in the package; a `mod interface`: in the module). A type can
-  therefore offer a narrow set of internal operations with a `pkg interface` and an `impl` of it, for a class, struct or enum.
-  The functions of the block are written without `pub` (`the functions of 'impl Interface for Type' are as visible as the
-  interface: remove 'pub'`). Using one out of reach says so: `method 'Shape::rawSide' keeps the promise of 'pkg interface
-  Internals' and is visible only in its package`.
+  (`field 'value' of 'Hidden' is visible only in its package, because the class 'Hidden' is written `pkg``).
+- **The functions of an interface** are members like any other, but at least as visible as the interface: those of a `pub interface`
+  are `pub`, those of a `pkg interface` may be `pkg`. A type can therefore offer a narrow set of internal operations with a
+  `pkg interface` in its header. A less visible one is an error (`'open' of 'Door' is less visible than the interface 'Open' that
+  declares it: write 'pub fn open'`).
 - A use of a private name from another unit is an error that names the file and points at the declaration
   (`function 'helper' is private to 'store.fo'; declare it `pub` to use it from another file`,
   `field 'id' of 'Token' is private to 'store.fo'; ...`, `field 'tag' of 'Token' is visible only in its module 'app:data'`).
@@ -698,7 +695,7 @@ A class can have one base class: `class Dog: Animal { tail: i32; }`, and a gener
     reuse a base's static function name: `Square::create` and `Shape::create`). Outside the derived class's own code the base is
   not reachable by name, only through the conversions below.
 - Calls are **static**: the method of the type the compiler sees runs. A `&Animal` that refers to a `Dog` calls `Animal::describe`, not
-  `Dog::describe` (there is no virtual dispatch yet; an interface is how a function picks the implementation of a type at its call site).
+  `Dog::describe` (there is no virtual dispatch yet; a generic function picks the implementation of a type at its call site).
 - `&Dog` and `&const Dog` convert to `&Animal` and `&const Animal` (pointers too), so a function taking the base accepts any derived
   object and changes the very same object. The other way, from a base to a derived reference, is an error.
 - A derived object is **not** copied into a base one by accident: `var a: Animal = dog;` is an error that points at the two ways out,
@@ -791,15 +788,15 @@ var h: Holder<i32> = Holder<i32> { value: 5, extra: Plain { marker: 9 } };    //
 ```
 
 A default may name the parameters before it (`B = Vec<A>`) and is spelled in the module that declares the type.
-A method called on a value whose type is a type parameter (`key.hash()` with `K: Hashable`) is bound when the generic is
-instantiated, to the method of the type argument (a class, or a scalar with an `impl`); the instantiation happens in HIR
+A method called on a value whose type is a type parameter (`key.message()` with `K: HasMessage`) is bound when the generic is
+instantiated, to the method of the type argument (a class or struct); the instantiation happens in HIR
 lowering. Before that, the body is checked once where it is written, against the bounds of its type parameters: a method
 called on a value of a type parameter (a parameter or variable declared `T`, `&T`, ..., or a `self` field of that type), a
 field read from it and a function called through it (`T::create()`) must each come from a bound. The bounds are the
-parameter's own (`T: Shape`), the `where` clause of the function (or of its declaration in the class), and the
-`@if Ruleset<T>` branches around the code. An interface provides its functions; a ruleset provides the methods, functions
-and fields its requirements use (`c.len()`, `C::create()`, `field C::cap: usize;`) and those of what it requires
-(`requires Other<C>;`, `requires C: Shape;`); `A || B` provides what both sides provide. A bound that cannot be read this
+parameter's own (`T: Shape`), the `requires` clause of the function (or of its declaration in the class), and the
+`@if Ruleset<T>` branches around the code. An interface provides its functions; a ruleset provides the functions it
+declares and the methods, functions and fields its requirements use (`c.len()`, `C::create()`, `field C::cap: usize;`) and those of what it requires
+(`requires Other<C>;`, `requires Implements<C, Shape>;`); `A || B` provides what both sides provide. A bound that cannot be read this
 way (a name that is neither an interface nor a ruleset, the parameter in another argument position) leaves the parameter
 unchecked. Operators on such values are still checked only per instance.
 
@@ -822,76 +819,52 @@ variant like `Option::None` with nothing to tell `T` is "not lowerable yet" and 
 
 Fool has two ways to put rules on types:
 
-- An **interface** is nominal: a set of functions that a type promises in an `impl Interface for Type` block. It is how a type
-  says what it can do, and (later) what a view `&Interface` dispatches through.
+- An **interface** is nominal: a set of functions that a type promises by listing the interface in its header, like a base class. It
+  is how a type says what it can do, and (later) what a view `&Interface` dispatches through.
 - A **ruleset** is structural: a compile-time condition on types that every type meeting it satisfies, with nothing written by
   the type itself (like a C++ concept). It never exists at run time.
 
 ```fool
-interface Equatable<T> {               // nominal: what a type promises
-    fn equals(this &const self, other: &const T) -> bool;
+interface Animal {                     // nominal: what a type promises
+    fn legs(this &const self) -> i32;
 }
 
-ruleset HasLen<C> {                    // structural: what must compile for C
-    requires (c: &const C, i: usize) {
-        c.len() -> usize;              // must compile and give exactly usize
-        c.get(i);                      // must compile
-        c.first() -> Equatable;        // the result's type must meet a ruleset or implement an interface
-    }
-    requires Movable<C>;               // another ruleset (or interface) applied to types
-    requires C: Shape;                 // C implements the interface Shape (or meets the ruleset)
-    field C::capacity: usize;          // a field of that name and type
+ruleset Sized<C> {                     // structural: what C must have
+    fn len(this &const self) -> usize; // a function with exactly this signature
 }
 
-ruleset Key<T> = Hashable<T> && Equatable<T> && !Pointer<T>;   // a combination, with && || !
+ruleset Key<T> = Hashable<T> && !IsPointer<T>;   // a combination, with && || !
 
-blueprint VectorMath<SIMD: bool = false> {   // a compile-time template of functions
+blueprint VectorMath<SIMD: bool = false> {       // a compile-time template of functions
     fn dotProduct(a: *const f32, b: *const f32, len: usize) -> f32;
 }
 ```
 
 #### Interfaces
 
-A type keeps an interface's promise in an `impl Interface for Type` block, which may be written in any module of the interface's
-package or the type's (see the orphan rule below), and also for scalars:
+A class or struct lists its interfaces after its name, together with its base class, and declares their functions like any others:
 
 ```fool
-impl Equatable<Point> for Point {
-    fn equals(this &const self, other: &const Point) -> bool { return self.x == other.x && self.y == other.y; }
-}
-impl Hashable for i32 {
-    fn hash(this &const self) -> u64 { return *self as u64; }
+interface Twin { fn twin(this &const self) -> Self; }          // `Self` is the type that lists the interface
+interface Convert<T> { fn convert(this &const self) -> T; }    // a generic interface: the arguments are written in the header
+
+class Dog: Base, Animal, Twin, Convert<i64> {
+    pub age: i32;
+    pub fn legs(this &const self) -> i32 { return 4; }
+    pub fn twin(this &const self) -> Dog { return Dog { age: self.age }; }
+    pub fn convert(this &const self) -> i64;                   // the body may be elsewhere: `impl Dog { ... }`, `fn Dog::convert(...)`
 }
 ```
 
-The functions of the block are ordinary public functions of the type (`p.equals(q)`); they write their own receiver. The checker
-requires every function of the interface (one with a body is a default and may be left out) with the same receiver, parameters and
-result, the interface's type parameters read as the arguments of the `impl`; a function the interface does not have belongs in a plain
-`impl Type` block. Numbers implement `Equatable`, `Comparable` and `Numeric` by themselves. A class that is generic over its own
-`impl` (`impl Hashable for Box<T>`) and default methods of interfaces are not done yet.
-
-A promise is part of what a module offers, so it can be **declared** in the `.fo`, with the block in the `.fl`:
-
-```fool
-// hash.fo
-impl Hashable for i32;
-
-// hash.fl
-impl Hashable for i32 {
-    fn hash(this &const self) -> u64 { return *self as u64; }
-}
-```
-
-- `impl I for T;` is written only in a `.fo`; the block goes in the `.fo` itself or in a `.fl`. A declaration needs its block
-  somewhere in the module: `'impl Shape for Circle;' is declared, but no 'impl Shape for Circle { ... }' block in the module defines it`.
-- A module writes each `impl I for T` (and each declaration) once.
-- **Orphan rule.** An `impl` is written in the package that declares the interface or the one that declares the type. A package is
-  the folder of the nearest `fool.toml`; files with none belong to the program being built; the standard library is one package and
-  owns the scalar types. So a program can implement its own interfaces for `u8` and the standard library's interfaces for its own
-  types, but not `impl Default for i32`: two packages could otherwise give one type two different promises of one interface. Wrap the
-  type in one of your own instead.
-
-The declaration is optional for now; it will become required when a unit has a `.fo` (roadmap, section 1b).
+- At most one entry is a class, the base; the order does not matter.
+- Every function of the interface is declared, by the type or by its base class, with the same receiver, parameters and result (one with
+  a body in the interface is a default and may be left out; it is not used yet), and at least as visible as the interface. The error
+  points at the function that differs, or at the header when it is missing.
+- A class derived from one that lists an interface implements it too.
+- `<T: Animal>` and `requires Implements<T, Animal>` ask for it. The numbers, `bool` and the characters list nothing but satisfy
+  `Equatable`, `Comparable` and `Numeric` by themselves. Enums and scalars cannot list interfaces.
+- There is no `impl Interface for Type`: what a type you do not own can do is asked with a ruleset, and a function that treats it
+  specially chooses with `@if` (`@if IsInteger<T> { ... } @else { x.hashInto(state); }`).
 
 #### Rulesets
 
@@ -899,27 +872,42 @@ A ruleset's body lists requirements, all of which must hold:
 
 | Requirement | Meaning |
 | :--- | :--- |
+| `fn len(this &const self) -> usize;` | the first type parameter has a member function with this receiver, these parameters and this result |
+| `static fn create() -> T;` | ...a function without a receiver |
+| `fn U::add(this &self, item: T);` | ...the type parameter `U` has it |
+| `requires Other<T>;` | another ruleset, applied to types; `&&`, <code>&#124;&#124;</code>, `!` and parentheses combine conditions |
+| `requires T: Name;` | `T` meets the ruleset `Name` or implements the interface `Name` |
+| `requires (expr);` | a constant `bool` condition (`(N > 0)`); folded from literals and operators |
+| `field T::name: Type;` | `T` has a field `name` of type `Type` |
 | `requires (x: &const T, n: usize) { expr; }` | each expression compiles, with `x` and `n` made-up values of those types (never evaluated) |
 | `expr -> Type;` | ...and its type is exactly `Type` (a reference to it counts) |
 | `expr -> Ruleset;` / `expr -> Interface;` | ...and its type meets the ruleset or implements the interface |
-| `requires Other<T>;` | another ruleset or interface, applied to types |
-| `requires T: Name;` | `T` implements the interface `Name` (or meets the ruleset `Name`) |
-| `requires (expr);` | a constant `bool` condition (`(N > 0)`); folded from literals and operators |
-| `field T::name: Type;` | `T` has a field `name` of type `Type` |
 
-`ruleset Name<T> = <condition>;` names a combination of conditions. Conditions combine with `&&`, `||` and `!`, and group with
-parentheses.
+A **function** is matched on its whole signature, not only its name: the receiver, the parameter types and the result must be the same. It
+may be inherited, and it must not be private. `Self` is the type that is asked. A generic function (`fn hashInto<H: Hasher>(...)`) needs as
+many type parameters with the same bounds. Operators are functions too (`fn operator<(this &const self, other: &const T) -> bool;`), but
+scalars have no member functions: combine with a built-in ruleset (`IsInteger<T> || Ordered<T>`).
 
-A ruleset is used where generics are written:
+`ruleset Name<T> = <condition>;` names a combination of conditions. The compiler knows these **built-in rulesets**, without an import:
+
+| Ruleset | Holds for |
+| :--- | :--- |
+| `IsSame<T, U>` | the same type |
+| `IsInteger<T>`, `IsFloat<T>` | the integers (not the characters); `f32`, `f64` |
+| `IsChar<T>`, `IsBool<T>` | `char`, `char8`, ...; `bool` |
+| `IsPointer<T>` | `*T`, `*const T` |
+| `Implements<T, Interface>` | a type that lists the interface, or whose base class does |
+
+`requires` is the one keyword for conditions. It follows a signature or a field:
 
 ```fool
-fn length_of<C: HasLen>(c: &const C) -> usize { return c.len(); }      // a bound
-fn store<T, U>(a: T, b: U) where Key<T> && (U: Shape || HasLen<U>);     // a where clause
+fn length_of<C: Sized>(c: &const C) -> usize { return c.len(); }                       // a bound: the short form
+fn store<T, U>(a: T, b: U) requires Key<T> && (Implements<U, Animal> || Sized<U>);      // a condition
 
 class Vec<T> {
     data: *T;
-    hash_cache: u64 where Hashable<T>;                  // a field only in the instances that meet it (no bytes otherwise)
-    fn sort(this &self) where Comparable<T>;            // a method only callable where it holds
+    hash_cache: u64 requires Hashable<T>;               // a field only in the instances that meet it (no bytes otherwise)
+    fn sort(this &self) requires Ordered<T>;            // a method only callable where it holds
 }
 
 fn print<T>(x: &const T) {
@@ -932,14 +920,14 @@ Conditions on the type arguments are checked when a generic is instantiated (by 
 concepts; the body itself is checked once against them beforehand (see [Generics](#generics)). A failure names the condition and the first requirement that failed:
 
 ```
-type 'Socket' does not meet ruleset 'Key', which 'K' of 'Table' requires: 'Hashable<Socket>' is not met: 'x.hash()' does not compile: ...
+type 'Rope' does not meet ruleset 'Sized', which 'C' of 'length_of' requires: function 'len': 'Rope' has it as '(this &const self) -> i64', not '(this &const self) -> usize'
 ```
 
-Calling a method whose `where` fails, or using a field that an instance leaves out, is an error that names the condition. A
-constructor or struct literal need not set a field with `where`; set it inside `@if Condition<T> { ... }`.
+Calling a method whose condition fails, or using a field that an instance leaves out, is an error that names the condition. A
+constructor or struct literal need not set a field with a condition; set it inside `@if Condition<T> { ... }`.
 
-Not done yet: associated types (`type C::Item;`), `nothrow` requirements, `@size_of` inside constant conditions, choosing
-between overloads by the more specific condition, and `impl Ruleset` as a parameter type.
+Not done yet: associated types (`type C::Item;`), `nothrow` requirements, `@size_of` inside constant conditions, and choosing
+between overloads by the more specific condition.
 
 ---
 
@@ -1062,6 +1050,9 @@ impl Counter {
     fn read() -> i64 { return self.total; }                                       /* `this &const self` */
 }
 ```
+
+An `impl` holds method bodies and nothing else, for a class or struct, in the module that declares the type (its `.fo` or `.fl`): it cannot
+add functions to a type of another module, to an enum or to a scalar.
 
 `impl Pair<T> { ... }` is the block of a generic class. A method of the block is exactly the definition `fn Counter::bump(this &self)
 -> &Counter { ... }`: it must be declared in the class, it may still write its receiver (which must then agree with the
@@ -1189,11 +1180,30 @@ var plain: Vec<i32> = Vec<i32>::create();                                       
 var arena: Vec<i64, ArenaAllocator> = Vec<i64, ArenaAllocator>::withAllocator(ArenaAllocator::create(4096));
 ```
 
-`create` and `withCapacity` make the allocator with `A::default()` (the `Default` interface: `static fn default() -> Self`), so they
+`create` and `withCapacity` make the allocator with `A::default()` (the ruleset `Default`: `static fn default() -> T`), so they
 exist for allocators that have one; `withAllocator(alloc)` and `withCapacityIn(capacity, alloc)` take it. A program's own allocator
-is a class with `impl Allocator for MyAlloc { ... }`. `ArenaAllocator` is a bump allocator: it grows its newest block in place, copies
-other blocks, and frees everything at once when it is dropped (the containers that hold it go with it). Not done yet: a container
-that borrows an allocator instead of owning it, and a fallible `try v.push(x)` for out-of-memory.
+is any type with the three functions of the ruleset `Allocator` (`allocate`, `reallocate`, `deallocate`). `ArenaAllocator` is a bump allocator: it grows its newest block in place, copies
+other blocks, and frees everything at once when it is dropped (the containers that hold it go with it).
+
+A container that shares a memory source holds a `ResourceRef` instead: a handle to an allocator that lives elsewhere, like C++'s
+`std::pmr::polymorphic_allocator`. One container type then serves the heap and an arena, and many containers can share one arena:
+
+```fool
+var arena = ArenaAllocator::create(1 << 16);
+var numbers = Vec<i64, ResourceRef>::withAllocator(ResourceRef::arena(&arena));
+var names = String<ResourceRef>::withAllocator(ResourceRef::arena(&arena));
+var plain = Vec<i32, ResourceRef>::create();              // the default resource: the C heap
+
+const previous = setDefaultResource(ResourceRef::arena(&arena));
+var scratch = Vec<i32, ResourceRef>::create();            // now in the arena
+setDefaultResource(previous);
+```
+
+- `ResourceRef` implements `Default`: `default()` gives the current default resource, so `create()` works for it.
+- Each allocation is one indirect call. The arena must outlive the containers that use it (not checked yet).
+- The default resource is one setting for the program, not per thread yet.
+
+Not done yet: a fallible `try v.push(x)` for out-of-memory.
 
 #### Hash maps and hash generators
 
@@ -1213,22 +1223,21 @@ var fast = HashMap<u32, u32, MyHasher>::create();           // another hash gene
 var arena = HashMap<u32, u32, DefaultHasher, ArenaAllocator>::withAllocator(ArenaAllocator::create(1 << 20));
 ```
 
-- A **key** is `Hashable`: `fn hashInto<H: Hasher>(this &const self, state: &H)` writes what identifies the value into any hash
-  generator, and `fn sameKey(this &const self, other: &const Self) -> bool` says when two values are the same key (equal keys must
-  write the same hash, so the two are one promise). The integers, `bool`, `char`, `char8` and `String` are `Hashable`; a class writes
-  its fields in turn: `self.x.hashInto(state); self.y.hashInto(state);`. A key type without the `impl` is refused when the map is
-  instantiated.
-- A **hash generator** is a `Hasher`: `static fn start() -> Self`, `writeBytes`, `writeU64` and `finish`. The map starts a fresh one
+- A **key** is `Hashable`: an integer, a character, a `bool`, or a type with two functions. `fn hashInto<H: Hasher>(this &const self, state: &H)` writes what identifies the value into any hash
+  generator, and `fn sameKey(this &const self, other: &const Point) -> bool` says when two values are the same key (equal keys must
+  write the same hash). `String` has them; a class writes its fields in turn with the free function `hashInto`, which takes any key:
+  `hashInto(&self.x, state); hashInto(&self.y, state);`. A key type without them is refused when the map is instantiated.
+- A **hash generator** meets the ruleset `Hasher`: `static fn start() -> H`, `writeBytes`, `writeU64` and `finish`. The map starts a fresh one
   (`H::start()`) for every key it hashes, so a generator that wants a seed or a secret key keeps it in what `start` returns.
-  `DefaultHasher` is fast and well spread but not collision-resistant against chosen keys; write an `impl Hasher` for that.
+  `DefaultHasher` is fast and well spread but not collision-resistant against chosen keys; write another `Hasher` for that.
 - There is no `for` loop over collections yet: `nextSlot(from)` walks the entries (`var s = m.nextSlot(0); while (s != m.slotCount())
   { ... m.keyAt(s) ... m.valueAt(s) ... s = m.nextSlot(s + 1); }`), in no particular order.
 - References to values (`find`, `valueAt`, `m[key]`) stay valid until the map grows (an `insert` may) or the entry is removed.
 
-`A::default()` shows a general rule of generic code: `T::name(...)` calls a function without receiver of the type argument (a class
-function, or one of an `impl Interface for i32` block). An interface may declare such a function (`static fn default() -> Self;`, where
-`Self` is the type that keeps the promise). The containers' `create()` and `withCapacity()` are declared `where Default<A>`: they
-exist only for an allocator that can make itself (`Global` can), and a constructor may carry a `where` like any method.
+`A::default()` shows a general rule of generic code: `T::name(...)` calls a function without receiver of the type argument, which a ruleset
+or an interface of the parameter declares (`static fn default() -> T;`). The containers' `create()` and `withCapacity()` are declared
+`requires Default<A>`: they exist only for an allocator that can make itself (`Global` can), and a constructor may carry a condition like
+any method.
 
 ### Defaults and named arguments
 
@@ -1378,30 +1387,42 @@ An error is a value. A function that can fail says so in its return type: `T!E` 
 
 ```fool
 enum ParseError { Empty, Bad(i32) }
-enum AppError { Parse(i32), TooBig }
-
-impl From<ParseError> for AppError {
-    static fn from(error: ParseError) -> AppError { ... }
-}
+enum AppError { Parse(ParseError), TooBig }
 
 fn parse(n: i32) -> i32!ParseError { ... }
 
 fn limited(n: i32) -> i32!AppError {
-    const doubled: i32 = try parse(n);          // the value, or `return Err(AppError::from(error))`
+    const doubled: i32 = try parse(n);          // the value, or `return Err(AppError::Parse(error))`
     if (doubled > 100) { return Result::Err(AppError::TooBig); }
     return Result::Ok(doubled);
 }
+
+fn run(n: i32) -> void! {                       // `T!`: any error; `void`: no value
+    try limited(n);
+    if (n == 7) { return Result::Err(Error::new("seven is taken")); }
+    return Result::Ok();
+}
 ```
 
+- `T!` without a type after the `!` is `Result<T, Error>`: **any error**. `Error` (`std:core`) keeps text: `typeName()`, `variantName()` (for
+  an enum), `message()` and `toString()` (`ParseError::Bad`, `Refused: no such user`). The message is what the error's own `message()` gives, when
+  its type has one (the ruleset `HasMessage`: a result of `String` or `StringView`), or the error itself when it is a `String` or
+  `StringView`. The original value is not kept yet. `Error::new("...")` makes one from a text.
+- `void!E` and `void!` are functions with nothing to return but success: `Result::Ok()`, matched as `Result::Ok()` or `Result::Ok`.
 - `try expr` takes a `Result<T, E>`: when it holds a value, that value is the result of `try`; when it holds an error, the **function returns
-  that error** (as `Err`) at once. The function must itself return a `Result<_, E2>`. When `E2` is not `E`, the error goes through
-  `E2::from(error)`, the function of `impl From<E> for E2` (a type has one `From` for now: functions are not overloaded by argument type
-  yet); with no such `impl` the compiler says what to write.
+  that error** (as `Err`) at once. The function must itself return a `Result<_, E2>`. When `E2` is not `E`, the first rule that fits applies:
+  1. `E2` is `Error`: the error is converted to one.
+  2. Exactly one variant of the enum `E2` holds only an `E`: the error is wrapped in it.
+  3. No variant holds only an `E`, and exactly one holds only an `Error`: the error is converted and wrapped in it.
+  4. `E2` is a class with `static fn from(error: E) -> E2`: it is called.
+
+  Otherwise it is a compile error that says what to write.
 - `try` can stand in a declaration (`var a = try f();`), an assignment, an argument, inside a `return` (`return Result::Ok(try f());`) or
-  alone as a statement (`try f();`). It does **not** stand in an `if` / `while` condition, a `match` arm or the right side of `&&` / `||`,
-  where it would not run exactly once: write `var r = try f();` before. The `try`s of a statement run before the rest of the statement,
+  alone as a statement (`try f();`). It may also be in the condition of an `if`, `else if` or `while` (tested again on every
+  turn) and on the right side of `&&` / `||`, where it runs only when that side does. It does **not** stand in a `for` head or a
+  `match` arm: write `var r = try f();` first. The `try`s of a statement run before the rest of the statement,
   from left to right.
-- Not yet: `try { ... } catch (e: E) { ... }` blocks, a `Result` with no value (`void!E`), panics caught at task boundaries, and fallible allocation
+- Not yet: `try { ... } catch (e: E) { ... }` blocks, getting the original value back from an `Error` (`error.as<ParseError>()`), panics caught at task boundaries, and fallible allocation
   (`try v.push(x)`).
 
 ### `match`
@@ -1832,8 +1853,8 @@ missed error is possible but a wrong one should not be.
   next: `--shared` / `[link] kind = "shared"` to build a shared library with an exported C ABI, `@export`, loading libraries
   at run time, and hot reloading (rebuilding a module and swapping it into a running program through a stable interface,
   keeping its state). The build steps and `[link]` settings above are the base for it.
-- **Interface default methods and bounds on `impl Interface for Box<T>`**, and the runtime test behind `@dynamic_cast`.
-- **More of rulesets:** associated types (`type C::Item;`), `nothrow` requirements, `@size_of` in constant conditions, choosing an overload by the more specific condition, `impl Ruleset` as a parameter type.
+- **Interface default methods, dispatch through `&Interface`**, and the runtime test behind `@dynamic_cast`. Member functions for scalars and pointers.
+- **More of rulesets:** associated types (`type C::Item;`), `nothrow` requirements, `@size_of` in constant conditions, choosing an overload by the more specific condition.
 - **Iteration over collections** and any use of `in`; `++` / `--`. Operators declared by a class cannot be overloaded by argument type, and unary operators (`-x`, `!x`) cannot be declared.
 - **`deserialize`**, compile-time evaluation of reflection, serialization code.
 - **Generics:** constant generic arguments; operators on values of a type parameter are checked only when instantiated.

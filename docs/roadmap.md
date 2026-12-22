@@ -16,6 +16,27 @@ from the repository root, since `@std:` resolves against `--std-root` (default `
 
 ---
 
+## Rulesets, interfaces and errors
+
+Agreed 2026-12-22, **done** the same day (docs/language.md, "Interfaces, rulesets and blueprints" and "Errors"; `tests/run/ruleset_functions`,
+`tests/run/error_type`, `tests/negative/ruleset_condition_errors`, `tests/negative/impl_ruleset_errors`). Later: `error.as<T>()`, dispatch
+through `&Interface`, member functions for scalars and pointers. `view.toString()` went with `impl`: `String::fromView(view)` is the way.
+
+1. **Rulesets take function signatures**: `fn len(this &const self) -> usize;` is met by a member function with the same receiver,
+   parameters and result. A signature is about the first type parameter; `fn T::name(...)` names another one.
+2. **Built-in rulesets**: `IsSame`, `IsInteger`, `IsFloat`, `IsChar`, `IsBool`, `IsPointer`, and `Implements<T, Interface>`.
+3. **Interfaces are listed in the header**, like a base class: `class Dog: Animal, Equatable`. At most one is a class. `Self` in an
+   interface is the type that lists it; `<...>` holds only the arguments of a generic interface.
+4. **Errors**: a general `Error` type, `T!` for `Result<T, Error>`, and `void!` / `void!E`. The first version of `Error` keeps text only
+   (the type's name and its message); the original value comes later (`error.as<ParseError>()`). When the error types differ, `try`
+   takes the first that fits: `Error` is what the function returns: convert; one variant holds only that error type: wrap it; one
+   variant holds only an `Error`: convert and wrap it there; otherwise a compile error.
+5. **`requires` is the only keyword for conditions** (`where` goes).
+6. **`impl Interface for Type` goes.** `Allocator`, `Default`, `Hashable` and `Hasher` become rulesets; the scalars are hashed by one generic
+   function (`hashInto`, with `@if IsScalar<T>`). `impl Type { ... }` stays for method bodies, for a class or struct, in its own module.
+
+---
+
 ## Currently working on: names, namespaces and aliases
 
 Agreed 2026-12-20; to be written into language.md and design-modules-visibility.md as each step is built.
@@ -139,9 +160,9 @@ Agreed 2026-12-20; to be written into language.md and design-modules-visibility.
 
 ### Types and generics
 - **Done 2026-12-21:** generic bodies are checked once against their bounds: a method, field or `T::f()` used through a type
-  parameter must come from its own bound, the `where` clause (also of the declaration in the class) or an enclosing
+  parameter must come from its own bound, the `requires` clause (also of the declaration in the class) or an enclosing
   `@if Ruleset<T>` (`TypeCheckerBounds.cpp`, `tests/negative/generic_bounds.fo`). Found in the stdlib: the containers'
-  `create()` / `withCapacity()` called `A::default()` with only `A: Allocator`; they are now `where Default<A>` (a `ctor`
+  `create()` / `withCapacity()` called `A::default()` with only `A: Allocator`; they are now `requires Default<A>` (a `ctor`
   takes `where`). Not yet: operators on such values, and a call that passes a `T` to another generic whose bound `T`'s
   bounds do not imply (both still found when instantiated).
 - **Done 2026-12-21:** generics across modules. Functions, classes and enums of another module already instantiated; what was
@@ -152,13 +173,13 @@ Agreed 2026-12-20; to be written into language.md and design-modules-visibility.
   Not yet: generic methods with their own type parameters defined outside the class (`fn Stack<T>::map<U>(..)`).
 - **P2** Constant generic arguments (`Array<T, N: usize>`).
 - **P2** Types inside namespaces.
-- **P2** Interface default methods, bounds on `impl Interface for Box<T>`, and the runtime test behind `@dynamic_cast` (all part
+- **P2** Interface default methods, and the runtime test behind `@dynamic_cast` (all part
   of phase B1 in section 1b).
-- **Done:** structural rulesets (`ruleset`, `requires`, `field`, combinations), bounds and `where` on functions, methods and
+- **Done:** structural rulesets (`ruleset`, `requires`, `field`, combinations), bounds and `requires` on functions, methods and
   fields, `@if Ruleset<T>`; computed types (`@type_of`, `@ref_type_of`, `@declval`, type functions). Today's nominal
   `ruleset` became `interface`.
 - **P2** Rest of rulesets: associated types (`type C::Item;`), `nothrow`, `@size_of` in constant conditions, choosing an
-  overload by the more specific condition, `impl Ruleset` parameters, type aliases (`type Name<T> = ...;`).
+  overload by the more specific condition, type aliases (`type Name<T> = ...;`).
 - **Done:** single inheritance (`class Dog: Animal`, static dispatch, `&Dog` converts to `&Animal`, `@slice<Base>(x)` for bases
   without a destructor). What is left (dispatch, constructors, copies and conversions) is planned in section 1b.
 - **P2** A method call on the result of an index operator (`map[key].method()`, `v[i].method()`) is not bound by the checker; bind
@@ -219,6 +240,9 @@ P2 item "bounds on `impl Interface for Box<T>`".
 The type model this section aims at. Breaking syntax lands **before the self-hosting port starts (before M2)**, because every line
 of Fool written in the meantime would have to migrate; the run-time features (dispatch, vtables) can follow later, since the
 self-hosted compiler is built on enums and `match`, not on class hierarchies.
+
+> 2026-12-22: `impl Interface for Type`, retroactive conformance, the orphan rule and `From` below are **superseded** by "Rulesets, interfaces
+> and errors" at the top: interfaces are listed in the header, their functions are ordinary methods, and `impl Type { ... }` stays.
 
 ### Decisions
 - **`struct`** is plain data (public fields, no vtable); **`class`** is encapsulated (private fields), may have one base class.
@@ -313,7 +337,6 @@ self-hosted compiler is built on enums and `match`, not on class hierarchies.
 ### Repository
 - **P3** Remove the duplicated binaries in the root (`fool-vscode-0.1.0.vsix`, `Fool.tmbundle.zip`, already under
   `editors/`); publish them as release assets instead.
-- **P3** Update `examples/04_rulesets_and_blueprints` to the current `impl Ruleset for Type` syntax.
 - **P3** `instruction.md` still says C++20; the code is C++23.
 
 ---
@@ -374,7 +397,9 @@ Steps 1–2 first (they make "hello world" independent of the C runtime), then 8
   nodes are naturally enums with payloads.
 - **Error handling** with propagation: done (`T!E`, `try`; section 1).
 - **Generics checked against bounds and usable across modules** (`Vec<Node>` defined in `std:core`, used everywhere).
-- **Arena allocation** through the `Allocator` work, for AST and HIR nodes.
+- **Arena allocation** through the `Allocator` work, for AST and HIR nodes. Done 2026-12-21: `ResourceRef`, a pmr-style handle,
+  lets many containers share one `ArenaAllocator`, and `create()` follows a default resource (`setDefaultResource`). Test:
+  `tests/run/resource_ref.fo`. Left: checking that the arena outlives its handles, and a per-thread default.
 - **Strings:** formatting (`format`/`print` with arguments), building, UTF-8 iteration, number ↔ text conversion.
 - **Code generation for everything the compiler uses**: optionals, computed globals, lambdas with captured state.
 

@@ -2,7 +2,7 @@
    Run test: rulesets, compile-time conditions on types that every type meeting them satisfies (structural, like C++ concepts).
    A ruleset lists expressions that must compile (`requires (x: T) { x.len() -> usize; }`), conditions (`requires Other<T>;`,
    `requires (N > 0);`, `requires T: Interface;`) and fields (`field T::len: usize;`); `ruleset Key<T> = A<T> && B<T>;` names a
-   combination. Bounds (`T: Sized`), `where` clauses, methods and fields that exist only `where` a condition holds, and
+   combination. Bounds (`T: Sized`), `requires` clauses, methods and fields that exist only when a condition holds, and
    `@if Ruleset<T> { ... }` choose per instance.
 */
 // expect-exit: 0
@@ -33,12 +33,9 @@ ruleset Big<T> {
 
 ruleset Drawable<T> = T: Shape && Measured<T>;
 
-class Square {
+class Square: Shape {
     pub size: i64;
-}
-
-impl Shape for Square {
-    fn area(this &const self) -> i64 { return self.size * self.size; }
+    pub fn area(this &const self) -> i64 { return self.size * self.size; }
 }
 
 class Rope {
@@ -54,11 +51,11 @@ fn length_of<C: HasLen>(c: &const C) -> usize {
     return c.len();
 }
 
-fn describe<T>(x: &const T) -> i64 where Drawable<T> {
+fn describe<T>(x: &const T) -> i64 requires Drawable<T> {
     return x.area() + x.size;
 }
 
-fn is_small<T>(x: &const T) -> bool where Small<T> {
+fn is_small<T>(x: &const T) -> bool requires Small<T> {
     return true;
 }
 
@@ -73,8 +70,8 @@ fn weigh<T>(x: &const T) -> i64 {
 
 class Holder<T> {
     pub value: T;
-    pub cached: i64 where Big<T>;
-    pub fn heavy(this &const self) -> i64 where Big<T>;
+    pub cached: i64 requires Big<T>;
+    pub fn heavy(this &const self) -> i64 requires Big<T>;
     pub fn get(this &const self) -> T;
 }
 

@@ -55,7 +55,7 @@ public:
     void run() {
         InitState state;
         state.m_init.assign(m_owner->m_fields.size(), false);
-        // a field that exists only `where` a condition holds is set (if at all) inside `@if <condition>`, per instance
+        // a field that that `requires` a condition is set (if at all) inside `@if <condition>`, per instance
         for (size_t i = 0; i < m_owner->m_fields.size(); ++i) state.m_init[i] = m_owner->m_fields[i].m_where != nullptr;
         for (const StmtNode* stmt : m_fn->m_body) statement(stmt, state);
         if (!state.m_dead) require_complete(state, m_fn->m_span, "the constructor ends");

@@ -2,27 +2,22 @@
    `DefaultHasher` is the hash generator of `HashMap` unless another is named: every word and byte fed to it is mixed into a 64-bit state
    (multiply and fold), and `finish` scrambles the state so that the low bits, which a map uses to pick a slot, depend on every input bit.
    It is fast and well spread but not secret: it does not defend against someone who chooses the keys. A program that needs that (or a
-   seed, or a faster generator for one kind of key) writes its own `impl Hasher for MyHasher` and names it: `HashMap<K, V, MyHasher>`.
-   The integers, `bool`, `char8` and `String` are `Hashable`.
+   seed, or a faster generator for one kind of key) writes a type that meets the ruleset `Hasher` and names it: `HashMap<K, V, MyHasher>`.
 */
 #import interfaces;
 
 pub struct DefaultHasher {
-    priv state: u64;   // the running hash: only `impl Hasher for DefaultHasher` touches it
+    priv state: u64;   // the running hash
+
+    static fn start() -> DefaultHasher;
+    fn writeBytes(this &self, bytes: *const u8, length: usize);
+    fn writeU64(this &self, value: u64);
+    fn finish(this &const self) -> u64;
 }
 
-// The promises this unit keeps (the blocks are in hash.fl).
-impl Hasher for DefaultHasher;
-impl Hashable for u64;
-impl Hashable for u32;
-impl Hashable for u16;
-impl Hashable for u8;
-impl Hashable for usize;
-impl Hashable for i64;
-impl Hashable for i32;
-impl Hashable for i16;
-impl Hashable for i8;
-impl Hashable for isize;
-impl Hashable for bool;
-impl Hashable for char8;
-impl Hashable for char;
+/// Feeds any key to a hash generator: a scalar directly, any other value through its own `hashInto`.
+/// A key class hashes its fields with it: `hashInto(&self.x, state); hashInto(&self.y, state);`.
+pub fn hashInto<K: Hashable, H: Hasher>(key: &const K, state: &H);
+
+/// Are the two the same key? `==` for a scalar, `sameKey` of the type otherwise.
+pub fn sameKey<K: Hashable>(a: &const K, b: &const K) -> bool;

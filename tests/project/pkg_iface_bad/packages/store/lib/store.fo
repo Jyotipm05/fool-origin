@@ -1,10 +1,10 @@
-/* The `pkg` members and the `pkg interface` impl of an installed package: closed to the packages that use it. */
+/* The `pkg` members and the functions of a `pkg interface` of an installed package: closed to the packages that use it. */
 
 pkg interface TokenInternals {
     fn secret(this &const self) -> i32;
 }
 
-pub class Token {
+pub class Token: TokenInternals {
     id: i32;
     pkg tag: i32;
     pub shown: i32;
@@ -18,10 +18,8 @@ pub class Token {
     pkg fn label(this &const self) -> i32 {
         return self.tag;
     }
-}
 
-impl TokenInternals for Token {
-    fn secret(this &const self) -> i32 {
+    pkg fn secret(this &const self) -> i32 {
         return self.id + 1;
     }
 }

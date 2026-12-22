@@ -1,0 +1,34 @@
+/*
+   `ResourceRef` is a handle to an allocator that lives somewhere else (like C++'s `std::pmr::polymorphic_allocator`). A container
+   that holds one (`Vec<T, ResourceRef>`) does not own the memory source, so many containers can share one arena, and the arena gives
+   everything back at once when it is reset or dropped. The arena must outlive every container that uses it.
+
+   - `ResourceRef::global()` is the C heap; `ResourceRef::arena(&arena)` points at an `ArenaAllocator`.
+   - `ResourceRef::default()` (what the ruleset `Default` asks for) is the current default resource, the C heap unless `setDefaultResource`
+     changed it, so `Vec<T, ResourceRef>::create()` works and follows that setting.
+   - Every call goes through a function value: one indirect call per allocation, the price of not knowing the allocator's type.
+   - The default resource is one setting for the whole program (not per thread yet).
+*/
+#import interfaces;
+#import allocator;
+#import memory;
+
+pub struct ResourceRef {
+    pub state: *u8;                                                    // the allocator the functions below are given
+    pub allocateFn: fn(*u8, usize, usize) -> *u8;                      // (state, bytes, alignment)
+    pub reallocateFn: fn(*u8, *u8, usize, usize, usize) -> *u8;        // (state, block, old_bytes, bytes, alignment)
+    pub deallocateFn: fn(*u8, *u8, usize, usize);                      // (state, block, bytes, alignment)
+
+    pub static fn global() -> ResourceRef;
+    pub static fn arena(target: &ArenaAllocator) -> ResourceRef;
+    pub static fn default() -> ResourceRef;
+    pub fn allocate(this &self, bytes: usize, alignment: usize) -> *u8;
+    pub fn reallocate(this &self, block: *u8, old_bytes: usize, bytes: usize, alignment: usize) -> *u8;
+    pub fn deallocate(this &self, block: *u8, bytes: usize, alignment: usize);
+}
+
+/// The resource `ResourceRef::default()` gives now.
+pub fn defaultResource() -> ResourceRef;
+
+/// Makes `resource` the default and returns the one it replaces (to put it back afterwards).
+pub fn setDefaultResource(resource: ResourceRef) -> ResourceRef;

@@ -1,0 +1,42 @@
+fn Rope::len(self: &const Rope) -> i64 {
+  return (field (deref self#0) .size);
+}
+
+fn Rope::create(self: &const Rope, size: i32) -> Rope {
+  return (new Rope 1:i64);
+}
+
+fn Hidden::len(self: &const Hidden) -> usize {
+  return (field (deref self#0) .size);
+}
+
+fn length_of<C>: generic template
+
+fn make<T>: generic template
+
+fn whole<T>: generic template
+
+fn both<A, B>: generic template
+
+fn area_of<T>: generic template
+
+fn shape_of<T>: generic template
+
+fn other_result: not lowerable yet: type 'Rope' does not meet ruleset 'Sized', which 'C' of 'length_of' requires: function 'len': 'Rope' has it as '(this &const self) -> i64', not '(this &const self) -> usize' (line 39)
+
+fn private_function: not lowerable yet: type 'Hidden' does not meet ruleset 'Sized', which 'C' of 'length_of' requires: function 'len': 'Hidden' keeps it private (declare it 'pub') (line 40)
+
+fn no_function: not lowerable yet: type 'Plain' does not meet ruleset 'Sized', which 'C' of 'length_of' requires: function 'len': 'Plain' has no function of that name (line 41)
+
+fn no_members: not lowerable yet: type 'i32' does not meet ruleset 'Sized', which 'C' of 'length_of' requires: function 'len': 'i32' is not a class or struct, so it has no member functions (line 42)
+
+fn not_static: not lowerable yet: type 'Rope' does not meet ruleset 'Makes', which 'T' of 'make' requires: function 'create': 'Rope' has it as '(this &const self, i32) -> Rope', not '(i32) -> Rope' (line 43)
+
+fn not_integer: not lowerable yet: type 'f64' does not meet ruleset 'IsInteger', which 'T' of 'whole' requires (line 44)
+
+fn not_same: not lowerable yet: 'both' can only be called when 'IsSame<A, B>': 'IsSame<A, B>' is not met: 'i32' and 'i64' are different types (line 45)
+
+fn not_shape: not lowerable yet: 'area_of' can only be called when 'Implements<T, Shape>': type 'Plain' does not implement interface 'Shape' (line 46)
+
+fn not_listed: not lowerable yet: type 'Plain' does not implement interface 'Shape', which 'T' of 'shape_of' requires (list it after the type's name: 'class Plain: Shape') (line 47)
+// 3 of 12 function(s) lowered, 6 generic template(s) instantiated on use

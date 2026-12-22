@@ -31,14 +31,14 @@ class Plain {
 
 fn length_of<C: HasLen>(c: &const C) -> usize { return c.len(); }
 
-fn sized<T>(x: &const T) -> i64 where Sized<T> { return x.size; }
+fn sized<T>(x: &const T) -> i64 requires Sized<T> { return x.size; }
 
-fn keyed<T>(x: &const T) -> bool where Key<T> { return true; }
+fn keyed<T>(x: &const T) -> bool requires Key<T> { return true; }
 
 class Holder<T> {
     pub value: T;
-    pub extra: i64 where Sized<T>;
-    pub fn total(this &const self) -> i64 where Sized<T>;
+    pub extra: i64 requires Sized<T>;
+    pub fn total(this &const self) -> i64 requires Sized<T>;
 }
 
 fn Holder<T>::total(this &const self) -> i64 { return self.value.size + self.extra; }

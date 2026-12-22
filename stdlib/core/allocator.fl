@@ -4,7 +4,7 @@
 /* The most `malloc` aligns to without being asked. */
 constx GLOBAL_MAX_ALIGNMENT: usize = 16;
 
-impl Allocator for Global {
+impl Global {
     fn allocate(this &self, bytes: usize, alignment: usize) -> *u8 {
         if (alignment > GLOBAL_MAX_ALIGNMENT) {
             return @reinterpret_cast<*u8>(0);
@@ -22,9 +22,7 @@ impl Allocator for Global {
     fn deallocate(this &self, block: *u8, bytes: usize, alignment: usize) {
         sys_heap::heap_free(block);
     }
-}
 
-impl Default for Global {
     static fn default() -> Global {
         return Global { };
     }

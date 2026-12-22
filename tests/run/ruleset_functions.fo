@@ -1,0 +1,144 @@
+/*
+   Run test: rulesets of function signatures, the built-in rulesets, and interfaces listed in the header of a class or struct (also through
+   the base class). A signature is met by a function with the same receiver, parameters and result, whatever the type says about itself.
+*/
+// expect-exit: 0
+
+#import @std:core;
+
+interface Animal {
+    fn legs(this &const self) -> i32;
+}
+
+interface Twin {
+    fn twin(this &const self) -> Self;
+}
+
+interface Convert<T> {
+    fn convert(this &const self) -> T;
+}
+
+class Base: Animal {
+    pub count: i32;
+    pub fn legs(this &const self) -> i32 { return self.count; }
+}
+
+/* a base class and interfaces in any order; `legs` is inherited */
+class Dog: Twin, Base, Convert<i64> {
+    pub age: i32;
+    pub ctor make(this &out self, age: i32) {
+        self.super = Base { count: 4 };
+        self.age = age;
+    }
+    pub fn twin(this &const self) -> Dog { return Dog::make(self.age); }
+    pub fn convert(this &const self) -> i64 { return self.age as i64; }
+}
+
+ruleset Sized<C> {
+    fn len(this &const self) -> usize;
+}
+
+ruleset Makes<T> {
+    static fn create() -> T;
+    fn add(this &self, amount: i32);
+}
+
+/* a signature about the second parameter, next to a condition with || and ! */
+ruleset Feeds<S, T> {
+    fn T::take(this &self, item: S) -> bool;
+    requires IsInteger<S> || (IsChar<S> && !IsSame<S, char8>);
+}
+
+ruleset Visits<T> {
+    fn each<H: Makes>(this &const self, into: &H);
+}
+
+struct Row {
+    n: usize;
+    fn len(this &const self) -> usize { return self.n; }
+}
+
+struct Signed {
+    n: i64;
+    fn len(this &const self) -> i64 { return self.n; }     /* the result differs: not Sized */
+}
+
+struct Sum {
+    total: i32;
+    static fn create() -> Sum { return Sum { total: 0 }; }
+    fn add(this &self, amount: i32) { self.total = self.total + amount; }
+    fn take(this &self, item: i32) -> bool { self.total = self.total + item; return true; }
+}
+
+struct Pair {
+    a: i32;
+    b: i32;
+    fn each<S: Makes>(this &const self, into: &S) { into.add(self.a); into.add(self.b); }
+}
+
+fn length<C: Sized>(c: &const C) -> usize { return c.len(); }
+
+fn is_sized<C>(c: &const C) -> bool {
+    @if Sized<C> { return true; } @else { return false; }
+}
+
+fn feed<S, T>(item: S, into: &T) -> bool requires Feeds<S, T> { return into.take(item); }
+
+fn total<V: Visits>(v: &const V) -> i32 {
+    var sum: Sum = Sum::create();
+    v.each(&sum);
+    return sum.total;
+}
+
+fn kind<T>(x: &const T) -> i32 {
+    @if IsInteger<T> { return 1; }
+    @if IsFloat<T> { return 2; }
+    @if IsChar<T> { return 3; }
+    @if IsBool<T> { return 4; }
+    @if IsPointer<T> { return 5; }
+    @if Implements<T, Animal> { return 6; }
+    @if Implements<T, Convert<i64>> { return 7; }
+    return 0;
+}
+
+fn converts<T>(x: &const T) -> i64 requires Implements<T, Convert<i64>> { return x.convert(); }
+fn walks<T: Animal>(x: &const T) -> i32 { return x.legs(); }
+fn same<A, B>(a: &const A, b: &const B) -> bool {
+    @if IsSame<A, B> { return true; } @else { return false; }
+}
+
+fn describe<T: IsInteger>(x: T) -> i64 { return x as i64; }
+
+var failures: i32 = 0;
+
+fn expect(ok: bool) {
+    if (!ok) { failures = failures + 1; }
+}
+
+fn main() -> i32 {
+    var row: Row = Row { n: 3 };
+    var bad: Signed = Signed { n: 3 };
+    expect(length(&row) == 3);
+    expect(is_sized(&row) && !is_sized(&bad));
+    var sum: Sum = Sum::create();
+    expect(feed(5 as i32, &sum) && sum.total == 5);
+    expect(total(&Pair { a: 2, b: 9 }) == 11);
+
+    var i: i32 = 1;
+    var u: usize = 1;
+    var f: f64 = 1.0;
+    var c: char8 = 'a';
+    var w: char = 'b';
+    var b: bool = true;
+    var p: *i32 = &i;
+    var dog: Dog = Dog::make(3);
+    expect(kind(&i) == 1 && kind(&u) == 1 && kind(&f) == 2 && kind(&c) == 3 && kind(&w) == 3 && kind(&b) == 4 && kind(&p) == 5);
+    expect(kind(&dog) == 6);
+    expect(kind(&row) == 0);
+    expect(same(&i, &i) && !same(&i, &u));
+    expect(converts(&dog) == 3);
+    expect(walks(&dog) == 4);
+    expect(dog.twin().age == 3);
+    expect(describe(u) == 1);
+    return failures;
+}

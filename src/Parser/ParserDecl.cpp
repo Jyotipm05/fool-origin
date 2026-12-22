@@ -9,6 +9,7 @@
 
 module;
 
+#include <algorithm>
 #include <cstddef>
 #include <functional>
 #include <optional>
@@ -1300,10 +1301,7 @@ FunctionDeclNode* Parser::parse_function(bool is_async) {
         fn->m_return_type = parse_type();
         m_allow_auto = false;
     }
-    if (check_identifier("where")) {
-        advance();
-        fn->m_where = parse_constraint();
-    }
+    fn->m_where = parse_condition_clause();
 
     if (check(TokenKind::OpenBrace)) {
         fn->m_has_body = true;
@@ -1417,10 +1415,7 @@ FunctionDeclNode* Parser::parse_ctor_or_dtor(SymbolID owner, const std::vector<G
         result->m_span = keyword.m_span;
         fn->m_return_type = result;
     }
-    if (is_ctor && check_identifier("where")) {   // `ctor create(this &out self) where Default<A>;`: exists only where it holds
-        advance();
-        fn->m_where = parse_constraint();
-    }
+    if (is_ctor) fn->m_where = parse_condition_clause();   // `ctor create(this &out self) requires Default<A>;`: exists only where it holds
 
     if (check(TokenKind::OpenBrace)) {
         fn->m_has_body = true;
@@ -1436,33 +1431,27 @@ FunctionDeclNode* Parser::parse_ctor_or_dtor(SymbolID owner, const std::vector<G
 /// like `fn Owner<T>::name(this ...) -> R { body }`. A method that writes no receiver takes the one of its declaration (which the
 /// symbol table fills in), so `this &self` is written once, in the class. The functions join the module as ordinary definitions.
 void Parser::parse_impl(ModuleAST* module_ast) {
-    const SourceLocation impl_start = current().m_span.m_start;
     advance();   // 'impl'
     Token owner = consume(TokenKind::Identifier, "Expected the name of a type after 'impl'");
     std::vector<GenericArg> args;
     if (check(TokenKind::Less)) args = parse_generic_args();
-    // `impl Interface<A> for Owner<B> { ... }`: what was read so far named the interface; the type that keeps the promise follows `for`.
-    ImplDeclNode* promise = nullptr;
     if (check(TokenKind::KwFor)) {
-        advance();
-        promise = m_arena.create<ImplDeclNode>();
-        promise->m_interface = owner.m_symbol_id;
-        promise->m_interface_args = std::move(args);
-        owner = consume(TokenKind::Identifier, "Expected the name of a type after 'for'");
-        args = check(TokenKind::Less) ? parse_generic_args() : std::vector<GenericArg>{};
-        promise->m_owner = owner.m_symbol_id;
-        promise->m_owner_args = args;
-        promise->m_namespace = m_current_namespace;
-        promise->m_module = m_current_section;
-        // `impl Interface for Owner;`: the declaration of the promise (in a `.fo`); the block with the functions is in the `.fl`.
-        if (match(TokenKind::Semicolon)) {
-            promise->m_is_declaration = true;
-            promise->m_span = span_from(impl_start);
-            module_ast->m_declarations.push_back(promise);
-            return;
-        }
-    } else if (check(TokenKind::Semicolon)) {
-        error_here("only 'impl Interface for Type;' can be declared without a block; methods are declared in the class");
+        // the old form: say what replaces it, and skip the block so that its functions are not reported one by one
+        const std::string interface(StringInterner::get().resolve(owner.m_symbol_id));
+        error_here("'impl Interface for Type' is not a part of Fool: list the interface after the type's name, 'class Dog: " + interface +
+                   "', and declare its functions in the class");
+        while (!is_at_end() && !check(TokenKind::OpenBrace) && !check(TokenKind::Semicolon)) advance();
+        if (match(TokenKind::Semicolon) || is_at_end()) return;
+        int depth = 0;
+        do {
+            if (check(TokenKind::OpenBrace)) ++depth;
+            else if (check(TokenKind::CloseBrace)) --depth;
+            advance();
+        } while (depth > 0 && !is_at_end());
+        return;
+    }
+    if (check(TokenKind::Semicolon)) {
+        error_here("an 'impl' holds the bodies of a type's methods, so it has a block: 'impl " + std::string(StringInterner::get().resolve(owner.m_symbol_id)) + " { ... }'");
         advance();
         return;
     }
@@ -1480,31 +1469,26 @@ void Parser::parse_impl(ModuleAST* module_ast) {
             else attrs.push_back(parse_attribute());
         }
         if (check(TokenKind::KwPub)) {
-            error_here(promise != nullptr ? "the functions of 'impl Interface for Type' are as visible as the interface: remove 'pub'" : "visibility is declared in the class: remove 'pub' from a method of an 'impl'");
+            error_here("visibility is declared in the class: remove 'pub' from a method of an 'impl'");
             advance();
         }
-        const bool is_static_fn = promise != nullptr && match(TokenKind::KwStatic);   // `static fn default() -> Self` of an interface
+        const bool is_static_fn = match(TokenKind::KwStatic);   // `static fn make() -> Dog`: may be repeated here, the class decides
         const bool is_async = match(TokenKind::KwAsync);
         if (match(TokenKind::KwFn)) {
             const SourceLocation fn_start = current().m_span.m_start;
-            m_in_impl = promise == nullptr;   // the functions of `impl Interface for T` are declared right there: they write their own receiver
+            m_in_impl = true;
             FunctionDeclNode* parsed = parse_function(is_async);
             m_in_impl = false;
             if (FunctionDeclNode* fn = parsed) {
                 if (fn->m_owner != INVALID_SYMBOL_ID || !fn->m_owner_args.empty()) {
                     error(fn->m_span, "inside an 'impl' a method is written 'fn name(...)', without the type and '::'");
                 } else if (!fn->m_has_body) {
-                    error(fn->m_span, promise != nullptr ? "a function of 'impl Interface for Type' has a body" : "a method of an 'impl' has a body; its declaration is in the class");
+                    error(fn->m_span, "a method of an 'impl' has a body; its declaration is in the class");
                 }
                 fn->m_owner = owner.m_symbol_id;
                 fn->m_owner_args = args;
                 if (is_static_fn && fn->m_receiver.m_kind != ReceiverKind::None) error(fn->m_span, "a 'static' function has no receiver: remove 'static' or the 'this' parameter");
-                if (promise != nullptr) {
-                    fn->m_implements = promise->m_interface;
-                    fn->m_implements_args = promise->m_interface_args;
-                    fn->m_is_pub = true;   // keeping an interface's promise is public: the interface's users call these
-                    promise->m_functions.push_back(fn->m_name);
-                } else if (fn->m_receiver.m_kind == ReceiverKind::None) {
+                if (!is_static_fn && fn->m_receiver.m_kind == ReceiverKind::None) {
                     fn->m_receiver.m_kind = ReceiverKind::Inherited;
                 }
                 fn->m_attributes = std::move(attrs);
@@ -1512,9 +1496,6 @@ void Parser::parse_impl(ModuleAST* module_ast) {
                 fn->m_span.m_start = fn_start;
                 module_ast->m_declarations.push_back(fn);
             }
-        } else if (promise != nullptr && (check(TokenKind::KwCtor) || check(TokenKind::KwDtor))) {
-            error_here("constructors and destructors belong to the class (or its plain 'impl'), not to 'impl Interface for Type'");
-            synchronize_statement();
         } else if (check(TokenKind::KwCtor) || check(TokenKind::KwDtor)) {
             const SourceLocation member_start = current().m_span.m_start;
             m_in_impl = true;
@@ -1537,10 +1518,6 @@ void Parser::parse_impl(ModuleAST* module_ast) {
         if (m_cursor == before) advance();
     }
     consume(TokenKind::CloseBrace, "Expected '}' to close 'impl'");
-    if (promise != nullptr) {
-        promise->m_span = span_from(impl_start);
-        module_ast->m_declarations.push_back(promise);
-    }
 }
 
 InterfaceDeclNode* Parser::parse_interface() {
@@ -1662,18 +1639,27 @@ RulesetDeclNode* Parser::parse_ruleset() {
             error_here("associated types ('type C::Item;') are not supported yet: Fool types have no member types");
             synchronize_statement();
         } else if (check(TokenKind::KwFn) || check(TokenKind::KwStatic) || check(TokenKind::KwAsync)) {
-            error_here("a ruleset lists requirements, not functions: a set of functions that types promise with 'impl' is an 'interface' "
-                       "(or write 'requires (x: &const T) { x.name(); }')");
-            // read the whole function so that its parts are not reported one by one
-            match(TokenKind::KwStatic);
-            match(TokenKind::KwAsync);
-            if (match(TokenKind::KwFn)) {
-                begin_speculation();
-                parse_function(false);
-                end_speculation();
+            // `fn len(this &const self) -> usize;`: a member function the first type parameter has; `fn T::name(...)` names another one
+            const bool is_static_fn = match(TokenKind::KwStatic);
+            const bool is_async = match(TokenKind::KwAsync);
+            if (consume(TokenKind::KwFn, "Expected 'fn' in a ruleset's function").m_kind == TokenKind::Invalid) {
+                synchronize_statement();
+            } else if (FunctionDeclNode* fn = parse_function(is_async)) {
+                const auto spelled = [](SymbolID id) { return std::string(StringInterner::get().resolve(id)); };
+                if (fn->m_has_body) error(fn->m_span, "a function in a ruleset is a requirement: it ends with ';' and has no body");
+                if (is_static_fn && fn->m_receiver.m_kind != ReceiverKind::None) {
+                    error(fn->m_span, "a 'static' function has no receiver: remove 'static' or the 'this' parameter");
+                } else if (!is_static_fn && fn->m_receiver.m_kind == ReceiverKind::None) {
+                    error(fn->m_span, "'" + spelled(fn->m_name) + "' has no receiver, so it is a static function: write 'static fn'");
+                }
+                if (fn->m_owner != INVALID_SYMBOL_ID && std::ranges::none_of(ruleset->m_type_params, [fn](const GenericParam& p) { return p.m_name == fn->m_owner; })) {
+                    error(fn->m_span, "'" + spelled(fn->m_owner) + "' is not a type parameter of ruleset '" + spelled(ruleset->m_name) + "'");
+                } else {
+                    ruleset->m_methods.push_back(fn);
+                }
             }
         } else {
-            error_here("Expected 'requires', 'field' or '}' in a ruleset, found '" + describe(current()) + "'");
+            error_here("Expected 'requires', 'fn', 'field' or '}' in a ruleset, found '" + describe(current()) + "'");
             synchronize_statement();
         }
         if (m_cursor == before) advance();
@@ -1688,6 +1674,14 @@ bool Parser::looks_like_requires_params() const {
     // `requires (` then `)` (no values) or an identifier followed by ':' (not '::')
     if (peek(2).m_kind == TokenKind::CloseParen) return true;
     return peek(2).m_kind == TokenKind::Identifier && peek(3).m_kind == TokenKind::Colon;
+}
+
+/// `requires <condition>` after a signature or a field: null when there is none.
+ConstraintNode* Parser::parse_condition_clause() {
+    if (check_identifier("where")) error_here("a condition is written with 'requires', not 'where'");
+    else if (!check_identifier("requires")) return nullptr;
+    advance();
+    return parse_constraint();
 }
 
 ConstraintNode* Parser::parse_constraint() {
@@ -1791,12 +1785,15 @@ ClassDeclNode* Parser::parse_class(bool is_struct) {
     cls->m_name = name.m_symbol_id;
     if (check(TokenKind::Less)) cls->m_type_params = parse_generic_params();
     if (match(TokenKind::Colon)) {
-        // `class Dog: Animal { ... }`: the base class is stored first, as the private field `super`
+        // `class Dog: Animal, Shape { ... }`: a base class and interfaces. The base is stored first, as the private field `super`
         cls->m_base = parse_type();
         if (cls->m_base != nullptr) {
             ParameterDecl super_field(StringInterner::get().intern("super"), cls->m_base);
             super_field.m_span = cls->m_base->m_span;
             cls->m_fields.push_back(super_field);
+        }
+        while (match(TokenKind::Comma)) {
+            if (TypeNode* interface = parse_type()) cls->m_interfaces.push_back(interface);
         }
     }
 
@@ -1908,10 +1905,7 @@ ClassDeclNode* Parser::parse_class(bool is_struct) {
             field.m_name = advance().m_symbol_id;
             advance(); // ':'
             field.m_type = parse_type();
-            if (check_identifier("where")) {   // `cache: u64 where Hashable<T>;`: only in the instances that meet it
-                advance();
-                field.m_where = parse_constraint();
-            }
+            field.m_where = parse_condition_clause();   // `cache: u64 requires Hashable<T>;`: only in the instances that meet it
             field.m_span.m_end = previous_end();
             consume(TokenKind::Semicolon, "Expected ';' after field declaration");
             if (field.m_type != nullptr) cls->m_fields.push_back(field);

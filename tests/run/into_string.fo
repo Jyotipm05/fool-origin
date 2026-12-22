@@ -1,6 +1,6 @@
 /*
-   Run test: `view.toString()` copies a `StringView` into an owned `String` (the `IntoString` promise of the `string` unit);
-   `String::asView()` goes back. `StringView` itself mentions no `String`. Returns 0.
+   Run test: `String::fromView(view)` copies a `StringView` into an owned `String`, `String::asView()` goes back; the ruleset `IntoString`
+   is met by any type with `toString`. Returns 0.
 */
 // expect-exit: 0
 // expect-output: hello world\n
@@ -8,13 +8,28 @@
 #import @std:core;
 #import @std:io;
 
-fn main() -> i32 {
-    var view: StringView = "hello";
-    var text: String = view.toString();
-    text.append(" world");
+struct Greeting {
+    name: StringView;
+
+    fn toString(this &const self) -> String {
+        var text: String = String::fromView("hello ");
+        text.append(self.name);
+        return text;
+    }
+}
+
+fn show<T: IntoString>(value: &const T) {
+    var text: String = value.toString();
     IO::print(text.asView());
     IO::print("\n");
+}
+
+fn main() -> i32 {
+    var view: StringView = "hello";
+    var text: String = String::fromView(view);
+    text.append(" world");
     if (text.len() != 11) { return 1; }
     if (!view.equals("hello")) { return 2; }   /* the view still reads the literal: the copy is independent */
+    show(&Greeting { name: "world" });
     return 0;
 }

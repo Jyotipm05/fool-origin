@@ -14,13 +14,13 @@ fn wrong_result: not lowerable yet: type 'Rope' does not meet ruleset 'HasLen', 
 
 fn missing_method: not lowerable yet: type 'Plain' does not meet ruleset 'HasLen', which 'C' of 'length_of' requires: 'c.len()' does not compile: 'Plain' has no method 'len' (line 51)
 
-fn wrong_field: not lowerable yet: 'sized' can only be called 'where Sized<T>': 'Sized<T>' is not met: field 'T::size': it is 'i32', not 'i64' (line 55)
+fn wrong_field: not lowerable yet: 'sized' can only be called when 'Sized<T>': 'Sized<T>' is not met: field 'T::size': it is 'i32', not 'i64' (line 55)
 
-fn not_a_shape: not lowerable yet: 'keyed' can only be called 'where Key<T>': 'Key<T>' is not met: 'HasLen<T>' is not met: 'c.len()' does not compile: 'Plain' has no method 'len' (line 59)
+fn not_a_shape: not lowerable yet: 'keyed' can only be called when 'Key<T>': 'Key<T>' is not met: 'HasLen<T>' is not met: 'c.len()' does not compile: 'Plain' has no method 'len' (line 59)
 
-fn absent_method: not lowerable yet: 'Holder::total' can only be called 'where Sized<T>': 'Sized<T>' is not met: field 'T::size': it is 'i32', not 'i64' (line 63)
+fn absent_method: not lowerable yet: 'Holder::total' can only be called when 'Sized<T>': 'Sized<T>' is not met: field 'T::size': it is 'i32', not 'i64' (line 63)
 
-fn absent_field: not lowerable yet: field 'extra' of 'Holder<Rope>' exists only 'where Sized<T>': 'Sized<T>' is not met: field 'T::size': it is 'i32', not 'i64' (line 67)
+fn absent_field: not lowerable yet: field 'extra' of 'Holder<Rope>' exists only when 'Sized<T>': 'Sized<T>' is not met: field 'T::size': it is 'i32', not 'i64' (line 67)
 
 fn fine(h: &const Holder<Plain>) -> i64 {
   return (+ (call Holder<Plain>::total h#0) (call sized<Plain> (convert:&const Plain (addr (field (deref h#0) .value)))));

@@ -1,4 +1,4 @@
-// A hash map key must be `Hashable`: a class that has no `impl Hashable` is refused when the map is instantiated, with the way out.
+// A hash map key must be `Hashable`: a class without `hashInto` and `sameKey` is refused when the map is instantiated.
 
 #import @std:core;
 

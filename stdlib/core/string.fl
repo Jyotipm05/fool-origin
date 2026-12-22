@@ -168,13 +168,7 @@ impl String<A> {
     }
 }
 
-impl IntoString for StringView {
-    fn toString(this &const self) -> String {
-        return String::fromView(StringView::fromRaw(self.bytes, self.length));
-    }
-}
-
-impl Hashable for String<A> {
+impl String<A> {
     fn hashInto<H: Hasher>(this &const self, state: &H) {
         state.writeBytes(@reinterpret_cast<*const u8>(self.data), self.length);
         state.writeU64(self.length as u64);   /* the length too, so that keys made of several strings do not run together */

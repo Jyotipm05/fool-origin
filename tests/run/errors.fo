@@ -1,6 +1,6 @@
 /*
    Run test: typed errors. `T!E` is `Result<T, E>`; `try expr` gives the value of an `Ok` and returns an `Err` to the caller as it is (or
-   converted with `E2::from(error)` when the function's error type is another one, written `impl From<E> for E2`). `try` works in a
+   wrapped in the one variant of the function's error type that holds only an `E`). `try` works in a
    declaration, an assignment, an argument, a return, or as a statement of its own; a call chain stops at the first error.
 */
 // expect-exit: 0
@@ -13,17 +13,8 @@ enum ParseError {
 }
 
 enum AppError {
-    Parse(i32),
+    Parse(ParseError),
     TooBig,
-}
-
-impl From<ParseError> for AppError {
-    static fn from(error: ParseError) -> AppError {
-        match error {
-            ParseError::Bad(n) => { return AppError::Parse(n); }
-            ParseError::Empty => { return AppError::Parse(0); }
-        }
-    }
 }
 
 var steps: i32 = 0;
@@ -46,7 +37,7 @@ fn twice(n: i32) -> i32!ParseError {
     return Result::Ok(a + b);
 }
 
-/* another error type: converted with AppError::from */
+/* another error type: wrapped in AppError::Parse */
 fn limited(n: i32) -> i32!AppError {
     const doubled: i32 = try parse(n);
     if (doubled > 100) {
@@ -89,7 +80,8 @@ fn app_code(result: i32!AppError) -> i32 {
         Result::Ok(v) => { return v; }
         Result::Err(e) => {
             match e {
-                AppError::Parse(n) => { return n - 2000; }
+                AppError::Parse(ParseError::Bad(n)) => { return n - 2000; }
+                AppError::Parse(ParseError::Empty) => { return -2000; }
                 AppError::TooBig => { return -3; }
             }
         }

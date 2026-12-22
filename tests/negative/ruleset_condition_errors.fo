@@ -1,0 +1,26 @@
+// A condition is made of rulesets; an interface is asked for with `Implements<T, Interface>`.
+
+interface Shape {
+    fn area(this &const self) -> i64;
+}
+
+ruleset Sized<T> {
+    field T::size: i64;
+}
+
+fn a<T>(x: &const T) requires Shape<T> { } // expect-error: 'Shape' is an interface, not a ruleset: write 'Implements<T, Shape>'
+
+fn b<T>(x: &const T) requires IsSame<T> { } // expect-error: 'IsSame' takes 2 type(s)
+
+fn c<T>(x: &const T) requires Implements<T, Sized> { } // expect-error: 'Sized' is a ruleset, not an interface: write 'Sized<...>'
+
+class Holder<T> {
+    pub value: T;
+    pub extra: i64 requires Shape<T>; // expect-error: 'Shape' is an interface, not a ruleset
+}
+
+ruleset Both<T> = Sized<T> || Shape<T>; // expect-error: 'Shape' is an interface, not a ruleset
+
+fn d<T: IsInteger>(x: &const T) -> i64 {
+    return x.size(); // expect-error: no bound of 'T' provides the method 'size'
+}

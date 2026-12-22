@@ -7,9 +7,3 @@ fn run() -> i32 {
     var cell = newCell(4);
     return hidden.value + hidden.twice() + shape.rawSide() + cell.n + cell.get();
 }
-
-fn enums() -> i32 {
-    var k = shapes::kind();
-    var s = shapes::secret();
-    return k.rawSide() + s.code();
-}

@@ -344,8 +344,7 @@ void Lowerer::lower_body(const FunctionDeclNode* decl, const ClassDeclNode* owne
         TypeId self_type = instantiation != nullptr ? instantiation->m_self : NO_TYPE;
         if (self_type == NO_TYPE) {
             if (owner_name == INVALID_SYMBOL_ID) fail("method without an owner type", decl->m_span);
-            const auto scalar = primitive(name_of(owner_name));   // `impl Hashable for i32`
-            self_type = scalar.has_value() ? *scalar : named_in_scope(owner_name, owner);
+            self_type = named_in_scope(owner_name, owner);
         }
         switch (decl->m_receiver.m_kind) {
             case ReceiverKind::ByValue: declare(decl->m_receiver.m_self_name, self_type, true, true); break;

@@ -1,17 +1,18 @@
 /*
-   Negative test: an `impl Interface for Type` is written once per module (a declaration written in a .fl: tests/project/impl_decl_in_fl).
+   Negative test: an `impl` holds the bodies of the methods of a class or struct, in the module that declares it. An enum or a built-in type
+   has no members.
 */
 
-interface Marker {
+enum Color {
+    Red,
 }
 
-class Square {
-    side: i64;
+impl Color {
+    fn number(this &const self) -> i64 {        // expect-error: 'number' cannot be a member of 'Color', which is an enum
+        return 1;
+    }
 }
 
-impl Marker for Square {
+fn i32::twice(this &const self) -> i32 {        // expect-error: 'twice' cannot be a member of 'i32', which is a built-in type
+    return 2;
 }
-
-impl Marker for Square {        // expect-error: 'impl Marker for Square' is written twice in this module
-}
-

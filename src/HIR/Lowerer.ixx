@@ -169,7 +169,7 @@ class Lowerer final : public DropHost {
     std::vector<std::unique_ptr<BinaryExpr>> m_compound_nodes;   ///< `a += b` read as `a = a + b`: the `a + b` the lowering builds
     Bindings m_subst;                                ///< type arguments of the function being lowered
     std::vector<Instantiation> m_queue;              ///< instantiations requested so far; lowered after the non-generic functions
-    std::vector<ModuleContext> m_contexts;           ///< this module and the imported ones: where `impl Interface for Type` blocks are looked for
+    std::vector<ModuleContext> m_contexts;           ///< this module and the imported ones
     std::vector<Stmt>* m_prelude{nullptr};           ///< where `try` puts the statements it needs before the statement being lowered (null: `try` is not allowed here)
     size_t m_try_count{0};                           ///< `try`s met in the function being lowered (their temporaries are numbered)
     std::vector<std::unique_ptr<ExprNode>> m_synthetic;   ///< nodes the lowering builds itself (the call of `From::from` in a `try`)
@@ -335,11 +335,22 @@ private:
     /// spelled in the declaration's module and may name the parameters before them.
     [[nodiscard]] std::vector<TypeId> lower_type_arguments(const DeclNode* owner, const std::vector<GenericParam>& params, const std::vector<GenericArg>& written, const std::string& text, SourceSpan span);
 
-    /// The name an `impl Interface for Name` block uses for a type: the class (not the instance) or the primitive.
-    [[nodiscard]] SymbolID impl_owner_name(TypeId type) const;
+    /// Does the type list the interface in its header (or a base class of it)? `args` are the arguments of a generic interface; none
+    /// given accepts any. A scalar satisfies the interfaces whose operators the language gives it.
+    [[nodiscard]] bool implements(TypeId type, const InterfaceDeclNode* interface, const std::vector<TypeId>& args);
 
-    /// Whether `type` keeps the promise of `interface`: an `impl` block names it, or it is a number and the interface is one that numbers satisfy.
-    [[nodiscard]] bool implements(TypeId type, SymbolID interface) const;
+    /// `IsInteger<T>` and the other rulesets the compiler knows by itself, but `Implements` (its second argument is not a type):
+    /// nullopt for any other name.
+    [[nodiscard]] std::optional<bool> builtin_ruleset(std::string_view name, const std::vector<TypeId>& types) const;
+
+    /// What to write so that the type implements the interface, for the end of a message.
+    [[nodiscard]] std::string interface_advice(TypeId type, const std::string& interface) const;
+
+    /// `(this &const self, u64) -> bool`: a signature with its types lowered (the last one is the result).
+    [[nodiscard]] std::string signature_text(const FunctionDeclNode* fn, const std::vector<TypeId>& types);
+
+    /// Whether the type a ruleset's function is about has it, with the same receiver, parameters and result (its own or inherited).
+    bool has_function(const RulesetDeclNode* ruleset, const FunctionDeclNode* wanted, std::string& reason);
 
     /// `K: Hashable` asks `args[k]` to implement the interface; a bound that names no interface (a constant's type) is not this check's.
     void require_bounds(const std::vector<GenericParam>& params, const std::vector<TypeId>& args, const std::string& what, SourceSpan span);
@@ -579,8 +590,19 @@ private:
     ///     let r = expr;  let value: T;  match r { Ok(v) => value = v, Err(e) => return Err(convert(e)) }
     [[nodiscard]] ExprPtr lower_try(const IntrinsicCallExpr* intrinsic);
 
-    /// The error `error` (a read of the local `name`) as a `target`: `Target::from(error)`, the function of the `impl From<E> for Target`.
-    [[nodiscard]] ExprPtr convert_error(ExprPtr error, SymbolID name, TypeId target, SourceSpan span);
+    /// The error `error` (a read of the local `name`) as a `target`, by the first rule that fits: `target` is the general `Error`: convert; one variant holds only that
+    /// error type: wrap; one variant holds only an `Error`: convert and wrap; a class with `static fn from(error)`: call it. `out` takes
+    /// the statements the conversion needs first.
+    [[nodiscard]] ExprPtr convert_error(ExprPtr error, SymbolID name, TypeId target, SourceSpan span, std::vector<Stmt>& out);
+
+    /// The general `Error` of the standard library.
+    [[nodiscard]] bool is_general_error(TypeId type) const;
+
+    /// `target::function(names...)`, a static function called on local variables.
+    [[nodiscard]] ExprPtr call_static(TypeId target, SymbolID function, const std::vector<SymbolID>& names, SourceSpan span);
+
+    /// `Error::convert(error, "ParseError", "Bad")`.
+    [[nodiscard]] ExprPtr to_general_error(SymbolID name, TypeId source, LocalId holder, TypeId target, SourceSpan span, std::vector<Stmt>& out);
 
     /// A `match` that is not a plain switch on enum variants: a match on numbers, characters, booleans or strings, or one with guards.
     [[nodiscard]] static bool needs_sequential_match(const std::vector<MatchArm>& arms);
@@ -659,13 +681,13 @@ private:
     [[nodiscard]] ExprPtr lower_compound_assignment(const BinaryExpr* assign);
 
     /// The type of a field of the class behind `cls`, written in terms of the class's own type parameters; absent_type() for a
-    /// field whose `where` the instance does not meet.
+    /// field whose `requires` the instance does not meet.
     [[nodiscard]] TypeId field_type(const ClassView& cls, const ParameterDecl& field);
 
     /// The type of a field that an instance leaves out: an empty struct, which takes no bytes.
     [[nodiscard]] TypeId absent_type();
 
-    /// Fails when the field `field` of `cls` is left out of this instance: it exists only where its `where` holds.
+    /// Fails when the field `field` of `cls` is left out of this instance: it exists only where its `requires` holds.
     void require_present(const ClassView& cls, const ParameterDecl& field, SourceSpan span);
 
     /// `value.super` of a class that has a base: the base subobject, which is the first field (so it starts where the derived object does).
@@ -681,8 +703,7 @@ private:
 
     [[nodiscard]] ExprPtr lower_index(const IndexExpr* index);
 
-    /// The function `name` of a type argument: a method of its class, or a function of an `impl Interface for i32` block of a scalar (in any
-    /// module the program reaches). Null when the type has none.
+    /// The function `name` of a type argument: a member of its class or of a base class of it. Null when it has none.
     [[nodiscard]] const FunctionDeclNode* bound_function(TypeId type, SymbolID name);
 
     /// Binds the arguments of `object.method(...)` where the checker could not: the type of `object` is a type parameter of the generic

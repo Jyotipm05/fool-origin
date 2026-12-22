@@ -177,7 +177,6 @@ TypeId Lowerer::signature_receiver_type(const FunctionDeclNode* decl) {
         if (const auto found = m_method_owner.find(decl); found != m_method_owner.end()) owner = found->second->m_name;
     }
     if (owner == INVALID_SYMBOL_ID) fail("'@type_of' in the signature of a method without an owner type", decl->m_span);
-    if (const auto scalar = primitive(name_of(owner))) return *scalar;
     const auto found = m_method_owner.find(decl);
     return named_in_scope(owner, found != m_method_owner.end() ? found->second : nullptr);
 }
@@ -479,7 +478,10 @@ TypeId Lowerer::enum_type(const EnumDeclNode* en, SourceSpan span, const std::ve
             EnumVariantInfo entry;
             entry.m_name = variant.m_name;
             entry.m_value = values.m_values[position++];
-            for (const TypeNode* payload : variant.m_payload) entry.m_payload.push_back(lower_type(payload));
+            for (const TypeNode* payload : variant.m_payload) {
+                const TypeId held = lower_type(payload);
+                if (ty(held).m_kind != TypeKind::Void) entry.m_payload.push_back(held);   // `Ok(T)` with `T = void` holds nothing
+            }
             info.m_variants.push_back(std::move(entry));
         }
     } catch (...) {

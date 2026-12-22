@@ -338,7 +338,7 @@ void TypeCheckerPass2::check_struct_literal(const StructLiteralExpr* lit) {
     for (const ParameterDecl& field : cls->m_fields) {
         // An optional field that is not mentioned starts out as `null`.
         const bool optional_field = field.m_type != nullptr && field.m_type->m_kind == TypeNodeKind::Optional;
-        // a field with `where` exists only in some instances: it is left out where the condition fails
+        // a field with `requires` exists only in some instances: it is left out where the condition fails
         if (!provided.contains(field.m_name) && !optional_field && field.m_where == nullptr) {
             m_diag.error(lit->m_span, "missing initializer for field '" + name_of(field.m_name) + "' of '" + name_of(cls->m_name) + "'");
         }

@@ -1,11 +1,11 @@
-/* What `#friend` / `#grant` used to open, written with `pkg`: `pkg` members and a `pkg interface` impl are usable in every
+/* What `#friend` / `#grant` used to open, written with `pkg`: `pkg` members and a functions of a `pkg interface` are usable in every
    module of this package; private members stay in this file. */
 
 pkg interface TokenInternals {
     fn secret(this &const self) -> i32;
 }
 
-pub class Token {
+pub class Token: TokenInternals {
     id: i32;
     pkg tag: i32;
     pub shown: i32;
@@ -19,10 +19,8 @@ pub class Token {
     pkg fn label(this &const self) -> i32 {
         return self.tag;
     }
-}
 
-impl TokenInternals for Token {
-    fn secret(this &const self) -> i32 {
+    pkg fn secret(this &const self) -> i32 {
         return self.id + 1;
     }
 }

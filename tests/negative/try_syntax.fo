@@ -1,5 +1,5 @@
 /*
-   Syntax test: `T!E` is a type and `try` takes an expression.
+   Syntax test: `T!E` and `T!` are types and `try` takes an expression.
 */
 
 enum Result<T, E> {
@@ -11,8 +11,12 @@ fn fine() -> i32!bool {
     return Result::Ok(1);
 }
 
-fn missing_error() -> i32! {          // expect-error: Expected
-    return 0;
+enum Error {
+    Any,
+}
+
+fn any_error() -> i32! {              // `Result<i32, Error>`
+    return Result::Ok(0);
 }
 
 fn nothing() {

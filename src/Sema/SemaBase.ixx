@@ -77,6 +77,10 @@ std::string type_to_string(const TypeNode* type);
 /// An expression as source-like text (`(a + b)`, `x.len()`): how `@type_of(...)` appears in a type's text.
 std::string expression_to_string(const ExprNode* expr);
 
+/// A ruleset the compiler knows by itself: `IsSame<T, U>`, `IsInteger<T>`, `IsFloat<T>`, `IsChar<T>`, `IsBool<T>`, `IsPointer<T>` and
+/// `Implements<T, Interface>`. A ruleset of the program with the same name wins. Gives the number of its arguments, 0 for any other name.
+size_t builtin_ruleset_arity(std::string_view name);
+
 /// A source file name read by the grammar `stem [.part] [@target]... .fo|.fl|.fex` (`http.parse@linux.fl`).
 struct SourceFileName {
     std::string m_stem;                    ///< `http`

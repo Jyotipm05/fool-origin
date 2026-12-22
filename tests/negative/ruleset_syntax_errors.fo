@@ -1,7 +1,14 @@
-// A ruleset lists requirements on types; functions that types promise belong in an interface.
+// The items of a ruleset, and the conditions that use rulesets.
+
+interface Shape {
+    fn area(this &const self) -> i64;
+}
 
 ruleset Printable<T> {
-    fn print(this &const self); // expect-error: a ruleset lists requirements, not functions
+    fn print(this &const self) { } // expect-error: a function in a ruleset is a requirement: it ends with ';' and has no body
+    fn make() -> T; // expect-error: 'make' has no receiver, so it is a static function: write 'static fn'
+    static fn read(this &const self); // expect-error: a 'static' function has no receiver
+    fn U::size(this &const self) -> usize; // expect-error: 'U' is not a type parameter of ruleset 'Printable'
 }
 
 ruleset Container<C> {
@@ -11,5 +18,8 @@ ruleset Container<C> {
 ruleset Unbounded { // expect-error: a ruleset is a condition on types: write its type parameters
 }
 
-fn bad<T>(x: T) where Printable { // expect-error: Expected '<' and the types the condition is about
+fn bad<T>(x: T) requires Printable { // expect-error: Expected '<' and the types the condition is about
+}
+
+fn old<T>(x: T) where Container<T> { // expect-error: a condition is written with 'requires', not 'where'
 }

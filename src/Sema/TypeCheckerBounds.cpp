@@ -7,14 +7,14 @@
  * @brief Pass 2 (part 7): what a generic body may do with a value of a type parameter.
  *
  *     fn total<T: Scored>(a: T, b: T) -> i32 { return a.score() + b.score(); }   // `score` comes from the interface Scored
- *     fn size<C>(c: C) -> usize where Sized<C> { return c.len(); }               // `len` comes from the ruleset Sized
+ *     fn size<C>(c: C) -> usize requires Sized<C> { return c.len(); }            // `len` comes from the ruleset Sized
  *     fn name<T>(x: T) -> i32 { return x.id(); }                                 // error: no bound of T provides `id`
  *
  * A generic body is checked once, where it is written: a method called on a value of a type parameter, a field read from
  * it and a function called through the parameter (`T::create()`) must each come from one of the parameter's bounds. The
- * bounds are the parameter's own (`T: Shape`), the `where` clause of the function, and the `@if Ruleset<T>` branches the
- * code is in. An interface provides its functions; a ruleset provides the methods, functions and fields its requirements
- * use (`c.len()`, `C::create()`, `field C::cap: usize;`), and those of the rulesets and interfaces it requires. `A || B`
+ * bounds are the parameter's own (`T: Shape`), the `requires` clause of the function, and the `@if Ruleset<T>` branches the
+ * code is in. An interface provides its functions; a ruleset provides the functions it declares (`fn len(this &const self) -> usize;`) and the
+ * methods, functions and fields its requirements use (`c.len()`, `C::create()`, `field C::cap: usize;`), and those of the rulesets and interfaces it requires. `A || B`
  * provides what both sides provide. A bound that cannot be read (a name that is not an interface or a ruleset, an argument
  * that is not the parameter itself) leaves the parameter unchecked, so nothing is reported that an instance would accept.
  * Operators on such values are checked when the generic is instantiated, as before.
@@ -77,7 +77,7 @@ TypeCheckerPass2::BoundUses TypeCheckerPass2::provided_by_bounds(SymbolID param)
             add_bound(bound->m_path.back(), out, 0);
         }
     }
-    // The function's `where`, and that of its declaration in the class (`pub fn heavy(...) where Big<T>;` defined outside it)
+    // The function's `requires`, and that of its declaration in the class (`pub fn heavy(...) requires Big<T>;` defined outside it)
     std::vector<const ConstraintNode*> clauses;
     if (m_current_fn != nullptr && m_current_fn->m_where != nullptr) clauses.push_back(m_current_fn->m_where);
     if (m_current_fn != nullptr && m_current_owner != nullptr) {
@@ -101,6 +101,18 @@ void TypeCheckerPass2::add_constraint(const ConstraintNode* constraint, SymbolID
     }
     switch (constraint->m_kind) {
         case ConstraintKind::Ruleset:
+            if (const std::string_view rule = StringInterner::get().resolve(constraint->m_name);
+                builtin_ruleset_arity(rule) != 0 && m_pass0.find_ruleset(constraint->m_name) == nullptr) {
+                const bool about = std::ranges::any_of(constraint->m_args, [&](const GenericArg& arg) { return arg.m_type != nullptr && names_parameter(arg.m_type, param); });
+                if (!about) return;
+                if (rule == "IsSame") {
+                    out.m_open = true;   // the parameter is a known type here: it has whatever that type has
+                } else if (rule == "Implements" && constraint->m_args.size() == 2 && constraint->m_args[0].m_type->m_kind == TypeNodeKind::Path) {
+                    if (const InterfaceDeclNode* interface = m_pass0.header_interface(constraint->m_args[1].m_type)) add_interface(interface, out);
+                    else out.m_open = true;
+                }
+                return;   // `IsInteger<T>` and the like name a kind of type, which provides no functions
+            }
             // `Sized<C>`: only the first argument is the type the ruleset is about
             if (!constraint->m_args.empty() && names_parameter(constraint->m_args.front().m_type, param)) {
                 if (constraint->m_args.front().m_type->m_kind != TypeNodeKind::Path) out.m_open = true;
@@ -149,19 +161,23 @@ void TypeCheckerPass2::add_constraint(const ConstraintNode* constraint, SymbolID
     }
 }
 
+void TypeCheckerPass2::add_interface(const InterfaceDeclNode* interface, BoundUses& out) const {
+    for (const FunctionDeclNode* fn : interface->m_methods) {
+        (fn->m_receiver.m_kind == ReceiverKind::None ? out.m_statics : out.m_methods).insert(fn->m_name);
+    }
+}
+
 void TypeCheckerPass2::add_bound(SymbolID name, BoundUses& out, int depth) const {
     if (depth > MAX_BOUND_DEPTH) {
         out.m_open = true;
         return;
     }
     if (const InterfaceDeclNode* interface = m_pass0.find_interface(name)) {
-        for (const FunctionDeclNode* fn : interface->m_methods) {
-            if (fn->m_receiver.m_kind == ReceiverKind::None) out.m_statics.insert(fn->m_name);
-            else out.m_methods.insert(fn->m_name);
-        }
+        add_interface(interface, out);
         return;
     }
     const RulesetDeclNode* ruleset = m_pass0.find_ruleset(name);
+    if (ruleset == nullptr && builtin_ruleset_arity(StringInterner::get().resolve(name)) == 1) return;   // `T: IsInteger`: no functions
     if (ruleset == nullptr || ruleset->m_type_params.empty()) {
         out.m_open = true;   // not something whose requirements can be read here
         return;
@@ -169,6 +185,10 @@ void TypeCheckerPass2::add_bound(SymbolID name, BoundUses& out, int depth) const
     const SymbolID subject = ruleset->m_type_params.front().m_name;
     if (ruleset->m_alias != nullptr) add_constraint(ruleset->m_alias, subject, out, depth + 1);
     for (const ConstraintNode* required : ruleset->m_constraints) add_constraint(required, subject, out, depth + 1);
+    for (const FunctionDeclNode* fn : ruleset->m_methods) {
+        if (fn->m_owner != INVALID_SYMBOL_ID && fn->m_owner != subject) continue;
+        (fn->m_receiver.m_kind == ReceiverKind::None ? out.m_statics : out.m_methods).insert(fn->m_name);
+    }
     for (const FieldRequirement& field : ruleset->m_fields) {
         if (names_parameter(field.m_owner, subject)) out.m_fields.insert(field.m_field);
     }

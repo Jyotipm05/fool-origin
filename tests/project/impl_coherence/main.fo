@@ -1,29 +1,16 @@
 /*
-   Orphan rule: `Default` and `i32` both belong to the standard library, so this program cannot give `i32` its own `Default`.
-   Its own types can implement any interface it sees (Token), and its own interfaces can be implemented for any type (Named for u8).
+   An `impl` holds method bodies of a class or struct of its own module: `Square` belongs to 'shapes', `Vec` to the standard library.
 */
 
 #import @std:core;
 #import shapes;
 
-interface Named {
-    fn name(this &const self) -> i64;
+impl Square {
+    fn area() -> i64 { return 0; }
 }
 
-class Token {
-    value: i64;
-}
-
-impl Default for Token {
-    static fn default() -> Token { return Token { value: 0 }; }
-}
-
-impl Named for u8 {
-    fn name(this &const self) -> i64 { return 8; }
-}
-
-impl Default for i32 {
-    static fn default() -> i32 { return 0; }
+fn Vec<T, A>::total(this &const self) -> i64 {
+    return 0;
 }
 
 fn main() -> i32 {
