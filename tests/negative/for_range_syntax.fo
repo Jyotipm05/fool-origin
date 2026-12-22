@@ -1,0 +1,8 @@
+/* What a range cannot be, found while parsing. */
+
+fn main() -> i32 {
+    for (&i in 0..3) { }                   // expect-error: a range has no elements to refer to
+    for (&const i in 0..3) { }             // expect-error: a range has no elements to refer to
+    var r = 0..5;                          // expect-error: a range is not a value: write it in a 'for' loop
+    return 0;
+}

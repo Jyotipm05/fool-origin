@@ -51,7 +51,7 @@ fn conversions() {
     var is_less = from_i8 < 10;
     var combined = is_less && (counter == 1) || !is_less;
     var masked = (signed_word & 255) | (signed_word ^ 1);
-    var inverted = !signed_word;
+    var inverted = ~signed_word;
     var same_flag: bool = is_less == combined;
 
     if (is_less) {

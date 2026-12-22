@@ -121,7 +121,7 @@ impl String<A> {
         if (value < 0) {
             self.push('-');
             /* Two's complement negation in unsigned arithmetic: right for the most negative value too. */
-            var magnitude: u64 = (!(value as u64)) + 1;
+            var magnitude: u64 = (~(value as u64)) + 1;
             self.appendU64(magnitude);
         } else {
             self.appendU64(value as u64);

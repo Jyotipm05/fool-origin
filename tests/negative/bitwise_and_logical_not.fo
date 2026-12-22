@@ -1,0 +1,23 @@
+/* `!` takes a bool and `~` an integer; a constant that does not fit its type is reported with its unsigned value. */
+
+constx NARROW: i64 = 18446744073709551615;          // expect-error: value 18446744073709551615 does not fit in constant of type 'i64'
+
+enum Edge: u64 {
+    Top = 18446744073709551615,
+    Over                                            // expect-error: variant 'Over' follows the largest value of 'u64'
+}
+
+fn main() -> i32 {
+    var count: i32 = 3;
+    var ready: bool = true;
+    var ratio: f64 = 1.5;
+    var a = !count;                                 // expect-error: '!' needs a 'bool', found 'i32'
+    if (!count) { return 1; }                       // expect-error: write '~' to flip the bits
+    var b = ~ready;                                 // expect-error: '~' flips the bits of an integer, found 'bool': write '!'
+    var c = ~ratio;                                 // expect-error: '~' flips the bits of an integer, found 'f64'
+    var d = !ratio;                                 // expect-error: '!' needs a 'bool', found 'f64'
+    var e: u32 = ~(0 as u64);                       // expect-error: value 18446744073709551615 does not fit
+    var f: u8 = (200 as u8) + 100;                  // expect-error: value 300 does not fit
+    var g: usize = (0 as usize) - 1;                // expect-error: value -1 does not fit
+    return 0;
+}

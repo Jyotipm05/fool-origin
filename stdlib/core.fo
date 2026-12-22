@@ -6,6 +6,7 @@ pub #import core:error;
 pub #import core:hash;
 pub #import core:hashmap;
 pub #import core:heap;
+pub #import core:init_list;
 pub #import core:interfaces;
 pub #import core:iter;
 pub #import core:memory;

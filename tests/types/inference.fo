@@ -23,7 +23,7 @@ fn infer(p: Point, r: &Point, small: u8, wide: i64) {
     var made = Point { x: 1, y: 2 };
     var result = area(1, 2);
     var narrowed = wide as i32;
-    var inverted = !wide;
+    var inverted = ~wide;
     var location = &count;
     return;
 }

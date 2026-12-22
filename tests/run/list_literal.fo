@@ -1,0 +1,142 @@
+/*
+   Run test: `Type { a, b, c }` builds a value from a list, through the type's `ctor list(this &out self, items: InitList<T>)`. The values
+   are moved in, first to last; those the constructor does not take are dropped. `var x: Type = { ... };` leaves the type out of the braces,
+   and `Type {}` is an empty list when the type has a list constructor.
+*/
+// expect-exit: 0
+
+#import @std:core;
+
+var failures: i32 = 0;
+var dropped: i32 = 0;
+var trace: i32 = 0;
+
+fn expect(ok: bool) {
+    if (!ok) { failures = failures + 1; }
+}
+
+fn step(n: i32) -> i32 { trace = trace * 10 + n; return n; }
+
+/* Something that counts its drops. */
+class Token {
+    pub id: i32;
+    pub ctor make(this &out self, id: i32) { self.id = id; }
+    dtor(this &self) { dropped = dropped + 1; }
+}
+
+/* A list constructor of its own: not generic, takes at most two values. */
+class Pair {
+    pub first: i32;
+    pub second: i32;
+    pub ctor list(this &out self, items: InitList<i32>) {
+        if (items.isEmpty()) { self.first = 0; } else { self.first = items.take(); }
+        if (items.isEmpty()) { self.second = 0; } else { self.second = items.take(); }
+    }
+}
+
+class First {
+    pub token: Token;
+    pub ctor list(this &out self, items: InitList<Token>) { self.token = items.take(); }
+}
+
+struct Point { x: i32; y: i32; }
+
+type Ints = Vec<i32>;
+type Row<T> = Vec<T>;
+
+fn total(v: &const Vec<i32>) -> i32 {
+    var sum: i32 = 0;
+    for (x in v) { sum = sum + x; }
+    return sum;
+}
+
+fn twice<T>(a: T, b: T) -> Vec<T> { return Vec<T> { a, b }; }
+
+fn check_positive(n: i32) -> i32!i32 {
+    if (n < 0) { return Result::Err(n); }
+    return Result::Ok(n);
+}
+
+fn tokens_or_error(n: i32) -> usize!i32 {
+    var v = Vec<Token> { Token::make(1), Token::make(try check_positive(n)), Token::make(3) };
+    return Result::Ok(v.len());
+}
+
+fn build_in_loop() -> i32 {
+    var sum: i32 = 0;
+    for (i in 0..1000) {
+        var v = Vec<i32> { i, i + 1, };          /* a trailing comma is fine */
+        sum = sum + v[1] - v[0];
+    }
+    return sum;
+}
+
+fn main() -> i32 {
+    var v = Vec<i32> { 1, 2, 3 };
+    expect(v.len() == 3 && v[0] == 1 && v[2] == 3);
+    v << 4;
+    expect(total(&v) == 10);
+
+    var w: Vec<i64> = { 5, 6 };                  /* the type comes from the declaration; the values take its element type */
+    expect(w.len() == 2 && w[1] == 6);
+    const c: Vec<u8> = { 200, 255 };
+    expect(c[1] == 255);
+
+    var empty = Vec<i32> {};
+    var none: Vec<String> = {};
+    expect(empty.isEmpty() && none.isEmpty());
+
+    var ordered = Vec<i32> { step(1), step(2), step(3) };
+    expect(trace == 123 && ordered[0] == 1);
+
+    var names: Vec<String> = { String::fromView("ab"), String::fromView("cde") };
+    expect(names.len() == 2 && names[1].len() == 3);
+
+    var grid = Vec<Vec<i32>> { Vec<i32> { 1, 2 }, Vec<i32> { 3 }, Vec<i32> {} };
+    var cells: i32 = 0;
+    for (&const row in grid) { cells = cells * 10 + total(row); }
+    expect(grid.len() == 3 && cells == 330);
+
+    var pair = twice<i32>(4, 5);
+    expect(pair[1] == 5);
+    expect(build_in_loop() == 1000);
+
+    /* moved in, not copied: each token is dropped once */
+    {
+        var one = Token::make(7);
+        var kept = Vec<Token> { one, Token::make(8) };
+        expect(kept[0].id == 7 && dropped == 0);
+    }
+    expect(dropped == 2);
+    /* values the constructor does not take are dropped too */
+    dropped = 0;
+    {
+        var first = First { Token::make(1), Token::make(2), Token::make(3) };
+        expect(dropped == 2 && first.token.id == 1);
+    }
+    expect(dropped == 3);
+    /* `try` in the middle: what was made before it is dropped */
+    dropped = 0;
+    expect(match (tokens_or_error(-4)) { Result::Ok(n) => 0, Result::Err(e) => e } == -4);
+    expect(dropped == 1);
+    dropped = 0;
+    expect(match (tokens_or_error(2)) { Result::Ok(n) => n, Result::Err(e) => 0 } == 3);
+    expect(dropped == 3);
+
+    var p = Pair { 3, 4 };
+    var q = Pair { 9 };
+    var r = Pair {};
+    expect(p.second == 4 && q.first == 9 && q.second == 0 && r.first == 0);
+
+    /* a type alias stands for its type before braces and `::` */
+    var ints = Ints { 1, 2 };
+    var row: Row<i64> = { 3, 4, 5 };
+    var made = Row<i32>::create();
+    made << 6;
+    expect(ints.len() == 2 && row[2] == 5 && made[0] == 6);
+
+    /* named fields, with the type left out as well */
+    var point: Point = { x: 1, y: 2 };
+    expect(point.y == 2);
+    return failures;
+}

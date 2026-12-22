@@ -1,0 +1,21 @@
+/*
+   The values of a `{ a, b, c }` list, on their way to the constructor that takes them:
+
+       pub ctor list(this &out self, items: InitList<T>);      // `Type { a, b, c }` calls it
+
+   Only the compiler makes an `InitList`. The values are moved into it, and `take` moves them out again, first to last, so nothing is
+   copied; values nobody took are dropped with the list. The list lives in the frame of the function that wrote the braces: use it up in
+   the constructor and do not keep it (or a pointer into it) in the object.
+*/
+#import panic;
+
+pub class InitList<T> {
+    data: *T;           /* the compiler fills these three fields in this order */
+    count: usize;
+    taken: usize;
+
+    pub fn len(this &const self) -> usize;          /* values not taken yet */
+    pub fn isEmpty(this &const self) -> bool;
+    pub fn take(this &self) -> T;                   /* the next value; stops the program when there is none */
+    dtor(this &self);
+}

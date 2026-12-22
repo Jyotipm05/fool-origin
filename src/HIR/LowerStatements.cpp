@@ -188,6 +188,18 @@ void Lowerer::lower_for(const ForStmt* for_stmt, std::vector<Stmt>& out) {
     if (for_stmt->m_condition != nullptr) {
         loop.m_expr = as_condition(lower_expr(for_stmt->m_condition, bool_type()), for_stmt->m_condition->m_span);
     }
+    if (for_stmt->m_each == ForEachForm::Range) {
+        // the body starts with `var i = __from;` (Parser::parse_for_range): that local is made next, and its type is the type of the range
+        const auto* first = dynamic_cast<const DeclStmt*>(for_stmt->m_body->m_statements.front());
+        const auto* counter = first != nullptr ? dynamic_cast<const VarDeclNode*>(first->m_decl) : nullptr;
+        const auto* source = counter != nullptr ? dynamic_cast<const IdentifierExpr*>(counter->m_initializer) : nullptr;
+        const std::optional<LocalId> from = source != nullptr ? find_local(source->m_identifier) : std::nullopt;
+        if (from.has_value()) {
+            const TypeId type = m_fn->m_locals[*from].m_type;
+            if (ty(type).m_kind != TypeKind::Int) fail("a range in a 'for' loop counts integers, found '" + m_module.m_types.text(type) + "'", for_stmt->m_span);
+            m_counters[static_cast<LocalId>(m_fn->m_locals.size())] = *from;
+        }
+    }
     lower_scoped(for_stmt->m_body, loop.m_body);
     if (for_stmt->m_step != nullptr) loop.m_step = lower_expr(for_stmt->m_step, NO_TYPE);
     pop_scope();

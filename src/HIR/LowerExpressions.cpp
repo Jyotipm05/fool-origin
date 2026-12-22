@@ -118,6 +118,9 @@ ExprPtr Lowerer::lower_expr(const ExprNode* e, TypeId expected) {
     if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(e); intrinsic != nullptr && intrinsic->m_type == nullptr && name_of(intrinsic->m_name) == "try") {
         return lower_try(intrinsic);
     }
+    if (const auto* items = dynamic_cast<const IntrinsicCallExpr*>(e); items != nullptr && items->m_type == nullptr && name_of(items->m_name) == "{}") {
+        return lower_list_items(items, expected);
+    }
     if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(e); intrinsic != nullptr && intrinsic->m_type != nullptr && name_of(intrinsic->m_name) == "slice") {
         // `@slice<Animal>(dog)`: the base part of a derived value, by value (what is left of the derived part is not copied)
         if (intrinsic->m_args.size() != 1) fail("'@slice' takes one argument", e->m_span);
@@ -507,8 +510,19 @@ ExprPtr Lowerer::lower_unary(const UnaryExpr* unary, TypeId expected) {
                 return test;
             }
             const TypeId type = operand->m_type;
+            if (ty(type).m_kind == TypeKind::Int) fail("'!' on '" + m_module.m_types.text(type) + "' (it needs a bool; '~' flips the bits of an integer)", unary->m_span);
             ExprPtr out = wrap_one(ExprKind::Unary, type, std::move(operand));
             out->m_op = TokenKind::Bang;
+            out->m_span = unary->m_span;
+            return out;
+        }
+        case TokenKind::Tilde: {
+            // `x & ~7`: the literal takes the type of the place, so the mask is as wide as `x`.
+            ExprPtr operand = lower_expr(unary->m_operand, is_untyped(unary->m_operand) ? expected : NO_TYPE);
+            const TypeId type = operand->m_type;
+            if (ty(type).m_kind != TypeKind::Int) fail("'~' on '" + m_module.m_types.text(type) + "' (it flips the bits of an integer)", unary->m_span);
+            ExprPtr out = wrap_one(ExprKind::Unary, type, std::move(operand));
+            out->m_op = TokenKind::Tilde;
             out->m_span = unary->m_span;
             return out;
         }
@@ -1116,9 +1130,33 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
     return out;
 }
 
+ExprPtr Lowerer::lower_list_items(const IntrinsicCallExpr* items, TypeId type) {
+    if (type == NO_TYPE) fail("the type of the list's values is not known here: write it before the braces, e.g. 'Vec<i32> { 1, 2 }'", items->m_span);
+    const ClassView list = class_view(type, items->m_span);
+    if (name_of(list.m_decl->m_name) != "InitList" || list.m_args.size() != 1 || list.m_decl->m_fields.size() != 3) {
+        fail("a list of values goes to a constructor that takes an 'InitList<T>', not '" + m_module.m_types.text(type) + "'", items->m_span);
+    }
+    const TypeId element = list.m_args[0];
+    ExprPtr slots = node(ExprKind::ListItems, field_type(list, list.m_decl->m_fields[0]), items->m_span);
+    std::vector<Steps> steps(items->m_args.size());
+    for (size_t i = 0; i < items->m_args.size(); ++i) {
+        slots->m_operands.push_back(coerce(lower_operand(items->m_args[i], element, steps[i]), element, items->m_args[i]->m_span));
+    }
+    run_in_order(operand_list(*slots), steps);
+    // the fields of InitList (stdlib/core/init_list.fo): the first slot, the number of values, how many were taken
+    ExprPtr out = node(ExprKind::StructLit, type, items->m_span);
+    ExprPtr count = node(ExprKind::IntLit, prim("usize"), items->m_span);
+    count->m_int = static_cast<int64_t>(items->m_args.size());
+    out->m_operands.push_back(std::move(slots));
+    out->m_operands.push_back(std::move(count));
+    out->m_operands.push_back(node(ExprKind::IntLit, prim("usize"), items->m_span));
+    return out;
+}
+
 ExprPtr Lowerer::lower_struct_literal(const StructLiteralExpr* literal) {
     const TypeId type = lower_type(literal->m_type);
     const ClassView cls = class_view(type, literal->m_span);
+    if (literal->m_empty_list != nullptr && list_constructor(cls.m_decl) != nullptr) return lower_expr(literal->m_empty_list, type);
     ExprPtr out = node(ExprKind::StructLit, type, literal->m_span);
     std::vector<Steps> steps(cls.m_decl->m_fields.size());   // one per operand
     for (const ParameterDecl& field : cls.m_decl->m_fields) {

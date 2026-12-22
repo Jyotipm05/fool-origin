@@ -549,7 +549,7 @@ void SymbolTablePass0::register_declaration(DeclNode* decl) {
         m_globals.emplace(key, var);
         if (var->m_kind == BindingKind::Constx && var->m_initializer != nullptr) {
             ConstEvaluator evaluator(m_definitions, m_diag, m_target.m_pointer_width, var->m_namespace, &m_const_functions);
-            if (auto value = evaluator.evaluate(var->m_initializer)) m_definitions[key] = *value;
+            if (auto value = evaluator.evaluate(var->m_initializer)) m_definitions[key] = with_declared_type(*value, var->m_type, m_target.m_pointer_width);
         }
     }
 }
@@ -1069,6 +1069,27 @@ void SymbolTablePass0::expand_and_resolve(TypeNode* type, const std::string& fil
 }
 
 void SymbolTablePass0::resolve_expr_path(PathExpr* path) const {
+    if (path->m_decl_module == INVALID_SYMBOL_ID && path->m_segments.size() >= 2) {
+        // `Ints::create()`, `kit::Table<i32>::create()` with `type Ints = Vec<i32>;`: everything before the last segment names a type alias
+        auto named = std::make_unique<TypeNode>();
+        named->m_kind = TypeNodeKind::Path;
+        named->m_path.assign(path->m_segments.begin(), path->m_segments.end() - 1);
+        named->m_span = path->m_span;
+        if (path->m_generic_at + 2 == path->m_segments.size()) named->m_generic_args = path->m_generic_args;
+        if (alias_named_by(named.get()) != nullptr) {
+            m_alias_nodes.push_back(std::move(named));
+            TypeNode* type = m_alias_nodes.back().get();
+            expand_and_resolve(type, std::string(m_diag.current_file()), 0);
+            if (type->m_kind != TypeNodeKind::Path || type->m_path.empty() || alias_named_by(type) != nullptr) return;   // not a type with functions, or reported
+            const SymbolID last = path->m_segments.back();
+            path->m_segments = type->m_path;
+            if (type->m_decl_module != INVALID_SYMBOL_ID) path->m_segments = {type->m_path.back()};   // `core::Vec`: found by its module, as below
+            path->m_segments.push_back(last);
+            path->m_generic_args = type->m_generic_args;
+            path->m_generic_at = static_cast<uint32_t>(path->m_segments.size() - 2);
+            path->m_decl_module = type->m_decl_module;
+        }
+    }
     if (path->m_decl_module != INVALID_SYMBOL_ID || path->m_segments.size() < 3) return;
     // `kit::Stack<i32>::of`, `kit::Color::Red`, `kit::geometry::Shape::make`: a type of the import reached through that prefix
     // loses the prefix, and the path keeps the type's module, so every later lookup reads the type of that import.

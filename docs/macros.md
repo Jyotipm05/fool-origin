@@ -84,7 +84,8 @@ Nested brace initializers (a matrix or a tensor of any rank in one flat buffer):
 - `macro name(init: nested) -> expr for Tensor { ... }` (or `(ty: type, init: nested)`) is the initializer of the type `Tensor`:
   `var t: Tensor = { ... };` (also `const` and `constx`, with the type written) is replaced by the macro's expression with the braces as
   `init`. The macro is found like any macro (this module, or a `pub` one of a module that is imported), so the type's module ships its
-  braces with it. A type with no such macro reports `no macro turns braces into a 'T'`. Braces elsewhere (assignments, arguments,
+  braces with it. Without such a macro the braces are a list or named
+  fields, `Type { ... }` (docs/language.md, "Lists"). Braces elsewhere (assignments, arguments,
   `return`) are not read yet; write `$name({ ... })`, which any `nested` macro accepts.
 - Templates cannot emit an unbalanced bracket (`$for ... { f( }`): the body of a `$for` is found by matching brackets. Build nested calls
   with a macro that calls itself (`$put(f($acc, $first), $rest...)`) as in `tests/run/macros_nested.fl`.

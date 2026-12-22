@@ -1,0 +1,107 @@
+/*
+   Run test: `GrowingArena`, a bump allocator that takes a larger chunk from the system when it runs out. Blocks keep their address and
+   contents when it grows, the newest block grows in place, `reset` keeps the largest chunk, and containers can own one or share one.
+   Returns the number of mistakes found.
+*/
+// expect-exit: 0
+
+#import @std:core;
+
+var failures: i32 = 0;
+
+fn expect(ok: bool) {
+    if (!ok) { failures = failures + 1; }
+}
+
+fn address(p: *u8) -> usize { return @reinterpret_cast<usize>(p); }
+
+fn main() -> i32 {
+    /* nothing is taken before the first allocation; then a chunk, and larger ones when it is full */
+    var arena = GrowingArena::create(4096);
+    expect(arena.reserved() == 0);
+    var first = arena.allocate(3000, 8);
+    expect(address(first) != 0 && address(first) % 8 == 0 && arena.reserved() == 4096);
+    RawMemory::set(first, 7, 3000);
+    var second = arena.allocate(3000, 8);              /* does not fit: a chunk of 8192 */
+    expect(address(second) != 0 && arena.reserved() == 4096 + 8192);
+    RawMemory::set(second, 9, 3000);
+    expect(first[0] == 7 && first[2999] == 7);
+
+    /* a request larger than the next chunk gets one of its own size */
+    var large = arena.allocate(100000, 16);
+    expect(address(large) != 0 && address(large) % 16 == 0 && arena.reserved() >= 4096 + 8192 + 100000);
+    large[0] = 1;
+    large[99999] = 2;
+
+    /* alignment, also beyond a page */
+    expect(address(arena.allocate(1, 1)) != 0);
+    expect(address(arena.allocate(64, 64)) % 64 == 0);
+    expect(address(arena.allocate(10, 8192)) % 8192 == 0);
+
+    /* the newest block grows in place, an older one is copied, a smaller size stays */
+    var a = arena.allocate(16, 8);
+    a[15] = 42;
+    expect(address(arena.reallocate(a, 16, 32, 8)) == address(a) && a[15] == 42);
+    var b = arena.allocate(16, 8);
+    var moved = arena.reallocate(a, 32, 64, 8);
+    expect(address(moved) != address(a) && moved[15] == 42);
+    expect(address(arena.reallocate(b, 16, 8, 8)) == address(b));
+    /* the newest block, too large for the rest of the chunk: it moves to the next one with its contents */
+    var tail = arena.allocate(8, 8);
+    tail[7] = 5;
+    var bigger = arena.reallocate(tail, 8, 300000, 8);
+    expect(address(bigger) != address(tail) && bigger[7] == 5);
+    bigger[299999] = 6;
+
+    /* only the newest block is taken back */
+    var last = arena.allocate(24, 8);
+    arena.deallocate(last, 24, 8);
+    expect(address(arena.allocate(24, 8)) == address(last));
+
+    /* an impossible size is refused, and the arena still works */
+    expect(address(arena.allocate(~(0 as usize) - 100, 8)) == 0);
+    expect(address(arena.allocate(8, 8)) != 0);
+
+    /* reset frees everything and keeps the largest chunk */
+    const grown = arena.reserved();
+    arena.reset();
+    const kept = arena.reserved();
+    expect(kept > 0 && kept < grown);
+    for (i in 0..100) { expect(address(arena.allocate(1000, 8)) != 0); }
+    expect(arena.reserved() == kept);
+    arena.reset();
+    arena.reset();
+
+    /* a vector that owns one: far more than the first chunk holds */
+    var v = Vec<i64, GrowingArena>::withAllocator(GrowingArena::create(4096));
+    for (i in 0 as i64..50000) { v << i; }
+    var sum: i64 = 0;
+    for (x in v) { sum = sum + x; }
+    expect(v.len() == 50000 && sum == 1249975000);
+    var listed = Vec<i32, GrowingArena> { 1, 2, 3 };   /* `default()` makes the arena */
+    expect(listed.len() == 3 && listed[2] == 3);
+
+    /* one arena shared by containers of different types, and as the default resource */
+    {
+        var names = Vec<String<ResourceRef>, ResourceRef>::withAllocator(ResourceRef::growingArena(&arena));
+        var numbers = Vec<u32, ResourceRef>::withAllocator(ResourceRef::growingArena(&arena));
+        for (i in 0 as u32..2000) {
+            var name = String<ResourceRef>::withAllocator(ResourceRef::growingArena(&arena));
+            name.append("a name of some length");
+            names.push(name);
+            numbers << i;
+        }
+        expect(names.len() == 2000 && names[1999].equals("a name of some length") && numbers[1999] == 1999);
+        const previous = setDefaultResource(ResourceRef::growingArena(&arena));
+        const before = arena.reserved();
+        var many = Vec<u8, ResourceRef>::withCapacity(before + 1);
+        expect(arena.reserved() > before);
+        setDefaultResource(previous);
+    }
+
+    /* never used, and reset before use */
+    var unused = GrowingArena::default();
+    unused.reset();
+    expect(unused.reserved() == 0);
+    return failures;
+}

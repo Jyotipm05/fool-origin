@@ -936,7 +936,7 @@ bool ModuleGraphPass1::expand_macros() {
         if (!value) return std::nullopt;
         MacroValue out;
         switch (value->m_kind) {
-            case ConstValue::Kind::Int: out.m_kind = MacroValue::Kind::Int; out.m_int = value->m_int; break;
+            case ConstValue::Kind::Int: out.m_kind = MacroValue::Kind::Int; out.m_int = value->m_int; out.m_unsigned = value->m_unsigned; break;
             case ConstValue::Kind::Float: out.m_kind = MacroValue::Kind::Float; out.m_float = value->m_float; break;
             case ConstValue::Kind::Bool: out.m_kind = MacroValue::Kind::Bool; out.m_bool = value->m_bool; break;
         }

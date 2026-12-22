@@ -50,13 +50,17 @@ struct ConstValue {
     // 1. Member variables
     enum class Kind : uint8_t { Int, Float, Bool };
     Kind m_kind{Kind::Int};
-    int64_t m_int{0};
+    int64_t m_int{0};             ///< Int: the value, or the bits of it when `m_unsigned`
+    bool m_unsigned{false};       ///< Int: `m_int` is read as a uint64_t
+    uint8_t m_bits{0};            ///< Int: width of its type; 0: a literal, or arithmetic that left the range of its type
     double m_float{0.0};
     bool m_bool{false};
 
     // 2. Constructors
     ConstValue() = default;
     static ConstValue from_int(int64_t v) { ConstValue c; c.m_kind = Kind::Int; c.m_int = v; return c; }
+    /// `bits` of an integer type `width` wide: cut to the width, then read as signed or unsigned.
+    static ConstValue from_bits(uint64_t bits, unsigned width, bool is_signed);
     static ConstValue from_float(double v) { ConstValue c; c.m_kind = Kind::Float; c.m_float = v; return c; }
     static ConstValue from_bool(bool v) { ConstValue c; c.m_kind = Kind::Bool; c.m_bool = v; return c; }
 
@@ -70,13 +74,23 @@ struct ConstValue {
         return false;
     }
     [[nodiscard]] double as_double() const {
-        return m_kind == Kind::Float ? m_float : (m_kind == Kind::Bool ? (m_bool ? 1.0 : 0.0) : static_cast<double>(m_int));
+        return m_kind == Kind::Float ? m_float : (m_kind == Kind::Bool ? (m_bool ? 1.0 : 0.0) : (m_unsigned ? static_cast<double>(static_cast<uint64_t>(m_int)) : static_cast<double>(m_int)));
     }
     [[nodiscard]] int64_t as_int() const {
         return m_kind == Kind::Int ? m_int : (m_kind == Kind::Bool ? (m_bool ? 1 : 0) : static_cast<int64_t>(m_float));
     }
+    /// Whether an integer value is in the range of an integer type.
+    [[nodiscard]] bool fits(unsigned bits, bool is_signed) const {
+        if (m_unsigned && m_int < 0) return !is_signed && bits >= 64;   // above INT64_MAX
+        if (bits >= 64) return is_signed || m_int >= 0;
+        if (is_signed) return m_int >= -(int64_t{1} << (bits - 1)) && m_int <= (int64_t{1} << (bits - 1)) - 1;
+        return m_int >= 0 && m_int <= (int64_t{1} << bits) - 1;
+    }
     [[nodiscard]] std::string to_string() const;
 };
+
+/// `value` as a constant declared with `type` holds it: an integer that fits takes the declared integer type, anything else stays as it is.
+ConstValue with_declared_type(ConstValue value, const TypeNode* type, unsigned pointer_width);
 
 using ConstTable = std::unordered_map<SymbolID, ConstValue>;
 
@@ -154,6 +168,7 @@ struct EnumValueProblem {
 struct EnumValues {
     // 1. Member variables FIRST
     std::vector<int64_t> m_values;            ///< the variant's value; 0 where `m_known` is false
+    bool m_unsigned{false};                   ///< the underlying type is unsigned: read the values as uint64_t
     std::vector<bool> m_known;                ///< false after a problem with that variant's value
     std::vector<EnumValueProblem> m_problems;
 };

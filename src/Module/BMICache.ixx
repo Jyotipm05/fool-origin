@@ -23,7 +23,8 @@
  *
  *     offset  size  field
  *          0     8  magic        "FLBMI\x1a\0\0"
- *          8     4  version      BMI_FORMAT_VERSION
+ *          8     2  major        BMI_VERSION_MAJOR
+ *         10     2  minor        BMI_VERSION_MINOR
  *         12    32  key          the key this entry was stored under (self-check against renames)
  *         44    32  payload hash SHA-256 of the payload
  *         76     8  payload size
@@ -91,8 +92,14 @@ private:
 /// Lower-case hexadecimal rendering of a digest (64 characters).
 [[nodiscard]] std::string to_hex(const Digest& digest);
 
-/// Stays 1 until release. The frontend fingerprint already gives every change of the layout new cache keys.
-constexpr uint32_t BMI_FORMAT_VERSION = 1;
+/// Version of the entry format, `major.minor`. It stays 0.1 until the first release: the frontend fingerprint
+/// already gives every change of the layout new cache keys. After the release, a small change of the format
+/// raises the minor number, and a major change raises the major number and sets the minor one back to 0.
+constexpr uint16_t BMI_VERSION_MAJOR = 0;
+constexpr uint16_t BMI_VERSION_MINOR = 1;
+
+/// Both numbers as the header stores them: the major one in the first two bytes, then the minor one.
+constexpr uint32_t BMI_FORMAT_VERSION = uint32_t{BMI_VERSION_MAJOR} | (uint32_t{BMI_VERSION_MINOR} << 16);
 
 /// Fingerprint of the frontend (lexer + parser + AST) this compiler was built with.
 [[nodiscard]] std::string_view frontend_fingerprint();

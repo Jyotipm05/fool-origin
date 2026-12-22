@@ -97,6 +97,9 @@ struct SymbolBinding {
     SymbolBinding() = default;
 };
 
+/// The constructor that `Type { a, b }` calls: `ctor list(this &out self, items: InitList<T>)`. Null: the type has none.
+[[nodiscard]] const FunctionDeclNode* list_constructor(const ClassDeclNode* cls);
+
 /// One filled parameter slot of a resolved call: the caller's argument or the parameter's default.
 struct ResolvedArgument {
     static constexpr size_t NO_SOURCE = static_cast<size_t>(-1);
@@ -250,6 +253,8 @@ private:
     /// `for (x in v)` (a loop with a `m_each` form): the read-only forms walk with `constIter()` when `v` has it; `&x` needs `iter()`
     /// on a mutable `v` and an iterator whose `next()` can change the element.
     void choose_for_each_iterator(const ForStmt* loop);
+    /// `for (i in a..b)`: both ends must be integers of one type (a literal takes the type of the other end). False: reported.
+    [[nodiscard]] bool check_range_loop(const ForStmt* loop);
     /// Checks the expressions inside a type (`@type_of(x + 1)`) with the names in scope, as never evaluated.
     void check_type_expressions(const TypeNode* type);
     /// Is `expr` a place (a variable, a field, an element, a dereference)? Whether it is read-only, if so.
@@ -363,6 +368,9 @@ private:
     /// The end of the message for a private member of `cls` used outside: where it is private and how to open it.
     [[nodiscard]] std::string private_member_advice(const ClassDeclNode* cls, std::string_view use) const;
     void check_struct_literal(const StructLiteralExpr* lit);
+    /// `Type { a, b }`, written by the parser as `Type::list({}(a, b))`: the type must have a list constructor and the values must fit
+    /// its elements. False: reported, and the call is not checked further.
+    [[nodiscard]] bool check_list(const PathExpr* path, const IntrinsicCallExpr* items);
     void bind_arguments(const FunctionDeclNode* fn, const CallExpr* call, std::string_view display_name,
                         const ExprNode* receiver);
     [[nodiscard]] const SymbolBinding* root_binding(const ExprNode* expr);

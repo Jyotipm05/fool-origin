@@ -88,7 +88,7 @@ enum class ExprKind : uint8_t {
     NullLit,    ///< the empty optional; m_type is the optional type
     Local,      ///< m_local
     Global,     ///< m_name
-    Unary,      ///< m_op (Minus, Bang) ; operands[0]
+    Unary,      ///< m_op (Minus, Bang, Tilde) ; operands[0]
     Binary,     ///< m_op ; operands[0], operands[1]; arithmetic keeps the operand type, comparisons and `&&` `||` are bool
     Assign,     ///< operands[0] = place, operands[1] = value; type void
     Convert,    ///< implicit conversion of operands[0] to m_type (widening, retagging, `&T` <-> `*T`, const added)
@@ -101,6 +101,7 @@ enum class ExprKind : uint8_t {
     Unwrap,     ///< `T?` -> `T`; the checker proved the optional holds a value
     Wrap,       ///< `T` -> `T?`
     StructLit,  ///< operands in field declaration order
+    ListItems,  ///< the values of a `{ a, b }` list, moved into slots of the enclosing function's frame; m_type is `*T`, the first slot
     EnumLit,    ///< a variant of an enum: m_type is the enum, m_index the variant, m_text `Enum::Variant`; operands are the payload in order
     Match,      ///< operands[0] is the enum value; m_arms, each giving a value of m_type (see MatchCase::m_value)
     FuncRef,    ///< a named function used as a value: m_callee / m_text as in Call; m_type is its function type

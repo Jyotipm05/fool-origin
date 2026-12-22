@@ -101,6 +101,7 @@ const char* token_kind_to_str(TokenKind kind) {
         case TokenKind::Caret: return "^";
         case TokenKind::Percent: return "%";
         case TokenKind::Bang: return "!";
+        case TokenKind::Tilde: return "~";
         case TokenKind::LessLess: return "<<";
         case TokenKind::GreaterGreater: return ">>";
         case TokenKind::PlusEqual: return "+=";
@@ -404,6 +405,7 @@ Token Lexer::next_token() {
         case '=':
             if (match('>')) return make_token(TokenKind::FatArrow, start);
             return make_token(match('=') ? TokenKind::EqualEqual : TokenKind::Equal, start);
+        case '~': return make_token(TokenKind::Tilde, start);
         case '!': return make_token(match('=') ? TokenKind::ExclaimEqual : TokenKind::Bang, start);
         case '<':
             if (match('<')) return make_token(match('=') ? TokenKind::LessLessEqual : TokenKind::LessLess, start);

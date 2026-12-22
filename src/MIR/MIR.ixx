@@ -96,7 +96,7 @@ struct Operand {
 
 enum class RvalueKind : uint8_t {
     Use,        ///< operands[0]
-    Unary,      ///< m_op (Minus, Bang) ; operands[0]
+    Unary,      ///< m_op (Minus, Bang, Tilde) ; operands[0]
     Binary,     ///< m_op ; operands[0], operands[1] (never `&&` / `||`: those became branches)
     Convert,    ///< implicit conversion of operands[0] to the destination type
     Cast,       ///< explicit cast, m_cast ; operands[0]
@@ -104,6 +104,7 @@ enum class RvalueKind : uint8_t {
     Unwrap,     ///< `T?` -> `T`
     Wrap,       ///< `T` -> `T?`
     Aggregate,  ///< a class value; operands in field declaration order
+    ListItems,  ///< the operands stored in slots of this function's frame, one after the other; the value is the address of the first (`*T`)
     Variant,    ///< an enum value: m_index is the variant, m_text `Enum::Variant`; operands are the payload
     Call,       ///< m_text callee display name, m_callee when known; operands in parameter order, receiver first
     FuncRef,    ///< a named function as a value (m_text, m_callee as in Call): a function value with no captures

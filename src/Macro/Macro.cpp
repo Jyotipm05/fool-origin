@@ -390,7 +390,7 @@ private:
                 const auto value = evaluate_hole(t, i + 2, end - 1);
                 if (!value) return std::nullopt;
                 switch (value->m_kind) {
-                    case MacroValue::Kind::Int: text += std::to_string(value->m_int); break;
+                    case MacroValue::Kind::Int: text += value->m_unsigned ? std::to_string(static_cast<uint64_t>(value->m_int)) : std::to_string(value->m_int); break;
                     case MacroValue::Kind::Bool: text += value->m_bool ? "true" : "false"; break;
                     case MacroValue::Kind::Float: {
                         std::format_to(std::back_inserter(text), "{:.17g}", value->m_float);
@@ -736,13 +736,13 @@ private:
                     continue;
                 }
                 if (const auto value = evaluate_hole(t, i + 2, close)) {
-                    const bool wrap = (value->m_kind == MacroValue::Kind::Int && value->m_int < 0) || (value->m_kind == MacroValue::Kind::Float && value->m_float < 0);
+                    const bool wrap = value->is_negative();
                     if (wrap) push(make_synthetic(TokenKind::OpenParen, "(", m_call));
                     switch (value->m_kind) {
                         case MacroValue::Kind::Int: {
-                            if (value->m_int < 0) push(make_synthetic(TokenKind::Minus, "-", m_call));
+                            if (value->is_negative()) push(make_synthetic(TokenKind::Minus, "-", m_call));
                             // the magnitude of INT64_MIN does not fit a signed integer: unsigned negation
-                            push(make_synthetic(TokenKind::IntegerLiteral, std::to_string(value->m_int < 0 ? 0 - static_cast<uint64_t>(value->m_int) : static_cast<uint64_t>(value->m_int)), m_call));
+                            push(make_synthetic(TokenKind::IntegerLiteral, std::to_string(value->is_negative() ? 0 - static_cast<uint64_t>(value->m_int) : static_cast<uint64_t>(value->m_int)), m_call));
                             break;
                         }
                         case MacroValue::Kind::Float: {
@@ -1028,6 +1028,14 @@ size_t MacroExpander::expand_brace_init(const std::vector<Token>& tokens, size_t
     out.insert(out.end(), tokens.begin() + static_cast<std::ptrdiff_t>(begin), tokens.begin() + static_cast<std::ptrdiff_t>(equal) + 1);
     if (close >= end) return equal + 1;   // not closed: the parser says so
     const SourceSpan span{tokens[open].m_span.m_start, tokens[close].m_span.m_end};
+    size_t type_end = equal;
+    if (type_end > type_begin && tokens[type_end - 1].m_kind == TokenKind::Question) --type_end;   // `Type?` starts out with a `Type`
+    if (hook == nullptr && report && head != INVALID_SYMBOL_ID) {
+        // no macro: `var name: Type = { ... }` is `var name: Type = Type { ... }`, a list or named fields
+        out.insert(out.end(), tokens.begin() + static_cast<std::ptrdiff_t>(type_begin), tokens.begin() + static_cast<std::ptrdiff_t>(type_end));
+        out.insert(out.end(), tokens.begin() + static_cast<std::ptrdiff_t>(open), tokens.begin() + static_cast<std::ptrdiff_t>(close) + 1);
+        return close + 1;
+    }
     if (hook == nullptr) {
         if (report && m_reported.insert({span.m_start.m_line, span.m_start.m_column}).second) {
             m_diag.error(span, "no macro turns braces into " + (head == INVALID_SYMBOL_ID ? std::string("this type") : "a '" + std::string(text_of_symbol(head)) + "'") +

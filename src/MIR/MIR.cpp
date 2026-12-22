@@ -71,6 +71,7 @@ std::string op_text(TokenKind op, bool unary) {
         case TokenKind::Greater: return ">";
         case TokenKind::GreaterEqual: return ">=";
         case TokenKind::Bang: return "not";
+        case TokenKind::Tilde: return "~";
         default: return "?";
     }
 }
@@ -165,6 +166,7 @@ private:
             case RvalueKind::Unwrap: return "unwrap " + operand(0);
             case RvalueKind::Wrap: return "wrap:" + type(value.m_type) + " " + operand(0);
             case RvalueKind::Aggregate: return "new " + type(value.m_type) + " " + operands_text(value.m_operands, "{", "}");
+            case RvalueKind::ListItems: return "list " + operands_text(value.m_operands, "{", "}");
             case RvalueKind::Variant:
                 return "variant " + value.m_text + (value.m_operands.empty() ? std::string() : operands_text(value.m_operands, "(", ")"));
             case RvalueKind::Call: return "call " + value.m_text + operands_text(value.m_operands, "(", ")");

@@ -23,3 +23,34 @@ pub class ArenaAllocator {
     pub fn deallocate(this &self, block: *u8, bytes: usize, alignment: usize);
     dtor(this &self);
 }
+
+/*
+   A bump allocator that gets more memory when it runs out, so its size need not be known beforehand. It holds a chain of chunks: when the
+   newest one is full it takes another, twice as large (or as large as the request needs). Older chunks stay where they are, so a block
+   never moves unless `reallocate` moves it. Nothing is freed one by one; dropping the arena returns every chunk.
+   - `create(first)` sets the size of the first chunk; it is taken from the system at the first allocation. `default()` starts with 64 KiB,
+     so `Vec<T, GrowingArena>::create()` works.
+   - `reset` frees every block at once. It keeps the newest chunk, the largest, for the next round.
+   - `reallocate` grows the newest block in place when the chunk has room, and copies otherwise; `deallocate` only takes the newest block back.
+   - `reserved` is the number of bytes held from the system.
+   To share one between containers use `ResourceRef::growingArena(&arena)`; `ArenaAllocator` is the arena with a fixed limit.
+*/
+pub class GrowingArena {
+    chunk: *u8;         /* the newest chunk, null before the first allocation; it starts with the address and the size of the one before */
+    size: usize;        /* of the newest chunk */
+    offset: usize;      /* the first free byte in it */
+    next: usize;        /* the size the next chunk should have */
+    held: usize;        /* the sizes of all chunks together */
+
+    pub ctor create(this &out self, first: usize);
+    pub static fn default() -> GrowingArena;
+    pub fn reset(this &self);
+    pub fn reserved(this &const self) -> usize;
+    pub fn allocate(this &self, bytes: usize, alignment: usize) -> *u8;
+    pub fn reallocate(this &self, block: *u8, old_bytes: usize, bytes: usize, alignment: usize) -> *u8;
+    pub fn deallocate(this &self, block: *u8, bytes: usize, alignment: usize);
+    fn fits(this &const self, bytes: usize, alignment: usize) -> bool;
+    fn addChunk(this &self, needed: usize) -> bool;
+    fn freeOlder(this &self);
+    dtor(this &self);
+}

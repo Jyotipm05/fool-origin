@@ -33,7 +33,7 @@ impl ArenaAllocator {
 
 impl ArenaAllocator {
     fn allocate(this &self, bytes: usize, alignment: usize) -> *u8 {
-        var aligned_offset = (self.offset + alignment - 1) & !(alignment - 1);
+        var aligned_offset = (self.offset + alignment - 1) & ~(alignment - 1);
         if (aligned_offset + bytes > self.capacity) {
             return @reinterpret_cast<*u8>(0);   /* out of memory */
         }
@@ -68,6 +68,143 @@ impl ArenaAllocator {
         var start = @reinterpret_cast<usize>(self.buffer);
         if (@reinterpret_cast<usize>(block) + bytes == start + self.offset) {
             self.offset = @reinterpret_cast<usize>(block) - start;   /* the newest block goes back */
+        }
+    }
+}
+
+/* A chunk starts with two numbers: the address and the size of the chunk before it (0 when it is the first). */
+const CHUNK_HEADER: usize = 32;
+const CHUNK_PAGE: usize = 4096;
+
+impl GrowingArena {
+    ctor create(first: usize) {
+        self.chunk = @reinterpret_cast<*u8>(0);
+        self.size = 0;
+        self.offset = 0;
+        self.next = first;
+        self.held = 0;
+    }
+
+    static fn default() -> GrowingArena {
+        return GrowingArena::create(65536);
+    }
+
+    fn reserved() -> usize {
+        return self.held;
+    }
+
+    /* Is there room for the block in the newest chunk? Written so that no sum can overflow. */
+    fn fits(bytes: usize, alignment: usize) -> bool {
+        if (@reinterpret_cast<usize>(self.chunk) == 0) {
+            return false;
+        }
+        var at = @reinterpret_cast<usize>(self.chunk) + self.offset;
+        var padding = (alignment - (at & (alignment - 1))) & (alignment - 1);
+        var room = self.size - self.offset;
+        return padding <= room && bytes <= room - padding;
+    }
+
+    /* Takes a chunk with room for `needed` bytes after its header: the planned size, or just enough when the system refuses that. */
+    fn addChunk(needed: usize) -> bool {
+        var most: usize = ~(0 as usize);
+        if (needed > most - CHUNK_HEADER - CHUNK_PAGE) {
+            return false;
+        }
+        var least = (needed + CHUNK_HEADER + CHUNK_PAGE - 1) & ~(CHUNK_PAGE - 1);
+        var size = least;
+        if (self.next > size && self.next <= most - CHUNK_PAGE) {
+            size = (self.next + CHUNK_PAGE - 1) & ~(CHUNK_PAGE - 1);
+        }
+        var fresh = sys_mem::os_alloc_pages(size);
+        if (@reinterpret_cast<usize>(fresh) == 0 && size > least) {
+            size = least;
+            fresh = sys_mem::os_alloc_pages(size);
+        }
+        if (@reinterpret_cast<usize>(fresh) == 0) {
+            return false;
+        }
+        var header = @reinterpret_cast<*usize>(fresh);
+        header[0] = @reinterpret_cast<usize>(self.chunk);
+        header[1] = self.size;
+        self.chunk = fresh;
+        self.size = size;
+        self.offset = CHUNK_HEADER;
+        self.held = self.held + size;
+        self.next = size;
+        if (size <= most / 2) {
+            self.next = size * 2;
+        }
+        return true;
+    }
+
+    fn allocate(bytes: usize, alignment: usize) -> *u8 {
+        if (!self.fits(bytes, alignment)) {
+            if (bytes > ~(0 as usize) - alignment || !self.addChunk(bytes + alignment)) {
+                return @reinterpret_cast<*u8>(0);   /* out of memory */
+            }
+        }
+        var at = @reinterpret_cast<usize>(self.chunk) + self.offset;
+        var block = (at + alignment - 1) & ~(alignment - 1);
+        self.offset = block - @reinterpret_cast<usize>(self.chunk) + bytes;
+        return @reinterpret_cast<*u8>(block);
+    }
+
+    fn reallocate(block: *u8, old_bytes: usize, bytes: usize, alignment: usize) -> *u8 {
+        var start = @reinterpret_cast<usize>(self.chunk);
+        var at = @reinterpret_cast<usize>(block);
+        if (at + old_bytes == start + self.offset && bytes <= self.size - (at - start)) {
+            self.offset = at - start + bytes;   /* the newest block, and the chunk has room: grow or shrink it where it is */
+            return block;
+        }
+        if (bytes <= old_bytes) {
+            return block;                       /* an older block shrinks where it is */
+        }
+        var fresh = self.allocate(bytes, alignment);
+        if (@reinterpret_cast<usize>(fresh) != 0) {
+            RawMemory::copy(fresh, block, old_bytes);
+        }
+        return fresh;
+    }
+
+    fn deallocate(block: *u8, bytes: usize, alignment: usize) {
+        var start = @reinterpret_cast<usize>(self.chunk);
+        if (@reinterpret_cast<usize>(block) + bytes == start + self.offset) {
+            self.offset = @reinterpret_cast<usize>(block) - start;   /* the newest block goes back */
+        }
+    }
+
+    /* Gives every chunk but the newest back to the system. */
+    fn freeOlder() {
+        if (@reinterpret_cast<usize>(self.chunk) == 0) {
+            return;
+        }
+        var newest = @reinterpret_cast<*usize>(self.chunk);
+        var older = newest[0];
+        var size = newest[1];
+        while (older != 0) {
+            var header = @reinterpret_cast<*usize>(older);
+            var before = header[0];             /* read before the chunk that holds it goes */
+            var before_size = header[1];
+            sys_mem::os_free_pages(@reinterpret_cast<*u8>(older), size);
+            older = before;
+            size = before_size;
+        }
+        newest[0] = 0;
+        newest[1] = 0;
+        self.held = self.size;
+    }
+
+    fn reset() {
+        self.freeOlder();
+        if (@reinterpret_cast<usize>(self.chunk) != 0) {
+            self.offset = CHUNK_HEADER;
+        }
+    }
+
+    dtor() {
+        self.freeOlder();
+        if (@reinterpret_cast<usize>(self.chunk) != 0) {
+            sys_mem::os_free_pages(self.chunk, self.size);
         }
     }
 }

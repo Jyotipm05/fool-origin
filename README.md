@@ -924,7 +924,8 @@ key = SHA-256( format version || frontend fingerprint || source text || import t
   checks SHA-256 against the FIPS test vectors, the key, the codec and the on-disk behaviour. Both are used by the test suite.
 
 Caveat for compiler developers: when you add a field to an AST node, add it to `src/Module/BMICodec.cpp` as well. Leave
-`BMI_FORMAT_VERSION` at 1 until release; the front-end fingerprint already changes the cache keys. The round-trip test compares encodings, so a field the codec never writes is not caught by it.
+the format version (`BMI_VERSION_MAJOR`.`BMI_VERSION_MINOR`) at 0.1 until release; the front-end fingerprint already changes the
+cache keys. After the first release, small format changes raise the minor number and major ones the major number. The round-trip test compares encodings, so a field the codec never writes is not caught by it.
 
 ### Opt-in borrow checker
 

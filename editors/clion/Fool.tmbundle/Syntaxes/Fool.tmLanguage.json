@@ -239,7 +239,7 @@
         },
         {
           "name": "keyword.operator.arithmetic.fool",
-          "match": "(\\+|-|\\*|/|%)"
+          "match": "(\\+|-|\\*|/|%|~|!)"
         },
         {
           "name": "keyword.operator.reference.fool",

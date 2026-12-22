@@ -94,6 +94,11 @@ bool Lowerer::convertible(TypeId from, TypeId to) const {
 }
 
 void Lowerer::maybe_retype(const Expr& value, TypeId target) const {
+    if (const auto counter = value.m_kind == ExprKind::Local ? m_counters.find(value.m_local) : m_counters.end(); counter != m_counters.end()) {
+        const LocalId from = counter->second;
+        if (m_defaulted.contains(from) && !m_retypes.contains(from) && ty(target).m_kind == TypeKind::Int && value.m_type != target) throw RetypeLocal{from, target};
+        return;
+    }
     if (value.m_kind != ExprKind::Local || !m_defaulted.contains(value.m_local) || m_retypes.contains(value.m_local)) return;
     const TypeKind from_kind = ty(value.m_type).m_kind;
     const TypeKind to_kind = ty(target).m_kind;

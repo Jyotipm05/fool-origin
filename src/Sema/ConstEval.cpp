@@ -90,11 +90,23 @@ struct ConstRun {
 
 std::string ConstValue::to_string() const {
     switch (m_kind) {
-        case Kind::Int: return std::to_string(m_int);
+        case Kind::Int: return m_unsigned ? std::to_string(static_cast<uint64_t>(m_int)) : std::to_string(m_int);
         case Kind::Float: return std::to_string(m_float);
         case Kind::Bool: return m_bool ? "true" : "false";
     }
     return "?";
+}
+
+ConstValue ConstValue::from_bits(uint64_t bits, unsigned width, bool is_signed) {
+    if (width < 64) {
+        const uint64_t mask = (uint64_t{1} << width) - 1;
+        bits &= mask;
+        if (is_signed && (bits >> (width - 1)) != 0) bits |= ~mask;
+    }
+    ConstValue out = from_int(static_cast<int64_t>(bits));
+    out.m_unsigned = !is_signed;
+    out.m_bits = static_cast<uint8_t>(width);
+    return out;
 }
 
 std::optional<ConstValue> ConstEvaluator::fail(const ExprNode* expr, bool report, std::string message) const {
@@ -112,7 +124,11 @@ std::optional<ConstValue> ConstEvaluator::fail(const ExprNode* expr, bool report
 std::optional<ConstValue> ConstEvaluator::evaluate(const ExprNode* expr, bool report) const {
     if (expr == nullptr) return std::nullopt;
 
-    if (const auto* lit = dynamic_cast<const IntegerLiteralExpr*>(expr)) return ConstValue::from_int(lit->m_value);
+    if (const auto* lit = dynamic_cast<const IntegerLiteralExpr*>(expr)) {
+        ConstValue value = ConstValue::from_int(lit->m_value);
+        value.m_unsigned = lit->m_value < 0;   // a literal is never negative: these are the bits of one above INT64_MAX
+        return value;
+    }
     if (const auto* lit = dynamic_cast<const FloatLiteralExpr*>(expr)) return ConstValue::from_float(lit->m_value);
     if (const auto* lit = dynamic_cast<const BooleanLiteralExpr*>(expr)) return ConstValue::from_bool(lit->m_value);
 
@@ -184,22 +200,59 @@ ScalarType scalar_type_of(const TypeNode* type, unsigned pointer_width) {
     return {};
 }
 
-bool fits(int64_t value, const ScalarType& type) {
-    if (type.m_bits >= 64) return type.m_signed || value >= 0;
-    if (type.m_signed) return value >= -(int64_t{1} << (type.m_bits - 1)) && value <= (int64_t{1} << (type.m_bits - 1)) - 1;
-    return value >= 0 && value <= (int64_t{1} << type.m_bits) - 1;
+bool fits(const ConstValue& value, const ScalarType& type) { return value.fits(type.m_bits, type.m_signed); }
+
+/// A sign and a magnitude: holds every int64_t and every uint64_t, so arithmetic on constants is exact before the range is checked.
+struct Exact {
+    bool m_negative{false};
+    uint64_t m_magnitude{0};
+
+    static Exact of(const ConstValue& value) {
+        const int64_t integer = value.as_int();
+        const bool negative = integer < 0 && !value.m_unsigned;
+        const auto bits = static_cast<uint64_t>(integer);
+        return {negative, negative ? 0 - bits : bits};
+    }
+    [[nodiscard]] bool less(const Exact& other) const {
+        if (m_negative != other.m_negative) return m_negative;
+        return m_negative ? m_magnitude > other.m_magnitude : m_magnitude < other.m_magnitude;
+    }
+    [[nodiscard]] bool equal(const Exact& other) const { return m_negative == other.m_negative && m_magnitude == other.m_magnitude; }
+    [[nodiscard]] Exact negated() const { return {!m_negative && m_magnitude != 0, m_magnitude}; }
+};
+
+/// The type of the result of an operation on two integers: the typed operand's, the wider one's for two; none for two literals.
+ScalarType common_type(const ConstValue& a, const ConstValue& b) {
+    const auto type_of = [](const ConstValue& v) -> ScalarType {
+        return v.m_bits == 0 ? ScalarType{} : ScalarType{ScalarType::Kind::Int, v.m_bits, !v.m_unsigned};
+    };
+    if (a.m_bits == b.m_bits && a.m_unsigned != b.m_unsigned) return {};
+    return a.m_bits >= b.m_bits ? type_of(a) : type_of(b);
 }
 
-/// Two's complement truncation of `value` to the width of `type`, sign-extended for signed types.
-int64_t wrap_to(int64_t value, const ScalarType& type) {
-    if (type.m_bits >= 64) return value;
-    const uint64_t mask = (uint64_t{1} << type.m_bits) - 1;
-    uint64_t bits = static_cast<uint64_t>(value) & mask;
-    if (type.m_signed && (bits >> (type.m_bits - 1)) != 0) bits |= ~mask;
-    return static_cast<int64_t>(bits);
+/// The value of an exact result. One that leaves the range of its type keeps its value and loses the type, so that the place it is stored in
+/// reports it; nullopt: no 64-bit integer holds it (for `i64`: `i64` does not).
+std::optional<ConstValue> from_exact(const Exact& exact, const ScalarType& type) {
+    constexpr uint64_t LIMIT = uint64_t{1} << 63;
+    if (exact.m_negative && exact.m_magnitude > LIMIT) return std::nullopt;
+    ConstValue out = ConstValue::from_int(static_cast<int64_t>(exact.m_negative ? 0 - exact.m_magnitude : exact.m_magnitude));
+    out.m_unsigned = !exact.m_negative && exact.m_magnitude >= LIMIT;
+    if (type.m_kind != ScalarType::Kind::Int) return out;
+    if (out.fits(type.m_bits, type.m_signed)) return ConstValue::from_bits(static_cast<uint64_t>(out.m_int), type.m_bits, type.m_signed);
+    if (type.m_signed && type.m_bits >= 64) return std::nullopt;
+    return out;
 }
+
+/// Two's complement truncation of `value` to the width of `type`.
+ConstValue wrap_to(int64_t value, const ScalarType& type) { return ConstValue::from_bits(static_cast<uint64_t>(value), type.m_bits, type.m_signed); }
 
 } // namespace
+
+ConstValue with_declared_type(ConstValue value, const TypeNode* type, unsigned pointer_width) {
+    const ScalarType declared = scalar_type_of(type, pointer_width);
+    if (declared.m_kind != ScalarType::Kind::Int || value.m_kind != ConstValue::Kind::Int || !fits(value, declared)) return value;
+    return wrap_to(value.m_int, declared);
+}
 
 /// Folds `as`, `@static_cast` and `@bit_cast` between scalar types. Pointer casts are never constant.
 std::optional<ConstValue> ConstEvaluator::eval_cast(const CastExpr* cast, bool report) const {
@@ -218,15 +271,12 @@ std::optional<ConstValue> ConstEvaluator::eval_cast(const CastExpr* cast, bool r
                 float narrow = static_cast<float>(operand->m_float);
                 uint32_t bits = 0;
                 std::memcpy(&bits, &narrow, sizeof bits);
-                return ConstValue::from_int(wrap_to(static_cast<int64_t>(bits), target));
+                return wrap_to(static_cast<int64_t>(bits), target);
             }
             if (target.m_bits == 64) {
                 uint64_t bits = 0;
                 std::memcpy(&bits, &operand->m_float, sizeof bits);
-                if (!target.m_signed && bits > static_cast<uint64_t>(INT64_MAX)) {
-                    return fail(cast, report, "constant does not fit in a 64-bit unsigned compile-time integer");
-                }
-                return ConstValue::from_int(static_cast<int64_t>(bits));
+                return wrap_to(static_cast<int64_t>(bits), target);
             }
         } else if (target.m_kind == Kind::Float && operand->m_kind == ConstValue::Kind::Int) {
             if (target.m_bits == 32) {
@@ -239,11 +289,7 @@ std::optional<ConstValue> ConstEvaluator::eval_cast(const CastExpr* cast, bool r
             std::memcpy(&wide, &operand->m_int, sizeof wide);
             return ConstValue::from_float(wide);
         } else if (target.m_kind == Kind::Int && operand->m_kind != ConstValue::Kind::Float) {
-            const int64_t source = operand->as_int();
-            if (!target.m_signed && target.m_bits >= 64 && source < 0) {
-                return fail(cast, report, "constant does not fit in a 64-bit unsigned compile-time integer");
-            }
-            return ConstValue::from_int(wrap_to(source, target));
+            return wrap_to(operand->as_int(), target);
         } else if (target.m_kind == Kind::Bool && operand->m_kind == ConstValue::Kind::Bool) {
             return operand;
         }
@@ -253,20 +299,19 @@ std::optional<ConstValue> ConstEvaluator::eval_cast(const CastExpr* cast, bool r
     const bool wrap = cast->m_cast_kind == CastKind::Unchecked; // `as` wraps, @static_cast must be exact
     switch (target.m_kind) {
         case Kind::Int: {
-            int64_t integer = 0;
+            ConstValue integer = *operand;
             if (operand->m_kind == ConstValue::Kind::Float) {
                 if (!std::isfinite(operand->m_float) || std::fabs(operand->m_float) >= 9.2e18) {
                     return fail(cast, report, "floating-point constant is out of range for an integer");
                 }
-                integer = static_cast<int64_t>(operand->m_float);
-            } else {
-                integer = operand->as_int();
+                integer = ConstValue::from_int(static_cast<int64_t>(operand->m_float));
+            } else if (operand->m_kind == ConstValue::Kind::Bool) {
+                integer = ConstValue::from_int(operand->as_int());
             }
-            if (wrap) return ConstValue::from_int(wrap_to(integer, target));
-            if (!fits(integer, target)) {
-                return fail(cast, report, "constant " + std::to_string(integer) + " does not fit in the target type of @static_cast");
+            if (!wrap && !fits(integer, target)) {
+                return fail(cast, report, "constant " + integer.to_string() + " does not fit in the target type of @static_cast");
             }
-            return ConstValue::from_int(integer);
+            return wrap_to(integer.m_int, target);
         }
         case Kind::Float: {
             double real = operand->as_double();
@@ -282,22 +327,25 @@ std::optional<ConstValue> ConstEvaluator::eval_cast(const CastExpr* cast, bool r
 }
 
 std::optional<ConstValue> ConstEvaluator::eval_unary(const UnaryExpr* expr, bool report) const {
-    if (expr->m_op != TokenKind::Bang && expr->m_op != TokenKind::Minus) {
+    if (expr->m_op != TokenKind::Bang && expr->m_op != TokenKind::Tilde && expr->m_op != TokenKind::Minus) {
         return fail(expr, report, "operator is not allowed in a compile-time constant");
     }
     auto operand = evaluate(expr->m_operand, report);
     if (!operand) return std::nullopt;
     if (expr->m_op == TokenKind::Bang) {
-        // Logical not on a bool, bitwise complement on an integer.
-        if (operand->m_kind == ConstValue::Kind::Int) return ConstValue::from_int(~operand->as_int());
-        return ConstValue::from_bool(!operand->truthy());
+        if (operand->m_kind != ConstValue::Kind::Bool) return fail(expr, report, "'!' needs a bool: compare with '== 0', or write '~' to flip the bits of an integer");
+        return ConstValue::from_bool(!operand->m_bool);
+    }
+    if (expr->m_op == TokenKind::Tilde) {
+        if (operand->m_kind != ConstValue::Kind::Int) return fail(expr, report, "'~' flips the bits of an integer: write '!' for a bool");
+        const auto flipped = ~static_cast<uint64_t>(operand->m_int);
+        if (operand->m_bits != 0) return ConstValue::from_bits(flipped, operand->m_bits, !operand->m_unsigned);
+        return ConstValue::from_int(static_cast<int64_t>(flipped));   // a literal is an `i32`, or as wide as it needs: negative after `~`
     }
     if (operand->m_kind == ConstValue::Kind::Float) return ConstValue::from_float(-operand->m_float);
-    int64_t negated = 0;
-    if (__builtin_sub_overflow(int64_t{0}, operand->as_int(), &negated)) {
-        return fail(expr, report, "integer overflow in constant expression");
-    }
-    return ConstValue::from_int(negated);
+    const auto negated = from_exact(Exact::of(*operand).negated(), common_type(*operand, *operand));
+    if (!negated) return fail(expr, report, "integer overflow in constant expression");
+    return negated;
 }
 
 std::optional<ConstValue> ConstEvaluator::eval_binary(const BinaryExpr* expr, bool report) const {
@@ -318,19 +366,21 @@ std::optional<ConstValue> ConstEvaluator::eval_binary(const BinaryExpr* expr, bo
     if (!lhs || !rhs) return std::nullopt;
 
     bool use_float = lhs->m_kind == ConstValue::Kind::Float || rhs->m_kind == ConstValue::Kind::Float;
+    const Exact left = Exact::of(*lhs);   // integers and bools; not read for floats
+    const Exact right = Exact::of(*rhs);
     switch (expr->m_op) {
         case TokenKind::EqualEqual:
-            return ConstValue::from_bool(use_float ? lhs->as_double() == rhs->as_double() : lhs->as_int() == rhs->as_int());
+            return ConstValue::from_bool(use_float ? lhs->as_double() == rhs->as_double() : left.equal(right));
         case TokenKind::ExclaimEqual:
-            return ConstValue::from_bool(use_float ? lhs->as_double() != rhs->as_double() : lhs->as_int() != rhs->as_int());
+            return ConstValue::from_bool(use_float ? lhs->as_double() != rhs->as_double() : !left.equal(right));
         case TokenKind::Less:
-            return ConstValue::from_bool(use_float ? lhs->as_double() < rhs->as_double() : lhs->as_int() < rhs->as_int());
+            return ConstValue::from_bool(use_float ? lhs->as_double() < rhs->as_double() : left.less(right));
         case TokenKind::LessEqual:
-            return ConstValue::from_bool(use_float ? lhs->as_double() <= rhs->as_double() : lhs->as_int() <= rhs->as_int());
+            return ConstValue::from_bool(use_float ? lhs->as_double() <= rhs->as_double() : !right.less(left));
         case TokenKind::Greater:
-            return ConstValue::from_bool(use_float ? lhs->as_double() > rhs->as_double() : lhs->as_int() > rhs->as_int());
+            return ConstValue::from_bool(use_float ? lhs->as_double() > rhs->as_double() : right.less(left));
         case TokenKind::GreaterEqual:
-            return ConstValue::from_bool(use_float ? lhs->as_double() >= rhs->as_double() : lhs->as_int() >= rhs->as_int());
+            return ConstValue::from_bool(use_float ? lhs->as_double() >= rhs->as_double() : !left.less(right));
         default:
             break;
     }
@@ -350,32 +400,59 @@ std::optional<ConstValue> ConstEvaluator::eval_binary(const BinaryExpr* expr, bo
         }
     }
 
-    int64_t a = lhs->as_int();
-    int64_t b = rhs->as_int();
-    int64_t out = 0;
+    const ScalarType type = common_type(*lhs, *rhs);
+    const auto exact = [&](const std::optional<Exact>& result) -> std::optional<ConstValue> {
+        const auto value = result ? from_exact(*result, type) : std::nullopt;
+        return value ? value : fail(expr, report, "integer overflow in constant expression");
+    };
+    const auto add = [](const Exact& a, const Exact& b) -> std::optional<Exact> {
+        if (a.m_negative != b.m_negative) {
+            const bool first = a.m_magnitude >= b.m_magnitude;
+            const uint64_t magnitude = first ? a.m_magnitude - b.m_magnitude : b.m_magnitude - a.m_magnitude;
+            return Exact{magnitude != 0 && (first ? a : b).m_negative, magnitude};
+        }
+        Exact sum{a.m_negative, 0};
+        if (__builtin_add_overflow(a.m_magnitude, b.m_magnitude, &sum.m_magnitude)) return std::nullopt;
+        return sum;
+    };
+    // `&`, `|` and `^` work on the bits: of the common type, or of 64 bits for two literals.
+    const auto bitwise = [&](uint64_t bits) {
+        return type.m_kind == ScalarType::Kind::Int ? ConstValue::from_bits(bits, type.m_bits, type.m_signed) : ConstValue::from_int(static_cast<int64_t>(bits));
+    };
+    const auto a = static_cast<uint64_t>(lhs->as_int());
+    const auto b = static_cast<uint64_t>(rhs->as_int());
     switch (expr->m_op) {
-        case TokenKind::Plus:
-            if (__builtin_add_overflow(a, b, &out)) return fail(expr, report, "integer overflow in constant expression");
-            return ConstValue::from_int(out);
-        case TokenKind::Minus:
-            if (__builtin_sub_overflow(a, b, &out)) return fail(expr, report, "integer overflow in constant expression");
-            return ConstValue::from_int(out);
-        case TokenKind::Star:
-            if (__builtin_mul_overflow(a, b, &out)) return fail(expr, report, "integer overflow in constant expression");
-            return ConstValue::from_int(out);
+        case TokenKind::Plus: return exact(add(left, right));
+        case TokenKind::Minus: return exact(add(left, right.negated()));
+        case TokenKind::Star: {
+            Exact product;
+            if (__builtin_mul_overflow(left.m_magnitude, right.m_magnitude, &product.m_magnitude)) return exact(std::nullopt);
+            product.m_negative = product.m_magnitude != 0 && left.m_negative != right.m_negative;
+            return exact(product);
+        }
         case TokenKind::Slash:
-        case TokenKind::Percent:
-            if (b == 0) return fail(expr, report, "division by zero in constant expression");
-            if (a == INT64_MIN && b == -1) return fail(expr, report, "integer overflow in constant expression");
-            return ConstValue::from_int(expr->m_op == TokenKind::Slash ? a / b : a % b);
-        case TokenKind::Ampersand: return ConstValue::from_int(a & b);
-        case TokenKind::Pipe: return ConstValue::from_int(a | b);
-        case TokenKind::Caret: return ConstValue::from_int(a ^ b);
+        case TokenKind::Percent: {
+            if (right.m_magnitude == 0) return fail(expr, report, "division by zero in constant expression");
+            // rounds toward zero; the remainder has the sign of the left operand
+            const bool divide = expr->m_op == TokenKind::Slash;
+            const uint64_t magnitude = divide ? left.m_magnitude / right.m_magnitude : left.m_magnitude % right.m_magnitude;
+            return exact(Exact{magnitude != 0 && (divide ? left.m_negative != right.m_negative : left.m_negative), magnitude});
+        }
+        case TokenKind::Ampersand: return bitwise(a & b);
+        case TokenKind::Pipe: return bitwise(a | b);
+        case TokenKind::Caret: return bitwise(a ^ b);
         case TokenKind::LessLess:
-        case TokenKind::GreaterGreater:
-            if (b < 0 || b > 63) return fail(expr, report, "shift amount out of range in constant expression");
-            if (expr->m_op == TokenKind::GreaterGreater) return ConstValue::from_int(a >> b);
-            return ConstValue::from_int(static_cast<int64_t>(static_cast<uint64_t>(a) << b));
+        case TokenKind::GreaterGreater: {
+            const unsigned width = lhs->m_bits == 0 ? 64 : lhs->m_bits;   // the amount does not decide the type
+            if (right.m_negative || right.m_magnitude >= width) return fail(expr, report, "shift amount out of range in constant expression");
+            uint64_t bits = 0;
+            if (expr->m_op == TokenKind::LessLess) bits = a << b;
+            else bits = lhs->m_unsigned ? a >> b : static_cast<uint64_t>(static_cast<int64_t>(a) >> b);
+            if (lhs->m_bits != 0) return ConstValue::from_bits(bits, lhs->m_bits, !lhs->m_unsigned);
+            ConstValue shifted = ConstValue::from_int(static_cast<int64_t>(bits));
+            shifted.m_unsigned = !left.m_negative && shifted.m_int < 0;   // `1 << 63` is positive
+            return shifted;
+        }
         default:
             return fail(expr, report, "operator is not allowed in a compile-time constant");
     }
@@ -481,10 +558,11 @@ private:
                     error(at, what + " is an integer: found " + (value.m_kind == ConstValue::Kind::Float ? "a float (use 'as' to convert it)" : "a bool"));
                     return false;
                 }
-                if (!fits(value.m_int, slot.m_type)) {
-                    error(at, "the value " + std::to_string(value.m_int) + " of " + what + " does not fit its type");
+                if (!fits(value, slot.m_type)) {
+                    error(at, "the value " + value.to_string() + " of " + what + " does not fit its type");
                     return false;
                 }
+                value = wrap_to(value.m_int, slot.m_type);
                 break;
             case ScalarType::Kind::Float:
                 if (value.m_kind == ConstValue::Kind::Bool) {
@@ -782,7 +860,7 @@ void gather_constants(const std::vector<DeclNode*>& declarations, ConstTable& ta
                 DiagnosticEngine scratch;
                 scratch.set_echo(false);
                 const ConstEvaluator evaluator(table, scratch, pointer_width, var->m_namespace, &functions);
-                if (const auto value = evaluator.evaluate(var->m_initializer, /*report=*/false)) table[qualified(var->m_name)] = *value;
+                if (const auto value = evaluator.evaluate(var->m_initializer, /*report=*/false)) table[qualified(var->m_name)] = with_declared_type(*value, var->m_type, pointer_width);
             }
         } else if (const auto* ns = dynamic_cast<const NamespaceDeclNode*>(decl)) {
             gather_constants(ns->m_declarations, table, functions, pointer_width, evaluate_variables);
@@ -829,12 +907,14 @@ EnumValues evaluate_enum_values(const EnumDeclNode& en, const ConstTable& consta
     }
 
     const ConstEvaluator evaluator(constants, diag, pointer_width, qualified_namespace);
-    int64_t next = 0;
+    out.m_unsigned = !type.m_signed;
+    ConstValue next = ConstValue::from_int(0);
     bool have_next = true;
+    bool past_end = false;   // the previous variant has the largest 64-bit value
     for (size_t i = 0; i < en.m_variants.size(); ++i) {
         const EnumVariant& variant = en.m_variants[i];
         const std::string variant_name(StringInterner::get().resolve(variant.m_name));
-        int64_t value = next;
+        ConstValue value = next;
         bool known = have_next;
         if (variant.m_value != nullptr) {
             if (!variant.m_payload.empty() && en.m_underlying == nullptr) {
@@ -846,34 +926,38 @@ EnumValues evaluate_enum_values(const EnumDeclNode& en, const ConstTable& consta
                 problem(variant.m_value->m_span, "the value of variant '" + variant_name + "' must be a constant integer");
                 known = false;
             } else {
-                value = evaluated->m_int;
+                value = *evaluated;
                 known = true;
             }
         } else if (!have_next) {
             known = false;   // follows a variant whose value is unknown: already reported
-        } else if (i != 0 && !fits(value, type)) {
+        } else if (i != 0 && (past_end || !fits(value, type))) {
             problem(variant.m_span, "variant '" + variant_name + "' follows the largest value of '" + type_name + "'; give it an explicit value");
             known = false;
         }
         if (known && !fits(value, type)) {
             problem(variant.m_value != nullptr ? variant.m_value->m_span : variant.m_span,
-                    "value " + std::to_string(value) + " of variant '" + variant_name + "' does not fit in '" + type_name + "'");
+                    "value " + value.to_string() + " of variant '" + variant_name + "' does not fit in '" + type_name + "'");
             known = false;
         }
         if (known) {
             for (size_t j = 0; j < i; ++j) {
-                if (out.m_known[j] && out.m_values[j] == value) {
-                    problem(variant.m_span, "variant '" + variant_name + "' has the value " + std::to_string(value) + ", which variant '" +
+                if (out.m_known[j] && out.m_values[j] == value.m_int) {
+                    problem(variant.m_span, "variant '" + variant_name + "' has the value " + value.to_string() + ", which variant '" +
                                                 std::string(StringInterner::get().resolve(en.m_variants[j].m_name)) + "' already has");
                     break;
                 }
             }
         }
-        out.m_values.push_back(known ? value : 0);
+        out.m_values.push_back(known ? value.m_int : 0);
         out.m_known.push_back(known);
         have_next = known;
         if (known) {
-            if (__builtin_add_overflow(value, int64_t{1}, &next)) have_next = false;
+            Exact after = Exact::of(value);
+            past_end = false;
+            if (after.m_negative) after = Exact{after.m_magnitude != 1, after.m_magnitude - 1};
+            else if (++after.m_magnitude == 0) past_end = true;
+            if (!past_end) next = from_exact(after, {}).value_or(next);
         }
     }
     return out;

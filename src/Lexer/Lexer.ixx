@@ -113,7 +113,7 @@ enum class TokenKind : uint16_t {
     PipePipe,        ///< '||'
     Caret,           ///< '^'
     Percent,         ///< '%'
-    Bang,            ///< '!' logical not / never type
+    Bang,            ///< '!' logical not / never type / error type
     LessLess,        ///< '<<' shift left
     GreaterGreater,  ///< '>>' shift right (made by the parser from two adjacent '>': a closing '>>' of generics stays two tokens)
     PlusEqual,       ///< '+='
@@ -135,6 +135,8 @@ enum class TokenKind : uint16_t {
 
     KwCtor,          ///< 'ctor' a constructor: builds an object field by field
     KwDtor,          ///< 'dtor' the destructor: runs when the object goes out of scope
+
+    Tilde,           ///< '~' bitwise complement
 };
 
 /// Appends the UTF-8 bytes of a Unicode scalar value (0..0x10FFFF, not a surrogate; the caller checked).

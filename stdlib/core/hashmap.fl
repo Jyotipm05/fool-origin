@@ -66,7 +66,7 @@ impl HashMap<K, V, H, A> {
 
     /* Moves every entry into new arrays of `slots` slots (a power of two, enough for the entries); deleted slots are not carried over. */
     fn rebuild(slots: usize) {
-        var most: usize = (!(0 as usize)) / 16;
+        var most: usize = (~(0 as usize)) / 16;
         if (slots > most) {
             Panic::abort("HashMap: the capacity overflows the address space");
         }
@@ -123,7 +123,7 @@ impl HashMap<K, V, H, A> {
     fn reserve(capacity: usize) {
         var wanted: usize = 8;
         while (wanted * 7 < capacity * 8) {
-            if (wanted > (!(0 as usize)) / 4) {
+            if (wanted > (~(0 as usize)) / 4) {
                 Panic::abort("HashMap::reserve: the capacity overflows");
             }
             wanted = wanted * 2;

@@ -1,0 +1,62 @@
+/*
+   Run test: a constant keeps its integer type: `~` on an unsigned one is its complement in that type, values above the largest `i64`
+   are read as unsigned, and they are compared, divided, shifted and converted as such.
+*/
+// expect-exit: 0
+
+constx MOST: u64 = ~(0 as u64);
+constx BYTE: u8 = ~(5 as u8);
+constx AGAIN: u8 = ~BYTE;
+constx HALF: u64 = MOST / 2;
+constx TOP: u64 = 1 << 63;
+constx SIZE: usize = 100;
+constx MASKED: usize = SIZE & ~7;
+constx LOWEST: i64 = -9223372036854775808;
+constx BIG_IS_BIG: bool = MOST > 5;
+constx REST: u64 = MOST % 10;
+constx DOWN: u64 = MOST >> 60;
+
+enum Edge: u64 {
+    Zero = 0,
+    Below = 18446744073709551614,
+    Last
+}
+
+constx fn flip(value: u8) -> u8 {
+    var out: u8 = ~value;
+    return out;
+}
+
+constx FLIPPED: u8 = flip(0xF0);
+
+fn bits<T>(value: T) -> T {
+    return ~value;
+}
+
+fn keep(value: u64) -> u64 { return value; }
+fn align(value: usize) -> usize { return value & ~7; }
+
+fn main() -> i32 {
+    var most: usize = ~(0 as usize);
+    if (most != 18446744073709551615) { return 1; }
+    var literal: u64 = 18446744073709551615;
+    if (literal != MOST || keep(literal) != MOST) { return 2; }
+    var above: u64 = 9223372036854775808;
+    if (above != TOP || above - 1 != HALF) { return 3; }
+    if (BYTE != 250 || AGAIN != 5 || FLIPPED != 0x0F) { return 4; }
+    var byte: u8 = ~(5 as u8);
+    if (byte != BYTE) { return 5; }
+    var signed: i32 = ~(0 as i32);
+    if (signed != -1) { return 6; }
+    if (MASKED != 96 || align(101) != 96) { return 7; }
+    if (LOWEST + 1 != -9223372036854775807) { return 8; }
+    if (!BIG_IS_BIG || REST != 5 || DOWN != 15) { return 9; }
+    @if (MOST > 5) { } @else { return 10; }
+    if (Edge::Last as u64 != MOST) { return 11; }
+    const last: u64 = @static_cast<u64>(Edge::Below);
+    if (last != MOST - 1) { return 12; }
+    if (bits(5 as u8) != 250 || bits(0 as i16) != -1 || bits(0 as u64) != MOST) { return 13; }
+    var real: f64 = MOST as f64;
+    if (real < 10000000000000000000.0) { return 14; }
+    return 0;
+}

@@ -351,6 +351,10 @@ private:
                 value.m_text = e.m_text;
                 for (const HirExprPtr& captured : e.m_operands) value.m_captures.push_back(place_of(*captured));
                 return value;
+            case hir::ExprKind::ListItems:
+                value.m_kind = RvalueKind::ListItems;
+                value.m_operands = lower_operands(e.m_operands);
+                return value;
             case hir::ExprKind::StructLit:
                 value.m_kind = RvalueKind::Aggregate;
                 value.m_operands = lower_operands(e.m_operands);
