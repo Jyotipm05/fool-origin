@@ -218,6 +218,13 @@ StaticType TypeCheckerPass2::reflection_result_type(const IntrinsicCallExpr* int
         result.m_signed = false;
         return result;
     }
+    if (intrinsic->m_type == nullptr && name == "len") {   // @len(args) is a usize
+        result.m_kind = Kind::Int;
+        result.m_name = StringInterner::get().intern("usize");
+        result.m_bits = m_pass0.target().m_pointer_width;
+        result.m_signed = false;
+        return result;
+    }
     if (!is_reflection_intrinsic(name)) return {};
     if (name == "is_serializable") {
         result.m_kind = Kind::Bool;

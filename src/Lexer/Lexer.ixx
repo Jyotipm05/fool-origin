@@ -137,6 +137,7 @@ enum class TokenKind : uint16_t {
     KwDtor,          ///< 'dtor' the destructor: runs when the object goes out of scope
 
     Tilde,           ///< '~' bitwise complement
+    DotDotDot,       ///< '...' a type pack (`Ts...`), passing a pack on (`args...`), the C variadic part of an `@extern`
 };
 
 /// Appends the UTF-8 bytes of a Unicode scalar value (0..0x10FFFF, not a surrogate; the caller checked).

@@ -67,7 +67,7 @@
         },
         {
           "name": "keyword.control.directive.if.fool",
-          "match": "@(if|elif|else)\\b"
+          "match": "@(if|elif|else|for)\\b"
         },
         {
           "name": "support.function.builtin.def.fool",

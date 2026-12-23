@@ -1,0 +1,175 @@
+/*
+   Run test: variadic generics. A type pack `Ts...` holds the types of the values that a pack parameter `args: Ts...` takes:
+   `@for (x in args)` repeats its body once per value (each with its own type), `@len(args)` counts them, `args...` passes
+   them on, and a bound (`Ts: Scored...`, `requires Weighed<Ts>...`) holds for every type of the pack. One function is
+   made per list of argument types; nothing recurses at run time.
+*/
+// expect-exit: 0
+
+#import @std:core;
+
+var failures: i32 = 0;
+
+fn expect(ok: bool) {
+    if (!ok) {
+        failures = failures + 1;
+    }
+}
+
+interface Scored {
+    fn score(this &const self) -> i64;
+}
+
+class Coin: Scored {
+    pub value: i64;
+    pub fn score(this &const self) -> i64 { return self.value; }
+}
+
+class Gem: Scored {
+    pub carats: i64;
+    pub fn score(this &const self) -> i64 { return self.carats * 100; }
+}
+
+ruleset Weighed<T> {
+    requires (t: &const T) {
+        t.weight() -> i64;
+    }
+}
+
+class Box {
+    pub mass: i64;
+    pub fn weight(this &const self) -> i64 { return self.mass; }
+}
+
+class Crate {
+    pub mass: i64;
+    pub fn weight(this &const self) -> i64 { return self.mass * 2; }
+}
+
+/* an interface bound on every type of the pack */
+fn total<Ts: Scored...>(items: Ts...) -> i64 {
+    var sum: i64 = 0;
+    @for (item in items) {
+        sum = sum + item.score();
+    }
+    return sum;
+}
+
+/* a ruleset asked of every type of the pack */
+fn heaviest<Ts...>(items: Ts...) -> i64 requires Weighed<Ts>... {
+    var best: i64 = 0;
+    @for (item in items) {
+        if (item.weight() > best) {
+            best = item.weight();
+        }
+    }
+    return best;
+}
+
+fn count<Ts...>(values: Ts...) -> usize {
+    return @len(values);
+}
+
+/* inside `@for`, `Ts` is the type of the current value: `@if` chooses per value */
+fn floats<Ts...>(values: Ts...) -> i32 {
+    var found: i32 = 0;
+    @for (v in values) {
+        @if IsFloat<Ts> {
+            found = found + 1;
+        }
+    }
+    return found;
+}
+
+/* first and rest: the recursion ends where the pack is empty, chosen per instance */
+fn add_all<Rest...>(first: i64, rest: Rest...) -> i64 {
+    @if (@len(rest) > 0) {
+        return first + add_all(rest...);
+    } @else {
+        return first;
+    }
+}
+
+/* passing the whole pack on, after a fixed parameter */
+fn tagged<Ts...>(tag: i64, args: Ts...) -> i64 {
+    return tag * 1000 + (count(args...) as i64);
+}
+
+/* a forwarding function that passes its pack on whole */
+fn counted<Ts...>(args: Ts...) -> usize = count(args...);
+fn tagged_seven<Ts...>(args: Ts...) -> i64 = tagged(7, args...);
+
+class Bag {
+    pub sum: i64;
+    pub fn put<Ts: Scored...>(this &self, items: Ts...) {
+        @for (item in items) {
+            self.sum = self.sum + item.score();
+        }
+    }
+}
+
+/* values with a destructor: passed into the pack, they are dropped at the end of the function that holds them */
+var live: i32 = 0;
+
+class Token {
+    id: i32;
+
+    pub ctor make(this &out self, id: i32);
+    dtor(this &self);
+}
+
+impl Token {
+    ctor make(id: i32) {
+        self.id = id;
+        live = live + 1;
+    }
+
+    dtor() {
+        live = live - 1;
+    }
+}
+
+fn take<Ts...>(values: Ts...) -> usize {
+    return @len(values);
+}
+
+fn pass_on<Ts...>(values: Ts...) -> usize {
+    return take(values...);
+}
+
+fn main() -> i32 {
+    var coin: Coin = Coin { value: 5 };
+    var gem: Gem = Gem { carats: 2 };
+    expect(total(coin, gem, coin) == 210);
+    expect(total() == 0);
+
+    expect(heaviest(Box { mass: 3 }, Crate { mass: 4 }, Box { mass: 7 }) == 8);
+
+    expect(count() == 0);
+    expect(count(1, 2.5, true, coin) == 4);
+    expect(floats(1, 2.5, 3, 4.0) == 2);
+
+    expect(add_all(1) == 1);
+    expect(add_all(1, 2, 3, 4) == 10);
+    expect(tagged(7) == 7000);
+    expect(tagged(7, 1, 2) == 7002);
+    expect(counted(1, 2.5) == 2);
+    expect(tagged_seven(true) == 7001);
+
+    var bag: Bag = Bag { sum: 0 };
+    bag.put(coin, gem);
+    expect(bag.sum == 205);
+
+    {
+        var a: Token = Token::make(1);
+        var b: Token = Token::make(2);
+        var c: Token = Token::make(3);
+        expect(live == 3);
+        expect(take(a, 10, b) == 3);
+        expect(live == 1);
+        expect(pass_on(c, 1) == 2);
+        expect(live == 0);
+    }
+    expect(live == 0);
+    return failures;
+}

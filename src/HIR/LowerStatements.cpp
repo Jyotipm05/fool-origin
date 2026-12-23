@@ -86,6 +86,8 @@ void Lowerer::lower_statement(const StmtNode* stmt, std::vector<Stmt>& out) {
         require_storable(type, stmt->m_span);
         s.m_local = declare(var->m_name, type, var->m_kind == BindingKind::Mutable, false);
         out.push_back(std::move(s));
+    } else if (const auto* each = dynamic_cast<const PackForStmt*>(stmt)) {
+        lower_pack_for(each, out);
     } else if (const auto* block = dynamic_cast<const BlockStmt*>(stmt)) {
         Stmt s = make_stmt(StmtKind::Block, stmt->m_span);
         lower_scoped(block, s.m_body);
@@ -178,6 +180,25 @@ Stmt Lowerer::lower_inferred_let(SymbolID name, const ExprNode* init, bool is_mu
 void Lowerer::require_storable(TypeId type, SourceSpan span) {
     const TypeKind kind = ty(type).m_kind;
     if (kind == TypeKind::Void || kind == TypeKind::Never) fail("a variable cannot hold a value of type '" + m_module.m_types.text(type) + "'", span);
+}
+
+void Lowerer::lower_pack_for(const PackForStmt* each, std::vector<Stmt>& out) {
+    if (!m_pack.has_value() || each->m_pack != m_pack->m_values) fail("'@for' goes through the pack parameter of the function it is written in", each->m_pack_span);
+    const PackInfo pack = *m_pack;
+    for (size_t k = 0; k < pack.m_size; ++k) {
+        // one block per value: `x` is the parameter `args#k`, and `Ts` is its type inside
+        const std::optional<LocalId> value = find_local(pack_element(pack.m_values, k));
+        if (!value.has_value()) fail("'@for' over a pack whose values are not in scope", each->m_pack_span);
+        Bindings subst = m_subst;
+        subst[pack.m_types] = m_subst.at(pack_element(pack.m_types, k));
+        const SubstScope scope(*this, std::move(subst));
+        Stmt block = make_stmt(StmtKind::Block, each->m_span);
+        push_scope();
+        m_scopes.back().emplace_back(each->m_var, *value);
+        lower_statements(each->m_statements, block.m_body);
+        pop_scope();
+        out.push_back(std::move(block));
+    }
 }
 
 void Lowerer::lower_for(const ForStmt* for_stmt, std::vector<Stmt>& out) {

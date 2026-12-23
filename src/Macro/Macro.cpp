@@ -763,8 +763,7 @@ private:
                 const std::string_view name = text_of_symbol(next.m_symbol_id);
                 const bool call = i + 2 < end && t[i + 2].m_kind == TokenKind::OpenParen;
                 const auto bound = m_env.find(next.m_symbol_id);
-                const bool splat = bound != m_env.end() && bound->second.m_arity == MacroArity::Many && i + 3 < end && t[i + 2].m_kind == TokenKind::DotDot &&
-                                   t[i + 3].m_kind == TokenKind::Dot;
+                const bool splat = bound != m_env.end() && bound->second.m_arity == MacroArity::Many && i + 2 < end && t[i + 2].m_kind == TokenKind::DotDotDot;
                 if (call && is_directive(name)) {
                     i = directive(t, i, end);
                 } else if (splat) {
@@ -778,7 +777,7 @@ private:
                         for (const Token& token : value) push(token);
                         if (wrap) push(make_synthetic(TokenKind::CloseParen, ")", m_call));
                     }
-                    i += 4;
+                    i += 3;
                 } else if (bound != m_env.end()) {
                     splice(next.m_symbol_id, bound->second);
                     i += 2;

@@ -117,15 +117,15 @@ void Lowerer::require_bounds(const std::vector<GenericParam>& params, const std:
             }
             std::string why;
             if (!satisfies_ruleset(ruleset, ruleset_args, why)) {
-                fail("type '" + m_module.m_types.text(args[k]) + "' does not meet ruleset '" + type_to_string(bound) + "', which '" +
-                         name_of(params[k].m_name) + "' of " + what + " requires: " + why, span);
+                fail("type '" + m_module.m_types.text(args[k]) + "' does not meet ruleset '" + type_to_string(bound) + "', which " +
+                         param_role(params[k].m_name) + " of " + what + " requires: " + why, span);
             }
             continue;
         }
         const InterfaceDeclNode* interface = m_pass0->header_interface(bound);
         if (interface == nullptr) {
             if (const std::optional<bool> met = builtin_ruleset(name_of(bound->m_path.back()), {args[k]}); met.has_value() && !*met) {
-                fail("type '" + m_module.m_types.text(args[k]) + "' does not meet ruleset '" + type_to_string(bound) + "', which '" + name_of(params[k].m_name) + "' of " +
+                fail("type '" + m_module.m_types.text(args[k]) + "' does not meet ruleset '" + type_to_string(bound) + "', which " + param_role(params[k].m_name) + " of " +
                          what + " requires", span);
             }
             continue;
@@ -140,8 +140,8 @@ void Lowerer::require_bounds(const std::vector<GenericParam>& params, const std:
             }
         }
         if (!implements(args[k], interface, interface_args)) {
-            fail("type '" + m_module.m_types.text(args[k]) + "' does not implement interface '" + type_to_string(bound) + "', which '" + name_of(params[k].m_name) +
-                     "' of " + what + " requires" + interface_advice(args[k], type_to_string(bound)),
+            fail("type '" + m_module.m_types.text(args[k]) + "' does not implement interface '" + type_to_string(bound) + "', which " + param_role(params[k].m_name) +
+                     " of " + what + " requires" + interface_advice(args[k], type_to_string(bound)),
                  span);
         }
     }
@@ -185,6 +185,26 @@ bool Lowerer::satisfies_named(SymbolID name, const std::vector<TypeId>& types, s
 }
 
 bool Lowerer::satisfies(const ConstraintNode* c, std::string& why) {
+    if (c == nullptr || !c->m_each) return satisfies_one(c, why);
+    // `Implements<Ts, Shape>...` / `Ts: Shape...`: the condition for each type of the pack it is about (its first type)
+    const TypeNode* subject = c->m_kind == ConstraintKind::Implements ? c->m_type : (c->m_args.empty() ? nullptr : c->m_args.front().m_type);
+    if (subject == nullptr || subject->m_kind != TypeNodeKind::Path || subject->m_path.size() != 1) fail("'" + constraint_text(c) + "...' is not about a type pack", c->m_span);
+    const SymbolID pack = subject->m_path[0];
+    const size_t count = pack_size(pack);
+    for (size_t k = 0; k < count; ++k) {
+        Bindings one = m_subst;
+        one[pack] = m_subst.at(pack_element(pack, k));
+        const SubstScope scope(*this, std::move(one));
+        std::string inner;
+        if (!satisfies_one(c, inner)) {
+            why = "for value " + std::to_string(k + 1) + " of the pack '" + name_of(pack) + "': " + inner;
+            return false;
+        }
+    }
+    return true;
+}
+
+bool Lowerer::satisfies_one(const ConstraintNode* c, std::string& why) {
     if (c == nullptr) return true;
     auto lower_args = [this](const std::vector<GenericArg>& list, SourceSpan span) {
         std::vector<TypeId> out;
@@ -615,6 +635,160 @@ const FunctionDeclNode* Lowerer::find_definition(const FunctionDeclNode* declara
         }
     }
     return nullptr;
+}
+
+SymbolID Lowerer::pack_element(SymbolID pack, size_t index) {
+    return StringInterner::get().intern(name_of(pack) + "#" + std::to_string(index));
+}
+
+std::optional<std::pair<std::string, size_t>> Lowerer::pack_element_of(SymbolID name) {
+    const std::string text = name_of(name);
+    const size_t hash = text.rfind('#');
+    if (hash == std::string::npos || hash + 1 >= text.size()) return std::nullopt;
+    size_t index = 0;
+    for (size_t k = hash + 1; k < text.size(); ++k) {
+        if (text[k] < '0' || text[k] > '9') return std::nullopt;
+        index = index * 10 + static_cast<size_t>(text[k] - '0');
+    }
+    return std::pair{text.substr(0, hash), index};
+}
+
+const GenericParam* Lowerer::type_pack_of(const FunctionDeclNode* fn) {
+    if (fn == nullptr) return nullptr;
+    for (const GenericParam& param : fn->m_type_params) {
+        if (param.m_pack) return &param;
+    }
+    return nullptr;
+}
+
+const TypeNode* Lowerer::pack_element_type(const TypeNode* type, SymbolID pack, size_t index) {
+    if (type == nullptr) return nullptr;
+    const auto key = std::make_tuple(type, pack, index);
+    if (const auto known = m_pack_types.find(key); known != m_pack_types.end()) return known->second.get();
+    auto copy = std::make_unique<TypeNode>(type->m_kind);
+    copy->m_span = type->m_span;
+    copy->m_is_const = type->m_is_const;
+    copy->m_is_auto = type->m_is_auto;
+    copy->m_path = type->m_path;
+    copy->m_generic_args = type->m_generic_args;
+    copy->m_param_types = type->m_param_types;
+    copy->m_expr = type->m_expr;
+    copy->m_keep_ref = type->m_keep_ref;
+    copy->m_decl_module = type->m_decl_module;
+    if (type->m_kind == TypeNodeKind::Path && type->m_path.size() == 1 && type->m_path[0] == pack && type->m_generic_args.empty()) {
+        copy->m_path[0] = pack_element(pack, index);
+        copy->m_decl_module = INVALID_SYMBOL_ID;
+    }
+    for (GenericArg& arg : copy->m_generic_args) arg.m_type = const_cast<TypeNode*>(pack_element_type(arg.m_type, pack, index));
+    for (TypeNode*& param : copy->m_param_types) param = const_cast<TypeNode*>(pack_element_type(param, pack, index));
+    copy->m_inner = const_cast<TypeNode*>(pack_element_type(type->m_inner, pack, index));
+    const TypeNode* made = copy.get();
+    m_pack_types.emplace(key, std::move(copy));
+    return made;
+}
+
+size_t Lowerer::pack_size(SymbolID pack) const {
+    size_t count = 0;
+    while (count <= MAX_PACK_SIZE && m_subst.contains(pack_element(pack, count))) ++count;
+    return count;
+}
+
+std::vector<GenericParam> Lowerer::expanded_type_params(const FunctionDeclNode* fn, size_t count) {
+    std::vector<GenericParam> out;
+    for (const GenericParam& param : fn->m_type_params) {
+        if (!param.m_pack) {
+            out.push_back(param);
+            continue;
+        }
+        for (size_t k = 0; k < count; ++k) {
+            GenericParam element = param;
+            element.m_name = pack_element(param.m_name, k);
+            element.m_pack = false;
+            out.push_back(element);
+        }
+    }
+    return out;
+}
+
+std::string Lowerer::param_role(SymbolID name) {
+    if (const auto element = pack_element_of(name)) return "the pack '" + element->first + "' (its value " + std::to_string(element->second + 1) + ")";
+    return "'" + name_of(name) + "'";
+}
+
+const ResolvedCall* Lowerer::bind_expanded(const CallExpr* call, const FunctionDeclNode* callee, const ExprNode* receiver, const std::string& display) {
+    // The arguments, with `args...` written out as the values of this instance's pack (`args#0`, `args#1`, ...)
+    struct Argument {
+        const ExprNode* m_value;
+        SymbolID m_label;
+        size_t m_source;
+    };
+    std::vector<Argument> arguments;
+    for (size_t k = 0; k < call->m_args.size(); ++k) {
+        const CallArg& arg = call->m_args[k];
+        const auto* spread = dynamic_cast<const SpreadExpr*>(arg.m_expr);
+        if (spread == nullptr) {
+            arguments.push_back({arg.m_expr, arg.m_label, k});
+            continue;
+        }
+        const auto* id = dynamic_cast<const IdentifierExpr*>(spread->m_operand);
+        if (id == nullptr || !m_pack.has_value() || id->m_identifier != m_pack->m_values) fail("'...' passes on the pack parameter of the function it is written in", spread->m_span);
+        for (size_t e = 0; e < m_pack->m_size; ++e) {
+            auto value = std::make_unique<IdentifierExpr>(pack_element(m_pack->m_values, e));
+            value->m_span = spread->m_span;
+            arguments.push_back({value.get(), INVALID_SYMBOL_ID, k});
+            m_synthetic.push_back(std::move(value));
+        }
+    }
+    const auto& params = callee->m_params;
+    const bool has_pack = !params.empty() && params.back().m_pack;
+    const size_t fixed = has_pack ? params.size() - 1 : params.size();
+    std::vector<const Argument*> source_of(fixed, nullptr);
+    std::vector<const Argument*> pack_values;
+    size_t next_positional = 0;
+    for (const Argument& arg : arguments) {
+        size_t index = params.size();
+        if (arg.m_label == INVALID_SYMBOL_ID) {
+            if (next_positional < fixed) {
+                index = next_positional++;
+            } else if (has_pack) {
+                pack_values.push_back(&arg);
+                continue;
+            }
+        } else {
+            for (size_t i = 0; i < fixed; ++i) {
+                if (params[i].m_name == arg.m_label) index = i;
+            }
+        }
+        if (index >= fixed) fail("call of '" + display + "' has more arguments than it takes (" + std::to_string(arguments.size()) + " with the pack written out)", call->m_span);
+        if (source_of[index] != nullptr) fail("call of '" + display + "' has two values for parameter '" + name_of(params[index].m_name) + "'", call->m_span);
+        source_of[index] = &arg;
+    }
+    ResolvedCall& resolved = m_late_calls.emplace_back();
+    resolved.m_call = call;
+    resolved.m_callee = callee;
+    resolved.m_display = display;
+    resolved.m_receiver = receiver;
+    for (size_t i = 0; i < fixed; ++i) {
+        ResolvedArgument slot;
+        if (source_of[i] != nullptr) {
+            slot.m_source_index = source_of[i]->m_source;
+            slot.m_value = source_of[i]->m_value;
+        } else if (params[i].m_default_value != nullptr) {
+            slot.m_is_default = true;
+            slot.m_value = params[i].m_default_value;
+        } else {
+            fail("call of '" + display + "' is missing the argument for parameter '" + name_of(params[i].m_name) + "'" +
+                     (m_pack.has_value() ? " (the pack passed on holds " + std::to_string(m_pack->m_size) + " value(s))" : std::string()), call->m_span);
+        }
+        resolved.m_slots.push_back(slot);
+    }
+    for (const Argument* value : pack_values) {
+        ResolvedArgument slot;
+        slot.m_source_index = value->m_source;
+        slot.m_value = value->m_value;
+        resolved.m_slots.push_back(slot);
+    }
+    return &resolved;
 }
 
 void Lowerer::request_instance(const FunctionDeclNode* decl, const ClassDeclNode* owner, Bindings bindings, TypeId self, std::string name, SourceSpan span) {

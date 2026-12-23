@@ -137,8 +137,8 @@ Details and examples: `docs/language.md`, "Foreign functions and platform code".
   Linux and macOS / the BSDs (`MAP_ANONYMOUS` 0x20 vs 0x1000, `O_CREAT` 0x40 vs 0x200). Declare a named constant once per OS with
   `@target(os = "linux")` / `@target(os = "darwin")` (plus the BSDs) and use the name. `os = "posix"` is for identical
   signatures only, never for values.
-- **No variadic C functions** (`printf`, `open` with a mode, `fcntl`, `ioctl`, `execl`): `@extern` has no `...`, and on Apple
-  arm64 the variadic arguments go on the stack, so a plain-function call passes garbage. Use a non-variadic function (`creat`,
-  `open` without `O_CREAT`) or a C wrapper. Never use C formatting: write text through `write(2)` / the Windows console API.
+- **Declare variadic C functions with `...`** (`open` with a mode, `fcntl`, `ioctl`): only on `@extern` in a `.fex` file, and
+  never as fixed parameters, because on Apple arm64 the variadic arguments go on the stack. Extra arguments are integers, floats,
+  `bool` and pointers, with C's promotions. Never use C formatting: write text through `write(2)` / the Windows console API.
 - After touching a platform file, check every target: `foolc --target <t> --project -I stdlib` for `linux-x86_64`,
   `darwin-aarch64`, `windows-x86_64` and `wasm32-wasi`; `--emit-llvm` shows the constant each target got. Only CI runs macOS.

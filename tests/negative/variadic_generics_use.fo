@@ -1,0 +1,31 @@
+/*
+   Variadic generics: a pack is not a value. It is used only through `@for (x in args)`, `@len(args)` and `args...` (the last
+   argument), and its values are given by position.
+*/
+
+fn fine<Ts...>(args: Ts...) -> usize { return @len(args); }
+
+fn as_value<Ts...>(args: Ts...) -> usize {
+    var copy = args;                                         // expect-error: 'args' is a pack of values, not one value
+    return 0;
+}
+
+fn spread_one(x: i32) -> usize {
+    return fine(x...);                                       // expect-error: only a pack parameter ('args: Ts...') is passed on with '...'
+}
+
+fn length_of_value(x: i32) -> usize {
+    return @len(x);                                          // expect-error: '@len' takes a pack
+}
+
+fn for_over_value(x: i32) {
+    @for (v in x) {}                                         // expect-error: '@for' goes through a pack parameter
+}
+
+fn labeled<Ts...>(args: Ts...) -> usize {
+    return fine(args: 1);                                    // expect-error: the pack parameter 'args' takes its values by position, without a label
+}
+
+fn main() -> i32 {
+    return 0;
+}

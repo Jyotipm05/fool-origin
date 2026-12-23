@@ -125,7 +125,7 @@
 				</dict>
 				<dict>
 					<key>match</key>
-					<string>@(if|elif|else)\b</string>
+					<string>@(if|elif|else|for)\b</string>
 					<key>name</key>
 					<string>keyword.control.directive.if.fool</string>
 				</dict>

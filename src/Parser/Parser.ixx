@@ -147,7 +147,8 @@ private:
     TypeNode* parse_type_without_optional(bool allow_generic_args);
     TypeNode* parse_computed_type(bool allow_generic_args);
     std::vector<GenericArg> parse_generic_args();
-    std::vector<GenericParam> parse_generic_params();
+    /// `<T, U: Bound, N: usize = 4>`; `packs` allows a type pack last (`Ts...`, `Ts: Bound...`), which only functions have.
+    std::vector<GenericParam> parse_generic_params(bool packs = false);
     ExprNode* parse_angle_expression();
 
     void collect_import_aliases();                                    ///< reads every `#import {..} as {..}` of the file before it is parsed
@@ -181,6 +182,8 @@ private:
     DeclNode* parse_conditional_decl(std::vector<AttributeNode> attrs);
     FunctionDeclNode* parse_function(bool is_async);
     void parse_parameters(FunctionDeclNode* fn);
+    /// A pack parameter `args: Ts...` is the last one, has no default and names the function's type pack, which nothing else names.
+    void check_pack_parameters(FunctionDeclNode* fn);
     SymbolID parse_function_name_token();
     InterfaceDeclNode* parse_interface();
     RulesetDeclNode* parse_ruleset();                                  ///< `ruleset Name<T> { requires ...; }` / `ruleset Name<T> = ...;`
@@ -217,6 +220,9 @@ private:
     bool parse_variant_pattern(MatchArm& arm);      ///< `Enum::Variant` with an optional `(a, _, 0)`
     bool parse_match_guard(MatchArm& arm);          ///< an optional `if condition`                           ///< the pattern of one arm; false after a reported error
     StmtNode* parse_conditional_stmt();
+    /// `@for (x in args) { ... }`: the body once per value of a pack.
+    StmtNode* parse_pack_for_stmt();
+    [[nodiscard]] static bool mentions_pack_length(const ExprNode* expr);
     void synchronize_statement();
 };
 

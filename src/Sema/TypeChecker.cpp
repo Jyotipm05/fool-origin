@@ -1334,6 +1334,10 @@ namespace fool {
         if (has_attribute(fn, "extern") && fn->m_has_body) {
             m_diag.error(fn->m_span, "'@extern' function '" + qualified_name(fn) + "' cannot have a body");
         }
+        if (fn->m_c_variadic && !has_attribute(fn, "extern")) {
+            m_diag.error(fn->m_span, "'...' without a type is C's variadic part, only for an '@extern' function: a Fool function takes a type pack ('fn " +
+                                     name_of(fn->m_name) + "<Ts...>(args: Ts...)')");
+        }
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -1420,7 +1424,9 @@ namespace fool {
                 m_diag.error(param.m_span, "duplicate parameter name '" + name_of(param.m_name) + "'");
                 continue;
             }
-            declare(make_binding(param.m_name, param.m_type, param.m_is_const ? BindingKind::Immutable : BindingKind::Mutable, param.m_span));
+            SymbolBinding binding = make_binding(param.m_name, param.m_type, param.m_is_const ? BindingKind::Immutable : BindingKind::Mutable, param.m_span);
+            binding.m_is_pack = param.m_pack;
+            declare(std::move(binding));
             if (param.m_default_value != nullptr) {
                 ConstEvaluator evaluator(m_pass0.definitions(), m_diag, m_pass0.target().m_pointer_width, m_namespace, &m_pass0.const_functions());
                 if (auto value = evaluator.evaluate(param.m_default_value, /*report=*/false)) {
@@ -1532,6 +1538,22 @@ namespace fool {
             check_final_expression(expr_stmt->m_expr);
         } else if (const auto *decl_stmt = dynamic_cast<const DeclStmt *>(stmt)) {
             if (const auto *var = dynamic_cast<const VarDeclNode *>(decl_stmt->m_decl)) check_var_decl(var);
+        } else if (const auto *each = dynamic_cast<const PackForStmt *>(stmt)) {
+            // `@for (x in args)`: `x` is each value of the pack in turn; here it has the pack's type, whose bound says what it can do
+            const SymbolBinding *pack = lookup(each->m_pack);
+            if (pack == nullptr || !pack->m_is_pack) {
+                m_diag.error(each->m_pack_span, "'@for' goes through a pack parameter ('args: Ts...'), and '" + name_of(each->m_pack) + "' is not one" +
+                                                std::string(pack == nullptr ? "" : ": write a 'for' loop for a range or a collection"));
+                return;
+            }
+            SymbolBinding value = *pack;
+            value.m_name = each->m_var;
+            value.m_is_pack = false;
+            value.m_span = each->m_span;
+            push_scope();
+            declare(std::move(value));
+            check_statements(each->m_statements);
+            pop_scope();
         } else if (const auto *block = dynamic_cast<const BlockStmt *>(stmt)) {
             // `for (i in a..b)` is a block with the two ends, then the loop (see Parser::parse_for_range): a literal end must fit the other one
             const auto *loop = block->m_statements.size() == 3 ? dynamic_cast<const ForStmt *>(block->m_statements[2]) : nullptr;
@@ -2202,6 +2224,7 @@ namespace fool {
     bool TypeCheckerPass2::stmt_always_returns(const StmtNode *stmt) const {
         if (stmt == nullptr) return false;
         if (dynamic_cast<const ReturnStmt *>(stmt) != nullptr) return true;
+        if (dynamic_cast<const PackForStmt *>(stmt) != nullptr) return false;   // the pack may be empty
         if (const auto *block = dynamic_cast<const BlockStmt *>(stmt)) return always_returns(block->m_statements);
         if (const auto *if_stmt = dynamic_cast<const IfStmt *>(stmt)) {
             return if_stmt->m_else != nullptr && stmt_always_returns(if_stmt->m_then) && stmt_always_returns(

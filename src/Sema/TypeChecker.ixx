@@ -91,6 +91,7 @@ struct SymbolBinding {
     StaticType m_static_type;     ///< Inferred or declared type, for cast validation
     bool m_narrowed{false};       ///< An optional that is known to hold a value at the current point of the flow
     const LambdaExpr* m_lambda{nullptr}; ///< The lambda this variable was initialized with (calls may use its parameter names)
+    bool m_is_pack{false};        ///< A pack parameter (`args: Ts...`): only `@for`, `@len` and `args...` use it
     SourceSpan m_span;
 
     // 2. Constructors in the MIDDLE
@@ -101,6 +102,9 @@ struct SymbolBinding {
 [[nodiscard]] const FunctionDeclNode* list_constructor(const ClassDeclNode* cls);
 
 /// One filled parameter slot of a resolved call: the caller's argument or the parameter's default.
+/// The most values a pack holds: a call that gives more, or a generic whose pack grows on each call, stops here.
+inline constexpr size_t MAX_PACK_SIZE = 64;
+
 struct ResolvedArgument {
     static constexpr size_t NO_SOURCE = static_cast<size_t>(-1);
     const ExprNode* m_value{nullptr};   ///< the argument expression, or the parameter's default expression
@@ -120,7 +124,8 @@ struct ResolvedCall {
     const FunctionDeclNode* m_callee{nullptr};
     std::string m_display;                  ///< `f`, `Type::method`, `module::f`
     const ExprNode* m_receiver{nullptr};    ///< object of a method call (`obj.method(...)`), else nullptr
-    std::vector<ResolvedArgument> m_slots;  ///< one per parameter, canonical order
+    std::vector<ResolvedArgument> m_slots;  ///< one per parameter, canonical order; a pack parameter has one slot per value it takes, last
+    bool m_spread{false};                   ///< the last argument passes a pack on (`args...`): m_slots are the arguments in order, bound per instance
 };
 
 /// A name used in a function body that resolves nowhere (yet): if the same scope declares it afterwards, that is a use before its declaration.
@@ -358,6 +363,8 @@ private:
     [[nodiscard]] bool is_builtin_serialize(SymbolID name);          ///< `serialize` that no user function or variable replaces
     void check_serialize_call(const CallExpr* call);
     void check_reflection_intrinsic(const IntrinsicCallExpr* intrinsic);
+    void check_pack_length(const IntrinsicCallExpr* intrinsic);
+    void check_c_variadic_argument(const ExprNode* value, std::string_view display_name);   ///< what C's `...` can take   ///< `@len(args)` / `@len(Ts)` names a pack
     void check_slice(const IntrinsicCallExpr* intrinsic);   ///< `@slice<Base>(derived)`: the argument must derive from the type
     /// The type an intrinsic argument stands for: a type name (`Player`, `i32`) or the type of a value.
     [[nodiscard]] StaticType intrinsic_subject(const ExprNode* arg);

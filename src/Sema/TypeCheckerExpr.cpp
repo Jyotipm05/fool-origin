@@ -104,7 +104,11 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
 
     if (const auto* id = dynamic_cast<const IdentifierExpr*>(expr)) {
         if (const SymbolBinding* binding = lookup(id->m_identifier)) {
-            if (binding->m_is_moved) {
+            if (binding->m_is_pack) {
+                const std::string name = name_of(id->m_identifier);
+                m_diag.error(expr->m_span, "'" + name + "' is a pack of values, not one value: go through it with '@for (x in " + name + ")', count it with '@len(" + name +
+                                           ")' or pass it on with '" + name + "...'");
+            } else if (binding->m_is_moved) {
                 m_diag.error(expr->m_span, "use of moved value '" + name_of(id->m_identifier) + "'");
             }
             return;
@@ -118,6 +122,13 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
             // Resolves nowhere: if a variable of this name is declared further down this block, it is a use before its declaration.
             if (!m_unresolved.empty()) m_unresolved.back().push_back({id->m_identifier, expr->m_span});
             if (m_strict_names) m_diag.error(expr->m_span, "use of undeclared identifier '" + name_of(id->m_identifier) + "'");
+        }
+    } else if (const auto* spread = dynamic_cast<const SpreadExpr*>(expr)) {
+        const auto* id = dynamic_cast<const IdentifierExpr*>(spread->m_operand);
+        const SymbolBinding* pack = id != nullptr ? lookup(id->m_identifier) : nullptr;
+        if (pack == nullptr || !pack->m_is_pack) {
+            m_diag.error(spread->m_span, "only a pack parameter ('args: Ts...') is passed on with '...'");
+            if (pack == nullptr) check_expression(spread->m_operand);
         }
     } else if (const auto* match = dynamic_cast<const MatchExpr*>(expr)) {
         check_match_expression(match);
@@ -251,12 +262,40 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
             if (!list && (dynamic_cast<const IdentifierExpr*>(arg) != nullptr || dynamic_cast<const PathExpr*>(arg) != nullptr)) continue;
             check_expression(arg);
         }
+        if (intrinsic->m_type == nullptr && text_of(intrinsic->m_name) == "len") check_pack_length(intrinsic);
         if (intrinsic->m_type == nullptr && text_of(intrinsic->m_name) == "unreachable") {
             m_diag.error(intrinsic->m_span, "'@unreachable()' gives no value: it is a statement of its own ('@unreachable();') or the whole value of a match arm ('_ => @unreachable()')");
         }
         check_reflection_intrinsic(intrinsic);
         if (intrinsic->m_type != nullptr && text_of(intrinsic->m_name) == "slice") check_slice(intrinsic);
     }
+}
+
+void TypeCheckerPass2::check_c_variadic_argument(const ExprNode* value, std::string_view display_name) {
+    // C passes only scalars through `...`: an integer, a float, a bool or a pointer (a string literal is a `*const u8` there)
+    if (dynamic_cast<const StringLiteralExpr*>(value) != nullptr || dynamic_cast<const IntegerLiteralExpr*>(value) != nullptr ||
+        dynamic_cast<const FloatLiteralExpr*>(value) != nullptr || dynamic_cast<const BooleanLiteralExpr*>(value) != nullptr) {
+        return;
+    }
+    const StaticType type = infer_type(value);
+    using Kind = StaticType::Kind;
+    if (!type.known() || type.m_kind == Kind::Int || type.m_kind == Kind::Float || type.m_kind == Kind::Bool || type.m_kind == Kind::Pointer) return;
+    m_diag.error(value->m_span, "an argument for the '...' of the C function '" + std::string(display_name) + "' is an integer, a float, a bool or a pointer, not '" +
+                                describe(type) + "'");
+}
+
+void TypeCheckerPass2::check_pack_length(const IntrinsicCallExpr* intrinsic) {
+    // `@len(args)` or `@len(Ts)`: how many values the pack holds, a constant of each instance
+    const auto* id = intrinsic->m_args.size() == 1 ? dynamic_cast<const IdentifierExpr*>(intrinsic->m_args[0]) : nullptr;
+    bool pack = false;
+    if (id != nullptr) {
+        if (const SymbolBinding* binding = lookup(id->m_identifier)) {
+            pack = binding->m_is_pack;
+        } else if (m_current_fn != nullptr) {
+            for (const GenericParam& param : m_current_fn->m_type_params) pack = pack || (param.m_pack && param.m_name == id->m_identifier);
+        }
+    }
+    if (!pack) m_diag.error(intrinsic->m_span, "'@len' takes a pack: a pack parameter ('@len(args)') or a type pack ('@len(Ts)')");
 }
 
 void TypeCheckerPass2::check_slice(const IntrinsicCallExpr* intrinsic) {
@@ -534,6 +573,33 @@ void TypeCheckerPass2::bind_arguments(const FunctionDeclNode* fn, const CallExpr
     bool seen_label = false;
     size_t next_positional = 0;
     bool reported_too_many = false;
+    // `fn log<Ts...>(level: i32, args: Ts...)`: the arguments after the fixed parameters are the values of the pack
+    const bool has_pack = !params.empty() && params.back().m_pack;
+    const size_t fixed = has_pack ? params.size() - 1 : params.size();
+    std::vector<size_t> pack_sources;   // the values of the pack, or the arguments after the parameters of a C variadic function
+
+    if (!call->m_args.empty() && dynamic_cast<const SpreadExpr*>(call->m_args.back().m_expr) != nullptr) {
+        // `f(a, rest...)`: how many values `rest` holds is known per instance, so the arguments are bound there, by position
+        for (const CallArg& arg : call->m_args) {
+            if (arg.m_label != INVALID_SYMBOL_ID) m_diag.error(arg.m_span, "a call that passes a pack on ('args...') takes its arguments by position, without labels");
+        }
+        if (m_diag.error_count() != errors_before || m_resolved_call_index.contains(call)) return;
+        ResolvedCall resolved;
+        resolved.m_call = call;
+        resolved.m_callee = fn;
+        resolved.m_display = std::string(display_name);
+        resolved.m_receiver = receiver;
+        resolved.m_spread = true;
+        for (size_t k = 0; k < call->m_args.size(); ++k) {
+            ResolvedArgument slot;
+            slot.m_source_index = k;
+            slot.m_value = call->m_args[k].m_expr;
+            resolved.m_slots.push_back(slot);
+        }
+        m_resolved_call_index.emplace(call, m_resolved_calls.size());
+        m_resolved_calls.push_back(std::move(resolved));
+        return;
+    }
 
     for (size_t arg_index = 0; arg_index < call->m_args.size(); ++arg_index) {
         const CallArg& arg = call->m_args[arg_index];
@@ -541,6 +607,11 @@ void TypeCheckerPass2::bind_arguments(const FunctionDeclNode* fn, const CallExpr
             if (seen_label) {
                 m_diag.error(arg.m_span, "positional argument cannot follow a named argument in call to '" +
                                          std::string(display_name) + "'");
+                continue;
+            }
+            if ((has_pack || fn->m_c_variadic) && next_positional >= fixed) {
+                pack_sources.push_back(arg_index);
+                if (fn->m_c_variadic) check_c_variadic_argument(arg.m_expr, display_name);
                 continue;
             }
             if (next_positional >= params.size()) {
@@ -561,6 +632,8 @@ void TypeCheckerPass2::bind_arguments(const FunctionDeclNode* fn, const CallExpr
             }
             if (index == params.size()) {
                 m_diag.error(arg.m_span, "'" + std::string(display_name) + "' has no parameter named '" + name_of(arg.m_label) + "'");
+            } else if (params[index].m_pack) {
+                m_diag.error(arg.m_span, "the pack parameter '" + name_of(arg.m_label) + "' takes its values by position, without a label");
             } else if (filled[index]) {
                 m_diag.error(arg.m_span, "multiple values for parameter '" + name_of(arg.m_label) + "' in call to '" +
                                          std::string(display_name) + "'");
@@ -571,7 +644,11 @@ void TypeCheckerPass2::bind_arguments(const FunctionDeclNode* fn, const CallExpr
         }
     }
 
-    for (size_t i = 0; i < params.size(); ++i) {
+    if (has_pack && pack_sources.size() > MAX_PACK_SIZE) {
+        m_diag.error(call->m_span, "'" + std::string(display_name) + "' is given " + std::to_string(pack_sources.size()) + " values for its pack; a pack holds at most " +
+                                   std::to_string(MAX_PACK_SIZE));
+    }
+    for (size_t i = 0; i < fixed; ++i) {
         if (!filled[i] && params[i].m_default_value == nullptr) {
             m_diag.error(call->m_span, "missing argument for parameter '" + name_of(params[i].m_name) +
                                        "' in call to '" + std::string(display_name) + "'");
@@ -598,7 +675,7 @@ void TypeCheckerPass2::bind_arguments(const FunctionDeclNode* fn, const CallExpr
     resolved.m_callee = fn;
     resolved.m_display = std::string(display_name);
     resolved.m_receiver = receiver;
-    for (size_t i = 0; i < params.size(); ++i) {
+    for (size_t i = 0; i < fixed; ++i) {
         ResolvedArgument slot;
         if (filled[i]) {
             slot.m_source_index = source_of[i];
@@ -607,6 +684,12 @@ void TypeCheckerPass2::bind_arguments(const FunctionDeclNode* fn, const CallExpr
             slot.m_is_default = true;
             slot.m_value = params[i].m_default_value;
         }
+        resolved.m_slots.push_back(slot);
+    }
+    for (const size_t source : pack_sources) {
+        ResolvedArgument slot;
+        slot.m_source_index = source;
+        slot.m_value = call->m_args[source].m_expr;
         resolved.m_slots.push_back(slot);
     }
     m_resolved_call_index.emplace(call, m_resolved_calls.size());

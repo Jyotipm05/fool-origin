@@ -1,0 +1,15 @@
+// expect-exit: 42
+// Variadic generics of another package: a pack with an interface bound, `@len`, and first/rest recursion, instantiated here.
+#import @pack:kit;
+
+class Coin: kit::Scored {
+    pub value: i64;
+    pub fn score(this &const self) -> i64 { return self.value; }
+}
+
+fn main() -> i32 {
+    var a = kit::total(Coin { value: 10 }, Coin { value: 20 });   // 30
+    var b = kit::count(1, 2.5, true);                              // 3
+    var c = kit::add_all(1, 2, 3, 3);                              // 9
+    return (a as i32) + (b as i32) + (c as i32);   // 30 + 3 + 9 = 42
+}

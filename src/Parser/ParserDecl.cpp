@@ -575,9 +575,7 @@ void Parser::parse_macro_definition(bool is_pub, size_t begin, bool is_pkg, bool
             error(kind.m_span, "unknown macro argument kind '" + std::string(StringInterner::get().resolve(kind.m_symbol_id)) +
                                "' (expr, stmt, block, type, ident, path, literal, item, tokens or nested)");
         }
-        if (check(TokenKind::DotDot) && peek().m_kind == TokenKind::Dot) {
-            advance();
-            advance();
+        if (match(TokenKind::DotDotDot)) {
             param.m_arity = MacroArity::Many;
         } else if (match(TokenKind::Question)) {
             param.m_arity = MacroArity::Optional;
@@ -1219,6 +1217,14 @@ void Parser::parse_parameters(FunctionDeclNode* fn) {
     }
 
     while (!check(TokenKind::CloseParen) && !is_at_end()) {
+        if (check(TokenKind::DotDotDot)) {
+            // `@extern fn printf(fmt: *const u8, ...)`: C's own variadic arguments (the checker allows them only there)
+            const SourceSpan dots = current().m_span;
+            advance();
+            fn->m_c_variadic = true;
+            if (!check(TokenKind::CloseParen)) error(dots, "'...' ends the parameter list");
+            break;
+        }
         ParameterDecl param;
         param.m_span.m_start = current().m_span.m_start;
         param.m_is_const = match(TokenKind::KwConst);   // `const p: *T`: the parameter itself (its address) cannot be reassigned
@@ -1228,6 +1234,7 @@ void Parser::parse_parameters(FunctionDeclNode* fn) {
         consume(TokenKind::Colon, "Expected ':' after parameter name");
         param.m_type = parse_type();
         if (param.m_type == nullptr) break;
+        param.m_pack = match(TokenKind::DotDotDot);
         if (match(TokenKind::Equal)) {
             param.m_default_value = parse_expression();
             if (param.m_default_value == nullptr) break;
@@ -1235,6 +1242,54 @@ void Parser::parse_parameters(FunctionDeclNode* fn) {
         param.m_span.m_end = previous_end();
         fn->m_params.push_back(param);
         if (!match(TokenKind::Comma)) break;
+    }
+    check_pack_parameters(fn);
+}
+
+namespace {
+
+/// Whether the type names `name` anywhere in it (`Ts`, `&const Ts`, `Box<Ts>`).
+bool type_names(const TypeNode* type, SymbolID name) {
+    if (type == nullptr) return false;
+    if (type->m_kind == TypeNodeKind::Path && type->m_path.size() == 1 && type->m_path[0] == name) return true;
+    for (const GenericArg& arg : type->m_generic_args) {
+        if (type_names(arg.m_type, name)) return true;
+    }
+    for (const TypeNode* param : type->m_param_types) {
+        if (type_names(param, name)) return true;
+    }
+    return type_names(type->m_inner, name);
+}
+
+}  // namespace
+
+void Parser::check_pack_parameters(FunctionDeclNode* fn) {
+    SymbolID pack = INVALID_SYMBOL_ID;
+    for (const GenericParam& param : fn->m_type_params) {
+        if (param.m_pack && pack == INVALID_SYMBOL_ID) pack = param.m_name;
+    }
+    bool has_pack_param = false;
+    for (size_t i = 0; i < fn->m_params.size(); ++i) {
+        const ParameterDecl& param = fn->m_params[i];
+        const std::string name(StringInterner::get().resolve(param.m_name));
+        if (!param.m_pack) {
+            if (pack != INVALID_SYMBOL_ID && type_names(param.m_type, pack)) {
+                error(param.m_span, "'" + name + "' names the type pack '" + std::string(StringInterner::get().resolve(pack)) + "', which only the pack parameter can: write '" + name + ": ..." + "...'");
+            }
+            continue;
+        }
+        has_pack_param = true;
+        if (i + 1 != fn->m_params.size()) error(param.m_span, "the pack parameter '" + name + "' is always the last parameter");
+        if (param.m_default_value != nullptr) error(param.m_span, "the pack parameter '" + name + "' has no default: it holds the values the call gives");
+        if (fn->m_c_variadic) error(param.m_span, "a function has either a pack parameter or C's '...', not both");
+        if (pack == INVALID_SYMBOL_ID || !type_names(param.m_type, pack)) {
+            error(param.m_span, "'" + name + "' takes several values, so its type is a type pack: write '<Ts...>' and '" + name +
+                                ": Ts...' (values of one type are passed as a 'Span<T>' or an 'InitList<T>')");
+        }
+    }
+    if (pack != INVALID_SYMBOL_ID && !has_pack_param) {
+        error(current().m_span, "the type pack '" + std::string(StringInterner::get().resolve(pack)) + "' needs a parameter that holds its values, e.g. 'args: " +
+                          std::string(StringInterner::get().resolve(pack)) + "...' as the last parameter");
     }
 }
 
@@ -1276,7 +1331,7 @@ FunctionDeclNode* Parser::parse_function(bool is_async) {
             fn->m_owner_args = std::move(args);
         } else {
             m_cursor = save;
-            fn->m_type_params = parse_generic_params();
+            fn->m_type_params = parse_generic_params(true);
         }
     }
 
@@ -1329,6 +1384,7 @@ void Parser::parse_forwarding_body(FunctionDeclNode* fn) {
     }
     for (const CallArg& arg : call->m_args) {
         const ExprNode* value = arg.m_expr;
+        if (const auto* spread = dynamic_cast<const SpreadExpr*>(value)) value = spread->m_operand;   // `rest...`: the pack, passed on whole
         // `-5` and `-1.5` are literals; `-s` is an expression
         if (const auto* negated = dynamic_cast<const UnaryExpr*>(value); negated != nullptr && negated->m_op == TokenKind::Minus &&
                                                                          (dynamic_cast<const IntegerLiteralExpr*>(negated->m_operand) != nullptr ||
@@ -1764,6 +1820,7 @@ ConstraintNode* Parser::parse_constraint_unary() {
         Token name = consume(TokenKind::Identifier, "Expected an interface or a ruleset after ':'");
         node->m_name = unaliased(name.m_symbol_id, name.m_span);
         if (check(TokenKind::Less)) node->m_args = parse_generic_args();
+        node->m_each = match(TokenKind::DotDotDot);   // `Ts: Shape...`: for every type of the pack
         node->m_span = span_from(start);
         return node;
     }
@@ -1777,6 +1834,7 @@ ConstraintNode* Parser::parse_constraint_unary() {
             return nullptr;
         }
         node->m_args = parse_generic_args();
+        node->m_each = match(TokenKind::DotDotDot);   // `Implements<Ts, Shape>...`: for every type of the pack
         node->m_span = span_from(start);
         return node;
     }
@@ -2591,6 +2649,39 @@ StmtNode* Parser::parse_for() {
     return stmt;
 }
 
+/// Whether the expression asks for the size of a pack (`@len(args)`), somewhere in its operators.
+bool Parser::mentions_pack_length(const ExprNode* expr) {
+    if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(expr)) return intrinsic->m_type == nullptr && StringInterner::get().resolve(intrinsic->m_name) == "len";
+    if (const auto* binary = dynamic_cast<const BinaryExpr*>(expr)) return mentions_pack_length(binary->m_lhs) || mentions_pack_length(binary->m_rhs);
+    if (const auto* unary = dynamic_cast<const UnaryExpr*>(expr)) return mentions_pack_length(unary->m_operand);
+    return false;
+}
+
+StmtNode* Parser::parse_pack_for_stmt() {
+    SourceLocation start = current().m_span.m_start;
+    advance(); // '@'
+    advance(); // 'for'
+    auto* stmt = m_arena.create<PackForStmt>();
+    consume(TokenKind::OpenParen, "Expected '(' after '@for', e.g. '@for (x in args) { ... }'");
+    const Token name = consume(TokenKind::Identifier, "Expected the name of each value after '@for ('");
+    stmt->m_var = name.m_symbol_id;
+    if (!check(TokenKind::KwIn)) {
+        error_here("Expected 'in' and a pack after the name, e.g. '@for (x in args) { ... }'");
+        synchronize_statement();
+        return nullptr;
+    }
+    advance();
+    const Token pack = consume(TokenKind::Identifier, "Expected the pack parameter to go through after 'in'");
+    stmt->m_pack = pack.m_symbol_id;
+    stmt->m_pack_span = pack.m_span;
+    consume(TokenKind::CloseParen, "Expected ')' after the pack of '@for'");
+    BlockStmt* body = parse_block();
+    if (body == nullptr) return nullptr;
+    stmt->m_statements = std::move(body->m_statements);
+    stmt->m_span = span_from(start);
+    return stmt;
+}
+
 /// Function-body form: `@if cond { ... } @elif cond { ... } @else { ... }`
 StmtNode* Parser::parse_conditional_stmt() {
     SourceLocation start = current().m_span.m_start;
@@ -2621,6 +2712,14 @@ StmtNode* Parser::parse_conditional_stmt() {
             if (branch.m_condition == nullptr) {
                 synchronize_statement();
                 return nullptr;
+            }
+            if (mentions_pack_length(branch.m_condition)) {
+                // `@if (@len(rest) > 0)`: the size of a pack is known in each instance, so the branch is chosen there, like `@if Hashable<T>`
+                auto* constraint = m_arena.create<ConstraintNode>(ConstraintKind::Expr);
+                constraint->m_expr = branch.m_condition;
+                constraint->m_span = branch.m_condition->m_span;
+                branch.m_constraint = constraint;
+                branch.m_condition = nullptr;
             }
         }
         BlockStmt* body = parse_block();
@@ -2702,6 +2801,7 @@ StmtNode* Parser::parse_statement() {
         case TokenKind::At: {
             const Token& next = peek();
             if (next.m_kind == TokenKind::KwIf) return parse_conditional_stmt();
+            if (next.m_kind == TokenKind::KwFor) return parse_pack_for_stmt();
             if (next.m_kind == TokenKind::KwElse ||
                 (next.m_kind == TokenKind::Identifier && next.m_raw_lexeme == "elif")) {
                 error_here("'@" + std::string(next.m_raw_lexeme) + "' without a preceding '@if'");

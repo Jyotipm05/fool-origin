@@ -1,0 +1,53 @@
+// Variadic generics whose instances cannot be made: a value of the pack that does not meet the bound (the message names its
+// position in the pack), and a pack that grows on each call until it passes the limit.
+
+interface Scored {
+    fn score(this &const self) -> i64;
+}
+
+class Coin: Scored {
+    pub value: i64;
+    pub fn score(this &const self) -> i64 { return self.value; }
+}
+
+class Plain {
+    pub n: i64;
+}
+
+ruleset Weighed<T> {
+    requires (t: &const T) {
+        t.weight() -> i64;
+    }
+}
+
+fn total<Ts: Scored...>(items: Ts...) -> i64 {
+    var sum: i64 = 0;
+    @for (item in items) {
+        sum = sum + item.score();
+    }
+    return sum;
+}
+
+fn heaviest<Ts...>(items: Ts...) -> i64 requires Weighed<Ts>... {
+    return 0;
+}
+
+fn grow<Ts...>(args: Ts...) -> usize {
+    return grow(1, args...);
+}
+
+fn not_scored() -> i64 {
+    return total(Coin { value: 1 }, Plain { n: 2 });
+}
+
+fn not_weighed() -> i64 {
+    return heaviest(Plain { n: 2 });
+}
+
+fn grows() -> usize {
+    return grow();
+}
+
+fn scored() -> i64 {
+    return total(Coin { value: 1 }, Coin { value: 2 });
+}

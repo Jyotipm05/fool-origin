@@ -257,6 +257,7 @@ void Lowerer::lower_global_initializers(const std::vector<const VarDeclNode*>& o
     m_module.m_functions.push_back(std::move(fn));
     m_fn = &m_module.m_functions.back();
     m_retypes.clear();
+    m_pack.reset();
     lower_attempts(Bindings{}, [&] {
         m_fn->m_return = void_type();
         push_scope();
@@ -306,6 +307,7 @@ void Lowerer::lower_pending_lambda(const PendingLambda& pending) {
     m_checker = pending.m_checker;
     m_pass0 = pending.m_pass0;
     m_retypes.clear();
+    m_pack.reset();   // a lambda does not see the pack of the function it is written in
     lower_attempts(pending.m_subst, [&] {
         const FunctionDeclNode* decl = pending.m_lambda->m_function;
         {
@@ -360,8 +362,19 @@ void Lowerer::lower_body(const FunctionDeclNode* decl, const ClassDeclNode* owne
             default: declare(decl->m_receiver.m_self_name, view(TypeKind::Reference, false, self_type), true, true); break;
         }
     }
+    m_pack.reset();
     for (const ParameterDecl& param : decl->m_params) {
         const SignatureScope signature(*this, decl, signature_self);
+        if (const GenericParam* types = type_pack_of(decl); param.m_pack && types != nullptr) {
+            // `args: Ts...` is one parameter per value of the pack: `args#0: Ts#0`, `args#1: Ts#1`, ...
+            PackInfo pack;
+            pack.m_values = param.m_name;
+            pack.m_types = types->m_name;
+            pack.m_size = pack_size(types->m_name);
+            for (size_t k = 0; k < pack.m_size; ++k) declare(pack_element(param.m_name, k), lower_type(pack_element_type(param.m_type, types->m_name, k)), true, true);
+            m_pack = pack;
+            continue;
+        }
         const TypeId type = lower_type(param.m_type);
         declare(param.m_name, type, true, true);
     }

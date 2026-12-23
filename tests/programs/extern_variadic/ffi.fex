@@ -1,0 +1,3 @@
+// C's own variadic function, declared with `...`: the extra arguments are passed the way the target's C ABI passes variadic ones.
+@extern("C", link_name = "snprintf")
+pub fn c_snprintf(buffer: *u8, size: usize, format: *const u8, ...) -> i32;
