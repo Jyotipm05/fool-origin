@@ -8,7 +8,7 @@
 fn main() -> i32 {
     var a = kit::Stack<i32>::of(2).top;                 // 2
     var b = alt::Stack<i32>::of(3).top;                 // 30: alt's Stack
-    var c: kit::Stack<i64> = kit::Stack<i64> { top: 4 };
+    var c: kit::Stack<i64> = kit::Stack<i64> { .top = 4 };
     var d = kit::twice<i64>(5);                         // 10
     var e = kit::get_or(kit::Opt<i32>::Some(1), 9);     // 1
     var f = kit::get_or(kit::Opt<i32>::None, 4);        // 4

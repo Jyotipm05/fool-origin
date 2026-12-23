@@ -576,7 +576,9 @@ std::string TypeCheckerPass2::conversion_error(const StaticType& to, const Stati
 }
 
 void TypeCheckerPass2::check_assignable(const StaticType& to, const ExprNode* value, std::string_view what) {
-    if (value == nullptr || !to.known()) return;
+    if (value == nullptr) return;
+    if (!to.is_view()) check_pinned_move(value, what);
+    if (!to.known()) return;
     const std::string reason = conversion_error(to, infer_type(value));
     if (!reason.empty()) m_diag.error(value->m_span, reason + " in " + std::string(what));
 }

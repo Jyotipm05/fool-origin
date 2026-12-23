@@ -7,7 +7,7 @@ pub fn make() -> Counter {
 }
 
 fn Counter::start(secret: i32) -> Counter {
-    return Counter { n: 0, secret: secret };
+    return Counter { .n = 0, .secret = secret };
 }
 
 fn Counter::hidden(this &self) -> i32 {

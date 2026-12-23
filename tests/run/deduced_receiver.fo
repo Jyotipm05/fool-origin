@@ -19,7 +19,7 @@ class Bag {
 
 impl Bag {
     fn create() -> Bag {
-        return Bag { items: Vec<i32>::create() };
+        return Bag { .items = Vec<i32>::create() };
     }
 
     fn add(value: i32) {

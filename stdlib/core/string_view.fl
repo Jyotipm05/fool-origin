@@ -1,6 +1,6 @@
 impl StringView {
     fn fromRaw(raw: *const char8, len: usize) -> StringView {
-        return StringView { bytes: raw, length: len };
+        return StringView { .bytes = raw, .length = len };
     }
 
     fn len() -> usize {

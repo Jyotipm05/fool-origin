@@ -68,7 +68,7 @@ fn main() -> i32 {
     }
     if (live != 0) { bad = bad + 1; }
     {
-        var h: Holder = Holder { slot: find(8) };
+        var h: Holder = Holder { .slot = find(8) };
         if (live != 1) { bad = bad + 1; }
     }
     if (live != 0) { bad = bad + 1; }

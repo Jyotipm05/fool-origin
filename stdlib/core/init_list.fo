@@ -1,7 +1,7 @@
 /*
    The values of a `{ a, b, c }` list, on their way to the constructor that takes them:
 
-       pub ctor list(this &out self, items: InitList<T>);      // `Type { a, b, c }` calls it
+       pub ctor ~From<InitList<T>>(this &out self, items: InitList<T>);      // `Type { a, b, c }` calls it
 
    Only the compiler makes an `InitList`. The values are moved into it, and `take` moves them out again, first to last, so nothing is
    copied; values nobody took are dropped with the list. The list lives in the frame of the function that wrote the braces: use it up in

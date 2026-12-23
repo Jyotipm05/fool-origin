@@ -87,17 +87,17 @@ fn expect(ok: bool) {
 }
 
 fn main() -> i32 {
-    var rope: Rope = Rope { size: 7 };
-    var square: Square = Square { size: 3 };
+    var rope: Rope = Rope { .size = 7 };
+    var square: Square = Square { .size = 3 };
     expect(length_of(&rope) == 7);
     expect(describe(&square) == 12);
     expect(weigh(&rope) == 21);
     expect(weigh(&square) == -1);
     expect(is_small(&square));
 
-    var heavy: Holder<Rope> = Holder<Rope> { value: rope, cached: 100 };
+    var heavy: Holder<Rope> = Holder<Rope> { .value = rope, .cached = 100 };
     expect(heavy.heavy() == 121);
-    var light: Holder<Square> = Holder<Square> { value: square };   /* no `cached`: Square is not Big */
+    var light: Holder<Square> = Holder<Square> { .value = square };   /* no `cached`: Square is not Big */
     expect(light.get().size == 3);
     expect(@size_of<Holder<Square>>() == 8);
     expect(@size_of<Holder<Rope>>() == 16);

@@ -41,7 +41,7 @@ class Slot<K: Coded> {
 }
 
 fn Slot::make(key: K) -> Slot<K> {
-    return Slot<K> { key: key, hits: 0 };
+    return Slot<K> { .key = key, .hits = 0 };
 }
 
 fn Slot::code(this &const self) -> u64 {
@@ -67,22 +67,22 @@ fn widen<T, U>(x: T) -> U {
 
 fn main() -> i32 {
     var bad: i32 = 0;
-    var p: Point = Point { x: 1, y: 2 };
-    var n: Number = Number { value: 7 };
+    var p: Point = Point { .x = 1, .y = 2 };
+    var n: Number = Number { .value = 7 };
     if (hash_of(&p) != 33) { bad = bad + 1; }
     if (hash_of(&n) != 14) { bad = bad + 1; }
     if (p.hash() != 33) { bad = bad + 1; }                      /* the functions of an interface are ordinary methods */
     if (p.scale(4) != 12) { bad = bad + 1; }
     var slot: Slot<Point> = Slot<Point>::make(p);
     if (slot.code() != 34) { bad = bad + 1; }
-    var count: Slot<Number> = Slot<Number>::make(Number { value: 5 });
+    var count: Slot<Number> = Slot<Number>::make(Number { .value = 5 });
     if (count.code() != 11) { bad = bad + 1; }
     if (zero<i64>() != 0) { bad = bad + 1; }
     var big: i64 = widen<i32, i64>(40);
     if (big != 40) { bad = bad + 1; }
-    var h: Holder<i32> = Holder<i32> { value: 5, extra: Plain { marker: 9 } };
+    var h: Holder<i32> = Holder<i32> { .value = 5, .extra = Plain { .marker = 9 } };
     if (h.value + h.extra.marker != 14) { bad = bad + 1; }
-    var g: Holder<i32, i64> = Holder<i32, i64> { value: 1, extra: 2 };
+    var g: Holder<i32, i64> = Holder<i32, i64> { .value = 1, .extra = 2 };
     if (g.value + (g.extra as i32) != 3) { bad = bad + 1; }
     return bad;
 }

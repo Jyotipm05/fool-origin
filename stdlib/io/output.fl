@@ -7,15 +7,15 @@ constx BUFFER_LIMIT: usize = 4096;
 
 impl Output {
     fn stdout(mode: OutputMode) -> Output {
-        return Output { target: OutputTarget::Stdout, mode: mode, file: File::none(), buffer: String::create() };
+        return Output { .target = OutputTarget::Stdout, .mode = mode, .file = File::none(), .buffer = String::create() };
     }
 
     fn stderr(mode: OutputMode) -> Output {
-        return Output { target: OutputTarget::Stderr, mode: mode, file: File::none(), buffer: String::create() };
+        return Output { .target = OutputTarget::Stderr, .mode = mode, .file = File::none(), .buffer = String::create() };
     }
 
     fn toFile(path: StringView, mode: OutputMode, file_mode: FileMode) -> Output {
-        return Output { target: OutputTarget::Destination, mode: mode, file: File::open(path, file_mode), buffer: String::create() };
+        return Output { .target = OutputTarget::Destination, .mode = mode, .file = File::open(path, file_mode), .buffer = String::create() };
     }
 
     fn isOpen() -> bool {

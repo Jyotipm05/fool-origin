@@ -50,18 +50,18 @@ fn growing_deallocate(state: *u8, block: *u8, bytes: usize, alignment: usize) {
 var current_resource: ResourceRef = ResourceRef::global();
 
 fn ResourceRef::global() -> ResourceRef {
-    return ResourceRef { state: @reinterpret_cast<*u8>(0), allocateFn: global_allocate, reallocateFn: global_reallocate,
-                         deallocateFn: global_deallocate };
+    return ResourceRef { .state = @reinterpret_cast<*u8>(0), .allocateFn = global_allocate, .reallocateFn = global_reallocate,
+                         .deallocateFn = global_deallocate };
 }
 
 fn ResourceRef::arena(target: &ArenaAllocator) -> ResourceRef {
-    return ResourceRef { state: @reinterpret_cast<*u8>(target), allocateFn: arena_allocate, reallocateFn: arena_reallocate,
-                         deallocateFn: arena_deallocate };
+    return ResourceRef { .state = @reinterpret_cast<*u8>(target), .allocateFn = arena_allocate, .reallocateFn = arena_reallocate,
+                         .deallocateFn = arena_deallocate };
 }
 
 fn ResourceRef::growingArena(target: &GrowingArena) -> ResourceRef {
-    return ResourceRef { state: @reinterpret_cast<*u8>(target), allocateFn: growing_allocate, reallocateFn: growing_reallocate,
-                         deallocateFn: growing_deallocate };
+    return ResourceRef { .state = @reinterpret_cast<*u8>(target), .allocateFn = growing_allocate, .reallocateFn = growing_reallocate,
+                         .deallocateFn = growing_deallocate };
 }
 
 fn defaultResource() -> ResourceRef {

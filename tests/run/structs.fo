@@ -25,7 +25,7 @@ class Counter {
 }
 
 fn make(x: i32, y: i32) -> Point {
-    return Point { x: x, y: y };
+    return Point { .x = x, .y = y };
 }
 
 fn manhattan(a: Point, b: Point) -> i32 {
@@ -67,8 +67,8 @@ fn main() -> i32 {
     put_number(p.y);
     put_char(10);
 
-    const seg: Segment = Segment { from: make(0, 0), to: make(2, 3), weight: 3 };
-    var counter: Counter = Counter { count: 2, step: 5 };
+    const seg: Segment = Segment { .from = make(0, 0), .to = make(2, 3), .weight = 3 };
+    var counter: Counter = Counter { .count = 2, .step = 5 };
     bump(&counter);
     bump(&counter);
     put_number(length(seg) + @static_cast<i32>(counter.count) - 12 + 2);

@@ -17,7 +17,7 @@ impl Counter {
     }
 
     fn start() -> Counter {
-        return Counter { total: 0 };
+        return Counter { .total = 0 };
     }
 
     fn bump(this &const self) {                 // expect-error: declaration of 'Counter::bump' this &const self() -> void does not match its earlier declaration

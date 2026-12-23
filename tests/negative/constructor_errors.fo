@@ -93,7 +93,7 @@ impl Gauge {
 
 fn main() -> i32 {
     var built: Gauge = Gauge::ok(1, 5);
-    var literal: Gauge = Gauge { low: 1, high: 2 };         // expect-error: 'Gauge' is built by its constructors (ok, forgets, reads_early, uses_self, twice, returns_early, with_value, in_loop, in_branch, whole_after), not by a '{ ... }' literal
+    var literal: Gauge = Gauge { .low = 1, .high = 2 };         // expect-error: 'Gauge' is built by its constructors (ok, forgets, reads_early, uses_self, twice, returns_early, with_value, in_loop, in_branch, whole_after), not by braces
     var wrong: Gauge = built.ok(1, 2);                      // expect-error: 'Gauge::ok' is a constructor: write 'Gauge::ok(...)' to build a new object
     return built.width();
 }

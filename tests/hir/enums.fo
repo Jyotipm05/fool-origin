@@ -46,5 +46,5 @@ fn shapes(side: f32) {
 }
 
 fn job() -> Job {
-    return Job { mode: Mode::Append, priority: 3 };
+    return Job { .mode = Mode::Append, .priority = 3 };
 }

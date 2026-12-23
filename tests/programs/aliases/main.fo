@@ -24,7 +24,7 @@ fn main() -> i32 {
     if (lib_limit != 7) { failures = failures + 1; }
     lib_limit = lib_limit + 1;
     if (lib_limit != 8) { failures = failures + 1; }
-    var p: Pt = Pt { x: 3, y: 4 };
+    var p: Pt = Pt { .x = 3, .y = 4 };
     if (p.x + p.y != 7) { failures = failures + 1; }
     var o: Pt = origin();                                                  /* `origin` is not renamed, its result type is */
     if (o.x != 0 || untouched() != 5) { failures = failures + 1; }

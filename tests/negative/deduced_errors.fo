@@ -33,8 +33,8 @@ impl Cell {
 
 fn main() -> i32 {
     var data: i32 = 1;
-    var mutable: Cell = Cell { value: 0, cells: &data };
-    const frozen: Cell = Cell { value: 0, cells: &data };
+    var mutable: Cell = Cell { .value = 0, .cells = &data };
+    const frozen: Cell = Cell { .value = 0, .cells = &data };
 
     *mutable.at(0) = 5;
     var ok: &i32 = mutable.at(0);

@@ -24,7 +24,7 @@ pub fn same<T>(x: T) -> T {
 }
 
 pub fn tagged<T>(x: T) -> i32 {
-    var t: Tag = Tag { id: 4 };
+    var t: Tag = Tag { .id = 4 };
     bump();
     return secret(t) + calls;
 }
@@ -50,5 +50,5 @@ fn Box<T>::put(this &self, item: T) {
 }
 
 fn Box<T>::make(item: T) -> Box<T> {
-    return Box<T> { item: item };
+    return Box<T> { .item = item };
 }

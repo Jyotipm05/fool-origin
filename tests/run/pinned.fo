@@ -1,0 +1,58 @@
+/*
+   Run test: a @pinned type is built in place by its constructor, so a pointer into itself stays valid, also for a pinned field that
+   the owner's constructor builds; it is used through references.
+*/
+// expect-exit: 0
+
+var failures: i32 = 0;
+
+fn expect(ok: bool) {
+    if (!ok) {
+        failures = failures + 1;
+    }
+}
+
+@pinned
+class Cell {
+    priv value: i64;
+    priv here: *i64;                     // points at `value`
+    pub ctor make(this &out self, value: i64) {
+        self.value = value;
+        self.here = &self.value;
+    }
+    pub fn intact(this &const self) -> bool { return @reinterpret_cast<usize>(self.here) == @reinterpret_cast<usize>(&self.value); }
+    pub fn get(this &const self) -> i64 { return *self.here; }
+    pub fn set(this &self, value: i64) { *self.here = value; }
+}
+
+@pinned
+class Pair {
+    pub left: Cell;
+    pub right: Cell;
+    pub ctor make(this &out self, a: i64, b: i64) {
+        self.left = Cell::make(a);
+        self.right = Cell::make(b);
+    }
+}
+
+fn bump(cell: &Cell) {
+    cell.set(cell.get() + 1);
+}
+
+fn read(cell: &const Cell) -> i64 {
+    return cell.get();
+}
+
+fn main() -> i32 {
+    var a = Cell::make(5);
+    expect(a.intact() && a.get() == 5);
+    var b: Cell = Cell::make(6);
+    expect(b.intact());
+    bump(&a);
+    expect(read(&a) == 6);
+
+    var p = Pair::make(1, 2);
+    expect(p.left.intact() && p.right.intact());
+    expect(p.left.get() + p.right.get() == 3);
+    return failures;
+}

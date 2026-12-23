@@ -18,7 +18,7 @@ fn spawn_unit(x: i32, y: i32, team: i32, hp: i32 = 100) -> i32 {
 }
 
 fn caller() {
-    var squad = Squad { size: 0 };
+    var squad = Squad { .size = 0 };
     spawn_unit(x = 10, y = 20, team = 1);
     spawn_unit(team = 2, y = 5, x = 4, hp = 50);
     spawn_unit(1, 2, team = 3);

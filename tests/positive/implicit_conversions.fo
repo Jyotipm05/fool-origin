@@ -67,7 +67,7 @@ fn conversions() {
     takes_const_view(view);
     takes_const_view(&target);
     bump(&target);
-    var point = Point { x: from_i8, y: 2 };
+    var point = Point { .x = from_i8, .y = 2 };
     var copy: Point = point;
     return;
 }

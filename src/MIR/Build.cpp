@@ -67,6 +67,7 @@ public:
         m_fn.m_is_instance = m_source.m_is_instance;
         m_fn.m_is_lambda = m_source.m_is_lambda;
         m_fn.m_param_count = m_source.m_param_count;
+        m_fn.m_ctor_self = m_source.m_ctor_self;
         m_fn.m_return = m_source.m_return;
         m_fn.m_lowered = true;
         for (const hir::Local& local : m_source.m_locals) {

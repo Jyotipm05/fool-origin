@@ -16,7 +16,7 @@ fn find(id: i32) -> Entity? {
 }
 
 fn make() -> Entity? {
-    return Entity { id: 1 };          // `next` is optional and defaults to null
+    return Entity { .id = 1 };          // `next` is optional and defaults to null
 }
 
 fn plain(e: Entity) {
@@ -89,14 +89,14 @@ fn loops(head: Entity?) -> i32 {
 }
 
 fn from_plain() -> i32 {
-    var e: Entity? = Entity { id: 7 };  // initialised with a value: usable at once
+    var e: Entity? = Entity { .id = 7 };  // initialised with a value: usable at once
     return e.id;
 }
 
 fn assign_value(flag: bool) -> i32 {
     var e: Entity? = null;
     if (flag) {
-        e = Entity { id: 2 };
+        e = Entity { .id = 2 };
         return e.id;
     }
     return 0;

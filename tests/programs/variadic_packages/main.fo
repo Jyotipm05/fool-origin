@@ -8,7 +8,7 @@ class Coin: kit::Scored {
 }
 
 fn main() -> i32 {
-    var a = kit::total(Coin { value: 10 }, Coin { value: 20 });   // 30
+    var a = kit::total(Coin { .value = 10 }, Coin { .value = 20 });   // 30
     var b = kit::count(1, 2.5, true);                              // 3
     var c = kit::add_all(1, 2, 3, 3);                              // 9
     return (a as i32) + (b as i32) + (c as i32);   // 30 + 3 + 9 = 42

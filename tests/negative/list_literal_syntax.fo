@@ -3,8 +3,8 @@
 struct Point { x: i32; y: i32; }
 
 fn main() -> i32 {
-    var a = Point { x: 1, 2 };                  // expect-error: '{ }' holds either values (a list) or 'field: value' pairs, not both
-    var b = Point { 1, y: 2 };                  // expect-error: '{ }' holds either values (a list) or 'field: value' pairs, not both
-    var c = Vec<Vec<i32>> { {1, 2}, {3} };      // expect-error: write the type of the inner list before its braces
+    var a = Point { .x = 1, 2 };                // expect-error: '{ }' holds either values (in order) or '.field = value' pairs, not both
+    var b = Point { 1, .y = 2 };                // expect-error: '{ }' holds either values (in order) or '.field = value' pairs, not both
+    var c = Vec<Vec<i32>> { {1, 2}, {3} };      // expect-error: write the type of the inner braces before them
     return 0;
 }

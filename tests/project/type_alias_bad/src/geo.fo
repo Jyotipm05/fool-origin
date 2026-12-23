@@ -9,6 +9,6 @@ type Hidden = i32;                        // private: only this file
 
 pub fn row_of(n: i32) -> Row {
     var row: Row = Vec<Cell>::create();
-    row.push(Cell { value: n });
+    row.push(Cell { .value = n });
     return row;
 }

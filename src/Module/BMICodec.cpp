@@ -277,7 +277,7 @@ private:
             u8(ExprStruct); span(n->m_span); type(n->m_type);
             count(n->m_fields.size());
             for (const FieldInit& f : n->m_fields) { sym(f.m_name); expr(f.m_value); span(f.m_span); }
-            expr(n->m_empty_list);
+            expr(n->m_list);   // `{ 1, 2 }`: its values are the arguments of the list call (read back from there)
         } else if (auto* n = dynamic_cast<const MatchExpr*>(e)) {
             u8(ExprMatch); span(n->m_span); expr(n->m_subject);
             match_arms(n->m_arms);
@@ -475,6 +475,7 @@ private:
             count(n->m_interfaces.size());
             for (const TypeNode* i : n->m_interfaces) type(i);
             parameters(n->m_fields); methods(n->m_methods); variables(n->m_statics);
+            boolean(n->m_fields_ctor); boolean(n->m_fields_pub); boolean(n->m_fields_mod); boolean(n->m_fields_pkg);
             break;
         }
         case DeclBlueprint: {
@@ -869,7 +870,10 @@ private:
                 f.m_span = span();
                 n->m_fields.push_back(f);
             }
-            n->m_empty_list = expr();
+            n->m_list = expr();
+            if (const auto* call = dynamic_cast<const CallExpr*>(n->m_list); call != nullptr && call->m_args.size() == 1) {
+                if (const auto* items = dynamic_cast<const IntrinsicCallExpr*>(call->m_args.front().m_expr)) n->m_values = items->m_args;
+            }
             result = n;
             break;
         }
@@ -1240,6 +1244,10 @@ private:
             n->m_fields = parameters();
             n->m_methods = methods();
             n->m_statics = variables();
+            n->m_fields_ctor = boolean();
+            n->m_fields_pub = boolean();
+            n->m_fields_mod = boolean();
+            n->m_fields_pkg = boolean();
             break;
         }
         case DeclBlueprint: {

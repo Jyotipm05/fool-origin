@@ -76,8 +76,8 @@ fn fields(h: &Holder, c: &const Holder) -> i32 {
 
 // A `const` value binding is read-only all the way down, like an immutable `let` in Rust.
 fn values() -> i32 {
-    const v: Pt = Pt { x: 1, y: 2 };
-    var w: Pt = Pt { x: 3, y: 4 };
+    const v: Pt = Pt { .x = 1, .y = 2 };
+    var w: Pt = Pt { .x = 3, .y = 4 };
     const r: &Pt = &w;
     r.x = 9;
     return v.x + r.x;

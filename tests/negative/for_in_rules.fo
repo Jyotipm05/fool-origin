@@ -21,20 +21,20 @@ struct ReadWalk {
 }
 
 class Cells {      /* only the default walk */
-    pub fn iter(this &self) -> Walk { return Walk { left: 2, slot: 0 }; }
+    pub fn iter(this &self) -> Walk { return Walk { .left = 2, .slot = 0 }; }
 }
 
 class Sealed {     /* only `constIter()`: not loopable, its walk should be `iter()` */
-    pub fn constIter(this &const self) -> ReadWalk { return ReadWalk { left: 2, slot: 0 }; }
+    pub fn constIter(this &const self) -> ReadWalk { return ReadWalk { .left = 2, .slot = 0 }; }
 }
 
 class Odd {        /* a read-only collection: its one `iter()` gives `&const` */
-    pub fn iter(this &const self) -> ReadWalk { return ReadWalk { left: 2, slot: 0 }; }
+    pub fn iter(this &const self) -> ReadWalk { return ReadWalk { .left = 2, .slot = 0 }; }
 }
 
 class Both {
-    pub fn iter(this &self) -> Walk { return Walk { left: 2, slot: 0 }; }
-    pub fn constIter(this &const self) -> ReadWalk { return ReadWalk { left: 2, slot: 0 }; }
+    pub fn iter(this &self) -> Walk { return Walk { .left = 2, .slot = 0 }; }
+    pub fn constIter(this &const self) -> ReadWalk { return ReadWalk { .left = 2, .slot = 0 }; }
 }
 
 fn over_cells(cells: Cells) {

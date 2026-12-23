@@ -104,7 +104,7 @@ fn main() -> i32 {
     expect(five_twin() == 10);
     expect(three_twin() == 6);
     expect(nothing() == 0);
-    var gauge: Gauge = Gauge { level: 5, read_calls: 2 };
+    var gauge: Gauge = Gauge { .level = 5, .read_calls = 2 };
     expect(gauge.read() == 7);
     return failures;
 }

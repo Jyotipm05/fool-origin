@@ -72,6 +72,13 @@ std::string float_constant(double value, unsigned bits) {
     return std::format("0x{:016X}", std::bit_cast<uint64_t>(value));
 }
 
+bool has_decl_attribute(const DeclNode* decl, const char* name) {
+    for (const AttributeNode& attribute : decl->m_attributes) {
+        if (name_of(attribute.m_name) == name) return true;
+    }
+    return false;
+}
+
 bool has_attribute(const FunctionDeclNode* fn, const char* name) {
     for (const AttributeNode& attribute : fn->m_attributes) {
         if (name_of(attribute.m_name) == name) return true;
@@ -108,6 +115,7 @@ class Emitter {
     // State of the function being emitted
     const mir::Function* m_fn{nullptr};
     std::string m_body;
+    bool m_builds_in_place{false};   ///< the function being emitted is a constructor of a @pinned type (it builds at `%self.out`)
     std::string m_entry_allocas;   ///< the closure environments of the function being emitted: allocated once, in its entry block
     unsigned m_next_temp{0};
     unsigned m_next_env{0};
@@ -723,9 +731,37 @@ private:
 
     // ---- calls ----------------------------------------------------------------------------------
 
-    Value call(const mir::Rvalue& rv) {
+    /// A class or struct marked `@pinned`: its values stay where they were built.
+    [[nodiscard]] bool is_pinned(TypeId t) const {
+        const hir::ClassInfo* cls = m_module.find_class(m_module.m_types.get(t));
+        return cls != nullptr && cls->m_decl != nullptr && has_decl_attribute(cls->m_decl, "pinned");
+    }
+
+    /// A constructor of a @pinned type builds the object in the caller's place: it takes that place's address (`sret`) and returns nothing.
+    [[nodiscard]] bool is_pinned_ctor(const FunctionDeclNode* callee, TypeId result) const {
+        return callee != nullptr && callee->m_is_ctor && result != hir::NO_TYPE && m_module.m_types.get(result).m_kind == hir::TypeKind::Named && is_pinned(result);
+    }
+
+    /// `destination`: for a constructor of a @pinned type, the address it builds the object at (a fresh slot when empty).
+    Value call(const mir::Rvalue& rv, std::string destination = {}) {
         std::vector<std::string> args;
         std::vector<std::string> types;
+        if (is_pinned_ctor(rv.m_callee, rv.m_type)) {
+            const std::string object = type(rv.m_type);
+            if (destination.empty()) {
+                destination = "%pin" + std::to_string(m_next_env++);
+                m_entry_allocas += "  " + destination + " = alloca " + object + "\n";
+            }
+            args.push_back("ptr sret(" + object + ") " + destination);
+            types.push_back("ptr sret(" + object + ")");
+            for (const mir::Operand& operand : rv.m_operands) {
+                args.push_back(type(operand.m_type) + " " + value(operand));
+                types.push_back(type(operand.m_type));
+            }
+            const std::string target = callee_symbol(rv.m_callee, rv.m_text, "void", types, false);
+            line("call void " + target + "(" + join(args, ", ", std::identity{}) + ")");
+            return {};
+        }
         bool by_value = is_aggregate(rv.m_type);
         for (const mir::Operand& operand : rv.m_operands) {
             args.push_back(type(operand.m_type) + " " + value(operand));
@@ -916,6 +952,10 @@ private:
             (void)rvalue(s.m_value);
             return;
         }
+        if (s.m_value.m_kind == mir::RvalueKind::Call && is_pinned_ctor(s.m_value.m_callee, s.m_value.m_type)) {
+            (void)call(s.m_value, address(s.m_place));   // built in its place
+            return;
+        }
         // Compute the value first, then the destination's address: both only read, and this keeps loads before the store.
         const Value v = rvalue(s.m_value);
         const std::string destination = address(s.m_place);
@@ -957,7 +997,9 @@ private:
                 break;
             }
             case mir::TerminatorKind::Return:
-                if (t.m_has_value && !is_void(m_fn->m_return) && t.m_value.m_kind != mir::OperandKind::Unit) {
+                if (m_builds_in_place) {
+                    line("ret void");   // the object is already in the caller's place
+                } else if (t.m_has_value && !is_void(m_fn->m_return) && t.m_value.m_kind != mir::OperandKind::Unit) {
                     const std::string v = value(t.m_value);
                     line("ret " + type(m_fn->m_return) + " " + v);
                 } else {
@@ -982,11 +1024,12 @@ private:
         m_next_temp = 0;
         m_next_env = 0;
 
-        std::string params = fn.m_is_lambda ? "ptr %env" : "";
+        m_builds_in_place = !fn.m_is_lambda && fn.m_ctor_self != mir::NO_LOCAL && is_pinned_ctor(fn.m_decl, fn.m_return);
+        std::string params = fn.m_is_lambda ? "ptr %env" : m_builds_in_place ? "ptr sret(" + type(fn.m_return) + ") %self.out" : "";
         for (size_t i = 0; i < fn.m_param_count; ++i) {
             params += (params.empty() ? "" : ", ") + type(fn.m_locals[i].m_type) + " %p" + std::to_string(i);
         }
-        const std::string ret = is_void(fn.m_return) ? "void" : type(fn.m_return);
+        const std::string ret = is_void(fn.m_return) || m_builds_in_place ? "void" : type(fn.m_return);
         const std::string symbol = symbol_of(fn.m_decl, fn.m_name);
 
         for (size_t b = 0; b < fn.m_blocks.size(); ++b) {
@@ -1006,6 +1049,8 @@ private:
                 const std::string at = temp();
                 line(at + " = getelementptr ptr, ptr %env, i64 " + std::to_string(fn.m_locals[i].m_capture));
                 line(local_slot(id) + " = load ptr, ptr " + at);
+            } else if (m_builds_in_place && id == fn.m_ctor_self) {
+                line(local_slot(id) + " = getelementptr inbounds i8, ptr %self.out, i64 0");   // `self` is the caller's place
             } else {
                 line(local_slot(id) + " = alloca " + type(fn.m_locals[i].m_type));
             }

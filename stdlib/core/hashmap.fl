@@ -324,8 +324,8 @@ impl ConstMapEntry<K, V> {
 
 impl MapIter<K, V, H, A> {
     fn over(map: *HashMap<K, V, H, A>) -> MapIter<K, V, H, A> {
-        var none: MapEntry<K, V> = MapEntry<K, V> { keyRef: @reinterpret_cast<*const K>(0), valueRef: @reinterpret_cast<*V>(0) };
-        return MapIter<K, V, H, A> { map: map, slot: 0, entry: none };
+        var none: MapEntry<K, V> = MapEntry<K, V> { .keyRef = @reinterpret_cast<*const K>(0), .valueRef = @reinterpret_cast<*V>(0) };
+        return MapIter<K, V, H, A> { .map = map, .slot = 0, .entry = none };
     }
 
     fn hasNext() -> bool {
@@ -346,8 +346,8 @@ impl MapIter<K, V, H, A> {
 
 impl ConstMapIter<K, V, H, A> {
     fn over(map: *const HashMap<K, V, H, A>) -> ConstMapIter<K, V, H, A> {
-        var none: ConstMapEntry<K, V> = ConstMapEntry<K, V> { keyRef: @reinterpret_cast<*const K>(0), valueRef: @reinterpret_cast<*const V>(0) };
-        return ConstMapIter<K, V, H, A> { map: map, slot: 0, entry: none };
+        var none: ConstMapEntry<K, V> = ConstMapEntry<K, V> { .keyRef = @reinterpret_cast<*const K>(0), .valueRef = @reinterpret_cast<*const V>(0) };
+        return ConstMapIter<K, V, H, A> { .map = map, .slot = 0, .entry = none };
     }
 
     fn hasNext() -> bool {

@@ -61,13 +61,13 @@ fn pair_twice(p: Pair) -> i32 {
 }
 
 fn make_pair() -> Pair {
-    return Pair { left: 1, right: 2 };
+    return Pair { .left = 1, .right = 2 };
 }
 
 struct Open { x: i32; y: i32; }
 
 fn open_sum() -> i32 {
-    var o: Open = Open { x: 1, y: 2 };            // a struct without `priv` is open to any code
+    var o: Open = Open { .x = 1, .y = 2 };            // a struct without `priv` is open to any code
     return o.x + o.y;
 }
 

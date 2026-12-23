@@ -14,7 +14,7 @@ pub class Table<K: Fingerprint> {
 }
 
 fn Table::make(key: K) -> Table<K> {
-    return Table<K> { key: key };
+    return Table<K> { .key = key };
 }
 
 fn Table::slot(this &const self, buckets: u64) -> u64 {

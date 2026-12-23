@@ -14,7 +14,7 @@ impl Vec<T, A> {
         self = Vec<T, A>::withCapacityIn(capacity, A::default());
     }
 
-    ctor list(items: InitList<T>) {
+    ctor ~From<InitList<T>>(items: InitList<T>) {
         self = Vec<T, A>::withCapacity(items.len());
         while (!items.isEmpty()) {
             self.push(items.take());

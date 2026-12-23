@@ -19,8 +19,8 @@ struct Byte: Fingerprint {
 
 fn main() -> i32 {
     var bad: i32 = 0;
-    var id: Id = Id { value: 5 };
-    var byte: Byte = Byte { value: 4 };
+    var id: Id = Id { .value = 5 };
+    var byte: Byte = Byte { .value = 4 };
     if (fingerprint_of(&id) != 15) { bad = bad + 1; }
     if (fingerprint_of(&byte) != 104) { bad = bad + 1; }
     var table: Table<Id> = Table<Id>::make(id);

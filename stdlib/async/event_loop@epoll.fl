@@ -2,7 +2,7 @@
 
 fn EventLoop::init() -> EventLoop {
     var fd = ffi::epoll_create1(0);
-    return EventLoop { loop_fd: fd };
+    return EventLoop { .loop_fd = fd };
 }
 
 fn EventLoop::pollEvents(this &self, timeout_ms: i32) {

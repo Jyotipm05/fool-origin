@@ -138,12 +138,12 @@ fn pass_on<Ts...>(values: Ts...) -> usize {
 }
 
 fn main() -> i32 {
-    var coin: Coin = Coin { value: 5 };
-    var gem: Gem = Gem { carats: 2 };
+    var coin: Coin = Coin { .value = 5 };
+    var gem: Gem = Gem { .carats = 2 };
     expect(total(coin, gem, coin) == 210);
     expect(total() == 0);
 
-    expect(heaviest(Box { mass: 3 }, Crate { mass: 4 }, Box { mass: 7 }) == 8);
+    expect(heaviest(Box { .mass = 3 }, Crate { .mass = 4 }, Box { .mass = 7 }) == 8);
 
     expect(count() == 0);
     expect(count(1, 2.5, true, coin) == 4);
@@ -156,7 +156,7 @@ fn main() -> i32 {
     expect(counted(1, 2.5) == 2);
     expect(tagged_seven(true) == 7001);
 
-    var bag: Bag = Bag { sum: 0 };
+    var bag: Bag = Bag { .sum = 0 };
     bag.put(coin, gem);
     expect(bag.sum == 205);
 

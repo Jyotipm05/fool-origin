@@ -71,7 +71,7 @@ fn main() -> i32 {
     /* @declval: a value of a type, only for its type */
     var scaled: @type_of(halve(@declval<f64>())) = 1.5;
     expect(scaled == 1.5);
-    var pair: Pair = Pair { a: 2, b: 40 };
+    var pair: Pair = Pair { .a = 2, .b = 40 };
     var t: @type_of(@declval<Pair>().total()) = pair.total();
     expect(t == 42);
     expect(@size_of<@type_of(t)>() == 8);

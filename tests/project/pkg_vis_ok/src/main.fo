@@ -3,6 +3,6 @@
 #import @pack:shapes:area;
 
 fn run() -> i32 {
-    var box = Box { size: 4 };
+    var box = Box { .size = 4 };
     return util_pkg() + geo::twice(3) + box.size + shapes::square_area(2) + $triple(1);
 }

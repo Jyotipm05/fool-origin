@@ -10,8 +10,8 @@
 struct Point { z: i32; }                   // not gk::Point
 
 fn main() -> i32 {
-    var p: gk::Point = gk::Point { x: 2, y: 3 };
-    var local = Point { z: 1 };
+    var p: gk::Point = gk::Point { .x = 2, .y = 3 };
+    var local = Point { .z = 1 };
     var o = origin();
     return gk::sum(p) + sum(o) + sh::square(2) + box::square(1) + rect(1, 2) + local.z
          + gk::edge::length(p) + gk::edge::UNIT + gk::edge::deep::twice(1)

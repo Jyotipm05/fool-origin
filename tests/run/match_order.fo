@@ -47,7 +47,7 @@ fn arguments() -> bool!Fault {
     var b = three(step(1), step(2), match step(3) { 3 => 7, _ => 0 });
     if (log != 123 || b != 127) { return Result::Ok(false); }
     log = 0;
-    var p = Pair { a: step(1), b: try risky(2) };
+    var p = Pair { .a = step(1), .b = try risky(2) };
     if (log != 12 || p.a != 1 || p.b != 2) { return Result::Ok(false); }
     log = 0;
     match Two::Both(step(1), try_two()) { Two::Both(x, y) => { if (x != 1 || y != 2) { return Result::Ok(false); } } }

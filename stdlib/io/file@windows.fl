@@ -15,7 +15,7 @@ impl File {
         }
         var native: String = String::fromView(path);
         var h = ffi::CreateFileA(native.asCStr(), access, 0, 0 as *void, creation, 128, 0 as*void);
-        return File { handle: h as i64, opened: (h as i64 != -1) };
+        return File { .handle = h as i64, .opened = (h as i64 != -1) };
     }
 
     fn read(buffer: &Span<u8>) -> isize {

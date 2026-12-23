@@ -370,8 +370,10 @@ class StructLiteralExpr : public ExprNode {
 public:
     // 1. Member variables
     TypeNode* m_type{nullptr};
-    std::vector<FieldInit> m_fields;
-    ExprNode* m_empty_list{nullptr};   ///< `Type {}`: the call `Type::list(...)` it is when the type has a list constructor (else no field is named)
+    std::vector<FieldInit> m_fields;    ///< `Type { .a = 1, .b = 2 }`: the fields by name
+    std::vector<ExprNode*> m_values;    ///< `Type { 1, 2 }`: the values, in order (the same nodes as the arguments of m_list)
+    ExprNode* m_list{nullptr};          ///< `Type { 1, 2 }` and `Type {}`: the call `Type::~From(...)` of the list constructor. The type decides:
+                                        ///< with `ctor ~From<InitList<T>>` the braces are this list, else the values fill the fields in order
 
     // 2. Constructors
     StructLiteralExpr() = default;
@@ -919,6 +921,11 @@ public:
     std::vector<ParameterDecl> m_fields;
     std::vector<FunctionDeclNode*> m_methods;
     std::vector<VarDeclNode*> m_statics;   ///< `static var` / `static const` / `static constx` members: module-level variables named `Class::name`
+    /// `@implicit ctor ~fields;`: braces may fill the fields of this type although it has constructors, where this member is visible
+    bool m_fields_ctor{false};
+    bool m_fields_pub{false};
+    bool m_fields_mod{false};
+    bool m_fields_pkg{false};
 
     // 2. Constructors
     ClassDeclNode() = default;

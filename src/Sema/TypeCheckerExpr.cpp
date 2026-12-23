@@ -9,6 +9,7 @@
 
 module;
 
+#include <algorithm>
 #include <cstddef>
 #include <set>
 #include <string>
@@ -346,7 +347,7 @@ void TypeCheckerPass2::check_member_access(const MemberExpr* member) {
 const FunctionDeclNode* list_constructor(const ClassDeclNode* cls) {
     if (cls == nullptr) return nullptr;
     for (const FunctionDeclNode* method : cls->m_methods) {
-        if (!method->m_is_ctor || name_of(method->m_name) != "list" || method->m_params.size() != 1) continue;
+        if (!method->m_is_ctor || name_of(method->m_name) != "~From" || method->m_params.size() != 1) continue;
         const TypeNode* items = method->m_params.front().m_type;
         if (items != nullptr && items->m_kind == TypeNodeKind::Path && !items->m_path.empty() && name_of(items->m_path.back()) == "InitList" &&
             items->m_generic_args.size() == 1) return method;
@@ -366,8 +367,8 @@ bool TypeCheckerPass2::check_list(const PathExpr* path, const IntrinsicCallExpr*
                 if (method->m_is_ctor) constructors += (constructors.empty() ? "" : ", ") + name_of(method->m_name);
             }
         }
-        m_diag.error(items->m_span, "'" + type + "' cannot be built from a list of values: it has no constructor 'list(this &out self, items: InitList<T>)'; " +
-                                    (constructors.empty() ? "name the fields: '" + type + " { field: value }'" : "use one of its constructors (" + constructors + ")"));
+        m_diag.error(items->m_span, "'" + type + "' cannot be built from a list of values: it has no constructor '~From<InitList<T>>(this &out self, items: InitList<T>)'; " +
+                                    (constructors.empty() ? "name the fields: '" + type + " { .field = value }'" : "use one of its constructors (" + constructors + ")"));
         return false;
     }
     // the element type: written in the constructor, or one of the type arguments written before the braces
@@ -397,32 +398,72 @@ bool TypeCheckerPass2::check_list(const PathExpr* path, const IntrinsicCallExpr*
 }
 
 void TypeCheckerPass2::check_struct_literal(const StructLiteralExpr* lit) {
-    for (const FieldInit& field : lit->m_fields) check_expression(field.m_value);
     check_type_access(lit->m_type, lit->m_span);
-
     SymbolID type_name = nominal_name(lit->m_type);
     const ClassDeclNode* cls = type_name != INVALID_SYMBOL_ID ? m_pass0.find_class(type_name, lit->m_type->m_decl_module) : nullptr;
-    if (cls == nullptr) return;
-    if (lit->m_empty_list != nullptr && list_constructor(cls) != nullptr) {   // `Vec<i32> {}`: an empty list
-        check_expression(lit->m_empty_list);
+    if (cls != nullptr && lit->m_list != nullptr && list_constructor(cls) != nullptr) {   // a type with a list constructor: the braces are its list
+        check_expression(lit->m_list);
         return;
     }
+    for (const FieldInit& field : lit->m_fields) check_expression(field.m_value);
+    for (const ExprNode* value : lit->m_values) check_expression(value);
+    if (cls == nullptr) return;
+    const std::string type = name_of(cls->m_name);
 
-    // Braces with field names never call a constructor. A type with constructors or a destructor keeps its
-    // invariants by being built through them, so only its own code (its methods and constructors) may write a literal of it.
-    const bool own_code = is_own_code(cls);
-    if (!own_code) {
+    // Braces fill the fields of a type without constructors. A type with constructors keeps its invariants by being built through them:
+    // only its own code fills its fields, or code that sees its `@implicit ctor ~fields;`. A type with a destructor: only its own code.
+    if (!fields_by_braces(cls)) {
         std::string constructors;
-        bool has_dtor = false;
         for (const FunctionDeclNode* method : cls->m_methods) {
             if (method->m_is_ctor) constructors += (constructors.empty() ? "" : ", ") + name_of(method->m_name);
-            has_dtor = has_dtor || method->m_is_dtor;
         }
-        if (!constructors.empty()) {
-            m_diag.error(lit->m_span, "'" + name_of(cls->m_name) + "' is built by its constructors (" + constructors + "), not by a '{ ... }' literal");
-        } else if (has_dtor) {
-            m_diag.error(lit->m_span, "'" + name_of(cls->m_name) + "' has a destructor, so it can only be built by its own code: a '{ ... }' literal is not allowed here");
+        if (!lit->m_values.empty()) {
+            m_diag.error(lit->m_span, "'" + type + "' cannot be built from values in braces: it has constructors (" + constructors +
+                                      ") and no list constructor '~From<InitList<T>>'");
+        } else {
+            m_diag.error(lit->m_span, "'" + type + "' is built by its constructors (" + constructors + "), not by braces; '@implicit ctor ~fields;' in '" + type +
+                                      "' lets braces fill its fields");
         }
+        return;
+    }
+    if (!is_own_code(cls) && std::ranges::any_of(cls->m_methods, [](const FunctionDeclNode* method) { return method->m_is_dtor; })) {
+        m_diag.error(lit->m_span, "'" + type + "' has a destructor, so it can only be built by its own code: braces are not allowed here");
+        return;
+    }
+    const auto may_be_left_out = [](const ParameterDecl& field) {
+        // an optional field starts out as `null`; a field with `requires` exists only in some instances
+        return (field.m_type != nullptr && field.m_type->m_kind == TypeNodeKind::Optional) || field.m_where != nullptr;
+    };
+
+    if (!lit->m_values.empty()) {
+        // `{ 1, "hello" }`: the values fill the fields in order (the base `super` first), so every field must be visible here
+        std::string hidden;
+        for (const ParameterDecl& field : cls->m_fields) {
+            if (!sees_field(cls, field)) hidden += (hidden.empty() ? "'" : ", '") + name_of(field.m_name) + "'";
+        }
+        if (!hidden.empty()) {
+            m_diag.error(lit->m_span, "values in braces fill every field of '" + type + "' in order, and this code cannot see " + hidden +
+                                      ": name the fields ('{ .field = value }') or give '" + type + "' a constructor");
+            return;
+        }
+        const bool has_where = std::ranges::any_of(cls->m_fields, [](const ParameterDecl& field) { return field.m_where != nullptr; });
+        if (lit->m_values.size() > cls->m_fields.size() && !has_where) {
+            m_diag.error(lit->m_values[cls->m_fields.size()]->m_span, "'" + type + "' has " + std::to_string(cls->m_fields.size()) + " field" +
+                                                                     (cls->m_fields.size() == 1 ? "" : "s") + ", but the braces hold " +
+                                                                     std::to_string(lit->m_values.size()) + " values");
+            return;
+        }
+        for (size_t i = lit->m_values.size(); i < cls->m_fields.size(); ++i) {
+            if (may_be_left_out(cls->m_fields[i])) continue;
+            m_diag.error(lit->m_span, "missing value for field '" + name_of(cls->m_fields[i].m_name) + "' of '" + type + "' (values fill the fields in order)");
+            return;
+        }
+        if (!cls->m_type_params.empty() || has_where) return;   // checked in each instance
+        for (size_t i = 0; i < lit->m_values.size(); ++i) {
+            const ParameterDecl& field = cls->m_fields[i];
+            check_assignable(static_type_of(field.m_type), lit->m_values[i], "value " + std::to_string(i + 1) + " (field '" + name_of(field.m_name) + "')");
+        }
+        return;
     }
 
     std::set<SymbolID> provided;
@@ -434,7 +475,7 @@ void TypeCheckerPass2::check_struct_literal(const StructLiteralExpr* lit) {
             check_field_access(cls, field, init.m_span);
         }
         if (!exists) {
-            m_diag.error(init.m_span, "'" + name_of(cls->m_name) + "' has no field '" + name_of(init.m_name) + "'");
+            m_diag.error(init.m_span, "'" + type + "' has no field '" + name_of(init.m_name) + "'");
         } else if (!provided.insert(init.m_name).second) {
             m_diag.error(init.m_span, "field '" + name_of(init.m_name) + "' is initialized more than once");
         } else if (cls->m_type_params.empty()) {
@@ -446,11 +487,8 @@ void TypeCheckerPass2::check_struct_literal(const StructLiteralExpr* lit) {
         }
     }
     for (const ParameterDecl& field : cls->m_fields) {
-        // An optional field that is not mentioned starts out as `null`.
-        const bool optional_field = field.m_type != nullptr && field.m_type->m_kind == TypeNodeKind::Optional;
-        // a field with `requires` exists only in some instances: it is left out where the condition fails
-        if (!provided.contains(field.m_name) && !optional_field && field.m_where == nullptr) {
-            m_diag.error(lit->m_span, "missing initializer for field '" + name_of(field.m_name) + "' of '" + name_of(cls->m_name) + "'");
+        if (!provided.contains(field.m_name) && !may_be_left_out(field)) {
+            m_diag.error(lit->m_span, "missing initializer for field '" + name_of(field.m_name) + "' of '" + type + "'");
         }
     }
 }

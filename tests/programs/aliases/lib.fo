@@ -21,7 +21,7 @@ pub fn untouched() -> i32 {
 }
 
 pub fn origin() -> Point {
-    return Point { x: 0, y: 0 };
+    return Point { .x = 0, .y = 0 };
 }
 
 pub macro square(x: expr) -> expr {

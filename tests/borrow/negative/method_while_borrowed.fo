@@ -16,7 +16,7 @@ fn read(c: &const Counter) {
 }
 
 fn run() {
-    var c = Counter { value: 0 };
+    var c = Counter { .value = 0 };
     const r: &const Counter = &c;
     // expect-error: cannot borrow 'c' as mutable because it is also borrowed as immutable
     c.bump();

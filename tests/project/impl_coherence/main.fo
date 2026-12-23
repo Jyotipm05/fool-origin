@@ -14,6 +14,6 @@ fn Vec<T, A>::total(this &const self) -> i64 {
 }
 
 fn main() -> i32 {
-    var s = Square { side: 3 };
+    var s = Square { .side = 3 };
     return s.area() as i32;
 }

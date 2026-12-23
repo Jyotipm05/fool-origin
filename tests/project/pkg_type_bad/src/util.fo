@@ -9,5 +9,5 @@ mod class Cell {
 }
 
 pub fn newCell(n: i32) -> Cell {
-    return Cell { n: n };
+    return Cell { .n = n };
 }

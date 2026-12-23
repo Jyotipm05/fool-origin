@@ -19,10 +19,10 @@ struct Holder {
 }
 
 fn main() -> i32 {
-    var h: Holder = Holder { counter: Counter { value: 0 } };
+    var h: Holder = Holder { .counter = Counter { .value = 0 } };
     h.counter.bump();                       // fine: a mutable variable
     h.counter += 2;                         // fine: `operator+=` of Counter
-    const frozen: Holder = Holder { counter: Counter { value: 0 } };
+    const frozen: Holder = Holder { .counter = Counter { .value = 0 } };
     frozen.counter.bump();                  // expect-error: cannot call 'Counter::bump' (takes 'this &self') on a field of immutable 'frozen'
     frozen.counter += 1;                    // expect-error: cannot call 'Counter::operator+=' (takes 'this &self') on a field of immutable 'frozen'
     const fixed: i32 = 1;

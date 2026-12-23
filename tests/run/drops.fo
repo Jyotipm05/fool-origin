@@ -48,7 +48,7 @@ fn pass(token: Token) -> Token {
 }
 
 fn two() -> Pair {
-    return Pair { first: Token::make(1), second: Token::make(2) };
+    return Pair { .first = Token::make(1), .second = Token::make(2) };
 }
 
 fn early(flag: bool) -> i32 {

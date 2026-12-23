@@ -30,6 +30,6 @@ fn main() -> i32 {
     text.append(" world");
     if (text.len() != 11) { return 1; }
     if (!view.equals("hello")) { return 2; }   /* the view still reads the literal: the copy is independent */
-    show(&Greeting { name: "world" });
+    show(&Greeting { .name = "world" });
     return 0;
 }

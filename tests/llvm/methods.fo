@@ -27,7 +27,7 @@ fn Acc::doubled(this &const self) -> i32 {
 }
 
 fn run() -> i32 {
-    var a: Acc = Acc { total: 1 };
+    var a: Acc = Acc { .total = 1 };
     a.add(4);
     return a.doubled();
 }

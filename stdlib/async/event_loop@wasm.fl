@@ -1,5 +1,5 @@
 fn EventLoop::init() -> EventLoop {
-    return EventLoop { loop_fd: 0 };
+    return EventLoop { .loop_fd = 0 };
 }
 
 fn EventLoop::pollEvents(this &self, timeout_ms: i32) {

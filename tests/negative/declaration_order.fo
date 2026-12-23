@@ -5,7 +5,7 @@
 */
 
 fn items_in_any_order() -> i32 {
-    var p: Point = Point { x: 1, y: 2 };    /* a struct declared further down: fine */
+    var p: Point = Point { .x = 1, .y = 2 };    /* a struct declared further down: fine */
     return helper(p.x) + counter;           /* a function and a variable declared further down: fine */
 }
 

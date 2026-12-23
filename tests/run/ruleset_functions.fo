@@ -27,7 +27,7 @@ class Base: Animal {
 class Dog: Twin, Base, Convert<i64> {
     pub age: i32;
     pub ctor make(this &out self, age: i32) {
-        self.super = Base { count: 4 };
+        self.super = Base { .count = 4 };
         self.age = age;
     }
     pub fn twin(this &const self) -> Dog { return Dog::make(self.age); }
@@ -65,7 +65,7 @@ struct Signed {
 
 struct Sum {
     total: i32;
-    static fn create() -> Sum { return Sum { total: 0 }; }
+    static fn create() -> Sum { return Sum { .total = 0 }; }
     fn add(this &self, amount: i32) { self.total = self.total + amount; }
     fn take(this &self, item: i32) -> bool { self.total = self.total + item; return true; }
 }
@@ -116,13 +116,13 @@ fn expect(ok: bool) {
 }
 
 fn main() -> i32 {
-    var row: Row = Row { n: 3 };
-    var bad: Signed = Signed { n: 3 };
+    var row: Row = Row { .n = 3 };
+    var bad: Signed = Signed { .n = 3 };
     expect(length(&row) == 3);
     expect(is_sized(&row) && !is_sized(&bad));
     var sum: Sum = Sum::create();
     expect(feed(5 as i32, &sum) && sum.total == 5);
-    expect(total(&Pair { a: 2, b: 9 }) == 11);
+    expect(total(&Pair { .a = 2, .b = 9 }) == 11);
 
     var i: i32 = 1;
     var u: usize = 1;

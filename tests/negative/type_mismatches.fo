@@ -31,12 +31,12 @@ fn mismatches() -> i32 {
     var sign_changed: i32 = unsigned_value; // expect-error: cannot convert 'u32' to 'i32'
     var narrowed_float: f32 = big; // expect-error: cannot convert 'f64' to 'f32'
     var int_to_float: f32 = n; // expect-error: cannot convert 'i32' to 'f32'
-    var other_class: Point = Other { z: 1 }; // expect-error: cannot convert 'Other' to 'Point'
+    var other_class: Point = Other { .z = 1 }; // expect-error: cannot convert 'Other' to 'Point'
 
     n = small; // expect-error: in assignment to 'n'
     takes_u8(wide); // expect-error: in argument 'v' of call to 'takes_u8'
-    takes_point(Other { z: 2 }); // expect-error: in argument 'p' of call to 'takes_point'
-    var made: Point = Point { x: 1.5, y: 2 }; // expect-error: in initializer of field 'x'
+    takes_point(Other { .z = 2 }); // expect-error: in argument 'p' of call to 'takes_point'
+    var made: Point = Point { .x = 1.5, .y = 2 }; // expect-error: in initializer of field 'x'
 
     if (n) { // expect-error: the condition of 'if' must be 'bool', found 'i32'
         n = 2;

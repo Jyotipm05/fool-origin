@@ -34,7 +34,7 @@ fn main() -> i32 {
     if (text[0] != 'O' || text.len() != 16) { failures = failures + 1; }
 
     /* the receiver can be a field */
-    var scanner: Scanner = Scanner { tokens: Vec<i32>::create(), text: String::create() };
+    var scanner: Scanner = Scanner { .tokens = Vec<i32>::create(), .text = String::create() };
     scanner.tokens << 10 << 20;
     scanner.text << "ab" << "cd";
     scanner.tokens[1] += 5;

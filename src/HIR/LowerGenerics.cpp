@@ -101,6 +101,17 @@ std::optional<bool> Lowerer::builtin_ruleset(std::string_view name, const std::v
 }
 
 void Lowerer::require_bounds(const std::vector<GenericParam>& params, const std::vector<TypeId>& args, const std::string& what, SourceSpan span) {
+    for (const TypeId arg : args) {
+        // generic code moves its values freely (`Vec` grows by moving its elements), which a @pinned value must never be
+        const ClassInfo* cls = ty(arg).m_kind == TypeKind::Named ? m_module.find_class(ty(arg)) : nullptr;
+        if (cls == nullptr || cls->m_decl == nullptr) continue;
+        for (const AttributeNode& attribute : cls->m_decl->m_attributes) {
+            if (name_of(attribute.m_name) == "pinned") {
+                fail("'" + m_module.m_types.text(arg) + "' is @pinned, so it cannot be a type argument of " + what +
+                     ": generic code may move its values; use a pointer to it", span);
+            }
+        }
+    }
     for (size_t k = 0; k < params.size() && k < args.size(); ++k) {
         const TypeNode* bound = params[k].m_constraint;
         if (bound == nullptr || bound->m_kind != TypeNodeKind::Path || bound->m_path.empty()) continue;

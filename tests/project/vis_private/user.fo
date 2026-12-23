@@ -9,6 +9,6 @@ fn misuse() -> i32 {
     total = total + HIDDEN_CONST;
     total = total + closed_ns::g();
     total = total + open_ns::f() + VISIBLE;
-    var h: Hidden = Hidden { value: 1 };
+    var h: Hidden = Hidden { .value = 1 };
     return total + h.value;
 }

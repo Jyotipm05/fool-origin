@@ -48,7 +48,7 @@ fn fill(dst: *u8, value: u8, bytes: usize) {
 }
 
 fn make_point(x: i32, y: i32) -> Point {
-    return Point { x: x, y: y };
+    return Point { .x = x, .y = y };
 }
 
 fn sum_points(a: Point, b: Point) -> i32 {

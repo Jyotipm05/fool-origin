@@ -36,8 +36,8 @@ fn main() -> i32 {
     if (wide.get(0) != 5000000000 || wide.get(2) != 2 || wide.len() != 3) { failures = failures + 1; }
 
     var pairs: Vec<Pair> = Vec<Pair>::create();
-    pairs.push(Pair { left: 1, right: 2 });
-    pairs.push(Pair { left: 3, right: 4 });
+    pairs.push(Pair { .left = 1, .right = 2 });
+    pairs.push(Pair { .left = 3, .right = 4 });
     var second: Pair = pairs.get(1);
     if (second.left != 3 || second.right != 4) { failures = failures + 1; }
 

@@ -4,4 +4,4 @@ pub class Stack<T> {
     pub static fn of(top: T) -> Stack<T>;
 }
 
-fn Stack<T>::of(top: T) -> Stack<T> { return Stack<T> { top: top * 10 }; }
+fn Stack<T>::of(top: T) -> Stack<T> { return Stack<T> { .top = top * 10 }; }

@@ -49,7 +49,7 @@ fn main() -> i32 {
     /* an allocator of the program: it is asked to allocate, grow (4 -> 8 -> 16) and finally to free */
     var requests: i64 = 0;
     {
-        var counted: Vec<i32, Counting> = Vec<i32, Counting>::withAllocator(Counting { requests: &requests });
+        var counted: Vec<i32, Counting> = Vec<i32, Counting>::withAllocator(Counting { .requests = &requests });
         for (var i: i32 = 0; i < 10; i = i + 1) {
             counted << i;
         }
@@ -69,7 +69,7 @@ fn main() -> i32 {
     if (in_arena.len() != 40 || in_arena[39] != 'b') { bad = bad + 1; }
     var tally: i64 = 0;
     {
-        var counted_text: String<Counting> = String<Counting>::withAllocator(Counting { requests: &tally });
+        var counted_text: String<Counting> = String<Counting>::withAllocator(Counting { .requests = &tally });
         counted_text << "hello";
         if (tally != 1) { bad = bad + 1; }
     }
