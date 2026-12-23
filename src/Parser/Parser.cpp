@@ -310,8 +310,18 @@ void Parser::parse_call_arguments(CallExpr* call) {
             advance();
         }
         arg.m_expr = parse_expression();
-        arg.m_span.m_end = previous_end();
         if (arg.m_expr == nullptr) break;
+        if (check(TokenKind::DotDotDot)) {
+            // `f(a, args...)`: the values of the pack `args`, passed on one by one
+            const SourceLocation spread_start = arg.m_expr->m_span.m_start;
+            advance();
+            auto* spread = m_arena.create<SpreadExpr>(arg.m_expr);
+            spread->m_span = span_from(spread_start);
+            if (arg.m_label != INVALID_SYMBOL_ID) error(spread->m_span, "the values of a pack take no label: write '" + std::string(StringInterner::get().resolve(arg.m_label)) + "' only on a single value");
+            if (check(TokenKind::Comma) && peek().m_kind != TokenKind::CloseParen) error(spread->m_span, "a pack passed on ('args...') is always the last argument");
+            arg.m_expr = spread;
+        }
+        arg.m_span.m_end = previous_end();
         call->m_args.push_back(arg);
         if (!match(TokenKind::Comma)) break;
     }
@@ -1100,18 +1110,29 @@ std::vector<GenericArg> Parser::parse_generic_args() {
     return args;
 }
 
-std::vector<GenericParam> Parser::parse_generic_params() {
+std::vector<GenericParam> Parser::parse_generic_params(bool packs) {
     std::vector<GenericParam> params;
+    bool seen_pack = false;
     consume(TokenKind::Less, "Expected '<'");
     while (!check(TokenKind::Greater) && !is_at_end()) {
         GenericParam param;
         Token name = consume(TokenKind::Identifier, "Expected generic parameter name");
         if (name.m_kind == TokenKind::Invalid) break;
         param.m_name = name.m_symbol_id;
-        if (match(TokenKind::Colon)) {
+        param.m_pack = match(TokenKind::DotDotDot);
+        if (!param.m_pack && match(TokenKind::Colon)) {
             param.m_constraint = parse_type();
             if (param.m_constraint == nullptr) break;
+            param.m_pack = match(TokenKind::DotDotDot);   // `Ts: Format...`: every type of the pack meets the bound
         }
+        if (param.m_pack) {
+            if (!packs) error(name.m_span, "only a function has a type pack ('" + std::string(name.m_raw_lexeme) + "...'): types that hold packs wait for a Tuple type");
+            else if (seen_pack) error(name.m_span, "a function has at most one type pack");
+            seen_pack = true;
+        } else if (seen_pack) {
+            error(name.m_span, "the type pack is always the last type parameter");
+        }
+        if (param.m_pack && check(TokenKind::Equal)) error_here("a type pack has no default: it holds the types of the values the call gives");
         if (match(TokenKind::Equal)) {
             // `A = Global` names a type (the parameter is a type parameter); a literal or an expression is a constant's default
             if (check(TokenKind::Identifier) || check(TokenKind::Star) || check(TokenKind::Ampersand) || check(TokenKind::At)) {

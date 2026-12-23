@@ -1,0 +1,24 @@
+/*
+   Variadic generics: a type pack is the last type parameter of a function, its values are the last parameter, and the pack
+   is used only through `@for`, `@len` and `args...`.
+*/
+
+fn fine<Ts...>(args: Ts...) -> usize { return @len(args); }
+
+fn pack_first<Ts..., T>(a: T, args: Ts...) {}                // expect-error: the type pack is always the last type parameter
+fn two_packs<Ts..., Us...>(args: Ts...) {}                   // expect-error: a function has at most one type pack
+fn values_first<Ts...>(args: Ts..., last: i32) {}            // expect-error: the pack parameter 'args' is always the last parameter
+fn no_values<Ts...>(a: i32) {}                               // expect-error: the type pack 'Ts' needs a parameter that holds its values
+fn same_type(values: i32...) {}                              // expect-error: 'values' takes several values, so its type is a type pack
+fn named_elsewhere<Ts...>(a: Ts, args: Ts...) {}             // expect-error: 'a' names the type pack 'Ts', which only the pack parameter can
+fn with_default<Ts...>(args: Ts... = 1) {}                   // expect-error: the pack parameter 'args' has no default
+
+class Holder<Ts...> {}                                       // expect-error: only a function has a type pack
+
+fn spread_not_last<Ts...>(args: Ts...) -> usize {
+    return fine(args..., 1);                                 // expect-error: a pack passed on ('args...') is always the last argument
+}
+
+fn main() -> i32 {
+    return 0;
+}

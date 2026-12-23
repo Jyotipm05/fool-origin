@@ -81,6 +81,7 @@ const char* token_kind_to_str(TokenKind kind) {
         case TokenKind::Comma: return ",";
         case TokenKind::Dot: return ".";
         case TokenKind::DotDot: return "..";
+        case TokenKind::DotDotDot: return "...";
         case TokenKind::Arrow: return "->";
         case TokenKind::FatArrow: return "=>";
         case TokenKind::Equal: return "=";
@@ -398,7 +399,9 @@ Token Lexer::next_token() {
             if (match(':')) return make_token(TokenKind::DoubleColon, start);
             return make_token(TokenKind::Colon, start);
         }
-        case '.': return make_token(match('.') ? TokenKind::DotDot : TokenKind::Dot, start);
+        case '.':
+            if (!match('.')) return make_token(TokenKind::Dot, start);
+            return make_token(match('.') ? TokenKind::DotDotDot : TokenKind::DotDot, start);
         case '-':
             if (match('>')) return make_token(TokenKind::Arrow, start);
             return make_token(match('=') ? TokenKind::MinusEqual : TokenKind::Minus, start);

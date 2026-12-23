@@ -735,13 +735,25 @@ private:
         const std::string ret = is_void(rv.m_type) ? "void" : type(rv.m_type);
         const std::string target = callee_symbol(rv.m_callee, rv.m_text, ret, types, by_value);
         const std::string joined = join(args, ", ", std::identity{});
+        // A C variadic function is called through its own type, `i32 (ptr, ...)`: the ABI passes the extra arguments its own way
+        const std::string called = is_c_variadic(rv.m_callee) ? ret + " (" + variadic_signature(rv.m_callee, types) + ")" : ret;
         if (ret == "void") {
-            line("call void " + target + "(" + joined + ")");
+            line("call " + called + " " + target + "(" + joined + ")");
             return {};
         }
         const std::string result = temp();
-        line(result + " = call " + ret + " " + target + "(" + joined + ")");
+        line(result + " = call " + called + " " + target + "(" + joined + ")");
         return {result};
+    }
+
+    [[nodiscard]] static bool is_c_variadic(const FunctionDeclNode* callee) { return callee != nullptr && callee->m_c_variadic && has_attribute(callee, "extern"); }
+
+    /// `ptr, i32, ...`: the fixed parameters' types of a C variadic function, then `...`.
+    [[nodiscard]] static std::string variadic_signature(const FunctionDeclNode* callee, const std::vector<std::string>& types) {
+        const size_t fixed = std::min(callee->m_params.size(), types.size());
+        std::string out;
+        for (size_t k = 0; k < fixed; ++k) out += types[k] + ", ";
+        return out + "...";
     }
 
     /// The symbol to call for a function of Fool: this module's, declared when another module defines it, or a C function
@@ -755,7 +767,7 @@ private:
                 return symbol_of(candidate.m_decl, candidate.m_name);
             }
         }
-        const std::string signature = join(types, ", ", std::identity{});
+        const std::string signature = is_c_variadic(callee) ? variadic_signature(callee, types) : join(types, ", ", std::identity{});
         const std::string full = ret + " (" + signature + ")";
         const auto declare_once = [&](const std::string& symbol, const std::string& line_text) {
             const auto [at, inserted] = m_extern_signature.emplace(symbol, full);

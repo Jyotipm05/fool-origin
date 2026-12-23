@@ -1,0 +1,33 @@
+/*
+   Run test: a variadic C function (`snprintf`, declared with `...` in ffi.fex). With no buffer it returns the length
+   of the text it would write, which shows that each extra argument arrived with C's promotions: an `i8` widened with its sign,
+   a `u8` without, a `bool` as an `int`, an `f32` as a `double`, an `i64` and a pointer (a string literal) as they are.
+*/
+// expect-exit: 0
+
+#import {c_snprintf} from ffi;
+
+var failures: i32 = 0;
+
+fn expect(ok: bool) {
+    if (!ok) {
+        failures = failures + 1;
+    }
+}
+
+fn main() -> i32 {
+    const none = 0 as *u8;
+    const small: i8 = -5;
+    const byte: u8 = 200;
+    const half: f32 = 2.5;
+    const big: i64 = 123456789012;
+    expect(c_snprintf(none, 0, "%d", small) == 2);                 // "-5"
+    expect(c_snprintf(none, 0, "%d", byte) == 3);                  // "200"
+    expect(c_snprintf(none, 0, "%d", true) == 1);                  // "1"
+    expect(c_snprintf(none, 0, "%.1f", half) == 3);                // "2.5"
+    expect(c_snprintf(none, 0, "%lld", big) == 12);                // "123456789012"
+    expect(c_snprintf(none, 0, "%s|%s", "abc", "de") == 6);        // "abc|de"
+    expect(c_snprintf(none, 0, "%d|%s|%.1f|%lld|%d", small, "abc", half, big, true) == 25);
+    expect(c_snprintf(none, 0, "plain") == 5);                     // no extra arguments
+    return failures;
+}

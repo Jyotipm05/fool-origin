@@ -146,11 +146,17 @@ Agreed 2026-12-20; to be written into language.md and design-modules-visibility.
   BMI; the function keeps its one-call body and is emitted `alwaysinline`, so callers in its module call the target at -O0.
   Not yet: inlining into callers in other modules (it needs the body in the importer, like a generic instance), and emitting
   the symbol only when its address is taken.
-- With a variadic target, the alias either fixes the pack (a plain function) or ends with its own pack and passes `...rest`
+- With a variadic target, the alias either fixes the pack (a plain function) or ends with its own pack and passes `rest...`
   whole as the last argument.
 
+**Done 2026-12-23: variadic generics** (`docs/language.md` "Variadic generics"): `<Ts...>` / `<Ts: Bound...>`, a pack parameter
+`args: Ts...` last, `@for (x in args)`, `@len(args)`, `args...` passed on, `requires Cond<Ts>...`; one instance per list of
+argument types, a pack holds at most 64 values (tests `tests/run/variadic_generics.fo`, `tests/programs/variadic_packages`,
+`tests/negative/variadic_generics_errors.fo`, `tests/hir/variadic_errors.fo`). C's `...` on `@extern` in `.fex` files came with it.
+
 **Later**
-- Variadic generics (`...T`, the pack always last); reserve the `...` syntax now.
+- Same-type variadics (`values: T...` received as a `Span<T>`); until then a `Span<T>` or an `InitList<T>`.
+- A Tuple type (like C++ `std::tuple`), and storing a pack in a field or a tuple.
 - `@inline` / `@noinline`, which across modules needs function bodies in the BMI.
 - Not planned: method aliases.
 
@@ -219,11 +225,9 @@ P2 item "bounds on `impl Interface for Box<T>`".
 - **P1** Code generation for optionals in every position, `$serialize`, reflection intrinsics, and `deserialize`.
 - **P2** HIR for async functions, reflection intrinsics, and generic functions used as values.
 - **P2** Dynamic linking: `--shared`, `[link] kind = "shared"`, `@export` with a C ABI, loading libraries at run time.
-- **P3** Variadic `@extern` (`fn c_fcntl(fd: i32, cmd: i32, ...) -> i32;`), declared and called as variadic in LLVM so each ABI
-  passes the extra arguments its own way (Apple arm64 puts them on the stack). Extra arguments limited to integers, floats,
-  pointers and bools, with C's promotions; only on `@extern`, never on Fool functions. Not for `printf`-style formatting, which
-  Fool does not use. Until then, use a non-variadic function (`creat` instead of `open` with `O_CREAT`) or a C wrapper; see
-  "Foreign functions and platform code" in language.md.
+- **Done 2026-12-23** Variadic `@extern` in `.fex` files (`fn c_fcntl(fd: i32, cmd: i32, ...) -> i32;`), declared and called
+  as variadic in LLVM so each ABI passes the extra arguments its own way; extra arguments limited to integers, floats, pointers
+  and bools, with C's promotions (`tests/programs/extern_variadic`).
 - **P3** Hot reloading on top of dynamic linking.
 
 ### Packages

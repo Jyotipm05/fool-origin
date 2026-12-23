@@ -1,0 +1,24 @@
+// The entry file of `kit`: variadic generics that the program instantiates through the prefix `kit::`.
+pub interface Scored {
+    fn score(this &const self) -> i64;
+}
+
+pub fn total<Ts: Scored...>(items: Ts...) -> i64 {
+    var sum: i64 = 0;
+    @for (item in items) {
+        sum = sum + item.score();
+    }
+    return sum;
+}
+
+pub fn count<Ts...>(values: Ts...) -> usize {
+    return @len(values);
+}
+
+pub fn add_all<Rest...>(first: i64, rest: Rest...) -> i64 {
+    @if (@len(rest) > 0) {
+        return first + add_all(rest...);
+    } @else {
+        return first;
+    }
+}

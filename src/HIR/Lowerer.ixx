@@ -21,6 +21,7 @@ module;
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -186,6 +187,15 @@ class Lowerer final : public DropHost {
     int m_type_of_depth{0};                          ///< `@type_of` inside `@type_of`: a type that names itself is cut off
     std::map<std::pair<const RulesetDeclNode*, std::vector<TypeId>>, std::string> m_ruleset_results;   ///< "" = met, else why not
     std::set<std::pair<const RulesetDeclNode*, std::vector<TypeId>>> m_ruleset_checking;              ///< being checked (a ruleset that uses itself)
+    /// The pack of the function instance being lowered: `args: Ts...` holding m_size values, the locals `args#0`, `args#1`, ... of
+    /// the types bound to `Ts#0`, `Ts#1`, ...
+    struct PackInfo {
+        SymbolID m_values{INVALID_SYMBOL_ID};
+        SymbolID m_types{INVALID_SYMBOL_ID};
+        size_t m_size{0};
+    };
+    std::optional<PackInfo> m_pack;
+    std::map<std::tuple<const TypeNode*, SymbolID, size_t>, std::unique_ptr<TypeNode>> m_pack_types;   ///< a pack's type with `Ts` replaced by `Ts#i`
 
     /// Looks names up and reads checker results in another module for the duration of a scope: a generic that was declared
     /// there is lowered as that module wrote it, whichever module asked for the instance.
@@ -399,8 +409,9 @@ private:
     /// Whether `types` meet the ruleset or the interface `name` (an interface: the first type has an `impl` of it).
     bool satisfies_named(SymbolID name, const std::vector<TypeId>& types, std::string& why, SourceSpan span);
 
-    /// Whether the condition holds for the type arguments in force (m_subst); `why` says what failed.
+    /// Whether the condition holds for the type arguments in force (m_subst); `why` says what failed. `Cond<Ts>...` holds for each type of the pack.
     bool satisfies(const ConstraintNode* c, std::string& why);
+    bool satisfies_one(const ConstraintNode* c, std::string& why);
 
     /// Whether `args` meet `ruleset`: every requirement of it, checked with its type parameters bound to them. Remembered per arguments.
     bool satisfies_ruleset(const RulesetDeclNode* ruleset, const std::vector<TypeId>& args, std::string& why);
@@ -435,6 +446,26 @@ private:
     [[nodiscard]] const FunctionDeclNode* find_definition(const FunctionDeclNode* declaration) const;
 
     void request_instance(const FunctionDeclNode* decl, const ClassDeclNode* owner, Bindings bindings, TypeId self, std::string name, SourceSpan span);
+
+    // ---- packs ---------------------------------------------------------------------------------
+
+    /// `Ts#2`: the name the third type (or value) of the pack `Ts` goes by in an instance.
+    [[nodiscard]] static SymbolID pack_element(SymbolID pack, size_t index);
+    /// `pack` of `Ts#2`, and 2; nullopt for a name that is not an element of a pack.
+    [[nodiscard]] static std::optional<std::pair<std::string, size_t>> pack_element_of(SymbolID name);
+    /// The type parameter `Ts...` of a function, or null.
+    [[nodiscard]] static const GenericParam* type_pack_of(const FunctionDeclNode* fn);
+    /// `type` with the type pack `pack` replaced by its element `index` (`&const Ts` -> `&const Ts#1`); kept for the whole lowering.
+    [[nodiscard]] const TypeNode* pack_element_type(const TypeNode* type, SymbolID pack, size_t index);
+    /// How many types the pack `pack` holds in the type arguments in force (`Ts#0`, `Ts#1`, ... are bound).
+    [[nodiscard]] size_t pack_size(SymbolID pack) const;
+    /// The type parameters of `fn` with its pack written out as `count` parameters `Ts#0`, `Ts#1`, ..., each with the pack's bound.
+    [[nodiscard]] static std::vector<GenericParam> expanded_type_params(const FunctionDeclNode* fn, size_t count);
+    /// `'T'`, or `the pack 'Ts' (its value 2)` for an element of a pack: for messages.
+    [[nodiscard]] static std::string param_role(SymbolID name);
+    /// The arguments of a call bound to the parameters of `callee`, with `args...` written out as this instance's pack values: by
+    /// position and label, the values after the fixed parameters going to the callee's pack.
+    [[nodiscard]] const ResolvedCall* bind_expanded(const CallExpr* call, const FunctionDeclNode* callee, const ExprNode* receiver, const std::string& display);
 
     // ---- locals --------------------------------------------------------------------------------
 
@@ -573,6 +604,8 @@ private:
     /// (when there is an initializer). The step is its own field, not appended to the body, because `continue` must
     /// still run it.
     void lower_for(const ForStmt* for_stmt, std::vector<Stmt>& out);
+    /// `@for (x in args)`: the body once per value of this instance's pack, `x` naming that value and `Ts` its type.
+    void lower_pack_for(const PackForStmt* each, std::vector<Stmt>& out);
 
     /// The pattern of one arm against enum `info`: pushes a scope holding the arm's payload names (the caller pops it).
     [[nodiscard]] MatchCase lower_match_pattern(const MatchArm& arm, const EnumInfo& info);
@@ -745,6 +778,8 @@ private:
     [[nodiscard]] const ResolvedCall* bind_late(const CallExpr* call, const FunctionDeclNode* method, const ExprNode* receiver);
 
     [[nodiscard]] ExprPtr lower_call(const CallExpr* call, TypeId expected = NO_TYPE);
+    /// The type C passes a variadic argument of `type` as: integers narrower than `i32` and `bool` as `i32`, `f32` as `f64`.
+    [[nodiscard]] TypeId c_promoted(TypeId type, SourceSpan span);
 
     [[nodiscard]] ExprPtr lower_struct_literal(const StructLiteralExpr* literal);
     /// The argument of a list constructor: an `InitList<T>` (`type`) over the values, which are moved into slots of this function's frame.

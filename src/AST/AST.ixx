@@ -123,6 +123,7 @@ struct GenericParam {
     TypeNode* m_constraint{nullptr};    ///< Interface bound or constant type
     ExprNode* m_default{nullptr};
     TypeNode* m_default_type{nullptr};  ///< `A: Allocator = Global`: the type used when the argument is left out
+    bool m_pack{false};                 ///< `Ts...` / `Ts: Bound...`: a type pack, one type per value of the function's pack parameter
 };
 
 enum class TypeNodeKind : uint8_t {
@@ -295,6 +296,19 @@ public:
     MemberExpr(ExprNode* object, SymbolID member) : m_object(object), m_member(member) {}
 };
 
+/**
+ * @class SpreadExpr
+ * @brief `args...` as the last argument of a call: the values of a pack, passed on one by one.
+ */
+class SpreadExpr : public ExprNode {
+public:
+    // 1. Member variables
+    ExprNode* m_operand{nullptr};
+
+    // 2. Constructors
+    explicit SpreadExpr(ExprNode* operand) : m_operand(operand) {}
+};
+
 class IndexExpr : public ExprNode {
 public:
     // 1. Member variables
@@ -408,6 +422,23 @@ public:
 
     // 2. Constructors
     BlockStmt() = default;
+};
+
+/**
+ * @class PackForStmt
+ * @brief `@for (x in args) { ... }`: the body once per value of the pack `args`, with `x` that value (its own type each time). It
+ *        is not a loop: the copies follow each other in the instance of the generic, and `break` / `continue` belong to an
+ *        enclosing loop. m_statements is the body.
+ */
+class PackForStmt : public BlockStmt {
+public:
+    // 1. Member variables
+    SymbolID m_var{INVALID_SYMBOL_ID};
+    SymbolID m_pack{INVALID_SYMBOL_ID};
+    SourceSpan m_pack_span;
+
+    // 2. Constructors
+    PackForStmt() = default;
 };
 
 class IfStmt : public StmtNode {
@@ -545,6 +576,7 @@ public:
     ExprNode* m_expr{nullptr};
     ConstraintNode* m_lhs{nullptr};
     ConstraintNode* m_rhs{nullptr};
+    bool m_each{false};   ///< `Implements<Ts, Shape>...`: holds for every type of the pack it names
 
     // 2. Constructors
     ConstraintNode() = default;
@@ -745,6 +777,7 @@ struct ParameterDecl {
     bool m_is_pkg{false};               ///< class / struct fields: written `pkg`, visible in every module of the package
     bool m_is_const{false};             ///< function parameters: written `const name: T` (the parameter cannot be assigned)
     ConstraintNode* m_where{nullptr};   ///< class / struct fields: `cache: u64 where Hashable<T>;` exists only in the instances that meet it
+    bool m_pack{false};                 ///< function parameters: `args: Ts...`, the values of the type pack `Ts` (always the last parameter)
 
     // 2. Constructors
     ParameterDecl() = default;
@@ -771,6 +804,7 @@ public:
     std::vector<GenericArg> m_owner_args;       ///< `fn Owner<T>::name` / `fn Owner<SIMD = true>::name`
     std::vector<GenericParam> m_type_params;    ///< `fn name<T>(...)`
     bool m_is_async{false};                     ///< Lowers to a poll-based state machine
+    bool m_c_variadic{false};                   ///< `@extern fn printf(fmt: *const u8, ...)` in a .fex file: C's own variadic arguments
     bool m_is_virtual{false};                   ///< `virtual fn` in a class body: opts into run-time dispatch (checked only, no code yet)
     bool m_is_override{false};                  ///< `override fn`: overrides a `virtual` method of a base class
     bool m_is_shadow{false};                    ///< `shadow fn`: hides a non-virtual method of a base class on purpose

@@ -42,9 +42,9 @@ constexpr int MAX_DEPTH = 1000;
 enum Tag : uint8_t {
     // expressions
     ExprNull = 0, ExprInt = 1, ExprFloat, ExprString, ExprBool, ExprIdent, ExprPath, ExprUnary, ExprBinary,
-    ExprCast, ExprMember, ExprIndex, ExprCall, ExprIntrinsic, ExprStruct, ExprNullLiteral, ExprLambda, ExprMatch, ExprChar,
+    ExprCast, ExprMember, ExprIndex, ExprCall, ExprIntrinsic, ExprStruct, ExprNullLiteral, ExprLambda, ExprMatch, ExprChar, ExprSpread,
     // statements
-    StmtReturn = 1, StmtExpr, StmtDecl, StmtBlock, StmtIf, StmtWhile, StmtFor, StmtBreak, StmtContinue, StmtConditional, StmtMatch,
+    StmtReturn = 1, StmtExpr, StmtDecl, StmtBlock, StmtIf, StmtWhile, StmtFor, StmtBreak, StmtContinue, StmtConditional, StmtMatch, StmtPackFor,
     // declarations
     DeclCondBlock = 1, DeclImport, DeclVar, DeclFunction, DeclInterface, DeclClass, DeclBlueprint, DeclEnum, DeclNamespace, DeclRuleset, DeclUse, DeclTypeAlias
 };
@@ -152,6 +152,7 @@ private:
             type(p.m_constraint);
             expr(p.m_default);
             type(p.m_default_type);
+            boolean(p.m_pack);
         }
     }
 
@@ -167,6 +168,7 @@ private:
             boolean(p.m_is_pkg);
             boolean(p.m_is_const);
             constraint(p.m_where);
+            boolean(p.m_pack);
         }
     }
 
@@ -183,6 +185,7 @@ private:
         expr(c->m_expr);
         constraint(c->m_lhs);
         constraint(c->m_rhs);
+        boolean(c->m_each);
     }
 
     void type(const TypeNode* t) {
@@ -260,6 +263,8 @@ private:
             u8(static_cast<uint8_t>(n->m_cast_kind));
         } else if (auto* n = dynamic_cast<const MemberExpr*>(e)) {
             u8(ExprMember); span(n->m_span); expr(n->m_object); sym(n->m_member);
+        } else if (auto* n = dynamic_cast<const SpreadExpr*>(e)) {
+            u8(ExprSpread); span(n->m_span); expr(n->m_operand);
         } else if (auto* n = dynamic_cast<const IndexExpr*>(e)) {
             u8(ExprIndex); span(n->m_span); expr(n->m_base); expr(n->m_index);
         } else if (auto* n = dynamic_cast<const CallExpr*>(e)) {
@@ -301,6 +306,8 @@ private:
             u8(StmtExpr); span(n->m_span); expr(n->m_expr);
         } else if (auto* n = dynamic_cast<const DeclStmt*>(s)) {
             u8(StmtDecl); span(n->m_span); decl(n->m_decl);
+        } else if (auto* n = dynamic_cast<const PackForStmt*>(s)) {
+            u8(StmtPackFor); span(n->m_span); sym(n->m_var); sym(n->m_pack); span(n->m_pack_span); stmts(n->m_statements);
         } else if (auto* n = dynamic_cast<const BlockStmt*>(s)) {
             u8(StmtBlock); span(n->m_span); stmts(n->m_statements);
         } else if (auto* n = dynamic_cast<const IfStmt*>(s)) {
@@ -413,7 +420,7 @@ private:
             sym(n->m_name); sym(n->m_owner); generic_args(n->m_owner_args); generic_params(n->m_type_params);
             // bit 0: async; bits 1..4: `virtual` / `override` / `shadow` / `final` (a file written before them holds 0 or 1 here)
             u8(static_cast<uint8_t>((n->m_is_async ? 1u : 0u) | (n->m_is_virtual ? 2u : 0u) | (n->m_is_override ? 4u : 0u) |
-                                    (n->m_is_shadow ? 8u : 0u) | (n->m_is_final ? 16u : 0u)));
+                                    (n->m_is_shadow ? 8u : 0u) | (n->m_is_final ? 16u : 0u) | (n->m_c_variadic ? 32u : 0u)));
             boolean(n->m_has_body); boolean(n->m_is_constx); boolean(n->m_is_forward);
             boolean(n->m_is_ctor); boolean(n->m_is_dtor); sym(n->m_ctor_self);
             u8(static_cast<uint8_t>(n->m_receiver.m_kind)); sym(n->m_receiver.m_self_name);
@@ -661,6 +668,7 @@ private:
         c->m_expr = expr();
         c->m_lhs = constraint();
         c->m_rhs = constraint();
+        c->m_each = boolean();
         return m_ok ? c : nullptr;
     }
 
@@ -673,6 +681,7 @@ private:
             p.m_constraint = type();
             p.m_default = expr();
             p.m_default_type = type();
+            p.m_pack = boolean();
             out.push_back(p);
         }
         return out;
@@ -692,6 +701,7 @@ private:
             p.m_is_pkg = boolean();
             p.m_is_const = boolean();
             p.m_where = constraint();
+            p.m_pack = boolean();
             out.push_back(p);
         }
         return out;
@@ -784,6 +794,11 @@ private:
             sp = span();
             ExprNode* object = expr();
             result = m_arena.create<MemberExpr>(object, sym());
+            break;
+        }
+        case ExprSpread: {
+            sp = span();
+            result = m_arena.create<SpreadExpr>(expr());
             break;
         }
         case ExprIndex: {
@@ -941,6 +956,15 @@ private:
         case StmtReturn: result = m_arena.create<ReturnStmt>(expr()); break;
         case StmtExpr: result = m_arena.create<ExprStmt>(expr()); break;
         case StmtDecl: result = m_arena.create<DeclStmt>(decl()); break;
+        case StmtPackFor: {
+            auto* n = m_arena.create<PackForStmt>();
+            n->m_var = sym();
+            n->m_pack = sym();
+            n->m_pack_span = span();
+            n->m_statements = stmts();
+            result = n;
+            break;
+        }
         case StmtBlock: {
             auto* n = m_arena.create<BlockStmt>();
             n->m_statements = stmts();
@@ -1127,8 +1151,9 @@ private:
             n->m_type_params = generic_params();
             {
                 const uint8_t flags = u8();
-                if (flags > 31) fail();
+                if (flags > 63) fail();
                 n->m_is_async = (flags & 1u) != 0;
+                n->m_c_variadic = (flags & 32u) != 0;
                 n->m_is_virtual = (flags & 2u) != 0;
                 n->m_is_override = (flags & 4u) != 0;
                 n->m_is_shadow = (flags & 8u) != 0;

@@ -1,0 +1,18 @@
+/*
+   C's `...`: only an `@extern` function has it, and it takes integers, floats, bools and pointers.
+*/
+
+@extern("C", link_name = "printf")
+fn c_printf(format: *const u8, ...) -> i32;
+
+struct Point {
+    pub x: i32;
+}
+
+fn not_extern(a: i32, ...) {}                                   // expect-error: '...' without a type is C's variadic part, only for an '@extern' function
+
+fn main() -> i32 {
+    var p: Point = Point { x: 1 };
+    c_printf("%d", p);                                          // expect-error: an argument for the '...' of the C function 'c_printf' is an integer, a float, a bool or a pointer
+    return 0;
+}

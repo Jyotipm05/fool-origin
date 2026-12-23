@@ -815,6 +815,48 @@ type. The type arguments come from the written type (`Option<f64>::None`), else 
 return type, a declared variable, an argument), else from the payload values: `Option::Some(5)` is an `Option<i32>`. A
 variant like `Option::None` with nothing to tell `T` is "not lowerable yet" and asks for the type.
 
+### Variadic generics
+
+A function may end its type parameters with a **type pack** `Ts...` and its parameters with a **pack parameter** `args: Ts...`,
+which takes any number of values, each of its own type:
+
+```fool
+fn total<Ts: Scored...>(items: Ts...) -> i64 {      // every type of the pack implements Scored
+    var sum: i64 = 0;
+    @for (item in items) { sum = sum + item.score(); }
+    return sum;
+}
+
+fn count<Ts...>(values: Ts...) -> usize { return @len(values); }
+fn tagged<Ts...>(tag: i64, args: Ts...) -> i64 { return tag * 1000 + (count(args...) as i64); }
+
+fn add_all<Rest...>(first: i64, rest: Rest...) -> i64 {
+    @if (@len(rest) > 0) { return first + add_all(rest...); } @else { return first; }
+}
+
+total(coin, gem, coin);    // total<Coin, Gem, Coin>
+count();                   // count<>: an empty pack
+```
+
+- The dots follow the name, as in macros: `Ts...` declares the pack, `args: Ts...` takes its values, `args...` passes them on.
+  `<Ts...>` has no bound; `<Ts: Bound...>` asks each type of the pack to meet the bound (an interface or a ruleset).
+  `requires Cond<Ts>...` (a trailing `...` on a condition about a pack) holds when it holds for every type of the pack.
+- The type pack is the last type parameter and the pack parameter the last parameter; a function has at most one of each,
+  and only the pack parameter names the type pack. A pack has no default. Types (classes, enums) do not hold packs: that waits
+  for a Tuple type.
+- A pack is not a value. It is used three ways: `@for (x in args) { ... }` repeats the body once per value, with `x` that value
+  and `Ts` its type inside (so `@if IsFloat<Ts>` chooses per value); `@len(args)` (or `@len(Ts)`) is the number of values, a
+  `usize` constant of each instance; `args...` as the last argument of a call passes the values on one by one, to fixed
+  parameters first and then to the callee's own pack. `@for` is not a loop: `break` and `continue` belong to an enclosing loop.
+- The values after the fixed parameters go to the pack, by position (no labels). A call that passes a pack on takes all its
+  arguments by position.
+- Like other generics, the body is checked once against the bounds (a value of `@for` has the pack's type), and a copy is made
+  per list of argument types (`total<Coin, Gem>`). An `@if` whose condition uses `@len` is chosen per instance, which is how
+  first/rest recursion ends; nothing recurses at run time. A pack holds at most 64 values: a call that gives more, or a
+  generic whose pack grows on each call (`grow(1, args...)`), stops there with an error.
+- A list of values of one type is passed as a `Span<T>` or an `InitList<T>` (`Vec<i32> { 1, 2, 3 }`); `values: i32...` is not
+  allowed.
+
 ### Interfaces, rulesets and blueprints
 
 Fool has two ways to put rules on types:
@@ -1816,11 +1858,12 @@ another. These rules come from bugs the CI found on macOS that Linux never showe
 
   `os = "posix"` covers Linux, macOS and the BSDs: use it only for functions whose signature is the same everywhere (`read`,
   `write`, `close`), never for a value. Look the numbers up in each system's own headers.
-- **No variadic C functions.** `@extern` has no `...`: every call passes arguments like a plain function. On Apple arm64 (and
-  some other ABIs) the arguments after `...` go on the stack, so declaring `open(path, flags, ...)` as `fn c_open(path, flags,
-  mode)` hands `open` a garbage mode there. Call a non-variadic function instead (`creat(path, mode)` to create a file; `open`
-  only without `O_CREAT`), or write a small C wrapper. `printf`-style formatting is not used at all: Fool writes through
-  `write(2)` (POSIX) and the console and file functions of Windows.
+- **Variadic C functions are declared with `...`.** In a `.fex` interop file an `@extern` function may end its parameters with a
+  bare `...` (`@extern("C") fn c_open(path: *const u8, flags: i32, ...) -> i32;`), and the call passes the extra arguments the
+  way the target's C ABI passes variadic ones. On Apple arm64 (and some other ABIs) they go on the stack, so a variadic function
+  must never be declared with fixed parameters instead (`fn c_open(path, flags, mode)` hands `open` a garbage mode there). The
+  extra arguments get C's promotions (integers narrower than `i32` and `bool` become `i32`, `f32` becomes `f64`) and are limited
+  to integers, floats, `bool` and pointers. `...` is not allowed on Fool functions, which use a type pack instead.
 - **Check every target you change.** `foolc --target darwin-aarch64 --project -I stdlib` (and `linux-x86_64`,
   `windows-x86_64`, `wasm32-wasi`) checks the platform files of that target; `--emit-llvm` on a platform file shows which
   constant each target got. Code that runs is only proven by the CI jobs (Linux, macOS, Windows; ASan and UBSan on Linux).

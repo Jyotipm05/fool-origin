@@ -145,6 +145,17 @@ ExprPtr Lowerer::lower_expr(const ExprNode* e, TypeId expected) {
         return out;
     }
     if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(e); intrinsic != nullptr && intrinsic->m_type == nullptr) {
+        if (name_of(intrinsic->m_name) == "len") {
+            // `@len(args)` / `@len(Ts)`: the number of values of the pack in this instance
+            const auto* id = intrinsic->m_args.size() == 1 ? dynamic_cast<const IdentifierExpr*>(intrinsic->m_args[0]) : nullptr;
+            if (id == nullptr) fail("'@len' takes a pack", e->m_span);
+            size_t count = 0;
+            if (m_pack.has_value() && (id->m_identifier == m_pack->m_values || id->m_identifier == m_pack->m_types)) count = m_pack->m_size;
+            else count = pack_size(id->m_identifier);
+            ExprPtr out = node(ExprKind::IntLit, prim("usize"), e->m_span);
+            out->m_int = static_cast<int64_t>(count);
+            return out;
+        }
         if (name_of(intrinsic->m_name) == "unreachable") {
             Type never;
             never.m_kind = TypeKind::Never;
@@ -823,6 +834,8 @@ const FunctionDeclNode* Lowerer::bound_function(TypeId type, SymbolID name) {
 
 const ResolvedCall* Lowerer::bind_late(const CallExpr* call, const FunctionDeclNode* method, const ExprNode* receiver) {
     const auto& params = method->m_params;
+    const bool spread = !call->m_args.empty() && dynamic_cast<const SpreadExpr*>(call->m_args.back().m_expr) != nullptr;
+    if (spread || (!params.empty() && params.back().m_pack)) return bind_expanded(call, method, receiver, name_of(method->m_name));
     std::vector<size_t> source_of(params.size(), ResolvedArgument::NO_SOURCE);
     size_t next_positional = 0;
     const std::string display = name_of(method->m_name);
@@ -905,6 +918,7 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
     }
     if (resolved == nullptr) return lower_value_call(call, nullptr);
     if (name_of(resolved->m_callee->m_name) == "<lambda>") return lower_value_call(call, resolved);   // a variable that holds a lambda
+    if (resolved->m_spread) resolved = bind_expanded(call, resolved->m_callee, resolved->m_receiver, resolved->m_display);   // `f(a, rest...)`: bound now that the pack is known
     const FunctionDeclNode* declaration = resolved->m_callee;
     const ReceiverKind kind = declaration->m_receiver.m_kind;
 
@@ -979,6 +993,7 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
         // `zero<i32>()`, `kit::twice<i32>()`: the type arguments of the function itself, written at the call
         if (const auto* path = dynamic_cast<const PathExpr*>(call->m_callee); path != nullptr && !path->m_generic_args.empty() &&
                                                                               path->m_generic_at + 1 == path->m_segments.size()) {
+            if (type_pack_of(callee) != nullptr) fail("the types of '" + resolved->m_display + "' come from its arguments: a function with a type pack takes no type arguments", call->m_span);
             if (path->m_generic_args.size() > callee->m_type_params.size()) {
                 fail("'" + resolved->m_display + "' takes " + std::to_string(callee->m_type_params.size()) + " type argument(s), the call gives " +
                          std::to_string(path->m_generic_args.size()), call->m_span);
@@ -989,7 +1004,23 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
             }
         }
     }
-    for (const GenericParam& param : callee->m_type_params) generics.insert(param.m_name);
+    // `fn f<T, Ts...>(a: T, rest: Ts...)`: the values after the fixed parameters are the pack's, the type of value k is `Ts#k`
+    const GenericParam* type_pack = type_pack_of(callee);
+    const size_t fixed_params = type_pack != nullptr ? callee->m_params.size() - 1 : callee->m_params.size();
+    const size_t pack_count = type_pack != nullptr ? resolved->m_slots.size() - fixed_params : 0;
+    if (pack_count > MAX_PACK_SIZE) {
+        fail("the pack of '" + resolved->m_display + "' would hold " + std::to_string(pack_count) + " values, more than " + std::to_string(MAX_PACK_SIZE) +
+                 " (does each call add values to the pack it passes on?)", call->m_span);
+    }
+    const std::vector<GenericParam> type_params = type_pack != nullptr ? expanded_type_params(callee, pack_count) : callee->m_type_params;
+    for (const GenericParam& param : type_params) generics.insert(param.m_name);
+    // `@extern fn printf(fmt: *const u8, ...)`: the arguments after the parameters have no parameter type; C promotes them
+    const auto c_extra = [&](size_t slot) { return callee->m_c_variadic && slot >= callee->m_params.size(); };
+    const auto param_node_of = [&](size_t slot) -> const TypeNode* {
+        if (c_extra(slot)) return nullptr;
+        if (type_pack == nullptr || slot < fixed_params) return callee->m_params[slot].m_type;
+        return pack_element_type(callee->m_params.back().m_type, type_pack->m_name, slot - fixed_params);
+    };
 
     // Arguments: typed ones first (they bind the type arguments), then literals and defaults (which adapt to them).
     const size_t count = resolved->m_slots.size();
@@ -998,10 +1029,13 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
         for (size_t i = 0; i < count; ++i) {
             const ResolvedArgument& slot = resolved->m_slots[i];
             if ((slot.m_is_default || is_untyped(slot.m_value)) != (pass == 1)) continue;
-            const TypeNode* param_node = callee->m_params[i].m_type;
+            const TypeNode* param_node = param_node_of(i);
             const bool unbound = mentions_unbound(param_node, generics, bindings);
             TypeId expected = NO_TYPE;
-            if (!unbound) {
+            if (c_extra(i)) {
+                // a string literal is passed as its `*const u8`; anything else keeps its own type (promoted below)
+                if (dynamic_cast<const StringLiteralExpr*>(slot.m_value) != nullptr) expected = view(TypeKind::Pointer, true, prim("u8"));
+            } else if (!unbound) {
                 const ContextScope context(*this, callee);   // the callee's spelling of its types, in the callee's module
                 SubstScope scope(*this, bindings);
                 const SignatureScope signature(*this, callee);
@@ -1038,9 +1072,9 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
     }
     if (generic_fn) {
         std::vector<TypeId> arguments;
-        for (const GenericParam& param : callee->m_type_params) arguments.push_back(bindings.at(param.m_name));
+        for (const GenericParam& param : type_params) arguments.push_back(bindings.at(param.m_name));
         const ContextScope context(*this, callee);
-        require_bounds(callee->m_type_params, arguments, "'" + resolved->m_display + "'", call->m_span);
+        require_bounds(type_params, arguments, "'" + resolved->m_display + "'", call->m_span);
     }
     // `requires ...` on the declaration (in the class body, with the class's names) or on the definition (with its own)
     std::vector<const FunctionDeclNode*> conditions{declaration};
@@ -1073,7 +1107,7 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
             // `&auto T` of a method called on a mutable object is `&T` (the method itself is compiled with `&const T`)
             return_type = view(TypeKind::Reference, false, ty(return_type).m_inner);
         }
-        for (size_t i = 0; i < count; ++i) param_types[i] = lower_type(callee->m_params[i].m_type);
+        for (size_t i = 0; i < count; ++i) param_types[i] = c_extra(i) ? c_promoted(values[i]->m_type, call->m_span) : lower_type(param_node_of(i));
     }
 
     // A generic callee is lowered once per set of type arguments: name the instance and queue it.
@@ -1099,7 +1133,7 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
         display += name_of(callee->m_name);
         if (generic_fn) {
             display += "<";
-            display += join(callee->m_type_params, ", ", [&](const GenericParam& param) { return m_module.m_types.text(bindings.at(param.m_name)); });
+            display += join(type_params, ", ", [&](const GenericParam& param) { return m_module.m_types.text(bindings.at(param.m_name)); });
             display += ">";
         }
         request_instance(callee, owner, bindings, self_type, display, call->m_span);
@@ -1125,10 +1159,29 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
     }
     for (size_t i = 0; i < count; ++i) {
         const SourceSpan span = resolved->m_slots[i].m_value != nullptr ? resolved->m_slots[i].m_value->m_span : call->m_span;
+        if (c_extra(i) && values[i]->m_type != param_types[i]) {
+            // C's promotion of a variadic argument: an unchecked widening (`bool` and narrow integers to `i32`, `f32` to `f64`)
+            ExprPtr promoted = node(ExprKind::Cast, param_types[i], span);
+            promoted->m_cast = CastKind::Unchecked;
+            promoted->m_operands.push_back(std::move(values[i]));
+            out->m_operands.push_back(std::move(promoted));
+            continue;
+        }
         out->m_operands.push_back(coerce(std::move(values[i]), param_types[i], span));
     }
     run_in_order(operand_list(*out), steps);
     return out;
+}
+
+TypeId Lowerer::c_promoted(TypeId type, SourceSpan span) {
+    const Type& shape = ty(type);
+    switch (shape.m_kind) {
+        case TypeKind::Bool: return prim("i32");
+        case TypeKind::Int: return shape.m_bits < 32 ? prim("i32") : type;
+        case TypeKind::Float: return shape.m_bits < 64 ? prim("f64") : type;
+        case TypeKind::Pointer: return type;
+        default: fail("an argument of type '" + m_module.m_types.text(type) + "' for C's '...' (integers, floats, bools and pointers only)", span);
+    }
 }
 
 ExprPtr Lowerer::lower_list_items(const IntrinsicCallExpr* items, TypeId type) {
