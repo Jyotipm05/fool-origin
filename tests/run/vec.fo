@@ -38,7 +38,7 @@ class Vec<T> {
 }
 
 fn main() -> i32 {
-    var v: Vec<i32> = Vec<i32> { data: @reinterpret_cast<*i32>(c_malloc(16)), len: 0, cap: 4 };
+    var v: Vec<i32> = Vec<i32> { .data = @reinterpret_cast<*i32>(c_malloc(16)), .len = 0, .cap = 4 };
     var i: i32 = 0;
     while (i < 10) {
         v.push(i * i);

@@ -16,7 +16,7 @@ fn first(n: Node?) -> i32 {
 }
 
 fn wrap(id: i32) -> Node? {
-    return Node { id: id };         // `next` is omitted: it starts as null
+    return Node { .id = id };         // `next` is omitted: it starts as null
 }
 
 fn nothing() -> Node? {
@@ -32,7 +32,7 @@ fn has_value(n: Node?) -> bool {
 }
 
 fn store(id: i32) {
-    var n: Node? = Node { id: id };
+    var n: Node? = Node { .id = id };
     n = null;
     var m: i32? = 5;
     var plain: i32 = 3;

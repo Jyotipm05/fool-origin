@@ -10,7 +10,7 @@ impl Span<T> {
     }
 
     fn fromParts(data: *T, count: usize) -> Span<T> {
-        return Span<T> { ptr: data, length: count };
+        return Span<T> { .ptr = data, .length = count };
     }
 
     fn len() -> usize {

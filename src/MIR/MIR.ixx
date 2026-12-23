@@ -192,6 +192,7 @@ struct Function {
     bool m_is_lambda{false};              ///< the body of a lambda: called with a closure environment before its parameters
     std::vector<Local> m_locals;          ///< the HIR locals with the same indices (parameters first), then temporaries
     size_t m_param_count{0};
+    LocalId m_ctor_self{NO_LOCAL};   ///< a constructor: the local of the object it builds (a @pinned type's is the caller's place)
     TypeId m_return{NO_TYPE};
     std::vector<Block> m_blocks;          ///< block 0 is the entry
     bool m_lowered{false};

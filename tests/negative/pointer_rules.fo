@@ -54,7 +54,7 @@ fn fields(c: &const Holder, g: &Holder) {
 }
 
 fn values() {
-    const v: Pt = Pt { x: 1, y: 2 };
+    const v: Pt = Pt { .x = 1, .y = 2 };
     // expect-error: cannot assign through 'v'
     v.x = 3;
 }

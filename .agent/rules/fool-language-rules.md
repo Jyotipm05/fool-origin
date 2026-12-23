@@ -86,7 +86,7 @@ disagree, they win: fix this file.
 
 ## 7. Constructors, Destructors, Ownership
 - `ctor name(this &out self, ...)` builds a value; every field must be assigned exactly once on every path before `self` is used
-  (`self = Other::make(...)` builds it whole). Called as `Type::name(...)`. **Braces never call a constructor**: `T { f: v }` names
+  (`self = Other::make(...)` builds it whole). Called as `Type::name(...)`. **Braces never call a constructor**: `T { .f = v }` names
   fields, and a type with a ctor/dtor can be written as a literal only inside its own code.
 - `dtor(this &self)` (one, unnamed) runs automatically; never call it by hand. Fields drop after the type's own `dtor`.
 - A type **needs dropping** if it has a `dtor` or a field that does. Such a value has one owner; reading a whole variable as a value
@@ -123,11 +123,12 @@ disagree, they win: fix this file.
 
 ## 11. Proposals Are Not the Language
 - The planned type model is `docs/roadmap.md` section 1b (header conformance `class X: Base, I`, `virtual` / `override` / `shadow`,
-  unnamed primary `ctor` + `super(...)`, `copy` / `move` with `ctor copy` explicit unless marked `@implicit`, `@pinned`, `ctor from`
-  explicit unless `@implicit`, removal of `impl Type { }` blocks).
+  unnamed primary `ctor` + `super(...)`, `copy` / `move` with `ctor ~copy` explicit unless marked `@implicit`, general `ctor ~From<T>`
+  conversions (implicit), removal of `impl Type { }` blocks).
   None of it is accepted syntax until `docs/language.md` describes it: never write it in `stdlib/`, `tests/` or `examples/`.
   Done so far: A1 (`impl I for T;` declarations and the orphan rule) and A6 (the `virtual` / `override` / `shadow` / `final`
-  modifiers, checked; calls stay static until B2).
+  modifiers, checked; calls stay static until B2), field braces (`{ .a = 1 }`, `{ 1, 2 }`, `@implicit ctor ~fields;`), the list
+  constructor `ctor ~From<InitList<T>>` and `@pinned` (2026-12-23).
 - To keep the coming migration small, new code should define methods as `fn Type::method(...)` rather than in new `impl Type { }`
   blocks. `impl Interface for Type` stays.
 

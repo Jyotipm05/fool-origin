@@ -4,7 +4,7 @@ pub class Stack<T> {
     pub static fn of(top: T) -> Stack<T>;
 }
 
-fn Stack<T>::of(top: T) -> Stack<T> { return Stack<T> { top: top }; }
+fn Stack<T>::of(top: T) -> Stack<T> { return Stack<T> { .top = top }; }
 
 pub enum Opt<T> {
     Some(T),
@@ -34,4 +34,4 @@ pub class Plain {
     pub static fn zero() -> Plain;
 }
 
-fn Plain::zero() -> Plain { return Plain { n: 7 }; }
+fn Plain::zero() -> Plain { return Plain { .n = 7 }; }

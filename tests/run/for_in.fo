@@ -71,7 +71,7 @@ fn main() -> i32 {
 
     /* elements that are structs: members through `.` */
     var points = Vec<Point>::create();
-    points << Point { x: 1, y: 2 } << Point { x: 3, y: 4 };
+    points << Point { .x = 1, .y = 2 } << Point { .x = 3, .y = 4 };
     for (&p in points) { p.x = p.x + p.y; }
     var xs: i32 = 0;
     for (&const p in points) { xs = xs + p.x; }
@@ -112,7 +112,7 @@ fn main() -> i32 {
     var counted: i32 = 0;
     for (n in down) { counted = counted * 10 + n; }
     expect(counted == 321);
-    var slots = Slots { items: Vec<i32>::create() };
+    var slots = Slots { .items = Vec<i32>::create() };
     slots.items << 1 << 2;
     for (&s in slots) { *s = *s * 10; }
     var read: i32 = 0;

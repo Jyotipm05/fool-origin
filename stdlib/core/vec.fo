@@ -19,7 +19,7 @@ pub class Vec<T, A: Allocator = Global> {
 
     pub ctor create(this &out self) requires Default<A>;
     pub ctor withCapacity(this &out self, capacity: usize) requires Default<A>;
-    pub ctor list(this &out self, items: InitList<T>) requires Default<A>;   /* `Vec<i32> { 1, 2, 3 }` */
+    pub ctor ~From<InitList<T>>(this &out self, items: InitList<T>) requires Default<A>;   /* `Vec<i32> { 1, 2, 3 }` */
     pub ctor withAllocator(this &out self, alloc: A);
     pub ctor withCapacityIn(this &out self, capacity: usize, alloc: A);
     pub fn len(this &const self) -> usize;

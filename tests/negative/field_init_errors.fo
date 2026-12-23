@@ -1,0 +1,22 @@
+/*
+   Field braces: a type with constructors, counts of values, and lists.
+*/
+
+struct P {
+    pub x: i32;
+    pub y: i32;
+}
+
+class Made {
+    pub v: i32;
+    pub ctor make(this &out self) { self.v = 1; }
+}
+
+fn main() -> i32 {
+    var many: P = { 1, 2, 3 };                                    // expect-error: 'P' has 2 fields, but the braces hold 3 values
+    var few: P = { 1 };                                           // expect-error: missing value for field 'y' of 'P' (values fill the fields in order)
+    var named = Made { .v = 2 };                                  // expect-error: 'Made' is built by its constructors (make), not by braces
+    var listed: Made = { 2 };                                     // expect-error: 'Made' cannot be built from values in braces: it has constructors (make)
+    var wrong: P = { 1, true };                                   // expect-error: value 2 (field 'y')
+    return 0;
+}

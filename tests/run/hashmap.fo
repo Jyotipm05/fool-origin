@@ -56,7 +56,7 @@ struct Collide {
     unused: u64;
 
     static fn start() -> Collide {
-        return Collide { unused: 0 };
+        return Collide { .unused = 0 };
     }
 
     fn writeBytes(this &self, bytes: *const u8, length: usize) {
@@ -75,7 +75,7 @@ struct Counted {
     inner: DefaultHasher;
 
     static fn start() -> Counted {
-        return Counted { inner: DefaultHasher::start() };
+        return Counted { .inner = DefaultHasher::start() };
     }
 
     fn writeBytes(this &self, bytes: *const u8, length: usize) {
@@ -173,10 +173,10 @@ fn main() -> i32 {
     var grid: HashMap<Point, i32> = HashMap<Point, i32>::create();
     for (var x: i32 = 0; x < 20; x = x + 1) {
         for (var y: i32 = 0; y < 20; y = y + 1) {
-            grid.insert(Point { x: x, y: y }, x * 100 + y);
+            grid.insert(Point { .x = x, .y = y }, x * 100 + y);
         }
     }
-    var corner = Point { x: 19, y: 7 };
+    var corner = Point { .x = 19, .y = 7 };
     if (grid.len() != 400 || grid[corner] != 1907) { bad = bad + 1; }
     var letters: HashMap<char8, i32> = HashMap<char8, i32>::create();
     letters.insert('a', 1);
@@ -218,7 +218,7 @@ fn main() -> i32 {
     var requests: i64 = 0;
     {
         var tallied: HashMap<u32, u32, DefaultHasher, Counting> =
-            HashMap<u32, u32, DefaultHasher, Counting>::withAllocator(Counting { requests: &requests });
+            HashMap<u32, u32, DefaultHasher, Counting>::withAllocator(Counting { .requests = &requests });
         tallied.insert(1, 1);                                  /* 8 slots: three arrays */
         if (requests != 3) { bad = bad + 1; }
     }

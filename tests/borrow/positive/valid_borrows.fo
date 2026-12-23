@@ -42,7 +42,7 @@ fn run() -> i32 {
     read2(s1, s2);
 
     // Disjoint fields can be borrowed mutably at the same time.
-    var p = Pair { left: 1, right: 2 };
+    var p = Pair { .left = 1, .right = 2 };
     two_fields(&p.left, &p.right);
     p.bump();
 

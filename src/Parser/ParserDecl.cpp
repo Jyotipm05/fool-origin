@@ -1415,7 +1415,31 @@ FunctionDeclNode* Parser::parse_ctor_or_dtor(SymbolID owner, const std::vector<G
     fn->m_module = m_current_section;
     fn->m_is_ctor = is_ctor;
     fn->m_is_dtor = !is_ctor;
-    if (is_ctor) {
+    if (is_ctor && check(TokenKind::Tilde)) {
+        // `ctor ~From<InitList<T>>(...)`: a constructor the language calls by itself. `~` keeps these names apart from ordinary ones
+        advance();
+        const Token special = consume(TokenKind::Identifier, "Expected the name of a special constructor after '~' (e.g. '~From')");
+        const std::string word(special.m_raw_lexeme);
+        fn->m_name = StringInterner::get().intern("~" + word);
+        const TypeNode* source = nullptr;
+        if (match(TokenKind::Less)) {
+            source = parse_type();
+            consume(TokenKind::Greater, "Expected '>' after the source type of '~" + word + "'");
+        }
+        if (word == "From") {
+            if (source == nullptr) {
+                error(special.m_span, "'~From' names its source type: 'ctor ~From<InitList<T>>(...)'");
+            } else if (source->m_kind != TypeNodeKind::Path || source->m_path.empty() || StringInterner::get().resolve(source->m_path.back()) != "InitList") {
+                error(source->m_span, "only 'ctor ~From<InitList<T>>' (the list constructor) exists so far; conversions from other types come later");
+            }
+        } else if (word == "fields") {
+            error(special.m_span, "'~fields' is written '@implicit ctor ~fields;' in the type's body");
+        } else if (word == "copy" || word == "move" || word == "assign") {
+            error(special.m_span, "'~" + word + "' is planned but not available yet");
+        } else if (special.m_kind != TokenKind::Invalid) {
+            error(special.m_span, "unknown special constructor '~" + word + "' (the known one is '~From<InitList<T>>')");
+        }
+    } else if (is_ctor) {
         fn->m_name = parse_function_name_token();
         if (fn->m_name == INVALID_SYMBOL_ID) {
             synchronize_declaration();
@@ -1889,6 +1913,7 @@ ClassDeclNode* Parser::parse_class(bool is_struct) {
                 advance();
             }
         }
+        while (check(TokenKind::At) && (wrote_pub || wrote_priv || wrote_mod || wrote_pkg)) attrs.push_back(parse_attribute());   // `mod @implicit ctor ~fields;`
         const bool is_pub = wrote_pub || (is_struct && !wrote_priv && !wrote_mod && !wrote_pkg);
         const bool is_mod = wrote_mod;
         const bool is_pkg = wrote_pkg;
@@ -1924,6 +1949,25 @@ ClassDeclNode* Parser::parse_class(bool is_struct) {
                 if (!cls->m_type_params.empty()) error(var->m_span, "a static variable of a generic type is not supported (it would need one per instantiation)");
                 cls->m_statics.push_back(var);
             }
+        } else if (check(TokenKind::KwCtor) && peek().m_kind == TokenKind::Tilde && peek(2).m_kind == TokenKind::Identifier &&
+                   StringInterner::get().resolve(peek(2).m_symbol_id) == "fields") {
+            // `@implicit ctor ~fields;`: braces may still fill the fields although the type has constructors
+            const Token at = current();
+            advance();
+            advance();
+            advance();
+            consume(TokenKind::Semicolon, "Expected ';' after 'ctor ~fields' (it has no parameters and no body)");
+            bool implicit = false;
+            for (const AttributeNode& attr : attrs) {
+                if (StringInterner::get().resolve(attr.m_name) == "implicit" && attr.m_args.empty()) implicit = true;
+                else error(attr.m_span, "'ctor ~fields' takes only '@implicit'");
+            }
+            if (!implicit) error(at.m_span, "write '@implicit ctor ~fields;': braces fill the fields without a call");
+            if (cls->m_fields_ctor) error(at.m_span, "'ctor ~fields' is written twice");
+            cls->m_fields_ctor = true;
+            cls->m_fields_pub = is_pub;
+            cls->m_fields_mod = is_mod;
+            cls->m_fields_pkg = is_pkg;
         } else if (check(TokenKind::KwCtor) || check(TokenKind::KwDtor)) {
             if (is_static) error_here("a constructor is not 'static': it already belongs to the type");
             std::vector<GenericArg> self_args;

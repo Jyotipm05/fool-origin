@@ -127,7 +127,7 @@ class Labeled<T>: Crate<T> {
 
 impl Labeled<T> {
     fn of(item: T, label: i32) -> Labeled<T> {
-        return Labeled<T> { super: Crate<T> { item: item }, label: label };
+        return Labeled<T> { .super = Crate<T> { .item = item }, .label = label };
     }
 
     fn tag() -> i32 {
@@ -159,7 +159,7 @@ class Square: Shape {
 
 impl Square {
     fn of(sides: i32, size: i32) -> Square {
-        return Square { super: Shape { sides: sides }, size: size };
+        return Square { .super = Shape { .sides = sides }, .size = size };
     }
 }
 

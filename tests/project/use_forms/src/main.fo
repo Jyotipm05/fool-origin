@@ -7,6 +7,6 @@ use geometry::perimeter as edge;
 use geometry::Size;
 
 fn main() -> i32 {
-    var s = Size { w: 2 };
+    var s = Size { .w = 2 };
     return area(1, 2) + edge(1, 1) + geometry::area(1, 1) + shapes::area(2, 2) + shapes::perimeter(1, 1) + s.w;
 }

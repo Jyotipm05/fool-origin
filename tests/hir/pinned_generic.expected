@@ -1,0 +1,8 @@
+fn Cell::make(value: i64) -> Cell {
+  let self#1: Cell;
+  (= (field self#1 .value) value#0);
+  return self#1;
+}
+
+fn main: not lowerable yet: 'Cell' is @pinned, so it cannot be a type argument of 'Box': generic code may move its values; use a pointer to it (line 9)
+// 1 of 2 function(s) lowered

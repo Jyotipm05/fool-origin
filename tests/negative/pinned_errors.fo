@@ -1,0 +1,31 @@
+/*
+   @pinned: a pinned value is never moved or copied, taken or returned by value; a type holding one is pinned too.
+*/
+
+@pinned
+class Cell {
+    pub value: i64;
+    pub ctor make(this &out self, value: i64) { self.value = value; }
+}
+
+class Holder {
+    pub cell: Cell;                                               // expect-error: 'Holder' holds the @pinned 'Cell' by value, so it stays in place too: mark it '@pinned'
+}
+
+@pinned                                                           // expect-error: '@pinned' applies to classes and structs
+fn nothing() {}
+
+fn take(cell: Cell) {}                                            // expect-error: 'Cell' is @pinned: a parameter takes it by reference
+
+fn give() -> Cell {                                               // expect-error: 'Cell' is @pinned: only its constructors build one (in place), so 'give' cannot return it by value
+    return Cell::make(1);
+}
+
+fn main() -> i32 {
+    var a = Cell::make(1);
+    var b = a;                                                    // expect-error: 'Cell' is @pinned: it stays where it was built, so it cannot be moved or copied in initialization of 'b'
+    var c: Cell = a;                                              // expect-error: cannot be moved or copied in initialization of 'c'
+    var r: &Cell = &a;
+    var d = *r;                                                   // expect-error: cannot be moved or copied in initialization of 'd'
+    return 0;
+}

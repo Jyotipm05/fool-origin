@@ -121,14 +121,14 @@ impl Utf8 {
 
 impl Utf8View {
     fn empty() -> Utf8View {
-        return Utf8View { bytes: "" , length: 0 };
+        return Utf8View { .bytes = "" , .length = 0 };
     }
 
     fn fromBytes(text: StringView, out: &Utf8View) -> bool {
         if !Utf8::isValid(text) {
             return false;
         }
-        *out = Utf8View { bytes: text.bytes, length: text.length };
+        *out = Utf8View { .bytes = text.bytes, .length = text.length };
         return true;
     }
 
@@ -176,7 +176,7 @@ impl Utf8View {
             return false;
         }
         var first: *const char8 = @reinterpret_cast<*const char8>(@reinterpret_cast<usize>(self.bytes) + start);
-        *out = Utf8View { bytes: first, length: end - start };
+        *out = Utf8View { .bytes = first, .length = end - start };
         return true;
     }
 

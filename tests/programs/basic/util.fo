@@ -13,7 +13,7 @@ pub fn add(x: i32, y: i32) -> i32 {
 }
 
 pub fn make(a: i32, b: i32) -> Pair {
-    return Pair { a: a, b: b };
+    return Pair { .a = a, .b = b };
 }
 
 pub fn counted() -> i32 {

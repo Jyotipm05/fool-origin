@@ -98,7 +98,7 @@ struct SymbolBinding {
     SymbolBinding() = default;
 };
 
-/// The constructor that `Type { a, b }` calls: `ctor list(this &out self, items: InitList<T>)`. Null: the type has none.
+/// The constructor that `Type { a, b }` calls: `ctor ~From<InitList<T>>(this &out self, items: InitList<T>)`. Null: the type has none.
 [[nodiscard]] const FunctionDeclNode* list_constructor(const ClassDeclNode* cls);
 
 /// One filled parameter slot of a resolved call: the caller's argument or the parameter's default.
@@ -235,6 +235,10 @@ private:
     /// The own code of `cls`: its methods, constructors and destructor (in the class body or any `impl` of it), the lambdas inside
     /// them and the initializers of its statics. Only there are its members without `pub` usable.
     [[nodiscard]] bool is_own_code(const ClassDeclNode* cls) const;
+    /// Whether this code may fill the fields of `cls` with braces: its own code, a type without constructors, or `@implicit ctor ~fields;` visible here.
+    [[nodiscard]] bool fields_by_braces(const ClassDeclNode* cls) const;
+    /// Whether this code sees `field` of `cls` (check_field_access without the report).
+    [[nodiscard]] bool sees_field(const ClassDeclNode* cls, const ParameterDecl& field) const;
     [[nodiscard]] bool is_known_name(SymbolID name) const;
     [[nodiscard]] std::vector<SymbolID> path_segments(const PathExpr* path) const;
 
@@ -250,6 +254,12 @@ private:
     void check_dispatch_modifiers(const ClassDeclNode* cls) const;
     void check_global_variable(const VarDeclNode* var);
     void check_extern_rules(const FunctionDeclNode* fn) const;
+    /// `@pinned`: the class of a by-value `type` when it is pinned (its values stay where they were built), else null.
+    [[nodiscard]] const ClassDeclNode* pinned_class(const StaticType& type) const;
+    /// A pinned value is neither taken nor returned by value (only a constructor builds one, in place).
+    void check_pinned_signature(const FunctionDeclNode* fn) const;
+    /// `value` flows by value into a new place (`what`): an error when it is a place holding a pinned value (it would be moved or copied).
+    void check_pinned_move(const ExprNode* value, std::string_view what);
 
     // statements
     void check_statements(const std::vector<StmtNode*>& stmts);

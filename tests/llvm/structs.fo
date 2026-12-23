@@ -24,7 +24,7 @@ class Box<T> {
 }
 
 fn make(x: i32, y: i32) -> Point {
-    return Point { x: x, y: y };
+    return Point { .x = x, .y = y };
 }
 
 fn sum(p: Point) -> i32 {
@@ -40,6 +40,6 @@ fn end_x(l: Line) -> i32 {
 }
 
 fn boxed(v: i64) -> i64 {
-    const b: Box<i64> = Box<i64> { value: v, tag: 1 };
+    const b: Box<i64> = Box<i64> { .value = v, .tag = 1 };
     return b.value;
 }

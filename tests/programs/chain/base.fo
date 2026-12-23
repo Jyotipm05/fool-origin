@@ -19,7 +19,7 @@ fn Acc::get(this &const self) -> i32 {
 }
 
 fn Acc::starting(start: i32) -> Acc {
-    return Acc { total: start };
+    return Acc { .total = start };
 }
 
 pub fn fresh(start: i32) -> Acc {

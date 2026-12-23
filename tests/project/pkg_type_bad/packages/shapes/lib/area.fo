@@ -30,5 +30,5 @@ pub fn newShape(side: i32) -> Shape {
 }
 
 pub fn leak(n: i32) -> Hidden {
-    return Hidden { value: n };
+    return Hidden { .value = n };
 }

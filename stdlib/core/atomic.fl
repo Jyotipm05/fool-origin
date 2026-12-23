@@ -1,7 +1,7 @@
 #import @std:core:sys:intrinsics;
 
 fn Atomic<T>::new(initial: T) -> Atomic<T> {
-    return Atomic<T> { value: initial };
+    return Atomic<T> { .value = initial };
 }
 
 fn Atomic<T>::load(this &const self, order: MemoryOrder) -> T {

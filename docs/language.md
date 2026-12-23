@@ -125,7 +125,7 @@ The project root is the nearest folder above the file that holds a `fool.toml`, 
   (`call to undeclared function 'sh::volume'`). An importer that gives template arguments (`#import engine<FAST = 1>;`) sees
   the declarations of that instantiation.
 - **Another package is reached through its prefix.** The names a module of another package declares are written after the
-  package's prefix: `shapes::square(2)`, `gk::Point { x: 1, y: 2 }`, `var p: gk::Point`, and the namespaces after it (`gk::edge::length(p)`). Unqualified, or with the module's own name
+  package's prefix: `shapes::square(2)`, `gk::Point { .x = 1, .y = 2 }`, `var p: gk::Point`, and the namespaces after it (`gk::edge::length(p)`). Unqualified, or with the module's own name
   (`area::square`), they are not found. The prefix is, strongest first: the `as p` of the import (for that file only), the
   `prefix` the importer's `fool.toml` gives the dependency (`shapes = { version = "1", prefix = "sh" }`), the `[package] prefix`
   of the package's own `fool.toml`, else the package name (`-` becomes `_`). A prefix is a name (letters, digits, `_`). The
@@ -671,7 +671,7 @@ enum Shape {
 - A class declares its methods without bodies (in the `.fo`, or at the top of the `.fl`); the definition is outside:
   `fn Counter::bump(this &self, by: i32) -> i32 { ... }`. The two must agree (checked).
 - A class has at most one base class (`class Dog: Animal`, see [Inheritance](#inheritance)). Shared behaviour between unrelated classes is expressed with interfaces, and conditions on generic types with rulesets.
-- Struct literal: `Vec2 { x: 1.0, y: 2.0 }`; an optional field that the literal leaves out starts as `null`.
+- Struct literal: `Vec2 { .x = 1.0, .y = 2.0 }` or `Vec2 { 1.0, 2.0 }` ([Struct literals](#struct-literals)).
 - Duplicate fields, variants and definitions are errors.
 
 #### Inheritance
@@ -775,7 +775,7 @@ class Box<T> {
 fn Box<T>::get(this &const self) -> T { return self.item; }
 
 var a = identity(3);                  // identity<i32>
-var b: Box<i64> = Box<i64> { item: 6 };
+var b: Box<i64> = Box<i64> { .item = 6 };
 ```
 
 Generic functions, classes and their methods are monomorphized: each distinct set of type arguments is compiled
@@ -784,7 +784,7 @@ separately. Type arguments are inferred from call arguments and receivers or wri
 
 ```fool
 class Holder<T, A = Plain> { value: T; extra: A; }
-var h: Holder<i32> = Holder<i32> { value: 5, extra: Plain { marker: 9 } };    // Holder<i32, Plain>
+var h: Holder<i32> = Holder<i32> { .value = 5, .extra = Plain { .marker = 9 } };    // Holder<i32, Plain>
 ```
 
 A default may name the parameters before it (`B = Vec<A>`) and is spelled in the module that declares the type.
@@ -807,7 +807,7 @@ fn plain<T>(x: &const T) -> i64 { return x.area(); }   // error: no bound of 'T'
 A generic declared in another module is instantiated by the module that calls it, with the declaring module's
 own names (its private helpers, variables and types stay usable inside the generic's body); every module that needs an
 instance defines its own copy, which the linker merges. Generics of another package are written through its prefix,
-the type arguments after the type's or the function's name: `kit::Stack<i32>::of(1)`, `kit::Stack<i32> { top: 1 }`,
+the type arguments after the type's or the function's name: `kit::Stack<i32>::of(1)`, `kit::Stack<i32> { .top = 1 }`,
 `kit::twice<i64>(2)`, `kit::Opt<i32>::Some(1)`. Constant generic arguments are not done yet.
 
 A **generic enum** (`enum Option<T> { Some(T), None }`) is instantiated like a generic class: `Option<i32>` is its own enum
@@ -893,7 +893,7 @@ interface Convert<T> { fn convert(this &const self) -> T; }    // a generic inte
 class Dog: Base, Animal, Twin, Convert<i64> {
     pub age: i32;
     pub fn legs(this &const self) -> i32 { return 4; }
-    pub fn twin(this &const self) -> Dog { return Dog { age: self.age }; }
+    pub fn twin(this &const self) -> Dog { return Dog { .age = self.age }; }
     pub fn convert(this &const self) -> i64;                   // the body may be elsewhere: `impl Dog { ... }`, `fn Dog::convert(...)`
 }
 ```
@@ -1087,7 +1087,7 @@ class Counter {
 }
 
 impl Counter {
-    fn create(step: i64) -> Counter { return Counter { total: 0, step: step }; }
+    fn create(step: i64) -> Counter { return Counter { .total = 0, .step = step }; }
     fn bump() -> &Counter { self.total = self.total + self.step; return self; }   /* `this &self`, from the declaration */
     fn read() -> i64 { return self.total; }                                       /* `this &const self` */
 }
@@ -1146,7 +1146,7 @@ different ways to build a value have different names. The checker proves, per pa
 | an assignment in a loop does not count after it; in `if` / `match` it counts when every branch does it | `... before the field(s) ... are initialized` |
 | `self = Other::make(...)` builds the whole object, and only while no field is set yet | `'self' is assigned as a whole after some of its fields are initialized` |
 
-**Braces with names never call a constructor.** `Type { field: value }` always means "these named fields"; braces with plain values,
+**Braces with names never call a constructor.** `Type { .field = value }` always means "these named fields"; braces with plain values,
 `Type { a, b }`, are a list and call one constructor, `list` ([Lists](#lists)). The two never mix. A type that declares a constructor or a
 destructor can only be written as a literal inside its own methods and constructors; everyone else goes through a constructor, so
 the invariants of its private fields hold. A type without them is built with a literal as before, by any code that may use
@@ -1778,15 +1778,39 @@ the lambda's parameter names; through any other function value it is positional.
 
 ### Struct literals
 
-`Type { field: value, ... }` or `Type<Args> { ... }`. Braces with field names never call a constructor; a type that
-declares a constructor or a destructor is built by them, and a literal of it is only allowed in its own code (see
-[Constructors and destructors](#constructors-and-destructors)). A struct literal is not allowed where it would be read as a block,
-for instance directly in an `if` / `while` condition. A declaration with a type may leave it out of the braces:
-`var p: Point = { x: 1, y: 2 };`.
+Braces fill a value's fields, by name or in order:
+
+```fool
+struct A { pub a: i32; pub b: StringView; }
+var x: A = { 1, "hello" };                // in order
+var y: A = { .a = 2, .b = "hi" };         // by name
+var z = A { .a = 3, .b = "yo" };          // the type before the braces
+```
+
+- `Type { .field = value, ... }` names the fields. Every field is given, except an optional one (it starts as `null`) and one with
+  `requires` that the instance does not have.
+- `Type { v1, v2 }` fills the fields **in declaration order**; a base class (`super`) comes first. Values may stop before the
+  optional fields at the end. Too many or too few values is an error. Every field must be visible to the code that writes the braces
+  (a type with a private field it cannot see is built by name or by a constructor).
+- Values and `.field = value` pairs cannot be mixed. A declaration with a type may leave the type out of the braces
+  (`var p: Point = { .x = 1, .y = 2 };`), and a literal is not allowed where it would be read as a block (an `if` / `while` condition).
+- **Braces never call an ordinary constructor.** Once a type declares a constructor, braces no longer fill its fields outside its own
+  code (its methods and constructors), so its invariants hold. `@implicit ctor ~fields;` in the type's body allows them again, where
+  that member is visible (`pub`, `pkg`, `mod`, or private):
+
+  ```fool
+  class Range {
+      priv lo: i64;
+      priv hi: i64;
+      pub ctor of(this &out self, lo: i64, hi: i64) { ... }
+      mod @implicit ctor ~fields;             // braces work in this module
+  }
+  ```
+- A type with a destructor is built by braces only in its own code.
 
 ### Lists
 
-Braces with plain values build a value from a list:
+Braces with plain values build a value from a list when the type has a list constructor:
 
 ```fool
 var v = Vec<i32> { 1, 2, 3 };
@@ -1795,29 +1819,55 @@ var empty = Vec<i32> {};
 var grid = Vec<Vec<i32>> { Vec<i32> { 1, 2 }, Vec<i32> { 3 } };
 ```
 
-A type accepts a list when it declares the constructor `list` with one `InitList<T>` parameter (`@std:core`):
+The list constructor is `ctor ~From<InitList<T>>` with one `InitList<T>` parameter (`@std:core`):
 
 ```fool
 class Path {
     pub points: Vec<Point>;
-    pub ctor list(this &out self, items: InitList<Point>) {
+    pub ctor ~From<InitList<Point>>(this &out self, items: InitList<Point>) {
         self.points = Vec<Point>::withCapacity(items.len());
         while (!items.isEmpty()) { self.points.push(items.take()); }
     }
 }
-var path = Path { a, b, c };                      // Path::list(...)
+var path = Path { a, b, c };                      // Path's ~From<InitList<Point>>
 ```
 
+- **A list constructor wins**: for a type that has one, `{ v1, v2 }` and `{}` are always its list, never its fields in order (even
+  with `@implicit ctor ~fields;`, which then allows only `{ .field = value }`).
+- `~` marks the constructors the language calls by itself, so their names never clash with ordinary ones. Only `~From<InitList<T>>`
+  and `~fields` exist so far.
 - The values are evaluated left to right and **moved** into the list; `take()` moves them out again, first to last. Nothing is copied, so
   types with a destructor work, and values the constructor does not take are dropped.
 - Each value must fit the element type (`value 2 of the list`), and a literal takes that type.
-- `Type {}` is an empty list for a type with a list constructor, and a literal that names no field for any other type.
-- A type without that constructor is an error: `'Plain' cannot be built from a list of values`. For a small struct, name the fields or
-  give it a `list` constructor.
-- Values and `field: value` pairs cannot be mixed, and an inner list writes its own type. The type may be left out only in a
-  declaration, not in an argument, an assignment or a `return`. A macro written `for Type` ([macros.md](macros.md)) takes the braces of a
-  declaration first.
+- A type with constructors but no list constructor is an error for `{ v1, v2 }`.
+- An inner list writes its own type. The type may be left out only in a declaration, not in an argument, an assignment or a `return`.
+  A macro written `for Type` ([macros.md](macros.md)) takes the braces of a declaration first.
 - An `InitList` lives in the function that wrote the braces: use it up in the constructor and do not store it.
+
+### Pinned types
+
+`@pinned` marks a class or struct whose values stay where they were built, because they point into themselves:
+
+```fool
+@pinned
+class SmallString {
+    priv data: *u8;          // points at `inline` while the text is short
+    priv len: usize;
+    priv inline: [u8; 16];
+    pub ctor make(this &out self, text: StringView) { ...; self.data = &self.inline[0]; }
+}
+var a = SmallString::make("hi");   // built in a's own place
+var b = a;                         // error: 'SmallString' is @pinned: it stays where it was built
+```
+
+- A constructor of a pinned type builds the object directly in its destination (the variable, field or element it initializes), so a
+  pointer to its own fields stays valid.
+- A place holding a pinned value is never read by value: not into a variable, an argument, a field, a list or a `return`. Use a
+  reference (`&a`, `&const a`).
+- A parameter takes a pinned type by reference, and only its constructors produce one (a function cannot return it by value).
+- A type holding a pinned type by value is pinned too, and must say so with `@pinned`.
+- A pinned type is not a type argument (`Vec<SmallString>` is refused when it is instantiated): generic code moves its values.
+  Keep a pointer to it instead.
 
 ---
 
@@ -1829,6 +1879,7 @@ var path = Path { a, b, c };                      // Path::list(...)
 | `@extern("C", link_name = "VirtualAlloc")` | declare a foreign function |
 | `@inline(...)` | inlining hint |
 | `@align_as(N)` | alignment of a type |
+| `@pinned` | a class or struct whose values stay where they were built ([Pinned types](#pinned-types)) |
 | `@if` / `@elif` / `@else` | compile-time conditional, at top level or inside a function |
 | `$serialize(format = "json")` | make a class, struct or enum serializable; `format` is `json` (default), `binary` or `text` |
 

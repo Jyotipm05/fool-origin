@@ -1,4 +1,4 @@
-/* `Type { a, b }` needs a constructor `list(this &out self, items: InitList<T>)`, and values of its element type. */
+/* `Type { a, b }` is the list of a type with `ctor ~From<InitList<T>>` (values of its element type), else its fields in order. */
 
 #import @std:core;
 
@@ -10,9 +10,9 @@ class Counter {
 }
 
 fn main() -> i32 {
-    var plain: Plain = {1, 2};               // expect-error: 'Plain' cannot be built from a list of values
-    var other = Plain { 1, 2 };              // expect-error: name the fields: 'Plain { field: value }'
-    var counter = Counter { 1 };             // expect-error: use one of its constructors (from)
+    var plain: Plain = {1, 2};               // the fields in order
+    var other = Plain { 1, 2 };
+    var counter = Counter { 1 };             // expect-error: 'Counter' cannot be built from values in braces: it has constructors (from)
     var flag = true;
     var wrong = Vec<i32> { 1, flag };        // expect-error: value 2 of the list
     var small: Vec<u8> = { 1, 300 };         // expect-error: value 300 does not fit in list element of type 'u8'

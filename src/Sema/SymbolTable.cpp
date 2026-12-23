@@ -365,9 +365,13 @@ void SymbolTablePass0::validate_attributes(const DeclNode* decl) {
                     m_diag.error(attr.m_span, "unknown $serialize format '" + std::string(arg.m_value) + "' (expected json, binary or text)");
                 }
             }
+        } else if (name == "pinned") {
+            // `@pinned class S { ... }`: a value of S stays where it was built (it points into itself)
+            if (dynamic_cast<const ClassDeclNode*>(decl) == nullptr) m_diag.error(attr.m_span, "'@pinned' applies to classes and structs");
+            if (!attr.m_args.empty()) m_diag.error(attr.m_span, "'@pinned' takes no arguments");
         } else if (name != "inline" && name != "align_as") {
             m_diag.error(attr.m_span, "unknown attribute '@" + std::string(name) +
-                                      "' (expected target, extern, inline or align_as)");
+                                      "' (expected target, extern, inline, align_as or pinned)");
         }
     }
 }

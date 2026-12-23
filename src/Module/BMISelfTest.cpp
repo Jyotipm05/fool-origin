@@ -49,7 +49,8 @@ interface Shape {
 fn run(count: i32, ratio: f32, raw: *void, shape: &Shape) -> i32 {
     var a = @static_cast<u8>(200);
     var bits = @bit_cast<u32>(ratio);
-    var joined = Pair { left: 1, right: 2 };
+    var joined = Pair { .left = 1, .right = 2 };
+    var ordered = Pair { 3, 4 };
     var wide = count as i64;
     var i = 0;
     while (i < 10) {

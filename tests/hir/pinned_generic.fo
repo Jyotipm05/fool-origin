@@ -1,0 +1,16 @@
+/* A @pinned type is not a type argument: generic code moves its values (reported when the generic is instantiated). */
+
+@pinned
+class Cell {
+    pub value: i64;
+    pub ctor make(this &out self, value: i64) { self.value = value; }
+}
+
+class Box<T> {
+    pub item: *T;
+}
+
+fn main() -> i32 {
+    var b: Box<Cell> = { .item = @reinterpret_cast<*Cell>(0) };
+    return 0;
+}

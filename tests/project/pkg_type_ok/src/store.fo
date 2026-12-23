@@ -29,5 +29,5 @@ pub fn newStore(n: i32) -> Store {
 }
 
 pkg fn newMeter(n: i32) -> Meter {
-    return Meter { count: n };
+    return Meter { .count = n };
 }

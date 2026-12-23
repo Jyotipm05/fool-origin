@@ -125,13 +125,13 @@ fn main() -> i32 {
     $bump(by = 5, counter = n);
     $check(n == 16);
 
-    var box: Box = Box { width: 3, height: 4 };
+    var box: Box = Box { .width = 3, .height = 4 };
     $check(get_width(&box) == 3 && get_height(&box) == 4);
 
     var label: StringView = $text_of(box.width + 1);   /* the source text of the argument */
     $check(label.len() == 13 && label.bytes[0] == 'b' && label.bytes[12] == '1');
 
-    var spot: Spot = Spot { pos_x: 1, pos_y: 2, vel_x: 3, vel_y: 4 };
+    var spot: Spot = Spot { .pos_x = 1, .pos_y = 2, .vel_x = 3, .vel_y = 4 };
     $check(spot.pos_x + spot.pos_y * 10 + spot.vel_x * 100 + spot.vel_y * 1000 == 4321);
     var narrow: $small() = 7;
     $check(narrow == 7 && @size_of<$small()>() == 2);

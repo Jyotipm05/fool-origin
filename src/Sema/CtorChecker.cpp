@@ -152,7 +152,11 @@ private:
             return;
         }
         if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(expr)) { for (const ExprNode* arg : intrinsic->m_args) expression(arg, state); return; }
-        if (const auto* literal = dynamic_cast<const StructLiteralExpr*>(expr)) { for (const FieldInit& field : literal->m_fields) expression(field.m_value, state); return; }
+        if (const auto* literal = dynamic_cast<const StructLiteralExpr*>(expr)) {
+            for (const FieldInit& field : literal->m_fields) expression(field.m_value, state);
+            for (const ExprNode* value : literal->m_values) expression(value, state);
+            return;
+        }
         if (const auto* match = dynamic_cast<const MatchExpr*>(expr)) {
             expression(match->m_subject, state);
             InitState merged;

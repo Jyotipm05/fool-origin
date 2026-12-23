@@ -28,7 +28,7 @@ fn Counter::bumped_twice(this &self) -> i32 {
 }
 
 fn main() -> i32 {
-    var c: Counter = Counter { value: 5, step: 4 };
+    var c: Counter = Counter { .value = 5, .step = 4 };
     c.bump();
     var after: i32 = c.bumped_twice();   /* 5 + 4 + 4 + 4 = 17 */
     return after + c.read() - 5;         /* 17 + 17 - 5 = 29 */

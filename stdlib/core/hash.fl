@@ -2,7 +2,7 @@
 
 impl DefaultHasher {
     static fn start() -> DefaultHasher {
-        return DefaultHasher { state: 14695981039346656037 };
+        return DefaultHasher { .state = 14695981039346656037 };
     }
 
     fn writeBytes(this &self, bytes: *const u8, length: usize) {

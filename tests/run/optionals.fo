@@ -51,7 +51,7 @@ fn main() -> i32 {
     var x: i32 = 50;
     total = total + read_or(&x, 0) + read_or(null, 5) - 50;
 
-    const settings: Settings = Settings { width: 3 };
+    const settings: Settings = Settings { .width = 3 };
     if (settings.height == null) {
         total = total + 1;
     }

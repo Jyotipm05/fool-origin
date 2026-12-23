@@ -11,11 +11,11 @@ struct Money {
     cents: i64;
 
     fn operator+(this &const self, other: Money) -> Money {
-        return Money { cents: self.cents + other.cents };
+        return Money { .cents = self.cents + other.cents };
     }
 
     fn operator-(this &const self, other: &const Money) -> Money {
-        return Money { cents: self.cents - other.cents };
+        return Money { .cents = self.cents - other.cents };
     }
 
     fn operator+=(this &self, other: Money) {
@@ -82,20 +82,20 @@ fn main() -> i32 {
     if (raw[0] != 8) { failures = failures + 1; }
 
     /* operators of a class */
-    var a: Money = Money { cents: 150 };
-    var b: Money = Money { cents: 50 };
+    var a: Money = Money { .cents = 150 };
+    var b: Money = Money { .cents = 50 };
     var sum: Money = a + b;
     if (sum.cents != 200) { failures = failures + 1; }
     if ((a - b).cents != 100) { failures = failures + 1; }
     a += b;
-    a += Money { cents: 1 };
+    a += Money { .cents = 1 };
     if (a.cents != 201) { failures = failures + 1; }
-    if (!(b == Money { cents: 50 }) && false) { failures = failures + 1; }
-    var fifty: Money = Money { cents: 50 };
+    if (!(b == Money { .cents = 50 }) && false) { failures = failures + 1; }
+    var fifty: Money = Money { .cents = 50 };
     if (!(b == fifty)) { failures = failures + 1; }
     if (!(b < a)) { failures = failures + 1; }
 
-    var ring: Ring = Ring { items: raw, size: 1, total: 0 };
+    var ring: Ring = Ring { .items = raw, .size = 1, .total = 0 };
     ring[5] = 40;
     if (raw[0] != 40 || ring[3] != 40) { failures = failures + 1; }
     ring[0] += 2;

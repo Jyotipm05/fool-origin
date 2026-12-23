@@ -33,7 +33,7 @@ fn run(count: i32, ratio: f32, raw: *void, view: *const u8, shape: &Shape, wide:
     // @bit_cast: same size, reinterprets the bits
     var bits = @bit_cast<u32>(ratio);
     var back = @bit_cast<f32>(bits);
-    var joined = @bit_cast<Wide>(Pair { left: 1, right: 2 });
+    var joined = @bit_cast<Wide>(Pair { .left = 1, .right = 2 });
     var signed_wide = @bit_cast<i64>(wide);
 
     // @reinterpret_cast: pointers and pointer-sized integers only, never drops const

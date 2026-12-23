@@ -58,7 +58,7 @@ fn main() -> i32 {
     };
     var nested: i32 = outer(4);                        /* 10 + 4 + 1 = 15 */
 
-    var handler: Handler = Handler { run: (x: i32) -> i32 { return x - 1; }, weight: 2 };
+    var handler: Handler = Handler { .run = (x: i32) -> i32 { return x - 1; }, .weight = 2 };
     var via_field: i32 = handler.run(9) * handler.weight;     /* 16 */
 
     var chosen: fn(i32) -> i32 = pick(true);

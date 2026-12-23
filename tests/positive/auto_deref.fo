@@ -21,7 +21,7 @@ fn Vec2::scale(this &self, k: i32) {
 }
 
 fn by_value() -> i32 {
-    var v = Vec2 { x: 3, y: 4 };
+    var v = Vec2 { .x = 3, .y = 4 };
     v.x = 5;
     v.scale(2);
     return v.x + v.length_sq();

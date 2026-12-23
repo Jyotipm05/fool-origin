@@ -5,7 +5,7 @@
 // expect-exit: 0
 
 fn main() -> i32 {
-    var p: Point = Point { x: 1, y: 2 };
+    var p: Point = Point { .x = 1, .y = 2 };
     var total: i32 = later(3) + base + p.sum() + @reinterpret_cast<i32>(Color::Green) + LIMIT + SIZE;
     return total - 38;   /* 7 + 5 + 10 + 1 + 10 + 5 */
 }

@@ -32,7 +32,7 @@ class Pair<T> {
 
 impl Counter {
     fn create(step: i64) -> Counter {
-        return Counter { total: 0, step: step };
+        return Counter { .total = 0, .step = step };
     }
 
     fn bump() -> &Counter {
@@ -59,7 +59,7 @@ fn Counter::long_form(this &const self) -> i64 {
 
 impl Pair<T> {
     fn make(first: T, second: T) -> Pair<T> {
-        return Pair<T> { first: first, second: second };
+        return Pair<T> { .first = first, .second = second };
     }
 
     fn swap() {

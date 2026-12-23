@@ -4,7 +4,7 @@
 
 impl Error {
     static fn new(message: StringView) -> Error {
-        return Error { text: String::fromView(message), type_name: "", variant_name: "" };
+        return Error { .text = String::fromView(message), .type_name = "", .variant_name = "" };
     }
 
     static fn convert<E>(error: E, type_name: StringView, variant_name: StringView) -> Error {
@@ -25,7 +25,7 @@ impl Error {
                 }
             }
         }
-        return Error { text: text, type_name: type_name, variant_name: variant_name };
+        return Error { .text = text, .type_name = type_name, .variant_name = variant_name };
     }
 
     fn message() -> StringView {

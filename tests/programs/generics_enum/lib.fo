@@ -21,7 +21,7 @@ pub class Box<T> {
 }
 
 fn Box<T>::make(item: T) -> Box<T> {
-    return Box<T> { item: item };
+    return Box<T> { .item = item };
 }
 
 pub fn nested<T>(x: T) -> Box<Box<T>> {

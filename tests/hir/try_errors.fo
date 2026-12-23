@@ -29,7 +29,7 @@ enum Twice {
 
 class Report {
     pub code: i32;
-    pub static fn from(error: Small) -> Report { return Report { code: 1 }; }
+    pub static fn from(error: Small) -> Report { return Report { .code = 1 }; }
 }
 
 class Silent {

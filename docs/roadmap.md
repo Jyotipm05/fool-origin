@@ -198,7 +198,7 @@ See section 1b below: it replaces the old P2 item "virtual dispatch through inte
 P2 item "bounds on `impl Interface for Box<T>`".
 
 ### Control flow and patterns
-- **P1** Iteration over collections: `for (x in v)` done for `Vec` and `Span` (four forms; `iter()` is the one required walk, mutable or read-only; `constIter()` is the extra read-only walk beside a mutable `iter()`). `HashMap` too (`for (&const e in map)`, `e.key()`, `e.value()`). Integer ranges too, `for (i in a..b)` / `a..=b` (2026-12-22; `tests/run/for_range`). Lists too: `Vec<i32> { 1, 2 }` through `ctor list(items: InitList<T>)` (2026-12-22; `tests/run/list_literal`); left there: maps (`{ k => v }`), braces without a type in arguments, assignments and `return`, and in inner lists. Left: a ruleset (`Iterable`) naming the protocol, adaptors (`map`, `filter`, `enumerate`).
+- **P1** Iteration over collections: `for (x in v)` done for `Vec` and `Span` (four forms; `iter()` is the one required walk, mutable or read-only; `constIter()` is the extra read-only walk beside a mutable `iter()`). `HashMap` too (`for (&const e in map)`, `e.key()`, `e.value()`). Integer ranges too, `for (i in a..b)` / `a..=b` (2026-12-22; `tests/run/for_range`). Lists too: `Vec<i32> { 1, 2 }` through `ctor ~From<InitList<T>>(items: InitList<T>)` (2026-12-22, renamed 2026-12-23; `tests/run/list_literal`); left there: maps (`{ k => v }`), braces without a type in arguments, assignments and `return`, and in inner lists. Left: a ruleset (`Iterable`) naming the protocol, adaptors (`map`, `filter`, `enumerate`).
 - **P1** Matching: done 2026-12-21. Integers, characters, booleans, strings, ranges, `|`, guards and nested patterns work, also on enums whose payloads need a drop (each arm is tested in place, then the matching arm takes the payload; test `tests/run/match_guard_drops.fo`). Exhaustiveness looks inside patterns and names the first missing value (`tests/negative/nested_pattern_errors.fo`). A match value (and `try`) may be in an `if` / `while` condition and on the right of `&&` / `||` (`tests/run/match_conditions.fo`). Done 2026-12-22: `match` and `try` run in written order, arms that can never run are errors, `|` joins variants (`Mode::Read | Mode::Write`), and `@unreachable()` (`tests/run/match_order`, `tests/run/match_variants`, `tests/negative/match_unreachable`).
 - **P2** Later for matching: full number ranges as complete coverage (`0..=127` and `128..=255` of a `u8`), nested patterns and guards on a borrowed enum (`&const Shape`), payload names in `|` patterns when every variant has them with one type.
 - **P2** Enums with an underlying type other than an integer: `enum Name: StringView { Get = "GET", ... }`, `char`, `bool`. Integers work already (`enum Mode: u8 { Read = 2 }`). To decide: how a value turns back into a variant (`Mode::from(n)` giving an optional).
@@ -274,19 +274,33 @@ self-hosted compiler is built on enums and `match`, not on class hierarchies.
 - **Constructors:** one unnamed primary `ctor(this &out self, ...)` called `Type(...)`, plus named ones (`Type::guest()`); no
   overloading of constructors (defaults and named arguments instead). The base is built with `super(...)` / `super::name(...)`
   before `self` is used (replacing `self.super = Base::make(...)`).
+- **Special functions are written with `~`** (decided 2026-12-23): `ctor ~copy`, `ctor ~From<T>`, `ctor ~fields`, `fn ~move`,
+  `fn ~assign`. Plain names (`copy`, `move`, `from`) stay free for ordinary methods (`obj.Move()`), and an unknown `~name` is an
+  error, which catches misspellings.
 - **Copies and moves:** moves are always bitwise (containers keep using `@ptr_read` / `@ptr_write` and `realloc`); a type that must
-  not move (self-referential) is `@pinned`. There is **no user `ctor move`**. A type with a `dtor` is not copyable unless it declares
-  `ctor copy(this &out self, other: &const T)`. **Copies are explicit unless the type marks its copy `@implicit`** (the same rule
-  as `ctor from`): code that may be expensive runs silently only where the type's author says it is cheap.
+  not move (self-referential) is `@pinned` (**done 2026-12-23**: its constructors build in place through a hidden destination, it is
+  never read by value from a place, taken or returned by value, or used as a type argument; `tests/run/pinned`). A moved-from variable is marked moved and refused until it is assigned again; that
+  assignment **constructs** it (copy or move into dead storage), never runs `~assign`, so no old resource is reused or freed twice.
+  A type with a `dtor` is not copyable unless it declares
+  `ctor ~copy(this &out self, other: &const T)`. **Copies are explicit unless the type marks its copy `@implicit`**: code that may be
+  expensive runs silently only where the type's author says it is cheap.
   - Plain data (no `dtor`, no droppable field) copies bitwise and implicitly, as today.
-  - A type with `ctor copy` is copied with `copy a`; moved with `move a`. `var b = a;` on it is an error naming both.
-  - A type with `@implicit ctor copy` (a reference-counted handle, a small fixed buffer) copies on `var b = a;`; `move a` still moves.
+  - A type with `ctor ~copy` is copied with `copy a`; moved with `move a`. `var b = a;` on it is an error naming both.
+  - A type with `@implicit ctor ~copy` (a reference-counted handle, a small fixed buffer) copies on `var b = a;`; `move a` still moves.
   - Temporaries and `return x` of a local move without a keyword. The same rules cover arguments, struct-literal fields and `v.push(x)`.
   - Open: whether a variable's **last use** (`spawn(p)` as the final use of `p`) moves automatically (Swift, Mojo), which would
     remove most `move` keywords and most copies of `@implicit` types.
-- **Conversions:** `ctor from(this &out self, x: T)` implements `From<T>` (so `try` gets several `From`s per type). Conversions
-  are **explicit** (`Type::from(x)`) unless marked `@implicit`, which is meant for cheap, lossless ones; at most one user conversion
-  per expression, and several matching candidates are an ambiguity error, never ranked.
+  - Later, optional: `fn ~move(this &out self)` resets a source that stays alive after a bitwise move (a field of a live object, an
+    element, `move *r`), so such moves become allowed; without it they stay an error. Moved-from locals never call it.
+- **Assignment** (later): `fn ~assign(this &self, other: &const Self)` replaces the value of a live object and may reuse its storage
+  (C++'s `operator=`, where `ctor ~copy` is its copy constructor). Without it, `a = copy b` drops `a` and copies `b` into it.
+- **Conversions:** `ctor ~From<T>(this &out self, x: T)` implements `From<T>` (so `try` gets several `From`s per type). Conversions
+  are **implicit** (decided 2026-12-23): `From` is for intuitive conversions, and a type's author limits them by which `~From`s they
+  declare. At most one user conversion per expression, and several matching candidates are an ambiguity error, never ranked.
+  `ctor ~From<InitList<T>>` is the list constructor (replacing `ctor list`, **done 2026-12-23**).
+- **Field braces** (done 2026-12-23, `tests/run/field_init`): `{ .a = 1 }` names fields (replacing `{ a: 1 }`), `{ 1, "hi" }` fills
+  them in order where every field is visible; a type with constructors allows braces only in its own code or with
+  `@implicit ctor ~fields;` (its visibility decides where), and a list constructor always wins over the fields in order.
 - **User-defined `as`** (planned 2026-12-22, not needed yet): a class or struct says what `x as T` does for it, like C++'s
   `operator T()`, but it only runs when `as` is written, never implicitly. `as` on the built-in types keeps its meaning. To decide:
   the syntax (for example `fn operator as(this &const self) -> T;`, one per target type), whether the target type may define it
@@ -299,7 +313,7 @@ self-hosted compiler is built on enums and `match`, not on class hierarchies.
 | **A2. Header conformance** | P1 | `class X: Base, I1, I2` and `struct S: I`; Sema checks that the base comes first and that every listed interface has an `impl`, and that an `impl I for T` of a type declared in the same package is listed in its header. |
 | **A3. Remove `impl Type { }`** | P1 | A `foolc --migrate` rewrite to `fn Type::m`, one release with a deprecation warning, then an error. 94 blocks in 51 files of `stdlib/`, `tests/` and `examples/`. Update the editor grammars. |
 | **A4. Constructors** | P1 | Unnamed primary `ctor` and `Type(...)`, `super(...)`; migrate the `self.super = ...` uses. |
-| **A5. `copy` / `move`** | P1 | The keywords, the "owning values copy or move explicitly unless `@implicit ctor copy`" rule, `ctor copy` (and `= default` / `= delete`), `@pinned`; decide the last-use rule. Touches `CtorChecker.cpp`, the move tracking in Pass 2, `HIR/Drops.cpp`. |
+| **A5. `copy` / `move`** | P1 | The keywords, the "owning values copy or move explicitly unless `@implicit ctor ~copy`" rule, `ctor ~copy` (and `= default` / `= delete`); decide the last-use rule. Touches `CtorChecker.cpp`, the move tracking in Pass 2, `HIR/Drops.cpp`. |
 | **A6. `override` / `shadow` / `virtual` as checks** | P1 | **Done:** parsed and checked only (`check_dispatch_modifiers` in `TypeChecker.cpp`; tests `dispatch_modifiers.fl` in `tests/positive` and `tests/negative`), plus `final`; stored in the BMI's async flag byte. |
 | **B1. Interface dispatch** | P2 | Fat pointers and vtables in HIR, MIR and LLVM; `&I` / `*I` views; the run-time test behind `@dynamic_cast`; interface default methods; conditional conformance `impl<T> I for Box<T> where I<T>`. |
 | **B2. Virtual dispatch** | P2 | vptr layout, virtual `dtor`, `@slice` resetting the vptr; then `Box<Base>` owning a derived value. |

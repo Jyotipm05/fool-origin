@@ -64,7 +64,7 @@ class Bow: Convert<i64>, Convert<i64> {         // expect-error: 'Bow' lists the
 class Twin: Same {
     len: i64;
     pub fn same(this &const self, other: &const Line) -> bool { return true; }   // expect-error: parameter 'other' is '&const Line', the interface 'Same' declares '&const Twin'
-    pub static fn make() -> Twin { return Twin { len: 0 }; }
+    pub static fn make() -> Twin { return Twin { .len = 0 }; }
 }
 
 pub interface Open {

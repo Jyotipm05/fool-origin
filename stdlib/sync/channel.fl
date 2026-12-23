@@ -1,5 +1,5 @@
 fn Channel<T>::create(capacity: usize) -> Channel<T> {
-    return Channel<T> { capacity: capacity };
+    return Channel<T> { .capacity = capacity };
 }
 
 fn Channel<T>::send(this &self, item: T) -> bool {

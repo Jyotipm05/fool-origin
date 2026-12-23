@@ -19,9 +19,9 @@
 21:17-18 ident Point
 22:19-22 member i32
 22:19-20 ident &Point
-23:16-36 struct Point
-23:27-28 int integer literal
-23:33-34 int integer literal
+23:16-40 struct Point
+23:29-30 int integer literal
+23:37-38 int integer literal
 24:18-28 call u32
 24:23-24 int integer literal
 24:26-27 int integer literal

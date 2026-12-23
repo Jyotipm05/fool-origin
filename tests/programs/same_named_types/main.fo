@@ -5,7 +5,7 @@ struct Point { z: i8; fn total(this self) -> i32 { return 99; } }
 #import {origin, sum} as {shapes_origin, shapes_sum} from @pack:shapes:geo;
 
 fn main() -> i32 {
-    var local: Point = Point { z: 3 };
+    var local: Point = Point { .z = 3 };
     var m = maps_origin();
     var s = shapes_origin();
     // 3 + 40 + 2 + 3 + 12 = 60; `m.total()` is the method of maps' Point, not the local one (99)

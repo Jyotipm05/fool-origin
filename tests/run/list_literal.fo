@@ -1,5 +1,5 @@
 /*
-   Run test: `Type { a, b, c }` builds a value from a list, through the type's `ctor list(this &out self, items: InitList<T>)`. The values
+   Run test: `Type { a, b, c }` builds a value from a list, through the type's `ctor ~From<InitList<T>>(this &out self, items: InitList<T>)`. The values
    are moved in, first to last; those the constructor does not take are dropped. `var x: Type = { ... };` leaves the type out of the braces,
    and `Type {}` is an empty list when the type has a list constructor.
 */
@@ -28,7 +28,7 @@ class Token {
 class Pair {
     pub first: i32;
     pub second: i32;
-    pub ctor list(this &out self, items: InitList<i32>) {
+    pub ctor ~From<InitList<i32>>(this &out self, items: InitList<i32>) {
         if (items.isEmpty()) { self.first = 0; } else { self.first = items.take(); }
         if (items.isEmpty()) { self.second = 0; } else { self.second = items.take(); }
     }
@@ -36,7 +36,7 @@ class Pair {
 
 class First {
     pub token: Token;
-    pub ctor list(this &out self, items: InitList<Token>) { self.token = items.take(); }
+    pub ctor ~From<InitList<Token>>(this &out self, items: InitList<Token>) { self.token = items.take(); }
 }
 
 struct Point { x: i32; y: i32; }
@@ -136,7 +136,7 @@ fn main() -> i32 {
     expect(ints.len() == 2 && row[2] == 5 && made[0] == 6);
 
     /* named fields, with the type left out as well */
-    var point: Point = { x: 1, y: 2 };
+    var point: Point = { .x = 1, .y = 2 };
     expect(point.y == 2);
     return failures;
 }

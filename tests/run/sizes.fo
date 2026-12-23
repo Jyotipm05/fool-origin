@@ -35,7 +35,7 @@ fn main() -> i32 {
     if (@align_of<Pair>() != 8) { failures = failures + 1; }
     if (@align_of<Bytes>() != 1) { failures = failures + 1; }
     if (@align_of<i32>() != 4) { failures = failures + 1; }
-    var pair: Pair = Pair { small: 1, big: 2 };
+    var pair: Pair = Pair { .small = 1, .big = 2 };
     if (size_of_value(7) != 4) { failures = failures + 1; }
     if (size_of_value(pair) != 16) { failures = failures + 1; }
     if (array_bytes(pair, 3) != 48) { failures = failures + 1; }

@@ -16,7 +16,7 @@ pub class Tensor {
 
 impl Tensor {
     fn create() -> Tensor {
-        return Tensor { dims: Vec<i32>::create(), data: Vec<i32>::create() };
+        return Tensor { .dims = Vec<i32>::create(), .data = Vec<i32>::create() };
     }
 
     fn with_dim(t: Tensor, n: i32) -> Tensor {

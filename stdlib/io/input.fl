@@ -7,15 +7,15 @@ constx BLOCK_SIZE: usize = 4096;
 
 impl Input {
     fn stdin() -> Input {
-        return Input { source: InputSource::Stdin, file: File::none(), block: Vec<u8>::withCapacity(BLOCK_SIZE), position: 0, filled: 0 };
+        return Input { .source = InputSource::Stdin, .file = File::none(), .block = Vec<u8>::withCapacity(BLOCK_SIZE), .position = 0, .filled = 0 };
     }
 
     fn fromFile(path: StringView) -> Input {
-        return Input { source: InputSource::Disk, file: File::open(path, FileMode::Read), block: Vec<u8>::withCapacity(BLOCK_SIZE), position: 0, filled: 0 };
+        return Input { .source = InputSource::Disk, .file = File::open(path, FileMode::Read), .block = Vec<u8>::withCapacity(BLOCK_SIZE), .position = 0, .filled = 0 };
     }
 
     fn fromText(text: StringView) -> Input {
-        var input: Input = Input { source: InputSource::Memory, file: File::none(), block: Vec<u8>::withCapacity(text.length), position: 0, filled: text.length };
+        var input: Input = Input { .source = InputSource::Memory, .file = File::none(), .block = Vec<u8>::withCapacity(text.length), .position = 0, .filled = text.length };
         var index: usize = 0;
         while (index < text.length) {
             input.block.push(text.bytes[index] as u8);
@@ -44,7 +44,7 @@ impl Input {
         if self.source == InputSource::Stdin {
             got = file::stdin_read(base, BLOCK_SIZE);
         } else {
-            var window: Span<u8> = Span<u8> { ptr: base, length: BLOCK_SIZE };
+            var window: Span<u8> = Span<u8> { .ptr = base, .length = BLOCK_SIZE };
             got = self.file.read(&window);
         }
         self.position = 0;

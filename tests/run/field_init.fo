@@ -1,0 +1,81 @@
+/*
+   Run test: braces fill fields by name (`{ .a = 1 }`) or in order (`{ 1, "hi" }`); a type with constructors allows it only with
+   `@implicit ctor ~fields;`; a list constructor (`ctor ~From<InitList<T>>`) always wins over the fields in order.
+*/
+// expect-exit: 0
+
+#import @std:core;
+
+var failures: i32 = 0;
+
+fn expect(ok: bool) {
+    if (!ok) {
+        failures = failures + 1;
+    }
+}
+
+struct A {
+    pub a: i32;
+    pub b: i64;
+}
+
+struct WithNote {
+    pub id: i32;
+    pub note: i32?;          // optional: may be left off the end
+}
+
+class Range {
+    priv lo: i64;
+    priv hi: i64;
+    pub ctor of(this &out self, lo: i64, hi: i64) { self.lo = lo; self.hi = hi; }
+    pub fn width(this &const self) -> i64 { return self.hi - self.lo; }
+    mod @implicit ctor ~fields;          // braces work in this module too
+}
+
+class Bag {
+    pub total: i64;
+    pub count: i64;
+    pub ctor ~From<InitList<i64>>(this &out self, items: InitList<i64>) {
+        var total: i64 = 0;
+        var count: i64 = 0;
+        while (!items.isEmpty()) {
+            total = total + items.take();
+            count = count + 1;
+        }
+        self.total = total;
+        self.count = count;
+    }
+    pub @implicit ctor ~fields;          // only `{ .field = value }`: plain values are the list
+}
+
+fn make_a() -> A {
+    return A { 7, 8 };
+}
+
+fn main() -> i32 {
+    var x: A = { 1, 2 };
+    expect(x.a == 1 && x.b == 2);
+    var y: A = { .a = 3, .b = 4 };
+    expect(y.a == 3 && y.b == 4);
+    const z = A { .b = 6, .a = 5 };
+    expect(z.a == 5 && z.b == 6);
+    expect(make_a().b == 8);
+
+    const n: WithNote = { 9 };
+    expect(n.id == 9 && n.note == null);
+    const m: WithNote = { 9, 10 };
+    expect(m.note != null);
+
+    const r: Range = { 2, 12 };
+    expect(r.width() == 10);
+    const s = Range::of(1, 4);
+    expect(s.width() == 3);
+
+    const bag: Bag = { 10, 20, 30 };
+    expect(bag.total == 60 && bag.count == 3);
+    const named = Bag { .total = 5, .count = 1 };
+    expect(named.total == 5);
+    const none = Bag {};
+    expect(none.count == 0);
+    return failures;
+}

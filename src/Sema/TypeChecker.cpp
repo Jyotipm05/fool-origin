@@ -654,6 +654,24 @@ namespace fool {
         note_declared_here(method->m_file, method->m_span, name, is_pkg ? "`pkg`" : is_mod ? "`mod`" : cls->m_is_struct ? "`priv`" : "without `pub`");
     }
 
+    bool TypeCheckerPass2::sees_field(const ClassDeclNode *cls, const ParameterDecl &field) const {
+        if (cls->m_file.empty() || is_own_code(cls)) return true;
+        if (field.m_is_pub) return !is_limited_by_type(cls);
+        if (name_of(field.m_name) == "super") return false;
+        if (sees_private_members(cls)) return true;
+        return (field.m_is_mod && m_pass0.is_own_module(cls->m_module)) || (field.m_is_pkg && m_pass0.is_own_package(cls->m_module));
+    }
+
+    bool TypeCheckerPass2::fields_by_braces(const ClassDeclNode *cls) const {
+        if (is_own_code(cls)) return true;
+        const bool has_ctor = std::ranges::any_of(cls->m_methods, [](const FunctionDeclNode *method) { return method->m_is_ctor; });
+        if (!has_ctor) return true;
+        if (!cls->m_fields_ctor) return false;
+        if (cls->m_file.empty() || cls->m_fields_pub) return true;
+        if (sees_private_members(cls)) return true;
+        return (cls->m_fields_mod && m_pass0.is_own_module(cls->m_module)) || (cls->m_fields_pkg && m_pass0.is_own_package(cls->m_module));
+    }
+
     bool TypeCheckerPass2::is_own_code(const ClassDeclNode *cls) const {
         if (cls == nullptr) return false;
         if (m_member_owner == cls || m_current_owner == cls) return true;
@@ -887,6 +905,7 @@ namespace fool {
                 check_global_variable(var);
             } else if (const auto *fn = dynamic_cast<FunctionDeclNode *>(decl)) {
                 check_extern_rules(fn);
+                check_pinned_signature(fn);
                 if (fn->m_has_body) {
                     const ClassDeclNode *owner = fn->m_owner != INVALID_SYMBOL_ID
                                                      ? m_pass0.find_class(fn->m_owner)
@@ -896,6 +915,7 @@ namespace fool {
             } else if (const auto *cls = dynamic_cast<ClassDeclNode *>(decl)) {
                 for (const FunctionDeclNode *method: cls->m_methods) {
                     check_extern_rules(method);
+                    check_pinned_signature(method);
                     if (method->m_has_body) check_function(method, cls);
                 }
                 m_member_owner = cls;   // a static's initializer is the class's own code: it may use the private members
@@ -1012,6 +1032,10 @@ namespace fool {
                 check_dispatch_modifiers(cls);
                 for (const ParameterDecl &field: cls->m_fields) {
                     check_type_access(field.m_type, field.m_span, cls);
+                    if (const ClassDeclNode *inner = pinned_class(static_type_of(field.m_type)); inner != nullptr && !has_attribute(cls, "pinned")) {
+                        m_diag.error(field.m_span, "'" + name_of(cls->m_name) + "' holds the @pinned '" + name_of(inner->m_name) +
+                                                   "' by value, so it stays in place too: mark it '@pinned'");
+                    }
                     if (field.m_name == StringInterner::get().intern("super") && (cls->m_base == nullptr || &field != &cls->m_fields.front())) {
                         m_diag.error(field.m_span, "'super' names the base class of '" + name_of(cls->m_name) + "' and cannot be declared as a field");
                     }
@@ -1328,6 +1352,39 @@ namespace fool {
         push_scope();
         check_expression(var->m_initializer);
         pop_scope();
+    }
+
+    const ClassDeclNode *TypeCheckerPass2::pinned_class(const StaticType &type) const {
+        if (type.m_kind != StaticType::Kind::Named) return nullptr;
+        const ClassDeclNode *cls = m_pass0.find_class(type.m_name, type.m_module);
+        return cls != nullptr && has_attribute(cls, "pinned") ? cls : nullptr;
+    }
+
+    void TypeCheckerPass2::check_pinned_signature(const FunctionDeclNode *fn) const {
+        for (const ParameterDecl &param: fn->m_params) {
+            if (const ClassDeclNode *cls = pinned_class(static_type_of(param.m_type))) {
+                m_diag.error(param.m_span, "'" + name_of(cls->m_name) + "' is @pinned: a parameter takes it by reference ('&" + name_of(cls->m_name) +
+                                           "' or '&const " + name_of(cls->m_name) + "'), since passing it by value would move it");
+            }
+        }
+        if (fn->m_return_type == nullptr || fn->m_is_ctor) return;
+        if (const ClassDeclNode *cls = pinned_class(static_type_of(fn->m_return_type))) {
+            m_diag.error(fn->m_span, "'" + name_of(cls->m_name) + "' is @pinned: only its constructors build one (in place), so '" + qualified_name(fn) +
+                                     "' cannot return it by value");
+        }
+    }
+
+    void TypeCheckerPass2::check_pinned_move(const ExprNode *value, const std::string_view what) {
+        if (value == nullptr) return;
+        // a place: a variable, a field, an element or `*p`. A call or a literal makes a new value, which is built where it goes
+        const bool place = dynamic_cast<const IdentifierExpr *>(value) != nullptr || dynamic_cast<const MemberExpr *>(value) != nullptr ||
+                           dynamic_cast<const IndexExpr *>(value) != nullptr ||
+                           (dynamic_cast<const UnaryExpr *>(value) != nullptr && static_cast<const UnaryExpr *>(value)->m_op == TokenKind::Star);
+        if (!place) return;
+        if (const ClassDeclNode *cls = pinned_class(infer_type(value))) {
+            m_diag.error(value->m_span, "'" + name_of(cls->m_name) + "' is @pinned: it stays where it was built, so it cannot be moved or copied in " +
+                                        std::string(what) + "; use a reference to it ('&...')");
+        }
     }
 
     void TypeCheckerPass2::check_extern_rules(const FunctionDeclNode *fn) const {
@@ -1683,6 +1740,7 @@ namespace fool {
             }
         }
         // The constant checks above already explain a literal of the wrong kind; do not say it twice.
+        if (var->m_type == nullptr && var->m_initializer != nullptr) check_pinned_move(var->m_initializer, "initialization of '" + name_of(var->m_name) + "'");
         if (var->m_type != nullptr && var->m_initializer != nullptr && m_diag.error_count() == errors_before_const_checks) {
             check_assignable(static_type_of(var->m_type), var->m_initializer, "initialization of '" + name_of(var->m_name) + "'");
         }

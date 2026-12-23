@@ -16,7 +16,7 @@ fn Handle::id_of(this &const self) -> i32 {
 }
 
 fn run() {
-    var h = Handle { id: 1 };
+    var h = Handle { .id = 1 };
     h.close();
     // expect-error: moved
     var n = h.id_of();

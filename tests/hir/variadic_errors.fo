@@ -37,11 +37,11 @@ fn grow<Ts...>(args: Ts...) -> usize {
 }
 
 fn not_scored() -> i64 {
-    return total(Coin { value: 1 }, Plain { n: 2 });
+    return total(Coin { .value = 1 }, Plain { .n = 2 });
 }
 
 fn not_weighed() -> i64 {
-    return heaviest(Plain { n: 2 });
+    return heaviest(Plain { .n = 2 });
 }
 
 fn grows() -> usize {
@@ -49,5 +49,5 @@ fn grows() -> usize {
 }
 
 fn scored() -> i64 {
-    return total(Coin { value: 1 }, Coin { value: 2 });
+    return total(Coin { .value = 1 }, Coin { .value = 2 });
 }

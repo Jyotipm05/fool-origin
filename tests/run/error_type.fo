@@ -47,7 +47,7 @@ enum AppError {
 
 class Report {
     pub code: i32;
-    pub static fn from(error: ParseError) -> Report { return Report { code: 77 }; }
+    pub static fn from(error: ParseError) -> Report { return Report { .code = 77 }; }
 }
 
 fn parse(n: i32) -> i32!ParseError {
@@ -71,7 +71,7 @@ fn read(open: bool) -> void!IoError {
     return Result::Ok();
 }
 
-fn plain() -> i32!Plain { return Result::Err(Plain { code: 1 }); }
+fn plain() -> i32!Plain { return Result::Err(Plain { .code = 1 }); }
 fn text() -> i32!String { return Result::Err(String::fromView("just text")); }
 fn number() -> i32!i32 { return Result::Err(5); }
 

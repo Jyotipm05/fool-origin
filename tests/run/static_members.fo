@@ -21,7 +21,7 @@ class Registry {
 impl Registry {
     fn create() -> Registry {
         Registry::created += 1;
-        return Registry { id: Registry::BASE + Registry::created };
+        return Registry { .id = Registry::BASE + Registry::created };
     }
 
     fn secret_value() -> i32 {
@@ -48,7 +48,7 @@ struct Pixel {
 
 fn Pixel::origin() -> Pixel {
     Pixel::drawn = Pixel::drawn + 1;
-    return Pixel { x: 0, y: 0 };
+    return Pixel { .x = 0, .y = 0 };
 }
 
 fn main() -> i32 {

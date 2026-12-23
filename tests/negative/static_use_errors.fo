@@ -11,7 +11,7 @@ class Registry {
 }
 
 fn Registry::make() -> Registry {
-    return Registry { id: 0 };
+    return Registry { .id = 0 };
 }
 
 fn main() -> i32 {

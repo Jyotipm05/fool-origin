@@ -2,7 +2,7 @@
 
 impl Iter<T> {
     fn over(data: *T, count: usize) -> Iter<T> {
-        return Iter<T> { data: data, index: 0, length: count };
+        return Iter<T> { .data = data, .index = 0, .length = count };
     }
 
     fn hasNext() -> bool {
@@ -21,7 +21,7 @@ impl Iter<T> {
 
 impl ConstIter<T> {
     fn over(data: *const T, count: usize) -> ConstIter<T> {
-        return ConstIter<T> { data: data, index: 0, length: count };
+        return ConstIter<T> { .data = data, .index = 0, .length = count };
     }
 
     fn hasNext() -> bool {

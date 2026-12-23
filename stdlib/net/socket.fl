@@ -2,7 +2,7 @@
 
 fn TcpSocket::open() -> TcpSocket {
     var fd = ffi::sys_socket(2 /*AF_INET */, 1 /* SOCK_STREAM*/, 0);
-    return TcpSocket { fd: fd, connected: false };
+    return TcpSocket { .fd = fd, .connected = false };
 }
 
 fn TcpSocket::connect(this &self, ip: StringView, port: u16) -> bool {

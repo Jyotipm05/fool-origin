@@ -1210,27 +1210,43 @@ ExprPtr Lowerer::lower_list_items(const IntrinsicCallExpr* items, TypeId type) {
 ExprPtr Lowerer::lower_struct_literal(const StructLiteralExpr* literal) {
     const TypeId type = lower_type(literal->m_type);
     const ClassView cls = class_view(type, literal->m_span);
-    if (literal->m_empty_list != nullptr && list_constructor(cls.m_decl) != nullptr) return lower_expr(literal->m_empty_list, type);
+    if (literal->m_list != nullptr && list_constructor(cls.m_decl) != nullptr) return lower_expr(literal->m_list, type);
     ExprPtr out = node(ExprKind::StructLit, type, literal->m_span);
     std::vector<Steps> steps(cls.m_decl->m_fields.size());   // one per operand
+    size_t next_value = 0;   // `{ 1, 2 }`: the values fill the fields that exist in this instance, in order
     for (const ParameterDecl& field : cls.m_decl->m_fields) {
         const TypeId declared = field_type(cls, field);
-        const FieldInit* init = nullptr;
-        for (const FieldInit& candidate : literal->m_fields) {
-            if (candidate.m_name == field.m_name) init = &candidate;
+        const ExprNode* value = nullptr;
+        SourceSpan span = literal->m_span;
+        if (!literal->m_values.empty()) {
+            if (!(field.m_where != nullptr && declared == absent_type()) && next_value < literal->m_values.size()) {
+                value = literal->m_values[next_value++];
+                span = value->m_span;
+            }
+        } else {
+            for (const FieldInit& candidate : literal->m_fields) {
+                if (candidate.m_name == field.m_name) {
+                    value = candidate.m_value;
+                    span = candidate.m_span;
+                }
+            }
         }
         if (field.m_where != nullptr && declared == absent_type()) {
-            if (init != nullptr) require_present(cls, field, init->m_span);   // fails: the instance has no such field
+            if (value != nullptr) require_present(cls, field, span);   // fails: the instance has no such field
             out->m_operands.push_back(node(ExprKind::StructLit, declared, literal->m_span));
             continue;
         }
-        if (init != nullptr) {
-            out->m_operands.push_back(coerce(lower_operand(init->m_value, declared, steps[out->m_operands.size()]), declared, init->m_span));
+        if (value != nullptr) {
+            out->m_operands.push_back(coerce(lower_operand(value, declared, steps[out->m_operands.size()]), declared, span));
         } else if (ty(declared).m_kind == TypeKind::Optional) {
             out->m_operands.push_back(node(ExprKind::NullLit, declared, literal->m_span));   // an omitted optional field starts as null
         } else {
-            fail("missing initializer for field '" + name_of(field.m_name) + "'", literal->m_span);
+            fail("missing " + std::string(literal->m_values.empty() ? "initializer" : "value") + " for field '" + name_of(field.m_name) + "'", literal->m_span);
         }
+    }
+    if (next_value < literal->m_values.size()) {
+        fail("'" + m_module.m_types.text(type) + "' has fewer fields than the " + std::to_string(literal->m_values.size()) + " values in braces",
+             literal->m_values[next_value]->m_span);
     }
     run_in_order(operand_list(*out), steps);
     return out;

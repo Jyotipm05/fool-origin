@@ -13,7 +13,7 @@ class Counter {
 
 impl Counter {
     pub fn start() -> Counter {                 // expect-error: visibility is declared in the class: remove 'pub' from a method of an 'impl'
-        return Counter { total: 0 };
+        return Counter { .total = 0 };
     }
 
     fn Counter::again() -> i32 {                // expect-error: inside an 'impl' a method is written 'fn name(...)', without the type and '::'
