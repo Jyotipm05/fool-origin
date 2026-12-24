@@ -1,0 +1,44 @@
+/*
+   Run test: iterator arithmetic on `Vec`: `it + n`, `it - n`, `+=`, `-=`, `it[n]`, `<` `<=` `>` `>=`, and `a.to(&b)`, the signed number
+   of steps from `a` to `b` (negative when `b` comes first); forward, read-only and backwards walks. A `const` iterator still
+   writes through its `*` and `[]`, as a `const` pointer does.
+*/
+// expect-exit: 0
+
+#import @std:core;
+
+fn main() -> i32 {
+    var v: Vec<i32> = {10, 20, 30, 40, 50};
+    const first = v.begin();
+    var it = first + 3;
+    if (*it != 40) { return 1; }
+    var back = it - 2;
+    if (*back != 20) { return 2; }
+    it += 1;
+    if (*it != 50) { return 3; }
+    it -= 4;
+    if (*it != 10) { return 4; }
+    if (first[2] != 30) { return 5; }
+    first[2] = 33;
+    if (v[2] != 33) { return 6; }
+    const last = v.end();
+    if (first.to(&last) != 5) { return 7; }
+    if (last.to(&first) != -5) { return 8; }
+    if (!(first < last) || first > last || !(first <= first) || !(last >= first)) { return 9; }
+    const c = v.cbegin() + 1;
+    if (*c != 20 || c[1] != 33) { return 10; }
+    const r = v.rbegin();
+    const rend = v.rend();
+    if (*(r + 1) != 40 || r[4] != 10) { return 11; }
+    if (r.to(&rend) != 5 || rend.to(&r) != -5) { return 12; }
+    if (!(r < v.rend())) { return 13; }
+    var cr = v.crend();
+    cr -= 2;
+    if (*cr != 20) { return 14; }
+    if (v.end() - 5 != v.begin()) { return 15; }
+    const fixed = v.begin();
+    *fixed = 1;
+    fixed[1] = 2;
+    if (v[0] != 1 || v[1] != 2) { return 16; }
+    return 0;
+}

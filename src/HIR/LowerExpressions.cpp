@@ -597,13 +597,113 @@ ExprPtr Lowerer::lower_unary(const UnaryExpr* unary, TypeId expected) {
             out->m_span = unary->m_span;
             return out;
         }
+        case TokenKind::PlusPlus:
+        case TokenKind::MinusMinus: return lower_step(unary);
         default: fail("unsupported unary operator", unary->m_span);
     }
+}
+
+ExprPtr Lowerer::late_operator(const ExprNode* lhs_node, ExprNode* rhs, const std::string& operator_name, SourceSpan span) {
+    // `it + 3`, `it += 1` where `it` is a variable whose class the checker could not name (`var it = v.begin() + 1;`): the class's
+    // operator, found now that the type is known. Only for a variable: lowering it twice has no effect.
+    if (dynamic_cast<const IdentifierExpr*>(lhs_node) == nullptr) return nullptr;
+    ExprPtr lhs = lower_expr(lhs_node, NO_TYPE);
+    if (ty(lhs->m_type).m_kind == TypeKind::Pointer) return nullptr;   // `p[i]` of a pointer indexes memory; `p + n` moves it
+    const TypeId type = value_type(lhs->m_type);
+    if (ty(type).m_kind != TypeKind::Named) return nullptr;
+    const SymbolID name = StringInterner::get().intern(operator_name);
+    const FunctionDeclNode* method = bound_function(type, name);
+    if (method == nullptr || method->m_receiver.m_kind == ReceiverKind::None || method->m_params.size() != 1) return nullptr;
+    ExprNode* argument = rhs;
+    const auto* given = dynamic_cast<const UnaryExpr*>(rhs);
+    if (method->m_params[0].m_type != nullptr && method->m_params[0].m_type->m_kind == TypeNodeKind::Reference && (given == nullptr || given->m_op != TokenKind::Ampersand)) {
+        auto reference = std::make_unique<UnaryExpr>(TokenKind::Ampersand, rhs);   // a `&const T` parameter takes the operand by reference
+        reference->m_span = rhs->m_span;
+        argument = reference.get();
+        m_synthetic.push_back(std::move(reference));
+    }
+    auto holder = std::make_unique<IntrinsicCallExpr>();
+    holder->m_name = StringInterner::get().intern("<value>");
+    holder->m_span = lhs_node->m_span;
+    m_prelowered[holder.get()] = std::move(lhs);
+    auto callee = std::make_unique<MemberExpr>(holder.get(), name);
+    callee->m_span = span;
+    auto call = std::make_unique<CallExpr>();
+    call->m_callee = callee.get();
+    CallArg arg;
+    arg.m_expr = argument;
+    arg.m_span = rhs->m_span;
+    call->m_args.push_back(arg);
+    call->m_span = span;
+    const CallExpr* made = call.get();
+    m_synthetic.push_back(std::move(holder));
+    m_synthetic.push_back(std::move(callee));
+    m_synthetic.push_back(std::move(call));
+    return lower_call(made);
+}
+
+ExprPtr Lowerer::lower_step(const UnaryExpr* unary) {
+    // `++it` / `it++` of a class: its `operator++` (a statement: the result is not a value)
+    if (const CallExpr* overloaded = m_checker->find_operator_call(unary)) return lower_call(overloaded);
+    const std::string op = unary->m_op == TokenKind::PlusPlus ? "++" : "--";
+    ExprPtr operand = lower_expr(unary->m_operand, NO_TYPE);
+    if (ty(operand->m_type).m_kind == TypeKind::Named) {
+        // in generic code the checker did not know the class
+        const SymbolID name = StringInterner::get().intern("operator" + op);
+        if (bound_function(operand->m_type, name) == nullptr) fail("'" + m_module.m_types.text(operand->m_type) + "' has no 'operator" + op + "', so '" + op + "' cannot step it", unary->m_span);
+        auto holder = std::make_unique<IntrinsicCallExpr>();
+        holder->m_name = StringInterner::get().intern("<value>");
+        holder->m_span = unary->m_operand->m_span;
+        m_prelowered[holder.get()] = std::move(operand);
+        auto callee = std::make_unique<MemberExpr>(holder.get(), name);
+        callee->m_span = unary->m_span;
+        auto call = std::make_unique<CallExpr>();
+        call->m_callee = callee.get();
+        call->m_span = unary->m_span;
+        const CallExpr* made = call.get();
+        m_synthetic.push_back(std::move(holder));
+        m_synthetic.push_back(std::move(callee));
+        m_synthetic.push_back(std::move(call));
+        return lower_call(made);
+    }
+    const TypeKind kind = ty(operand->m_type).m_kind;
+    if (kind != TypeKind::Int && kind != TypeKind::Float) {
+        fail("'" + op + "' steps an integer or a float, not '" + m_module.m_types.text(operand->m_type) + "'", unary->m_span);
+    }
+    const TypeId type = operand->m_type;
+    // `x += 1` (the place has no effects: it is read and written more than once)
+    auto one = std::make_unique<IntegerLiteralExpr>(int64_t{1});
+    one->m_span = unary->m_span;
+    auto& step = m_compound_nodes.emplace_back(std::make_unique<BinaryExpr>(unary->m_op == TokenKind::PlusPlus ? TokenKind::PlusEqual : TokenKind::MinusEqual,
+                                                                            unary->m_operand, one.get()));
+    step->m_span = unary->m_span;
+    m_synthetic.push_back(std::move(one));
+    if (!is_pure_place(unary->m_operand)) {
+        fail("'" + op + "' on a place that calls a function or has another effect; put the place in a variable first", unary->m_operand->m_span);
+    }
+    if (m_prelude == nullptr) return lower_compound_assignment(step.get());   // a statement (`i++;`, the step of a `for`): no value is needed
+    // as a value: `++x` is x after the step, `x++` the value x had before it
+    LocalId before = NO_LOCAL;
+    if (unary->m_postfix) {
+        before = declare(StringInterner::get().intern("__step" + std::to_string(m_try_count++)), type, false, false);
+        m_settled.insert(before);
+        Stmt let = make_stmt(StmtKind::Let, unary->m_span);
+        let.m_local = before;
+        let.m_expr = lower_expr(unary->m_operand, NO_TYPE);
+        m_prelude->push_back(std::move(let));
+    }
+    Stmt change = make_stmt(StmtKind::Expr, unary->m_span);
+    change.m_expr = lower_compound_assignment(step.get());
+    m_prelude->push_back(std::move(change));
+    return unary->m_postfix ? local_read(before, unary->m_span) : lower_expr(unary->m_operand, NO_TYPE);
 }
 
 ExprPtr Lowerer::lower_binary(const BinaryExpr* binary, TypeId expected) {
     const SourceSpan span = binary->m_span;
     if (const CallExpr* overloaded = m_checker->find_operator_call(binary)) return lower_call(overloaded, expected);   // `a op b` of a class: its `operator`
+    if (binary->m_op != TokenKind::Equal && binary->m_op != TokenKind::AmpAmp && binary->m_op != TokenKind::PipePipe) {
+        if (ExprPtr late = late_operator(binary->m_lhs, binary->m_rhs, "operator" + std::string(token_kind_to_str(binary->m_op)), span)) return late;
+    }
     if (binary->m_op == TokenKind::Equal) return lower_assignment(binary);
     if (is_assignment_token(binary->m_op)) return lower_compound_assignment(binary);
     if (binary->m_op == TokenKind::AmpAmp || binary->m_op == TokenKind::PipePipe) {
@@ -857,9 +957,11 @@ ExprPtr Lowerer::lower_member(const MemberExpr* member) {
 }
 
 ExprPtr Lowerer::lower_index(const IndexExpr* index) {
-    if (const CallExpr* overloaded = m_checker->find_operator_call(index)) {
+    const CallExpr* overloaded = m_checker->find_operator_call(index);
+    ExprPtr late = overloaded == nullptr ? late_operator(index->m_base, index->m_index, "operator[]", index->m_span) : nullptr;
+    if (overloaded != nullptr || late != nullptr) {
         // `a[i]` of a class is `*a.operator[](i)`: the operator returns a reference, which is the place.
-        ExprPtr reference = lower_call(overloaded);
+        ExprPtr reference = late != nullptr ? std::move(late) : lower_call(overloaded);
         const Type& reference_type = ty(reference->m_type);
         if (reference_type.m_kind != TypeKind::Reference && reference_type.m_kind != TypeKind::Pointer) {
             fail("'operator[]' of '" + m_module.m_types.text(reference->m_type) + "' must return a reference (&T)", index->m_span);

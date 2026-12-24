@@ -1,0 +1,41 @@
+/*
+   Run test: `try` turns the error into the function's error class through its `ctor ~From<E>`: one constructor per source type, so
+   one class takes several errors.
+*/
+// expect-exit: 0
+
+#import @std:core;
+
+enum ParseError { Empty, Bad(i32) }
+enum IoError { Closed }
+
+class AppError {
+    pub code: i32;
+    ctor ~From<ParseError>(this &out self, error: ParseError) {
+        var code: i32 = 10;
+        match error { ParseError::Bad(n) => { code = 10 + n; } _ => {} }
+        self.code = code;
+    }
+    ctor ~From<IoError>(this &out self, error: IoError) { self.code = 20; }
+}
+
+fn parse(ok: bool) -> Result<i32, ParseError> {
+    if (ok) { return Result::Ok(5); }
+    return Result::Err(ParseError::Bad(3));
+}
+fn open(ok: bool) -> Result<i32, IoError> {
+    if (ok) { return Result::Ok(1); }
+    return Result::Err(IoError::Closed);
+}
+fn run(a: bool, b: bool) -> Result<i32, AppError> {
+    const x = try parse(a);
+    const y = try open(b);
+    return Result::Ok(x + y);
+}
+
+fn main() -> i32 {
+    match run(true, true) { Result::Ok(v) => { if (v != 6) { return 1; } } Result::Err(e) => { return 2; } }
+    match run(false, true) { Result::Err(e) => { if (e.code != 13) { return 3; } } _ => { return 4; } }
+    match run(true, false) { Result::Err(e) => { if (e.code != 20) { return 5; } } _ => { return 6; } }
+    return 0;
+}

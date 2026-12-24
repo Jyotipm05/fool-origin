@@ -51,6 +51,10 @@ pub class HashMap<K: Hashable, V, H: Hasher = DefaultHasher, A: Allocator = Glob
     /* `for (&e in map)` / `for (&const e in map)`: the entries, with `e.key()` and `e.value()`. */
     pub fn iter(this &self) -> MapIter<K, V, H, A>;
     pub fn constIter(this &const self) -> ConstMapIter<K, V, H, A>;
+    pub fn begin(this &self) -> MapIter<K, V, H, A>;            /* C++-style positions (no backwards walk: slots have no order) */
+    pub fn end(this &self) -> MapIter<K, V, H, A>;
+    pub fn cbegin(this &const self) -> ConstMapIter<K, V, H, A>;
+    pub fn cend(this &const self) -> ConstMapIter<K, V, H, A>;
     pub fn keyPtr(this &const self, slot: usize) -> *const K;
     pub fn valuePtr(this &self, slot: usize) -> *V;
     pub fn constValuePtr(this &const self, slot: usize) -> *const V;
@@ -103,6 +107,10 @@ pub class MapIter<K: Hashable, V, H: Hasher, A: Allocator> {
     pub fn next(this &self) -> &MapEntry<K, V>;
     pub fn operator*(this &self) -> &MapEntry<K, V>;   /* `*it`: the current entry (the one `next()` would give); `(*it).key()` */
     pub fn advance(this &self);                        /* steps past the current entry */
+    pub static fn at(map: *HashMap<K, V, H, A>, slot: usize) -> MapIter<K, V, H, A>;
+    pub fn operator++(this &self);                     /* `++it`: the next entry; stops the program at `end()` */
+    pub fn operator==(this &const self, other: &const MapIter<K, V, H, A>) -> bool;   /* the same entry (or both at the end) */
+    pub fn operator!=(this &const self, other: &const MapIter<K, V, H, A>) -> bool;
 }
 
 /* The read-only walk over a map (`HashMap::constIter`). */
@@ -116,4 +124,8 @@ pub class ConstMapIter<K: Hashable, V, H: Hasher, A: Allocator> {
     pub fn next(this &self) -> &const ConstMapEntry<K, V>;
     pub fn operator*(this &self) -> &const ConstMapEntry<K, V>;
     pub fn advance(this &self);
+    pub static fn at(map: *const HashMap<K, V, H, A>, slot: usize) -> ConstMapIter<K, V, H, A>;
+    pub fn operator++(this &self);
+    pub fn operator==(this &const self, other: &const ConstMapIter<K, V, H, A>) -> bool;
+    pub fn operator!=(this &const self, other: &const ConstMapIter<K, V, H, A>) -> bool;
 }

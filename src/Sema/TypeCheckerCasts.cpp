@@ -254,6 +254,9 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
                 return type;
             }
             case TokenKind::Minus: return operand;
+            case TokenKind::PlusPlus:
+            case TokenKind::MinusMinus:
+                return operand.is_numeric() ? operand : StaticType{};   // of a class: its operator, whose result is not a value
             default: return {};
         }
     }

@@ -388,6 +388,7 @@ private:
     [[nodiscard]] std::string private_member_advice(const ClassDeclNode* cls, std::string_view use) const;
     void check_struct_literal(const StructLiteralExpr* lit);
     void check_pointer_member(const MemberExpr* member);
+    void check_step(const UnaryExpr* unary);
     /// `Type { a, b }`, written by the parser as `Type::list({}(a, b))`: the type must have a list constructor and the values must fit
     /// its elements. False: reported, and the call is not checked further.
     [[nodiscard]] bool check_list(const PathExpr* path, const IntrinsicCallExpr* items);

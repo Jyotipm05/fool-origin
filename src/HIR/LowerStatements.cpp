@@ -485,10 +485,9 @@ ExprPtr Lowerer::convert_error(ExprPtr error, SymbolID name, TypeId target, Sour
                      "'), so match on the result and choose one";
         }
     } else if (lookup_class(target).has_value()) {
-        const SymbolID from = StringInterner::get().intern("from");
-        const FunctionDeclNode* function = bound_function(target, from);
-        if (function != nullptr && function->m_receiver.m_kind == ReceiverKind::None && function->m_params.size() == 1) return call_static(target, from, {name}, span);
-        advice = "declare 'static fn from(error: " + source_text + ") -> " + target_text + "' in '" + target_text + "'";
+        // the class's conversion `ctor ~From<E>(this &out self, error: E)`, one per source type
+        if (ExprPtr converted = convert_from(error, target, span)) return converted;
+        advice = "declare 'ctor ~From<" + source_text + ">(this &out self, error: " + source_text + ")' in '" + target_text + "'";
     } else {
         advice = "return an error enum with a variant that holds only '" + source_text + "'";
     }

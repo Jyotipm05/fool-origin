@@ -11,5 +11,13 @@ pub class Span<T> {
     pub fn getMut(this &self, index: usize) -> &T;
     pub fn iter(this &self) -> Iter<T>;
     pub fn constIter(this &const self) -> ConstIter<T>;
+    pub fn begin(this &self) -> Iter<T>;               /* C++-style positions: `for (var it = v.begin(); it != v.end(); ++it)` */
+    pub fn end(this &self) -> Iter<T>;
+    pub fn cbegin(this &const self) -> ConstIter<T>;
+    pub fn cend(this &const self) -> ConstIter<T>;
+    pub fn rbegin(this &self) -> RevIter<T>;           /* backwards: the last element first */
+    pub fn rend(this &self) -> RevIter<T>;
+    pub fn crbegin(this &const self) -> ConstRevIter<T>;
+    pub fn crend(this &const self) -> ConstRevIter<T>;
     pub fn slice(this &const self, start: usize, end: usize) -> Span<T>;
 }

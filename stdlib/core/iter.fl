@@ -31,6 +31,101 @@ impl Iter<T> {
         }
         self.index = self.index + 1;
     }
+
+    fn at(data: *T, count: usize, index: usize) -> Iter<T> {
+        if (index > count) {
+            Panic::abort("Iter: a position past the end");
+        }
+        return Iter<T> { .data = data, .index = index, .length = count };
+    }
+
+    fn operator++() {
+        if (self.index >= self.length) {
+            Panic::abort("Iter: '++' at the end");
+        }
+        self.index = self.index + 1;
+    }
+
+    fn operator--() {
+        if (self.index == 0) {
+            Panic::abort("Iter: '--' at the beginning");
+        }
+        self.index = self.index - 1;
+    }
+
+    fn operator==(other: &const Iter<T>) -> bool {
+        return self.data == other.data && self.index == other.index;
+    }
+
+    fn operator!=(other: &const Iter<T>) -> bool {
+        return self.data != other.data || self.index != other.index;
+    }
+
+    fn operator+(n: usize) -> Iter<T> {
+        if (n > self.length - self.index) {
+            Panic::abort("Iter: '+' past the end");
+        }
+        return Iter<T> { .data = self.data, .index = self.index + n, .length = self.length };
+    }
+
+    fn operator-(n: usize) -> Iter<T> {
+        if (n > self.index) {
+            Panic::abort("Iter: '-' before the start");
+        }
+        return Iter<T> { .data = self.data, .index = self.index - n, .length = self.length };
+    }
+
+    fn operator+=(n: usize) {
+        if (n > self.length - self.index) {
+            Panic::abort("Iter: '+=' past the end");
+        }
+        self.index = self.index + n;
+    }
+
+    fn operator-=(n: usize) {
+        if (n > self.index) {
+            Panic::abort("Iter: '-=' before the start");
+        }
+        self.index = self.index - n;
+    }
+
+    fn operator[](n: usize) -> &T {
+        if (n >= self.length - self.index) {
+            Panic::abort("Iter: '[]' past the end");
+        }
+        return &self.data[self.index + n];
+    }
+
+    fn operator<(other: &const Iter<T>) -> bool {
+        self.same(other);
+        return self.index < other.index;
+    }
+
+    fn operator<=(other: &const Iter<T>) -> bool {
+        self.same(other);
+        return self.index == other.index || self.index < other.index;
+    }
+
+    fn operator>(other: &const Iter<T>) -> bool {
+        self.same(other);
+        return self.index != other.index && !(self.index < other.index);
+    }
+
+    fn operator>=(other: &const Iter<T>) -> bool {
+        self.same(other);
+        return !(self.index < other.index);
+    }
+
+    fn to(other: &const Iter<T>) -> isize {
+        self.same(other);
+        return (other.index as isize) - (self.index as isize);
+    }
+
+    fn same(other: &const Iter<T>) {
+        if (self.data != other.data) {
+            Panic::abort("Iter: positions of different collections");
+        }
+    }
 }
 
 impl ConstIter<T> {
@@ -63,5 +158,308 @@ impl ConstIter<T> {
             Panic::abort("ConstIter: advance() past the end");
         }
         self.index = self.index + 1;
+    }
+
+    fn at(data: *const T, count: usize, index: usize) -> ConstIter<T> {
+        if (index > count) {
+            Panic::abort("ConstIter: a position past the end");
+        }
+        return ConstIter<T> { .data = data, .index = index, .length = count };
+    }
+
+    fn operator++() {
+        if (self.index >= self.length) {
+            Panic::abort("ConstIter: '++' at the end");
+        }
+        self.index = self.index + 1;
+    }
+
+    fn operator--() {
+        if (self.index == 0) {
+            Panic::abort("ConstIter: '--' at the beginning");
+        }
+        self.index = self.index - 1;
+    }
+
+    fn operator==(other: &const ConstIter<T>) -> bool {
+        return self.data == other.data && self.index == other.index;
+    }
+
+    fn operator!=(other: &const ConstIter<T>) -> bool {
+        return self.data != other.data || self.index != other.index;
+    }
+
+    fn operator+(n: usize) -> ConstIter<T> {
+        if (n > self.length - self.index) {
+            Panic::abort("ConstIter: '+' past the end");
+        }
+        return ConstIter<T> { .data = self.data, .index = self.index + n, .length = self.length };
+    }
+
+    fn operator-(n: usize) -> ConstIter<T> {
+        if (n > self.index) {
+            Panic::abort("ConstIter: '-' before the start");
+        }
+        return ConstIter<T> { .data = self.data, .index = self.index - n, .length = self.length };
+    }
+
+    fn operator+=(n: usize) {
+        if (n > self.length - self.index) {
+            Panic::abort("ConstIter: '+=' past the end");
+        }
+        self.index = self.index + n;
+    }
+
+    fn operator-=(n: usize) {
+        if (n > self.index) {
+            Panic::abort("ConstIter: '-=' before the start");
+        }
+        self.index = self.index - n;
+    }
+
+    fn operator[](n: usize) -> &const T {
+        if (n >= self.length - self.index) {
+            Panic::abort("ConstIter: '[]' past the end");
+        }
+        return &self.data[self.index + n];
+    }
+
+    fn operator<(other: &const ConstIter<T>) -> bool {
+        self.same(other);
+        return self.index < other.index;
+    }
+
+    fn operator<=(other: &const ConstIter<T>) -> bool {
+        self.same(other);
+        return self.index == other.index || self.index < other.index;
+    }
+
+    fn operator>(other: &const ConstIter<T>) -> bool {
+        self.same(other);
+        return self.index != other.index && !(self.index < other.index);
+    }
+
+    fn operator>=(other: &const ConstIter<T>) -> bool {
+        self.same(other);
+        return !(self.index < other.index);
+    }
+
+    fn to(other: &const ConstIter<T>) -> isize {
+        self.same(other);
+        return (other.index as isize) - (self.index as isize);
+    }
+
+    fn same(other: &const ConstIter<T>) {
+        if (self.data != other.data) {
+            Panic::abort("ConstIter: positions of different collections");
+        }
+    }
+}
+
+impl RevIter<T> {
+    fn at(data: *T, count: usize, index: usize) -> RevIter<T> {
+        if (index > count) {
+            Panic::abort("RevIter: a position past the end");
+        }
+        return RevIter<T> { .data = data, .index = index, .length = count };
+    }
+
+    fn operator*() -> &T {
+        if (self.index == 0) {
+            Panic::abort("RevIter: '*' at rend()");
+        }
+        return &self.data[self.index - 1];
+    }
+
+    fn operator++() {
+        if (self.index == 0) {
+            Panic::abort("RevIter: '++' at rend()");
+        }
+        self.index = self.index - 1;
+    }
+
+    fn operator--() {
+        if (self.index >= self.length) {
+            Panic::abort("RevIter: '--' at rbegin()");
+        }
+        self.index = self.index + 1;
+    }
+
+    fn operator==(other: &const RevIter<T>) -> bool {
+        return self.data == other.data && self.index == other.index;
+    }
+
+    fn operator!=(other: &const RevIter<T>) -> bool {
+        return self.data != other.data || self.index != other.index;
+    }
+
+    fn operator+(n: usize) -> RevIter<T> {
+        if (n > self.index) {
+            Panic::abort("RevIter: '+' past the end");
+        }
+        return RevIter<T> { .data = self.data, .index = self.index - n, .length = self.length };
+    }
+
+    fn operator-(n: usize) -> RevIter<T> {
+        if (n > self.length - self.index) {
+            Panic::abort("RevIter: '-' before the start");
+        }
+        return RevIter<T> { .data = self.data, .index = self.index + n, .length = self.length };
+    }
+
+    fn operator+=(n: usize) {
+        if (n > self.index) {
+            Panic::abort("RevIter: '+=' past the end");
+        }
+        self.index = self.index - n;
+    }
+
+    fn operator-=(n: usize) {
+        if (n > self.length - self.index) {
+            Panic::abort("RevIter: '-=' before the start");
+        }
+        self.index = self.index + n;
+    }
+
+    fn operator[](n: usize) -> &T {
+        if (n >= self.index) {
+            Panic::abort("RevIter: '[]' past the end");
+        }
+        return &self.data[self.index - 1 - n];
+    }
+
+    fn operator<(other: &const RevIter<T>) -> bool {
+        self.same(other);
+        return self.index > other.index;
+    }
+
+    fn operator<=(other: &const RevIter<T>) -> bool {
+        self.same(other);
+        return self.index == other.index || self.index > other.index;
+    }
+
+    fn operator>(other: &const RevIter<T>) -> bool {
+        self.same(other);
+        return self.index != other.index && !(self.index > other.index);
+    }
+
+    fn operator>=(other: &const RevIter<T>) -> bool {
+        self.same(other);
+        return !(self.index > other.index);
+    }
+
+    fn to(other: &const RevIter<T>) -> isize {
+        self.same(other);
+        return (self.index as isize) - (other.index as isize);
+    }
+
+    fn same(other: &const RevIter<T>) {
+        if (self.data != other.data) {
+            Panic::abort("RevIter: positions of different collections");
+        }
+    }
+}
+
+impl ConstRevIter<T> {
+    fn at(data: *const T, count: usize, index: usize) -> ConstRevIter<T> {
+        if (index > count) {
+            Panic::abort("ConstRevIter: a position past the end");
+        }
+        return ConstRevIter<T> { .data = data, .index = index, .length = count };
+    }
+
+    fn operator*() -> &const T {
+        if (self.index == 0) {
+            Panic::abort("ConstRevIter: '*' at rend()");
+        }
+        return &self.data[self.index - 1];
+    }
+
+    fn operator++() {
+        if (self.index == 0) {
+            Panic::abort("ConstRevIter: '++' at rend()");
+        }
+        self.index = self.index - 1;
+    }
+
+    fn operator--() {
+        if (self.index >= self.length) {
+            Panic::abort("ConstRevIter: '--' at rbegin()");
+        }
+        self.index = self.index + 1;
+    }
+
+    fn operator==(other: &const ConstRevIter<T>) -> bool {
+        return self.data == other.data && self.index == other.index;
+    }
+
+    fn operator!=(other: &const ConstRevIter<T>) -> bool {
+        return self.data != other.data || self.index != other.index;
+    }
+
+    fn operator+(n: usize) -> ConstRevIter<T> {
+        if (n > self.index) {
+            Panic::abort("ConstRevIter: '+' past the end");
+        }
+        return ConstRevIter<T> { .data = self.data, .index = self.index - n, .length = self.length };
+    }
+
+    fn operator-(n: usize) -> ConstRevIter<T> {
+        if (n > self.length - self.index) {
+            Panic::abort("ConstRevIter: '-' before the start");
+        }
+        return ConstRevIter<T> { .data = self.data, .index = self.index + n, .length = self.length };
+    }
+
+    fn operator+=(n: usize) {
+        if (n > self.index) {
+            Panic::abort("ConstRevIter: '+=' past the end");
+        }
+        self.index = self.index - n;
+    }
+
+    fn operator-=(n: usize) {
+        if (n > self.length - self.index) {
+            Panic::abort("ConstRevIter: '-=' before the start");
+        }
+        self.index = self.index + n;
+    }
+
+    fn operator[](n: usize) -> &const T {
+        if (n >= self.index) {
+            Panic::abort("ConstRevIter: '[]' past the end");
+        }
+        return &self.data[self.index - 1 - n];
+    }
+
+    fn operator<(other: &const ConstRevIter<T>) -> bool {
+        self.same(other);
+        return self.index > other.index;
+    }
+
+    fn operator<=(other: &const ConstRevIter<T>) -> bool {
+        self.same(other);
+        return self.index == other.index || self.index > other.index;
+    }
+
+    fn operator>(other: &const ConstRevIter<T>) -> bool {
+        self.same(other);
+        return self.index != other.index && !(self.index > other.index);
+    }
+
+    fn operator>=(other: &const ConstRevIter<T>) -> bool {
+        self.same(other);
+        return !(self.index > other.index);
+    }
+
+    fn to(other: &const ConstRevIter<T>) -> isize {
+        self.same(other);
+        return (self.index as isize) - (other.index as isize);
+    }
+
+    fn same(other: &const ConstRevIter<T>) {
+        if (self.data != other.data) {
+            Panic::abort("ConstRevIter: positions of different collections");
+        }
     }
 }

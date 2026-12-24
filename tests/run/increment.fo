@@ -1,0 +1,36 @@
+/*
+   Run test: `++x` / `x++` and `--`: prefix gives the new value, postfix the old; integers, floats, a `for` step, and a class with
+   `operator++` / `operator--`.
+*/
+// expect-exit: 0
+
+class Counter {
+    pub n: i32;
+    pub fn operator++(this &self) { self.n = self.n + 1; }
+    pub fn operator--(this &self) { self.n = self.n - 1; }
+}
+fn main() -> i32 {
+    var i: i32 = 5;
+    i++;
+    ++i;
+    if (i != 7) { return 1; }
+    var a = i++;
+    if (a != 7 || i != 8) { return 2; }
+    var b = --i;
+    if (b != 7 || i != 7) { return 3; }
+    var total: i32 = 0;
+    for (var k: i32 = 0; k < 4; k++) { total = total + k; }
+    if (total != 6) { return 4; }
+    var f: f64 = 1.5;
+    f++;
+    if (f != 2.5) { return 5; }
+    var c = Counter { .n = 0 };
+    ++c;
+    c++;
+    c--;
+    if (c.n != 1) { return 6; }
+    var x: i32 = 3;
+    var y = x++ + x;
+    if (y != 7) { return 7; }
+    return 0;
+}

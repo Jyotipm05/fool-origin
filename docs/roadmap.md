@@ -328,8 +328,9 @@ follow later, since the self-hosted compiler is built on enums and `match`, not 
   - A type with `@implicit ctor ~copy` (a reference-counted handle, a small fixed buffer) copies on `var b = a;`; `@move(a)` still moves.
   - Assigning to a live value, `h = @copy(b)`, runs the type's `~assign` (or drops `h` and copies `b` into it).
   - Temporaries and `return x` of a local move without a keyword. The same rules cover arguments, struct-literal fields and `v.push(x)`.
-- **Open:** whether a variable's **last use** (`spawn(p)` as the final use of `p`) moves automatically (Swift, Mojo), which would
-  remove most `@move` calls and most copies of `@implicit` types.
+- **No automatic move on a variable's last use** (decided 2026-12-24, unlike Swift and Mojo): values whose effects are tied to a
+  scope (lock guards, file handles, GPU and arena allocations) must live until the end of their scope, so a move is always written
+  (`@move(x)`).
 - **Later, optional:** `fn ~move(this &out self)` resets a source that stays alive after a bitwise move (a field of a live
   object, an element, `move *r`), so such moves become allowed; without it they stay an error. Moved-from locals never call it.
 
@@ -342,8 +343,8 @@ follow later, since the self-hosted compiler is built on enums and `match`, not 
   **implicit** (decided 2026-12-23): `From` is for intuitive conversions, and a type's author limits them by which `~From`s they
   declare. At most one user conversion per expression, and several matching candidates are an ambiguity error, never ranked.
   **Done 2026-12-24** (`docs/language.md` "Conversions", `tests/run/map_literal`, `tests/negative/conversion_errors.fo`): each source
-  type is its own constructor `~From<T>`, run where a value of the type is needed; `String` has `~From<StringView>`. Not yet: `try`
-  using `~From` for its error conversions.
+  type is its own constructor `~From<T>`, run where a value of the type is needed; `String` has `~From<StringView>`. Done 2026-12-24: `try` converts its error
+  through the target class's `~From<E>` (`tests/run/try_from`); `static fn from(error)` is retired (agreed 2026-12-24).
 - `ctor ~From<InitList<T>>` is the list constructor (replacing `ctor list`, **done 2026-12-23**).
 - **User-defined `as`** (planned 2026-12-22, not needed yet): a class or struct says what `x as T` does for it, like C++'s
   `operator T()`, but it only runs when `as` is written, never implicitly. `as` on the built-in types keeps its meaning. To decide:
@@ -357,11 +358,11 @@ follow later, since the self-hosted compiler is built on enums and `match`, not 
 | **A2. Header conformance** | P1 | `class X: Base, I1, I2` and `struct S: I`; Sema checks that the base comes first and that every listed interface has an `impl`, and that an `impl I for T` of a type declared in the same package is listed in its header. |
 | **A3. Remove `impl Type { }`** | P1 | A `foolc --migrate` rewrite to `fn Type::m`, one release with a deprecation warning, then an error. 94 blocks in 51 files of `stdlib/`, `tests/` and `examples/`. Update the editor grammars. |
 | **A4. Constructors** | P1 | Unnamed primary `ctor` and `Type(...)`, `super(...)`; migrate the `self.super = ...` uses. |
-| **A5. `@copy` / `@move`** | P1 | The intrinsics `@copy(x)` / `@move(x)`, the "owning values copy or move explicitly unless `@implicit ctor ~copy`" rule, `ctor ~copy` (and `= default` / `= delete`); decide the last-use rule. Touches `CtorChecker.cpp`, the move tracking in Pass 2, `HIR/Drops.cpp`. |
+| **A5. `@copy` / `@move`** | P1 | The intrinsics `@copy(x)` / `@move(x)`, the "owning values copy or move explicitly unless `@implicit ctor ~copy`" rule, `ctor ~copy` (and `= default` / `= delete`); no automatic move on last use (decided 2026-12-24). Touches `CtorChecker.cpp`, the move tracking in Pass 2, `HIR/Drops.cpp`. |
 | **A6. `override` / `shadow` / `virtual` as checks** | P1 | **Done:** parsed and checked only (`check_dispatch_modifiers` in `TypeChecker.cpp`; tests `dispatch_modifiers.fl` in `tests/positive` and `tests/negative`), plus `final`; stored in the BMI's async flag byte. |
 | **B1. Interface dispatch** | P2 | Fat pointers and vtables in HIR, MIR and LLVM; `&I` / `*I` views; the run-time test behind `@dynamic_cast`; interface default methods; conditional conformance `impl<T> I for Box<T> where I<T>`. |
 | **B2. Virtual dispatch** | P2 | vptr layout, virtual `dtor`, `@slice` resetting the vptr; then `Box<Base>` owning a derived value. |
-| **C. Conversions** | P2 | **Done 2026-12-24:** `ctor ~From<T>`, implicit, one hop, ambiguity checks. Left: overloading by argument type (moved up from P3), `@implicit`, `From<T>` for `try` through `~From`, user-defined `as`. |
+| **C. Conversions** | P2 | **Done 2026-12-24:** `ctor ~From<T>`, implicit, one hop, ambiguity checks; `try` converts errors through `~From`. Left: overloading by argument type (moved up from P3), `@implicit`, user-defined `as`. |
 
 ---
 
@@ -373,7 +374,13 @@ follow later, since the self-hosted compiler is built on enums and `match`, not 
 - Done: `HashMap` too (`for (&const e in map)`, `e.key()`, `e.value()`).
 - Done 2026-12-24: C++-style iterators: a class's prefix `fn operator*(this &self) -> &E` makes `*it` the current element (`*it = x`,
   `(*it).key()`), and `Iter`, `ConstIter`, `MapIter` and `ConstMapIter` have it plus `advance()` (`tests/run/iterator_deref`,
-  `tests/negative/iterator_deref_errors.fo`, `tests/hir/iterator_deref_const`). Later: `++it` once `++` exists.
+  `tests/negative/iterator_deref_errors.fo`, `tests/hir/iterator_deref_const`).
+- Done 2026-12-24: C++-style positions: `begin`/`end`, `cbegin`/`cend`, `rbegin`/`rend`, `crbegin`/`crend` on `Vec` and `Span`
+  (new `RevIter` / `ConstRevIter`), `begin`/`end`, `cbegin`/`cend` on `HashMap`; iterators have `++` / `--` and `==` / `!=`
+  (`tests/run/iterator_positions`).
+- Done 2026-12-24: iterator arithmetic on `Vec` / `Span` iterators: `it + n`, `it - n`, `+=`, `-=`, `it[n]`, `<` `<=` `>` `>=`,
+  and `a.to(&b)`, a signed `isize` distance whose sign gives the direction. A `const` iterator writes through `*` / `[]` like a
+  `const` pointer (`tests/run/iterator_arithmetic`, `tests/negative/iterator_readonly.fo`).
 - Done 2026-12-22: integer ranges, `for (i in a..b)` / `a..=b` (`tests/run/for_range`).
 - Done 2026-12-22, renamed 2026-12-23: lists, `Vec<i32> { 1, 2 }` through `ctor ~From<InitList<T>>(items: InitList<T>)`
   (`tests/run/list_literal`).
@@ -382,8 +389,7 @@ follow later, since the self-hosted compiler is built on enums and `match`, not 
   adds or replaces entries. Keys stay read-only through `MapEntry::key()` (`&const K`; a write through any `&const` view is refused
   when lowered, `tests/build_fail/map_key_readonly.fo`). Braces without a type take the type of their place: inner lists, arguments
   (an `InitList<T>` parameter takes the braces as the list), assignments and `return` (`tests/run/map_literal`, `tests/hir/brace_errors`).
-- Later: the entry shorthand `{ "ann" => 31 }` for `{ { "ann", 31 } }`, an element of a list written `key => value`, for any list
-  whose element is a two-field struct. In-place refilling (`fn ~assign(this &self, items: InitList<T>)`) waits for `~assign`.
+- Dropped 2026-12-24 (not needed): an entry shorthand `{ "ann" => 31 }` for `{ { "ann", 31 } }`. Later: in-place refilling (`fn ~assign(this &self, items: InitList<T>)`) waits for `~assign`.
 - Left: a ruleset (`Iterable`) naming the protocol, adaptors (`map`, `filter`, `enumerate`).
 
 #### Matching (P1, done)
@@ -400,14 +406,17 @@ follow later, since the self-hosted compiler is built on enums and `match`, not 
 
 #### Error handling
 - Done: `T!E`, `Result`, `try expr` with `From` conversion.
+- Done 2026-12-24: `try` converts the error through the target's `ctor ~From<E>`, so a class takes several errors (`tests/run/try_from`); the old
+  `static fn from(error)` conversion is retired (agreed 2026-12-24: one way, no magic name).
 - **P2** Left: `try { } catch (e: E) { }` blocks, `void!E`, a panic that can be caught at a task boundary, fallible allocation
-  (`try v.push(x)`), more than one `From` per type.
+  (`try v.push(x)`).
 
 #### Other open items
 - **P2** Enums with an underlying type other than an integer: `enum Name: StringView { Get = "GET", ... }`, `char`, `bool`.
   Integers work already (`enum Mode: u8 { Read = 2 }`). To decide: how a value turns back into a variant (`Mode::from(n)`
   giving an optional).
-- **P2** `++` / `--`.
+- Done 2026-12-24: `++` / `--`, prefix (the new value) and postfix (the old value), on integers, floats and classes with
+  `operator++` / `operator--` (`tests/run/increment`, `tests/negative/step_errors.fo`).
 - **P2** Init statements, scoped to the statement: `if (var n = parse(text); n > 0) { ... }`, `match (var t = next(); t.kind)
   { ... }`, `for (var items = load(); x in items) { ... }`. The variable is visible in the condition and every branch and ends
   with the statement. Decide `while (init; cond)`: the init runs once (like `for`), or before each check (then it is a
@@ -436,7 +445,11 @@ follow later, since the self-hosted compiler is built on enums and `match`, not 
   as variadic in LLVM so each ABI passes the extra arguments its own way; extra arguments limited to integers, floats, pointers
   and bools, with C's promotions (`tests/programs/extern_variadic`).
 - **P1** Code generation for optionals in every position, `$serialize`, reflection intrinsics, and `deserialize`.
-- **P2** HIR for async functions, reflection intrinsics, and generic functions used as values.
+- **P1, due by 2026-12-31** (agreed 2026-12-24, after `++` / `--` and iterators): async. Today `async fn` and `await` are parsed and
+  checked only, and `@std:async` is a skeleton (`Poll<T>`, `Future<T>`, an `EventLoop` with epoll / IOCP / kqueue / wasm files,
+  stub `TaskScheduler`). Needed: lowering an `async fn` to a state machine (values that live across an `await` move into its frame),
+  an executor, wakers, the event loop driving I/O, and dispatch for `Future` (part of B1).
+- **P2** HIR for reflection intrinsics, and generic functions used as values.
 - **P2** Dynamic linking: `--shared`, `[link] kind = "shared"`, `@export` with a C ABI, loading libraries at run time.
 - **P3** Hot reloading on top of dynamic linking.
 
@@ -456,6 +469,8 @@ follow later, since the self-hosted compiler is built on enums and `match`, not 
 ## 3. Compiler and tooling
 
 ### Correctness and safety
+- **P1** A production-level CI system (agreed 2026-12-24): every platform and compiler, the sanitizer jobs, and the borrow checker
+  improved in precision and speed without limiting what code may do (today it is intra-procedural, opt-in and weakly transitive).
 - **P1** CI on GitHub Actions: written (`.github/workflows/ci.yml`: Windows clang + MSVC target, Linux, macOS; clang 19,
   Ninja, ctest). Left: a first green run; the POSIX paths (`run_with_stack` with pthreads, `run_process` with fork/execve)
   are only compiled once it runs.
@@ -485,7 +500,8 @@ follow later, since the self-hosted compiler is built on enums and `match`, not 
 
 ### Developer tools
 - **P1** Debug information (CodeView on Windows, DWARF elsewhere), so programs and later the self-hosted compiler can be
-  debugged.
+  debugged, and LLDB support for Fool (agreed 2026-12-24: its types and values shown the Fool way, e.g. formatters for `String`,
+  `Vec`, `HashMap`, optionals and enums).
 - **P2** A language server (diagnostics, go to definition, completion) shared by the VS Code and CLion plugins.
 - **P2** A formatter (`foolc fmt`) and a doc generator from `.fo` files.
 - **P3** A test runner (`foolc test`) for Fool projects.

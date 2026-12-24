@@ -10,6 +10,11 @@
    Like a C++ iterator, `*it` is the current element (the one `next()` would give) and `it.advance()` steps past it:
        var it = v.iter();
        while (it.hasNext()) { *it = *it * 2; it.advance(); }
+   The C++ pair of positions works too: `begin()` is the first element and `end()` one past the last, `++it` / `--it` move, and
+   `==` / `!=` compare positions. `rbegin()` .. `rend()` walk backwards (`RevIter`); the `c` forms (`cbegin`, `crbegin`, ...)
+   are read-only. `Vec<T>` and `Span<T>` have all of them; `HashMap` has `begin`/`end` and `cbegin`/`cend` (no backwards walk).
+       for (var it = v.begin(); it != v.end(); ++it) { *it = *it * 2; }
+       for (var it = v.crbegin(); it != v.crend(); ++it) { print(*it); }
 */
 
 /* The default walk: `next()` is a reference to the element that can change it. */
@@ -25,6 +30,22 @@ pub class Iter<T> {
     pub fn next(this &self) -> &T;
     pub fn operator*(this &const self) -> &T;        /* `*it`: the current element; stops the program past the end */
     pub fn advance(this &self);                      /* steps past the current element */
+    pub static fn at(data: *T, count: usize, index: usize) -> Iter<T>;   /* a position: 0 is `begin()`, `count` is `end()` */
+    pub fn operator++(this &self);                   /* `++it`: the next position; stops the program at `end()` */
+    pub fn operator--(this &self);                   /* `--it`: the position before; stops the program at `begin()` */
+    pub fn operator==(this &const self, other: &const Iter<T>) -> bool;   /* the same position */
+    pub fn operator!=(this &const self, other: &const Iter<T>) -> bool;
+    pub fn operator+(this &const self, n: usize) -> Iter<T>;   /* `it + n`: the position n steps further on; stops the program past the end */
+    pub fn operator-(this &const self, n: usize) -> Iter<T>;   /* `it - n`: n steps back; stops the program before the start */
+    pub fn operator+=(this &self, n: usize);
+    pub fn operator-=(this &self, n: usize);
+    pub fn operator[](this &const self, n: usize) -> &T;    /* `it[n]`: the element n steps away, `*(it + n)` */
+    pub fn operator<(this &const self, other: &const Iter<T>) -> bool;    /* `a < b`: `a` comes first in this walk */
+    pub fn operator<=(this &const self, other: &const Iter<T>) -> bool;
+    pub fn operator>(this &const self, other: &const Iter<T>) -> bool;
+    pub fn operator>=(this &const self, other: &const Iter<T>) -> bool;
+    pub fn to(this &const self, other: &const Iter<T>) -> isize;   /* `a.to(b)`: the steps from `a` to `b`; negative when `b` comes first */
+    fn same(this &const self, other: &const Iter<T>);   /* stops the program unless both walk the same collection */
 }
 
 /* The read-only walk: `next()` is a reference to the element that cannot change it. */
@@ -38,4 +59,70 @@ pub class ConstIter<T> {
     pub fn next(this &self) -> &const T;
     pub fn operator*(this &const self) -> &const T;  /* `*it`: the current element, read-only */
     pub fn advance(this &self);
+    pub static fn at(data: *const T, count: usize, index: usize) -> ConstIter<T>;   /* a position: 0 is `begin()`, `count` is `end()` */
+    pub fn operator++(this &self);                   /* `++it`: the next position; stops the program at `end()` */
+    pub fn operator--(this &self);                   /* `--it`: the position before; stops the program at `begin()` */
+    pub fn operator==(this &const self, other: &const ConstIter<T>) -> bool;   /* the same position */
+    pub fn operator!=(this &const self, other: &const ConstIter<T>) -> bool;
+    pub fn operator+(this &const self, n: usize) -> ConstIter<T>;   /* `it + n`: the position n steps further on; stops the program past the end */
+    pub fn operator-(this &const self, n: usize) -> ConstIter<T>;   /* `it - n`: n steps back; stops the program before the start */
+    pub fn operator+=(this &self, n: usize);
+    pub fn operator-=(this &self, n: usize);
+    pub fn operator[](this &const self, n: usize) -> &const T;    /* `it[n]`: the element n steps away, `*(it + n)` */
+    pub fn operator<(this &const self, other: &const ConstIter<T>) -> bool;    /* `a < b`: `a` comes first in this walk */
+    pub fn operator<=(this &const self, other: &const ConstIter<T>) -> bool;
+    pub fn operator>(this &const self, other: &const ConstIter<T>) -> bool;
+    pub fn operator>=(this &const self, other: &const ConstIter<T>) -> bool;
+    pub fn to(this &const self, other: &const ConstIter<T>) -> isize;   /* `a.to(b)`: the steps from `a` to `b`; negative when `b` comes first */
+    fn same(this &const self, other: &const ConstIter<T>);   /* stops the program unless both walk the same collection */
+}
+
+/* The backwards walk (`rbegin()` .. `rend()`): `*it` can change the element. */
+pub class RevIter<T> {
+    data: *T;
+    index: usize;      /* one past the current element: `rend()` is 0 */
+    length: usize;
+
+    pub static fn at(data: *T, count: usize, index: usize) -> RevIter<T>;   /* `count` is `rbegin()`, 0 is `rend()` */
+    pub fn operator*(this &const self) -> &T;    /* `*it`: the current element; stops the program at `rend()` */
+    pub fn operator++(this &self);                   /* `++it`: one element nearer the front; stops the program at `rend()` */
+    pub fn operator--(this &self);                   /* `--it`: one element nearer the back; stops the program at `rbegin()` */
+    pub fn operator==(this &const self, other: &const RevIter<T>) -> bool;
+    pub fn operator!=(this &const self, other: &const RevIter<T>) -> bool;
+    pub fn operator+(this &const self, n: usize) -> RevIter<T>;   /* `it + n`: the position n steps nearer the front; stops the program past the end */
+    pub fn operator-(this &const self, n: usize) -> RevIter<T>;   /* `it - n`: n steps back; stops the program before the start */
+    pub fn operator+=(this &self, n: usize);
+    pub fn operator-=(this &self, n: usize);
+    pub fn operator[](this &const self, n: usize) -> &T;    /* `it[n]`: the element n steps away, `*(it + n)` */
+    pub fn operator<(this &const self, other: &const RevIter<T>) -> bool;    /* `a < b`: `a` comes first in this walk */
+    pub fn operator<=(this &const self, other: &const RevIter<T>) -> bool;
+    pub fn operator>(this &const self, other: &const RevIter<T>) -> bool;
+    pub fn operator>=(this &const self, other: &const RevIter<T>) -> bool;
+    pub fn to(this &const self, other: &const RevIter<T>) -> isize;   /* `a.to(b)`: the steps from `a` to `b`; negative when `b` comes first */
+    fn same(this &const self, other: &const RevIter<T>);   /* stops the program unless both walk the same collection */
+}
+
+/* The read-only backwards walk (`crbegin()` .. `crend()`). */
+pub class ConstRevIter<T> {
+    data: *const T;
+    index: usize;      /* one past the current element: `rend()` is 0 */
+    length: usize;
+
+    pub static fn at(data: *const T, count: usize, index: usize) -> ConstRevIter<T>;   /* `count` is `rbegin()`, 0 is `rend()` */
+    pub fn operator*(this &const self) -> &const T;    /* `*it`: the current element; stops the program at `rend()` */
+    pub fn operator++(this &self);                   /* `++it`: one element nearer the front; stops the program at `rend()` */
+    pub fn operator--(this &self);                   /* `--it`: one element nearer the back; stops the program at `rbegin()` */
+    pub fn operator==(this &const self, other: &const ConstRevIter<T>) -> bool;
+    pub fn operator!=(this &const self, other: &const ConstRevIter<T>) -> bool;
+    pub fn operator+(this &const self, n: usize) -> ConstRevIter<T>;   /* `it + n`: the position n steps nearer the front; stops the program past the end */
+    pub fn operator-(this &const self, n: usize) -> ConstRevIter<T>;   /* `it - n`: n steps back; stops the program before the start */
+    pub fn operator+=(this &self, n: usize);
+    pub fn operator-=(this &self, n: usize);
+    pub fn operator[](this &const self, n: usize) -> &const T;    /* `it[n]`: the element n steps away, `*(it + n)` */
+    pub fn operator<(this &const self, other: &const ConstRevIter<T>) -> bool;    /* `a < b`: `a` comes first in this walk */
+    pub fn operator<=(this &const self, other: &const ConstRevIter<T>) -> bool;
+    pub fn operator>(this &const self, other: &const ConstRevIter<T>) -> bool;
+    pub fn operator>=(this &const self, other: &const ConstRevIter<T>) -> bool;
+    pub fn to(this &const self, other: &const ConstRevIter<T>) -> isize;   /* `a.to(b)`: the steps from `a` to `b`; negative when `b` comes first */
+    fn same(this &const self, other: &const ConstRevIter<T>);   /* stops the program unless both walk the same collection */
 }

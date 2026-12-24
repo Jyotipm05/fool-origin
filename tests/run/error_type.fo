@@ -47,7 +47,7 @@ enum AppError {
 
 class Report {
     pub code: i32;
-    pub static fn from(error: ParseError) -> Report { return Report { .code = 77 }; }
+    ctor ~From<ParseError>(this &out self, error: ParseError) { self.code = 77; }
 }
 
 fn parse(n: i32) -> i32!ParseError {

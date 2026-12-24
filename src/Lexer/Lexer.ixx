@@ -116,6 +116,8 @@ enum class TokenKind : uint16_t {
     Bang,            ///< '!' logical not / never type / error type
     LessLess,        ///< '<<' shift left
     GreaterGreater,  ///< '>>' shift right (made by the parser from two adjacent '>': a closing '>>' of generics stays two tokens)
+    PlusPlus,        ///< '++' (prefix or postfix)
+    MinusMinus,      ///< '--' (prefix or postfix)
     PlusEqual,       ///< '+='
     MinusEqual,      ///< '-='
     StarEqual,       ///< '*='

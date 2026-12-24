@@ -1,4 +1,5 @@
-/* `*it` of a read-only iterator is read-only: its prefix `operator*` returns `&const T` (refused when lowered). */
+/* `*it` of a read-only iterator reads through its prefix `operator*`, which returns `&const T` (writing is refused by the checker:
+   tests/negative/iterator_readonly.fo). */
 
 class Reader {
     value: i32;
@@ -8,11 +9,6 @@ class Reader {
 
 fn read(r: Reader) -> i32 {
     return *r + 1;
-}
-
-fn write() {
-    var r = Reader::make(1);
-    *r = 5;
 }
 
 fn main() -> i32 {
