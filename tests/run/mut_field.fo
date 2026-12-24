@@ -1,0 +1,50 @@
+/*
+   Run test: a `mut` field stays changeable through a const object (C++'s `mutable`): a lock, a counter and a cache change inside
+   `this &const self` methods, on a `const` binding and through a `&const` reference.
+*/
+// expect-exit: 0
+
+#import @std:core;
+
+class Lock {
+    locked: bool;
+    pub ctor make(this &out self) { self.locked = false; }
+    pub fn acquire(this &self) { self.locked = true; }
+    pub fn release(this &self) { self.locked = false; }
+    pub fn held(this &const self) -> bool { return self.locked; }
+}
+
+class Account {
+    pub balance: i64;
+    mut lock: Lock;
+    mut reads: i32;
+    mut seen: Vec<i64>;
+    pub ctor make(this &out self, balance: i64) {
+        self.balance = balance;
+        self.lock = Lock::make();
+        self.reads = 0;
+        self.seen = {};
+    }
+    pub fn read(this &const self) -> i64 {
+        self.lock.acquire();
+        self.reads += 1;
+        self.seen.push(self.balance);
+        self.seen[0] = self.balance;
+        const value = self.balance;
+        self.lock.release();
+        return value;
+    }
+    pub fn readCount(this &const self) -> i32 { return self.reads; }
+    pub fn seenCount(this &const self) -> usize { return self.seen.len(); }
+}
+
+fn peek(a: &const Account) -> i64 { return (*a).read() + a.read(); }
+
+fn main() -> i32 {
+    const acct = Account::make(21);
+    if (acct.read() != 21) { return 1; }
+    if (peek(&acct) != 42) { return 2; }
+    if (acct.readCount() != 3) { return 3; }
+    if (acct.seenCount() != 3) { return 4; }
+    return 0;
+}

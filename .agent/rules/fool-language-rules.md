@@ -41,6 +41,10 @@ disagree, they win: fix this file.
 - Views: `&T` / `*T` (mutable), `&const T` / `*const T` (read-only, transitive). `const` goes **after** the `*` or `&` it restricts;
   `const* T` is rejected. Pointee constness and binding constness are independent (`const p: *T`, `var p: *const T`).
 - `constx NAME: T = expr;` is a compile-time constant (range and overflow checked); `constx fn` can run at compile time.
+- Const pair: a method name may be declared twice, once `this &self` and once `this &const self` (same parameters); the call
+  picks by the object's constness (C++ `begin()` / `begin() const`). Definitions write their receiver. Internal name `name const`.
+- A `mut` field (`mut lock: Mutex;`) stays changeable through a const object (C++ `mutable`); other fields are read-only through
+  `&const` / `*const` / `this &const self` / a `const` binding, `this &self` methods on them included.
 - `.` reaches members through values and references alike; a pointer only through `(*p).member` (`p.member` is an error, there is no `->`).
 - A class with a prefix `fn operator*(this &self) -> &E` (no parameter) is dereferenced like a pointer: `*it`, `(*it).member`. The stdlib
   iterators have it, plus `advance()`, `++` / `--`, `==` / `!=`; collections have `begin`/`end` (and `c`, `r`, `cr` forms; maps no `r`).
@@ -86,7 +90,7 @@ disagree, they win: fix this file.
 - Functions and lambdas share `(params) -> R { body }`. A lambda sees only its parameters, locals, `capture=[a, b]` (by reference)
   and program-wide functions, types and immutable constants. A trailing block after a call is a parameterless lambda argument.
   A lambda must not outlive the frame it captures from.
-- No overloading by argument type (operators included). Different ways to build a value have different constructor names.
+- No overloading by argument type (operators included); the only same-name methods are const pairs. Different ways to build a value have different constructor names.
 
 ## 7. Constructors, Destructors, Ownership
 - `ctor name(this &out self, ...)` builds a value; every field must be assigned exactly once on every path before `self` is used

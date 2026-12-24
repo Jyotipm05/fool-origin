@@ -429,6 +429,19 @@ void SymbolTablePass0::resolve_inherited_receivers() {
         const ClassDeclNode* cls = find_class(owner);
         const BlueprintDeclNode* blueprint = find_blueprint(owner);
         for (FunctionDeclNode* fn : group) {
+            // the definition of a const pair's `this &const self` method is `name const`, like its declaration
+            if (cls != nullptr && fn->m_receiver.m_kind != ReceiverKind::None) {
+                const SymbolID paired = StringInterner::get().intern(std::string(StringInterner::get().resolve(fn->m_name)) + " const");
+                const bool has_pair = std::ranges::any_of(cls->m_methods, [&](const FunctionDeclNode* method) { return method->m_name == paired; });
+                if (has_pair && fn->m_receiver.m_kind == ReceiverKind::Inherited) {
+                    if (!fn->m_file.empty()) m_diag.set_current_file(std::string(fn->m_file));
+                    m_diag.error(fn->m_span, "'" + std::string(StringInterner::get().resolve(fn->m_name)) +
+                                                 "' is a const pair: write the receiver of this definition ('this &self' or 'this &const self')");
+                    fn->m_receiver = ReceiverDecl{ReceiverKind::ByMutRef, StringInterner::get().intern("self")};
+                    continue;
+                }
+                if (has_pair && fn->m_receiver.m_kind == ReceiverKind::ByConstRef) fn->m_name = paired;
+            }
             if (fn->m_receiver.m_kind != ReceiverKind::Inherited) continue;
             const FunctionDeclNode* declared = nullptr;
             if (cls != nullptr) {

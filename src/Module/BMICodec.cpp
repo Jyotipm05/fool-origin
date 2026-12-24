@@ -169,6 +169,7 @@ private:
             boolean(p.m_is_const);
             constraint(p.m_where);
             boolean(p.m_pack);
+            boolean(p.m_is_mut);
         }
     }
 
@@ -703,6 +704,7 @@ private:
             p.m_is_const = boolean();
             p.m_where = constraint();
             p.m_pack = boolean();
+            p.m_is_mut = boolean();
             out.push_back(p);
         }
         return out;

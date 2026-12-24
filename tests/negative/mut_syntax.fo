@@ -1,0 +1,10 @@
+/* Only fields are `mut` (`mut name: Type;`); methods, locals and parameters are not. */
+
+class Wrong {
+    mut fn f(this &self) {}      // expect-error: Expected a field after 'mut' ('mut name: Type;')
+}
+
+fn main() -> i32 {
+    mut x: i32 = 1;              // expect-error: Expected expression, found 'mut'
+    return 0;
+}

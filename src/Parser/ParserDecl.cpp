@@ -2026,17 +2026,43 @@ ClassDeclNode* Parser::parse_class(bool is_struct) {
                 } else if (!is_static && fn->m_receiver.m_kind == ReceiverKind::None) {
                     error(fn->m_span, "'" + std::string(StringInterner::get().resolve(fn->m_name)) + "' has no receiver, so it is a static function: write 'static fn'");
                 }
+                // `fn begin(this &self)` and `fn begin(this &const self)`: a const pair (C++'s `begin()` / `begin() const`). The call
+                // picks one by the object's constness; inside, the `&const` one is named `begin const`.
+                for (FunctionDeclNode* other : cls->m_methods) {
+                    if (other->m_name != fn->m_name) continue;
+                    const ReceiverKind mine = fn->m_receiver.m_kind;
+                    const ReceiverKind theirs = other->m_receiver.m_kind;
+                    const bool pair = (mine == ReceiverKind::ByConstRef && theirs == ReceiverKind::ByMutRef) ||
+                                      (mine == ReceiverKind::ByMutRef && theirs == ReceiverKind::ByConstRef);
+                    if (!pair) break;   // reported as a duplicate by the checker
+                    if (fn->m_params.size() != other->m_params.size()) {
+                        error(fn->m_span, "the two methods '" + std::string(StringInterner::get().resolve(fn->m_name)) +
+                                              "' of a const pair take the same parameters; only the receiver differs ('this &self' / 'this &const self')");
+                    }
+                    FunctionDeclNode* const_one = mine == ReceiverKind::ByConstRef ? fn : other;
+                    const_one->m_name = StringInterner::get().intern(std::string(StringInterner::get().resolve(const_one->m_name)) + " const");
+                    break;
+                }
                 cls->m_methods.push_back(fn);
             }
         } else if (is_static) {
             error_here("Expected 'fn', 'var', 'const' or 'constx' after 'static', found '" + describe(current()) + "'");
             synchronize_statement();
-        } else if (check(TokenKind::Identifier) && peek().m_kind == TokenKind::Colon) {
+        } else if ((check(TokenKind::Identifier) && peek().m_kind == TokenKind::Colon) || check(TokenKind::KwMut)) {
             ParameterDecl field;
             field.m_is_pub = is_pub;
             field.m_is_mod = is_mod;
             field.m_is_pkg = is_pkg;
             field.m_span.m_start = current().m_span.m_start;
+            if (match(TokenKind::KwMut)) {
+                // `mut lock: Mutex;`: changeable through a const object, like C++'s `mutable`
+                field.m_is_mut = true;
+                if (!check(TokenKind::Identifier) || peek().m_kind != TokenKind::Colon) {
+                    error_here("Expected a field after 'mut' ('mut name: Type;'): only fields are 'mut', found '" + describe(current()) + "'");
+                    synchronize_statement();
+                    continue;
+                }
+            }
             field.m_name = advance().m_symbol_id;
             advance(); // ':'
             field.m_type = parse_type();

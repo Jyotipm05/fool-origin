@@ -1070,6 +1070,20 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
             /* also a variable, a call or an index whose type the checker could not name (`s` bound by `var s = it.next()`, `e.key().len()`, `map[k].len()`) */
             ExprPtr object = lower_operand(member->m_object, NO_TYPE, early_steps);
             const FunctionDeclNode* method = bound_function(value_type(object->m_type), member->m_member);
+            if (method != nullptr && method->m_receiver.m_kind == ReceiverKind::ByMutRef) {
+                // a const pair: `begin const` when the object cannot change (a `&const` / `*const` view, a `const` local)
+                const auto const_view = [&](TypeId type) {
+                    const Type& view = ty(type);
+                    return (view.m_kind == TypeKind::Reference || view.m_kind == TypeKind::Pointer) && view.m_const;
+                };
+                const bool through_const = const_view(object->m_type) ||
+                                           (object->m_kind == ExprKind::Deref && !object->m_operands.empty() && const_view(object->m_operands.front()->m_type));   // `(*s)` of `s: &const S`
+                const bool const_local = object->m_kind == ExprKind::Local && !m_fn->m_locals[object->m_local].m_mutable;
+                if (through_const || const_local) {
+                    const SymbolID paired = StringInterner::get().intern(name_of(method->m_name) + " const");
+                    if (const FunctionDeclNode* other = bound_function(value_type(object->m_type), paired)) method = other;
+                }
+            }
             if (method != nullptr && method->m_receiver.m_kind != ReceiverKind::None && !method->m_is_ctor && !method->m_is_dtor) {
                 resolved = bind_late(call, method, member->m_object);
                 early_receiver = std::move(object);

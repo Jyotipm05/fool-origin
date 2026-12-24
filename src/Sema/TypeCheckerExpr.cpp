@@ -539,6 +539,20 @@ void TypeCheckerPass2::check_struct_literal(const StructLiteralExpr* lit) {
 // ---------------------------------------------------------------------------------------------
 
 void TypeCheckerPass2::check_mutation_target(const ExprNode* target, SourceSpan span) {
+    // `self.hits = n`, `self.cache[k] = v`, `self.stats.count = n` inside a `mut` field: changeable through a const object. The walk
+    // stops at a reference or pointer on the way: past it, that view's `const` decides.
+    for (const ExprNode* part = target;;) {
+        if (const auto* member = dynamic_cast<const MemberExpr*>(part)) {
+            if (is_mut_field(member)) return;
+            if (infer_type(member->m_object).is_view()) break;
+            part = member->m_object;
+        } else if (const auto* index = dynamic_cast<const IndexExpr*>(part); index != nullptr && receiver_class(index->m_base) != nullptr &&
+                                                                                !infer_type(index->m_base).is_view() && infer_type(index->m_base).m_kind != StaticType::Kind::Pointer) {
+            part = index->m_base;   // an element of a class value (`operator[]`): it is as changeable as the value
+        } else {
+            break;
+        }
+    }
     // `*it = x`, `it[n] = x`, `(*it).f = x` of an iterator whose operator takes `this &const self`: like a `const` pointer, the
     // binding's `const` does not matter; the operator's result decides (`&T` writes, `&const T` does not)
     const ExprNode* place = target;
@@ -871,7 +885,30 @@ const ClassDeclNode* TypeCheckerPass2::receiver_class(const ExprNode* expr) {
     return type.m_kind == StaticType::Kind::Named ? m_pass0.find_class(type.m_name, type.m_module) : nullptr;
 }
 
+const FunctionDeclNode* TypeCheckerPass2::pick_const_pair(const ClassDeclNode* cls, const FunctionDeclNode* method, const ExprNode* receiver, SymbolID& declared_in) {
+    if (cls == nullptr || method == nullptr || method->m_receiver.m_kind != ReceiverKind::ByMutRef || receiver_is_mutable(receiver)) return method;
+    const SymbolID paired = StringInterner::get().intern(name_of(method->m_name) + " const");
+    SymbolID owner = declared_in;
+    if (const FunctionDeclNode* other = m_pass0.find_method_inherited(cls, paired, &owner)) {
+        declared_in = owner;
+        return other;
+    }
+    return method;
+}
+
+bool TypeCheckerPass2::is_mut_field(const MemberExpr* member) {
+    const ClassDeclNode* cls = receiver_class(member->m_object);
+    for (const ClassDeclNode* holder = cls; holder != nullptr; holder = m_pass0.base_class(holder)) {
+        for (const ParameterDecl& field : holder->m_fields) {
+            if (field.m_name == member->m_member) return field.m_is_mut;
+        }
+        if (holder->m_base == nullptr || m_pass0.base_class(holder) == holder) break;
+    }
+    return false;
+}
+
 bool TypeCheckerPass2::receiver_is_mutable(const ExprNode* expr) {
+    if (const auto* member = dynamic_cast<const MemberExpr*>(expr); member != nullptr && is_mut_field(member)) return true;   // `self.lock` of `mut lock`
     if (const auto* id = dynamic_cast<const IdentifierExpr*>(expr)) {
         if (const SymbolBinding* binding = lookup(id->m_identifier)) {
             return binding->m_is_view ? !binding->m_is_const_view : binding->m_binding_kind == BindingKind::Mutable;
@@ -892,9 +929,23 @@ bool TypeCheckerPass2::receiver_is_mutable(const ExprNode* expr) {
 void TypeCheckerPass2::check_mutable_receiver_chain(const MemberExpr* call_member, const std::string& display) {
     const ExprNode* current = call_member->m_object;
     while (const auto* field = dynamic_cast<const MemberExpr*>(current)) {
+        if (is_mut_field(field)) return;   // `self.lock.lock()` of `mut lock`: changeable through a const object
         const StaticType holder = infer_type(field->m_object);
-        if (holder.is_view()) return;
+        if (holder.is_view()) {
+            // `self.items.push(x)` in a `this &const self` method, `b.items.push(x)` of `b: &const Box`: the view's `const` decides
+            if (holder.m_const) {
+                m_diag.error(call_member->m_span, "cannot call '" + display + "' (takes 'this &self') on a field reached through a read-only reference or pointer ('&const' / '*const')");
+            }
+            return;
+        }
         current = field->m_object;
+    }
+    // `(*v).push(x)`, `(*p).items.push(x)`: reached through a reference or pointer, whose `const` decides
+    if (const auto* deref = dynamic_cast<const UnaryExpr*>(current); deref != nullptr && deref->m_op == TokenKind::Star) {
+        if (const StaticType view = infer_type(deref->m_operand); view.is_view() && view.m_const) {
+            m_diag.error(call_member->m_span, "cannot call '" + display + "' (takes 'this &self') through a read-only reference or pointer ('&const' / '*const')");
+        }
+        return;
     }
     const auto* root = dynamic_cast<const IdentifierExpr*>(current);
     const SymbolBinding* binding = root != nullptr ? lookup(root->m_identifier) : nullptr;
@@ -1033,6 +1084,7 @@ void TypeCheckerPass2::check_call(const CallExpr* call) {
         if (cls != nullptr) {
             SymbolID declared_in = cls->m_name;
             const FunctionDeclNode* method = m_pass0.find_method_inherited(cls, member->m_member, &declared_in);
+            method = pick_const_pair(cls, method, member->m_object, declared_in);   // `v.begin()` of a const `v`: `begin const`
             bool is_field = false;
             for (const ClassDeclNode* holder = cls; holder != nullptr && !is_field; holder = m_pass0.base_class(holder)) {
                 for (const ParameterDecl& field : holder->m_fields) is_field = is_field || field.m_name == member->m_member;
@@ -1085,6 +1137,7 @@ void TypeCheckerPass2::check_call(const CallExpr* call) {
             }
             SymbolID declared_in = object_class != nullptr ? object_class->m_name : INVALID_SYMBOL_ID;
             const FunctionDeclNode* method = object_class != nullptr ? m_pass0.find_method_inherited(object_class, member->m_member, &declared_in) : nullptr;
+            method = pick_const_pair(object_class, method, member->m_object, declared_in);
             if (method != nullptr && method->m_receiver.m_kind != ReceiverKind::None && method->m_receiver.m_kind != ReceiverKind::ByValue) {
                 target = method;
                 check_method_access(method, declared_in, member->m_span);

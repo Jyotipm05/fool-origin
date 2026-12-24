@@ -1,0 +1,33 @@
+/*
+   A `&const` / `*const` view cannot change what it shows: no `this &self` method through `(*v)` (`push`, `iter()`), no write
+   through `[]`. `begin()` is a const pair, so there it gives the read-only iterator, which cannot write. A `const` binding of the
+   collection itself refuses the same calls.
+*/
+
+#import @std:core;
+
+fn by_ref(v: &const Vec<i32>) {
+    (*v)[0] = 1;              // expect-error: cannot assign through 'v': it is a const reference or pointer
+    var a = (*v).begin();     // `begin const`: a ConstIter
+    *a = 1;                   // expect-error: cannot assign through 'ConstIter': its '*' gives a read-only reference
+    var b = (*v).iter();      // expect-error: cannot call 'Vec::iter' (takes 'this &self') through a read-only reference or pointer
+    (*v).push(4);             // expect-error: cannot call 'Vec::push' (takes 'this &self') through a read-only reference or pointer
+    const fine = (*v).cbegin();
+}
+
+fn by_pointer(p: *const Vec<i32>) {
+    (*p).push(4);             // expect-error: cannot call 'Vec::push' (takes 'this &self') through a read-only reference or pointer
+}
+
+fn by_const() {
+    const v: Vec<i32> = {1, 2, 3};
+    v[0] = 1;                 // expect-error: cannot assign through 'v': it is an immutable binding
+    var a = v.begin();        // `begin const`: a ConstIter
+    a[0] = 1;                 // expect-error: cannot assign through 'ConstIter': its '[]' gives a read-only reference
+    v.push(4);                // expect-error: cannot call 'Vec::push' (takes 'this &self') on immutable 'v'
+    const fine = v.crbegin();
+}
+
+fn main() -> i32 {
+    return 0;
+}

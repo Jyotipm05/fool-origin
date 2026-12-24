@@ -355,6 +355,10 @@ private:
     [[nodiscard]] const ClassDeclNode* class_named(const TypeNode* node) const;
     /// The class of a receiver expression, from the declared types of the variables, fields and callees it is made of; null if unknown.
     [[nodiscard]] const ClassDeclNode* receiver_class(const ExprNode* expr);
+    /// `holder.f` names a `mut` field (of the holder's class or a base): changeable through a const object.
+    [[nodiscard]] bool is_mut_field(const MemberExpr* member);
+    /// A const pair (`fn begin(this &self)` / `fn begin(this &const self)`): the `this &const self` one when `receiver` cannot change.
+    [[nodiscard]] const FunctionDeclNode* pick_const_pair(const ClassDeclNode* cls, const FunctionDeclNode* method, const ExprNode* receiver, SymbolID& declared_in);
     void check_mutable_receiver_chain(const MemberExpr* call_member, const std::string& display);
     /// Whether the object an expression designates can be modified: its variable is mutable and no const pointer or reference is on the way.
     [[nodiscard]] bool receiver_is_mutable(const ExprNode* expr);

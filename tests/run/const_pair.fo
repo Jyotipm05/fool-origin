@@ -1,0 +1,54 @@
+/*
+   Run test: const pairs (C++'s `begin()` / `begin() const`): a method declared once with `this &self` and once with
+   `this &const self`; the call picks by the object's constness (a `const` binding, a `&const` view, generic code). The stdlib's
+   `begin`/`end`/`rbegin`/`rend` are pairs: on a const collection they give the read-only iterators.
+*/
+// expect-exit: 0
+
+#import @std:core;
+
+class Shelf {
+    pub n: i32;
+    pub fn get(this &self) -> i32;
+    pub fn get(this &const self) -> i32;
+}
+
+impl Shelf {
+    fn get(this &self) -> i32 { self.n = self.n + 1; return 1; }
+    fn get(this &const self) -> i32 { return 2; }
+}
+
+fn through(s: &const Shelf) -> i32 { return s.get() * 10 + (*s).get(); }
+fn writable(s: &Shelf) -> i32 { return s.get(); }
+fn generic<S>(s: &const S) -> i32 { return (*s).get(); }
+
+fn sum(v: &const Vec<i32>) -> i32 {
+    var total: i32 = 0;
+    for (var it = (*v).begin(); it != (*v).end(); ++it) { total += *it; }
+    return total;
+}
+
+fn main() -> i32 {
+    var a = Shelf { .n = 0 };
+    const b = Shelf { .n = 0 };
+    if (a.get() != 1 || a.n != 1) { return 1; }
+    if (b.get() != 2) { return 2; }
+    if (through(&a) != 22) { return 3; }
+    if (writable(&a) != 1) { return 4; }
+    if (generic<Shelf>(&a) != 2) { return 5; }
+    const fixed: Vec<i32> = {1, 2, 3};
+    var total: i32 = 0;
+    for (var it = fixed.begin(); it != fixed.end(); ++it) { total += *it; }
+    if (total != 6) { return 11; }
+    var back: i32 = 0;
+    for (var it = fixed.rbegin(); it != fixed.rend(); ++it) { back = back * 10 + *it; }
+    if (back != 321) { return 12; }
+    var v: Vec<i32> = {1, 2, 3};
+    for (var it = v.begin(); it != v.end(); ++it) { *it = *it * 2; }
+    if (sum(&v) != 12) { return 13; }
+    const ages: HashMap<String, i32> = {{.key = "a", .value = 1}, {.key = "b", .value = 2}};
+    var n: i32 = 0;
+    for (var it = ages.begin(); it != ages.end(); ++it) { n += *(*it).value(); }
+    if (n != 3) { return 14; }
+    return 0;
+}
