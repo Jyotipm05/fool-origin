@@ -1050,7 +1050,7 @@ namespace fool {
                     if (!methods.insert(method->m_name).second) {
                         m_diag.error(method->m_span,
                                      "duplicate method '" + name_of(method->m_name) + "' in '" + name_of(cls->m_name) +
-                                     "'");
+                                     "' (a name may be declared twice only as a const pair: once 'this &self', once 'this &const self')");
                     }
                     if (fields.contains(method->m_name)) {
                         m_diag.error(method->m_span,

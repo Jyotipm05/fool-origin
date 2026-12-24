@@ -1,0 +1,22 @@
+/*
+   A name is declared twice only as a const pair (once `this &self`, once `this &const self`), and each definition of a pair
+   writes its receiver so it is clear which one it is.
+*/
+
+class Shelf {
+    pub n: i32;
+    pub fn get(this &self) -> i32;
+    pub fn get(this &const self) -> i32;
+    pub fn same(this &self) -> i32;
+    pub fn same(this &self) -> i32;    // expect-error: duplicate method 'same' in 'Shelf' (a name may be declared twice only as a const pair
+}
+
+impl Shelf {
+    fn get() -> i32 { return 1; }      // expect-error: 'get' is a const pair: write the receiver of this definition
+    fn get(this &const self) -> i32 { return 2; }
+    fn same() -> i32 { return 0; }
+}
+
+fn main() -> i32 {
+    return 0;
+}

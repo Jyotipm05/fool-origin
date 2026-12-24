@@ -381,6 +381,13 @@ follow later, since the self-hosted compiler is built on enums and `match`, not 
 - Done 2026-12-24: iterator arithmetic on `Vec` / `Span` iterators: `it + n`, `it - n`, `+=`, `-=`, `it[n]`, `<` `<=` `>` `>=`,
   and `a.to(&b)`, a signed `isize` distance whose sign gives the direction. A `const` iterator writes through `*` / `[]` like a
   `const` pointer (`tests/run/iterator_arithmetic`, `tests/negative/iterator_readonly.fo`).
+- Done 2026-12-24: `mut` fields (C++'s `mutable`): changeable through a const object, for locks, counters and caches
+  (`tests/run/mut_field`, `tests/negative/mut_field_errors.fo`, `tests/negative/mut_syntax.fo`). Also fixed: a `this &self` method
+  on a field reached through a `&const` / `*const` view (`self.items.push(x)` in a `this &const self` method, `(*v).push(x)`) was
+  not refused (`tests/negative/const_view_receiver.fo`).
+- Done 2026-12-24: const pairs (C++'s `begin()` / `begin() const`): one method name declared with `this &self` and with
+  `this &const self`, picked by the object's constness; the stdlib's `begin`/`end`/`rbegin`/`rend` use them
+  (`tests/run/const_pair`, `tests/negative/const_pair_errors.fo`, `tests/negative/const_pair_syntax.fo`).
 - Done 2026-12-22: integer ranges, `for (i in a..b)` / `a..=b` (`tests/run/for_range`).
 - Done 2026-12-22, renamed 2026-12-23: lists, `Vec<i32> { 1, 2 }` through `ctor ~From<InitList<T>>(items: InitList<T>)`
   (`tests/run/list_literal`).

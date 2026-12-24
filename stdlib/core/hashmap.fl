@@ -244,8 +244,10 @@ impl HashMap<K, V, H, A> {
         return ConstMapIter<K, V, H, A>::over(self);
     }
 
-    fn begin() -> MapIter<K, V, H, A> { return MapIter<K, V, H, A>::at(self, 0); }
-    fn end() -> MapIter<K, V, H, A> { return MapIter<K, V, H, A>::at(self, self.slots); }
+    fn begin(this &self) -> MapIter<K, V, H, A> { return MapIter<K, V, H, A>::at(self, 0); }
+    fn begin(this &const self) -> ConstMapIter<K, V, H, A> { return ConstMapIter<K, V, H, A>::at(self, 0); }
+    fn end(this &self) -> MapIter<K, V, H, A> { return MapIter<K, V, H, A>::at(self, self.slots); }
+    fn end(this &const self) -> ConstMapIter<K, V, H, A> { return ConstMapIter<K, V, H, A>::at(self, self.slots); }
     fn cbegin() -> ConstMapIter<K, V, H, A> { return ConstMapIter<K, V, H, A>::at(self, 0); }
     fn cend() -> ConstMapIter<K, V, H, A> { return ConstMapIter<K, V, H, A>::at(self, self.slots); }
 

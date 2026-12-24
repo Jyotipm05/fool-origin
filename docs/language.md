@@ -52,7 +52,7 @@ old style `file_posix.fl` is a warning that names the new name: such a file is n
 - **Characters:** `'a'`, `'é'`, `'\u{1F600}'`, `'\n'` is one Unicode scalar value, a `char`. An ASCII literal also fits a `char8` (one UTF-8
   code unit) when its context asks for one (`var unit: char8 = 'z'`). A character literal is never an integer (`var n: u32 = 'a'` is an error:
   write `'a' as u32`). The escapes are the ones of strings; exactly one character is allowed.
-- **Keywords:** `import module pub priv namespace class struct enum interface ruleset blueprint impl fn async await this var const constx ref
+- **Keywords:** `import module pub priv namespace class struct enum interface ruleset blueprint impl fn async await this var const constx mut ref
   return if else for in while break continue try catch true false null as`. `in` and `ref` are reserved and not used by any construct yet.
 - **Marker characters:** `#import` (import directive), `@` (compile-time directive, never an operator),
   `$` (the `$serialize` attribute), `&` (address-of, reference types, and reflection when followed by
@@ -604,9 +604,21 @@ checked for linux), are checked alone, and this error then waits for `foolc --pr
 | :--- | :--- |
 | `*T` / `*const T` | pointer to `T`, writable / read-only |
 | `&T` / `&const T` | reference to `T`, writable / read-only |
-| `this &self` / `this &const self` | receiver that may / may not change the object |
+| `this &self` / `this &const self` | receiver that may / may not change the object (C++'s `f()` / `f() const`) |
 
-Fool follows Rust's model with `mut` dropped: everything is writable unless `const` says otherwise, and `const` is
+A class may declare one method name twice as a **const pair**, once `this &self` and once `this &const self`, with the same
+parameters (C++'s `begin()` / `begin() const`). The call picks by the object's constness: a writable object gets the `this &self`
+method, and a `const` binding, a `&const` / `*const` view or a `this &const self` method gets the other one. Both write their
+receiver where they are defined, so it is clear which is which:
+
+```fool
+pub fn begin(this &self) -> Iter<T>;              // `v.begin()` of a writable `v`
+pub fn begin(this &const self) -> ConstIter<T>;   // of a `const v` or through `&const`: the read-only walk
+```
+
+Any other method name declared twice is a duplicate. Errors and the HIR name the `&const` one `begin const`.
+
+Fool follows Rust's model with `mut` dropped (it only marks a field that changes through a const object, see Classes): everything is writable unless `const` says otherwise, and `const` is
 written **after** the `*` or `&` it restricts (`*const T`, `&const T`; the C++ order `const* T` / `const& T` is a syntax
 error that names the fix). `.` reaches a member through a value or a reference alike (`r.x`), so changing a variable from
 `T` to `&T` does not change the code using it. A **pointer** is always dereferenced where it is used: `(*p).x`, `(*p).len()`;
@@ -670,6 +682,12 @@ enum Shape {
 ```
 
 - Fields are written `name: Type;` and laid out in declaration order with natural C alignment.
+- A field written **`mut`** (`mut lock: Mutex;`, after any visibility word: `pub mut hits: i32;`) stays changeable through a const
+  object, like C++'s `mutable`: a `this &const self` method, a `const` binding and a `&const` / `*const` view may assign it, call its
+  `this &self` methods and change what it holds (`self.lock.acquire()`, `self.hits += 1`, `self.cache.push(x)`). It is for state
+  that is not part of the object's visible value: locks, counters, caches. Only fields are `mut`; every other field stays
+  read-only through a const object, including `this &self` methods called on it (`self.items.push(x)` in a `this &const self`
+  method is an error). `mut` makes no thread safety by itself: a field shared between threads needs a lock or an atomic.
 - A class declares its methods without bodies (in the `.fo`, or at the top of the `.fl`); the definition is outside:
   `fn Counter::bump(this &self, by: i32) -> i32 { ... }`. The two must agree (checked).
 - A class has at most one base class (`class Dog: Animal`, see [Inheritance](#inheritance)). Shared behaviour between unrelated classes is expressed with interfaces, and conditions on generic types with rulesets.
@@ -1744,7 +1762,8 @@ const first = (*entries).key();
 
 They also have the C++ pair of positions: `begin()` is the first element and `end()` one past the last, `++it` / `--it` move, and
 `==` / `!=` compare positions. `rbegin()` / `rend()` walk backwards, and the `c` forms (`cbegin()`, `cend()`, `crbegin()`,
-`crend()`) are read-only. `Vec` and `Span` have all of them; `HashMap` has `begin()` / `end()` and `cbegin()` / `cend()` (its slots
+`crend()`) are read-only. `begin`, `end`, `rbegin` and `rend` are const pairs, so on a `const` collection or through `&const`
+they give the read-only iterators, as in C++. `Vec` and `Span` have all of them; `HashMap` has `begin()` / `end()` and `cbegin()` / `cend()` (its slots
 have no order, so no backwards walk). `for (x in v)` still uses `iter()`:
 
 ```fool

@@ -1,0 +1,11 @@
+/* The two methods of a const pair take the same parameters; only the receiver differs. */
+
+class Shelf {
+    pub n: i32;
+    pub fn put(this &self, x: i32);
+    pub fn put(this &const self);      // expect-error: the two methods 'put' of a const pair take the same parameters
+}
+
+fn main() -> i32 {
+    return 0;
+}

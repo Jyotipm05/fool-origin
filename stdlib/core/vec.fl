@@ -129,12 +129,16 @@ impl Vec<T, A> {
         return ConstIter<T>::over(self.data, self.length);
     }
 
-    fn begin() -> Iter<T> { return Iter<T>::at(self.data, self.length, 0); }
-    fn end() -> Iter<T> { return Iter<T>::at(self.data, self.length, self.length); }
+    fn begin(this &self) -> Iter<T> { return Iter<T>::at(self.data, self.length, 0); }
+    fn begin(this &const self) -> ConstIter<T> { return ConstIter<T>::at(self.data, self.length, 0); }
+    fn end(this &self) -> Iter<T> { return Iter<T>::at(self.data, self.length, self.length); }
+    fn end(this &const self) -> ConstIter<T> { return ConstIter<T>::at(self.data, self.length, self.length); }
     fn cbegin() -> ConstIter<T> { return ConstIter<T>::at(self.data, self.length, 0); }
     fn cend() -> ConstIter<T> { return ConstIter<T>::at(self.data, self.length, self.length); }
-    fn rbegin() -> RevIter<T> { return RevIter<T>::at(self.data, self.length, self.length); }
-    fn rend() -> RevIter<T> { return RevIter<T>::at(self.data, self.length, 0); }
+    fn rbegin(this &self) -> RevIter<T> { return RevIter<T>::at(self.data, self.length, self.length); }
+    fn rbegin(this &const self) -> ConstRevIter<T> { return ConstRevIter<T>::at(self.data, self.length, self.length); }
+    fn rend(this &self) -> RevIter<T> { return RevIter<T>::at(self.data, self.length, 0); }
+    fn rend(this &const self) -> ConstRevIter<T> { return ConstRevIter<T>::at(self.data, self.length, 0); }
     fn crbegin() -> ConstRevIter<T> { return ConstRevIter<T>::at(self.data, self.length, self.length); }
     fn crend() -> ConstRevIter<T> { return ConstRevIter<T>::at(self.data, self.length, 0); }
 

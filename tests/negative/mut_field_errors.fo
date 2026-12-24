@@ -1,0 +1,26 @@
+/*
+   A field that is not `mut` stays read-only through a const object: no assignment, and no `this &self` method on it, whether
+   reached from `this &const self` or through a `&const` view. A `mut` field may change.
+*/
+
+#import @std:core;
+
+class Box {
+    pub n: i32;
+    pub items: Vec<i32>;
+    mut hits: i32;
+    pub fn peek(this &const self) -> i32 {
+        self.hits += 1;
+        self.n = 1;              // expect-error: cannot assign through 'self': it is a const reference or pointer
+        self.items.push(1);      // expect-error: cannot call 'Vec::push' (takes 'this &self') on a field reached through a read-only reference
+        return self.n;
+    }
+}
+
+fn outside(b: &const Box) {
+    b.items.push(1);             // expect-error: cannot call 'Vec::push' (takes 'this &self') on a field reached through a read-only reference
+}
+
+fn main() -> i32 {
+    return 0;
+}

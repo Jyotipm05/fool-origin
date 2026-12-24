@@ -781,6 +781,7 @@ struct ParameterDecl {
     bool m_is_const{false};             ///< function parameters: written `const name: T` (the parameter cannot be assigned)
     ConstraintNode* m_where{nullptr};   ///< class / struct fields: `cache: u64 where Hashable<T>;` exists only in the instances that meet it
     bool m_pack{false};                 ///< function parameters: `args: Ts...`, the values of the type pack `Ts` (always the last parameter)
+    bool m_is_mut{false};               ///< class / struct fields: written `mut`, changeable through a const object (a lock, a cache)
 
     // 2. Constructors
     ParameterDecl() = default;

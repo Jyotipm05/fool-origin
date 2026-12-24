@@ -52,7 +52,9 @@ pub class HashMap<K: Hashable, V, H: Hasher = DefaultHasher, A: Allocator = Glob
     pub fn iter(this &self) -> MapIter<K, V, H, A>;
     pub fn constIter(this &const self) -> ConstMapIter<K, V, H, A>;
     pub fn begin(this &self) -> MapIter<K, V, H, A>;            /* C++-style positions (no backwards walk: slots have no order) */
+    pub fn begin(this &const self) -> ConstMapIter<K, V, H, A>;   /* on a const object: the read-only walk (C++'s `begin() const`) */
     pub fn end(this &self) -> MapIter<K, V, H, A>;
+    pub fn end(this &const self) -> ConstMapIter<K, V, H, A>;
     pub fn cbegin(this &const self) -> ConstMapIter<K, V, H, A>;
     pub fn cend(this &const self) -> ConstMapIter<K, V, H, A>;
     pub fn keyPtr(this &const self, slot: usize) -> *const K;
