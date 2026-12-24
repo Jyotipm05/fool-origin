@@ -11,7 +11,8 @@ class C {
     pub v: i32;
     pub ctor ~copy(this &out self, other: &const C);              // expect-error: '~copy' is planned but not available yet
     pub ctor ~Frm<InitList<i32>>(this &out self, items: InitList<i32>);   // expect-error: unknown special constructor '~Frm'
-    pub ctor ~From<i64>(this &out self, value: i64);              // expect-error: only 'ctor ~From<InitList<T>>' (the list constructor) exists so far
+    pub ctor ~From(this &out self, value: i64);                   // expect-error: '~From' names its source type
+    pub ctor ~From<i64>(this &out self, value: i32);              // expect-error: converts one value of type 'i64'
     ctor ~fields;                                                 // expect-error: write '@implicit ctor ~fields;'
 }
 

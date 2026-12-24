@@ -1,0 +1,20 @@
+fn Reader::make(value: i32) -> Reader {
+  let self#1: Reader;
+  (= (field self#1 .value) value#0);
+  return self#1;
+}
+
+fn Reader::prefix operator*(self: &const Reader) -> &const i32 {
+  return (convert:&const i32 (addr (field (deref self#0) .value)));
+}
+
+fn read(r: Reader) -> i32 {
+  return (+ (deref (call Reader::prefix operator* (convert:&const Reader (addr r#0)))) 1:i32);
+}
+
+fn write: not lowerable yet: cannot assign through a read-only reference or pointer ('&const' / '*const') (line 15)
+
+fn main() -> i32 {
+  return (call read (call Reader::make 2:i32));
+}
+// 4 of 5 function(s) lowered

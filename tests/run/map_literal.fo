@@ -1,0 +1,91 @@
+/*
+   Run test: braces without a type take the type of their place (a list element, an argument, an assignment, a `return`); a map is
+   built, assigned and updated from a list of key-value pairs; `ctor ~From<T>` converts implicitly (`var s: String = "text";`).
+*/
+// expect-exit: 0
+
+#import @std:core;
+
+var failures: i32 = 0;
+var drops: i32 = 0;
+
+fn expect(ok: bool) {
+    if (!ok) {
+        failures = failures + 1;
+    }
+}
+
+struct Point { pub x: i32; pub y: i32; }
+
+class Tracked {
+    pub id: i32;
+    pub ctor make(this &out self, id: i32) { self.id = id; }
+    dtor(this &self) { drops = drops + 1; }
+}
+
+/* a conversion of its own: a `Meters` from an `i32` */
+class Meters {
+    pub value: i64;
+    pub ctor ~From<i32>(this &out self, value: i32) { self.value = value as i64 * 1000; }
+}
+
+fn sum(points: InitList<Point>) -> i32 {
+    var total: i32 = 0;
+    while (!points.isEmpty()) {
+        const p = points.take();
+        total = total + p.x + p.y;
+    }
+    return total;
+}
+
+fn origin() -> Point {
+    return { 0, 0 };
+}
+
+fn length(s: String) -> usize {
+    return s.len();
+}
+
+fn age(map: &const HashMap<String, i32>, name: StringView) -> i32 {
+    const key: String = name;
+    return map.getOr(&key, -1);
+}
+
+fn main() -> i32 {
+    // a map from a list of pairs: in order or by name, a later key wins
+    var ages: HashMap<String, i32> = { { "ann", 31 }, { "bob", 27 }, { .key = "cy", .value = 40 }, { "bob", 28 } };
+    expect(ages.len() == 3);
+    expect(age(&ages, "bob") == 28);
+    ages.update({ { "eve", 35 }, { "ann", 32 } });
+    expect(ages.len() == 4 && age(&ages, "ann") == 32 && age(&ages, "eve") == 35);
+    ages = { { "dan", 22 } };
+    expect(ages.len() == 1 && age(&ages, "dan") == 22 && age(&ages, "ann") == -1);
+
+    // keys and values move in: every value is dropped once (a replaced one when it is replaced)
+    {
+        var things: HashMap<i32, Tracked> = { { 1, Tracked::make(10) }, { 2, Tracked::make(20) } };
+        things.update({ { 1, Tracked::make(11) } });
+        expect(drops == 1);
+        expect(things.len() == 2);
+    }
+    expect(drops == 3);
+
+    // conversions
+    var s: String = "hello";
+    expect(s.len() == 5);
+    s = "hi";
+    expect(s.len() == 2);
+    expect(length("four") == 4);
+    const m: Meters = 3;
+    expect(m.value == 3000);
+
+    // inner braces, arguments, `return` and assignments
+    var grid = Vec<Vec<i32>> { { 1, 2 }, { 3 } };
+    expect(grid.len() == 2 && grid[0].len() == 2);
+    expect(sum({ { 1, 2 }, { .x = 3, .y = 4 } }) == 10);
+    expect(origin().y == 0);
+    var p: Point = { 5, 6 };
+    p = { .x = 7, .y = 8 };
+    expect(p.x + p.y == 15);
+    return failures;
+}

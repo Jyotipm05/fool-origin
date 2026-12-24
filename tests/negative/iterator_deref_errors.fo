@@ -1,0 +1,22 @@
+/* `*x` of a class needs its prefix `operator*`, which returns a reference to the current element. */
+
+class Plain { pub v: i32; }
+
+class ByValue {
+    pub v: i32;
+    pub fn operator*(this &const self) -> i32 { return self.v; }
+}
+
+fn no_operator() -> i32 {
+    var p = Plain { .v = 1 };
+    return *p;   // expect-error: 'Plain' has no prefix 'operator*'
+}
+
+fn by_value() -> i32 {
+    var b = ByValue { .v = 1 };
+    return *b;   // expect-error: the prefix 'operator*' of 'ByValue' must return a reference (&T)
+}
+
+fn main() -> i32 {
+    return 0;
+}

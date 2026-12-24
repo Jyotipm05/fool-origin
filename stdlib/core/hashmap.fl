@@ -2,6 +2,7 @@
 #import hash;
 #import heap;
 #import interfaces;
+#import init_list;
 #import panic;
 
 impl HashMap<K, V, H, A> {
@@ -26,6 +27,20 @@ impl HashMap<K, V, H, A> {
     ctor withCapacityIn(capacity: usize, alloc: A) {
         self = HashMap<K, V, H, A>::withAllocator(alloc);
         self.reserve(capacity);
+    }
+
+    ctor ~From<InitList<KeyValue<K, V>>>(items: InitList<KeyValue<K, V>>) {
+        self = HashMap<K, V, H, A>::withCapacity(items.len());
+        self.update(items);
+    }
+
+    fn update(items: InitList<KeyValue<K, V>>) {
+        const wanted: usize = self.count + items.len();
+        self.reserve(wanted);
+        while (!items.isEmpty()) {
+            const entry: *KeyValue<K, V> = items.takePlace();   /* its key and value move into the map: nothing is copied or dropped twice */
+            self.insert(@ptr_read(&(*entry).key), @ptr_read(&(*entry).value));
+        }
     }
 
     fn len() -> usize {
@@ -329,18 +344,37 @@ impl MapIter<K, V, H, A> {
     }
 
     fn hasNext() -> bool {
-        return self.map.nextSlot(self.slot) < self.map.slotCount();
+        return (*self.map).nextSlot(self.slot) < (*self.map).slotCount();
     }
 
     fn next() -> &MapEntry<K, V> {
-        var at = self.map.nextSlot(self.slot);
-        if (at >= self.map.slotCount()) {
+        var at = (*self.map).nextSlot(self.slot);
+        if (at >= (*self.map).slotCount()) {
             Panic::abort("MapIter: next() past the end");
         }
         self.slot = at + 1;
-        self.entry.keyRef = self.map.keyPtr(at);
-        self.entry.valueRef = self.map.valuePtr(at);
+        self.entry.keyRef = (*self.map).keyPtr(at);
+        self.entry.valueRef = (*self.map).valuePtr(at);
         return &self.entry;
+    }
+
+    fn operator*() -> &MapEntry<K, V> {
+        var at = (*self.map).nextSlot(self.slot);
+        if (at >= (*self.map).slotCount()) {
+            Panic::abort("MapIter: '*' past the end");
+        }
+        self.slot = at;   /* the current entry stays current: `advance()` steps past it */
+        self.entry.keyRef = (*self.map).keyPtr(at);
+        self.entry.valueRef = (*self.map).valuePtr(at);
+        return &self.entry;
+    }
+
+    fn advance() {
+        var at = (*self.map).nextSlot(self.slot);
+        if (at >= (*self.map).slotCount()) {
+            Panic::abort("MapIter: advance() past the end");
+        }
+        self.slot = at + 1;
     }
 }
 
@@ -351,17 +385,36 @@ impl ConstMapIter<K, V, H, A> {
     }
 
     fn hasNext() -> bool {
-        return self.map.nextSlot(self.slot) < self.map.slotCount();
+        return (*self.map).nextSlot(self.slot) < (*self.map).slotCount();
     }
 
     fn next() -> &const ConstMapEntry<K, V> {
-        var at = self.map.nextSlot(self.slot);
-        if (at >= self.map.slotCount()) {
+        var at = (*self.map).nextSlot(self.slot);
+        if (at >= (*self.map).slotCount()) {
             Panic::abort("ConstMapIter: next() past the end");
         }
         self.slot = at + 1;
-        self.entry.keyRef = self.map.keyPtr(at);
-        self.entry.valueRef = self.map.constValuePtr(at);
+        self.entry.keyRef = (*self.map).keyPtr(at);
+        self.entry.valueRef = (*self.map).constValuePtr(at);
         return &self.entry;
+    }
+
+    fn operator*() -> &const ConstMapEntry<K, V> {
+        var at = (*self.map).nextSlot(self.slot);
+        if (at >= (*self.map).slotCount()) {
+            Panic::abort("ConstMapIter: '*' past the end");
+        }
+        self.slot = at;   /* the current entry stays current: `advance()` steps past it */
+        self.entry.keyRef = (*self.map).keyPtr(at);
+        self.entry.valueRef = (*self.map).constValuePtr(at);
+        return &self.entry;
+    }
+
+    fn advance() {
+        var at = (*self.map).nextSlot(self.slot);
+        if (at >= (*self.map).slotCount()) {
+            Panic::abort("ConstMapIter: advance() past the end");
+        }
+        self.slot = at + 1;
     }
 }

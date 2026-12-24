@@ -20,6 +20,7 @@ pub class String<A: Allocator = Global> {
 
     pub ctor create(this &out self) requires Default<A>;
     pub ctor fromView(this &out self, view: StringView);
+    pub ctor ~From<StringView>(this &out self, view: StringView);   /* `var s: String = "text";` converts by itself */
     pub ctor withAllocator(this &out self, alloc: A);
     pub fn len(this &const self) -> usize;
     pub fn isEmpty(this &const self) -> bool;

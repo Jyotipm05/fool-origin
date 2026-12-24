@@ -1350,6 +1350,10 @@ FunctionDeclNode* Parser::parse_function(bool is_async) {
     consume(TokenKind::OpenParen, "Expected '(' to start parameter list");
     parse_parameters(fn);
     consume(TokenKind::CloseParen, "Expected ')' after parameter list");
+    if (fn->m_params.empty() && StringInterner::get().resolve(fn->m_name) == "operator*") {
+        // `fn operator*(this &self) -> &T` (no operand besides the receiver) is the prefix `*it`, apart from the `a * b` of `operator*(other)`
+        fn->m_name = StringInterner::get().intern("prefix operator*");
+    }
 
     if (match(TokenKind::Arrow)) {
         // `-> &auto T` belongs to a method that has a deduced receiver (or one in an `impl` block, which inherits it)
@@ -1422,22 +1426,26 @@ FunctionDeclNode* Parser::parse_ctor_or_dtor(SymbolID owner, const std::vector<G
         const std::string word(special.m_raw_lexeme);
         fn->m_name = StringInterner::get().intern("~" + word);
         const TypeNode* source = nullptr;
+        std::string spelled;   // the source type as written, without spaces: it names a conversion apart from the others
         if (match(TokenKind::Less)) {
+            const size_t first = m_cursor;
             source = parse_type();
+            for (size_t k = first; k < m_cursor; ++k) spelled += std::string(m_tokens[k].m_raw_lexeme);
             consume(TokenKind::Greater, "Expected '>' after the source type of '~" + word + "'");
         }
         if (word == "From") {
             if (source == nullptr) {
-                error(special.m_span, "'~From' names its source type: 'ctor ~From<InitList<T>>(...)'");
+                error(special.m_span, "'~From' names its source type: 'ctor ~From<StringView>(...)', or 'ctor ~From<InitList<T>>(...)' for a list");
             } else if (source->m_kind != TypeNodeKind::Path || source->m_path.empty() || StringInterner::get().resolve(source->m_path.back()) != "InitList") {
-                error(source->m_span, "only 'ctor ~From<InitList<T>>' (the list constructor) exists so far; conversions from other types come later");
+                // a conversion `ctor ~From<T>(this &out self, value: T)`: each source type is its own constructor, `~From<T>`
+                fn->m_name = StringInterner::get().intern("~From<" + spelled + ">");
             }
         } else if (word == "fields") {
             error(special.m_span, "'~fields' is written '@implicit ctor ~fields;' in the type's body");
         } else if (word == "copy" || word == "move" || word == "assign") {
             error(special.m_span, "'~" + word + "' is planned but not available yet");
         } else if (special.m_kind != TokenKind::Invalid) {
-            error(special.m_span, "unknown special constructor '~" + word + "' (the known one is '~From<InitList<T>>')");
+            error(special.m_span, "unknown special constructor '~" + word + "' (the known one is '~From<T>')");
         }
     } else if (is_ctor) {
         fn->m_name = parse_function_name_token();
@@ -1479,8 +1487,25 @@ FunctionDeclNode* Parser::parse_ctor_or_dtor(SymbolID owner, const std::vector<G
             fn->m_ctor_self = StringInterner::get().intern("self");
         }
     }
+    const size_t params_begin = m_cursor;
     parse_parameters(fn);
     consume(TokenKind::CloseParen, "Expected ')' after parameter list");
+    if (const std::string name(StringInterner::get().resolve(fn->m_name)); name.starts_with("~From<")) {
+        // a conversion takes one value, of its source type: `ctor ~From<i32>(this &out self, value: i32)`
+        const std::string source = name.substr(6, name.size() - 7);
+        std::string written;
+        if (fn->m_params.size() == 1 && fn->m_params.front().m_type != nullptr) {
+            const SourceSpan type_span = fn->m_params.front().m_type->m_span;
+            for (size_t k = params_begin; k < m_cursor; ++k) {
+                const SourceSpan at = m_tokens[k].m_span;
+                if (at.m_start.m_offset >= type_span.m_start.m_offset && at.m_end.m_offset <= type_span.m_end.m_offset) written += std::string(m_tokens[k].m_raw_lexeme);
+            }
+        }
+        if (written != source) {
+            error(fn->m_params.empty() ? keyword.m_span : fn->m_params.front().m_span,
+                  "'ctor ~From<" + source + ">' converts one value of type '" + source + "': write 'ctor ~From<" + source + ">(this &out self, value: " + source + ")'");
+        }
+    }
 
     if (!is_ctor) {
         if (!fn->m_params.empty()) error(fn->m_params.front().m_span, "a destructor takes no parameters besides its receiver");

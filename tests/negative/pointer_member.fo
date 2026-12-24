@@ -1,0 +1,28 @@
+/* A pointer reaches its members only through '(*p).member': the dereference is always written. */
+
+class Vec2 {
+    pub x: i32;
+    pub y: i32;
+    pub fn len(this &const self) -> i32 { return self.x + self.y; }
+}
+
+fn read(p: *const Vec2) -> i32 {
+    return p.x;   // expect-error: a pointer reaches its members through '(*pointer).x', not '.x'
+}
+
+fn call(p: *Vec2) -> i32 {
+    return p.len();   // expect-error: a pointer reaches its members through '(*pointer).len', not '.len'
+}
+
+fn write(p: *Vec2) {
+    p.y = 2;   // expect-error: a pointer reaches its members through '(*pointer).y', not '.y'
+}
+
+fn fine(p: *Vec2, r: &Vec2) -> i32 {
+    (*p).y = 2;
+    return (*p).x + (*p).len() + r.x + r.len();
+}
+
+fn main() -> i32 {
+    return 0;
+}

@@ -36,9 +36,9 @@ fn Counter::peek(this &const self) -> i32 {
 }
 
 fn swap_xy(p: *Point) {
-    var saved = p.x;
-    p.x = p.y;
-    p.y = saved;
+    var saved = (*p).x;
+    (*p).x = (*p).y;
+    (*p).y = saved;
 }
 
 fn fill(dst: *u8, value: u8, bytes: usize) {

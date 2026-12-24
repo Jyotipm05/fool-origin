@@ -1,0 +1,22 @@
+/* Conversions (`ctor ~From<T>`): one hop, never ranked; a read-only view stays read-only. */
+
+class Two {
+    pub value: i64;
+    pub ctor ~From<i32>(this &out self, value: i32) { self.value = value as i64; }
+    pub ctor ~From<i64>(this &out self, value: i64) { self.value = value; }
+}
+
+class Entry {
+    k: i32;
+    pub ctor make(this &out self, k: i32) { self.k = k; }
+    pub fn key(this &const self) -> &const i32 { return &self.k; }
+}
+
+fn set(e: &Entry) {
+    *e.key() = 3;   // expect-error: cannot assign through a const reference or pointer returned by a call
+}
+
+fn main() -> i32 {
+    const a: Two = 5;   // expect-error: converts to 'Two' through more than one constructor (~From<i32>, ~From<i64>)
+    return 0;
+}

@@ -1,0 +1,64 @@
+/*
+   Run test: a class's prefix `operator*` makes `*it` work as in C++: `*it` is `*it.operator*()`, a reference to the current element,
+   so it can be read, written and reached into (`(*it).key()`); `advance()` steps the stdlib iterators past it.
+*/
+// expect-exit: 0
+
+#import @std:core;
+
+var failures: i32 = 0;
+
+fn expect(ok: bool) {
+    if (!ok) {
+        failures = failures + 1;
+    }
+}
+
+/* a class of its own: a counter whose `*` is its current value, which `*` can also change */
+class Cursor {
+    pub value: i32;
+    pub fn operator*(this &self) -> &i32 { return &self.value; }
+    pub fn operator*(this &const self, k: i32) -> i32 { return self.value * k; }   // the binary `*` stays apart
+}
+
+fn total<I>(it: I) -> i32 {
+    // in generic code the iterator's class is known only when instantiated
+    var walk = it;
+    var sum: i32 = 0;
+    while (walk.hasNext()) {
+        sum = sum + *walk;
+        walk.advance();
+    }
+    return sum;
+}
+
+fn main() -> i32 {
+    var v = Vec<i32> { 1, 2, 3 };
+    var it = v.iter();
+    while (it.hasNext()) {
+        *it = *it * 10;
+        it.advance();
+    }
+    expect(v[0] == 10 && v[1] == 20 && v[2] == 30);
+
+    var read = v.constIter();
+    expect(*read == 10);
+    read.advance();
+    expect(*read == 20);
+    expect(*read.next() == 20 && *read == 30);
+    expect(total(v.constIter()) == 60);
+
+    var ages: HashMap<String, i32> = { { "ann", 31 } };
+    var entries = ages.iter();
+    expect((*entries).key().len() == 3);
+    *(*entries).value() = 32;
+    entries.advance();
+    expect(!entries.hasNext());
+    const key: String = "ann";
+    expect(ages.getOr(&key, 0) == 32);
+
+    var c = Cursor { .value = 4 };
+    *c = *c + 1;
+    expect(c.value == 5 && c * 3 == 15);
+    return failures;
+}

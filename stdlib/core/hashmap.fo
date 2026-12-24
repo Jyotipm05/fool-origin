@@ -14,7 +14,15 @@
 #import hash;
 #import heap;
 #import interfaces;
+#import init_list;
 #import panic;
+
+/* One entry of a list that builds or updates a map: `var ages: HashMap<StringView, i32> = { { "ann", 31 }, { .key = "bob", .value = 27 } };`.
+   It only carries the values in; the map's entries are read through `MapEntry` / `ConstMapEntry`, whose `key()` is always `&const K`. */
+pub struct KeyValue<K, V> {
+    pub key: K;
+    pub value: V;
+}
 
 pub class HashMap<K: Hashable, V, H: Hasher = DefaultHasher, A: Allocator = Global> {
     control: *u8;       /* private: one byte per slot, 0 empty, 1 full, 2 deleted */
@@ -29,10 +37,12 @@ pub class HashMap<K: Hashable, V, H: Hasher = DefaultHasher, A: Allocator = Glob
     pub ctor withCapacity(this &out self, capacity: usize) requires Default<A>;
     pub ctor withAllocator(this &out self, alloc: A);
     pub ctor withCapacityIn(this &out self, capacity: usize, alloc: A);
+    pub ctor ~From<InitList<KeyValue<K, V>>>(this &out self, items: InitList<KeyValue<K, V>>) requires Default<A>;   /* a later key wins */
     pub fn len(this &const self) -> usize;
     pub fn isEmpty(this &const self) -> bool;
     pub fn reserve(this &self, capacity: usize);
     pub fn insert(this &self, key: K, value: V) -> bool;
+    pub fn update(this &self, items: InitList<KeyValue<K, V>>);   /* inserts each entry; one whose key is there replaces its value */
     pub fn containsKey(this &const self, key: &const K) -> bool;
     pub fn find(this &auto self, key: &const K) -> *V;
     pub fn getOr(this &const self, key: &const K, fallback: V) -> V;
@@ -91,6 +101,8 @@ pub class MapIter<K: Hashable, V, H: Hasher, A: Allocator> {
     pub static fn over(map: *HashMap<K, V, H, A>) -> MapIter<K, V, H, A>;
     pub fn hasNext(this &const self) -> bool;
     pub fn next(this &self) -> &MapEntry<K, V>;
+    pub fn operator*(this &self) -> &MapEntry<K, V>;   /* `*it`: the current entry (the one `next()` would give); `(*it).key()` */
+    pub fn advance(this &self);                        /* steps past the current entry */
 }
 
 /* The read-only walk over a map (`HashMap::constIter`). */
@@ -102,4 +114,6 @@ pub class ConstMapIter<K: Hashable, V, H: Hasher, A: Allocator> {
     pub static fn over(map: *const HashMap<K, V, H, A>) -> ConstMapIter<K, V, H, A>;
     pub fn hasNext(this &const self) -> bool;
     pub fn next(this &self) -> &const ConstMapEntry<K, V>;
+    pub fn operator*(this &self) -> &const ConstMapEntry<K, V>;
+    pub fn advance(this &self);
 }

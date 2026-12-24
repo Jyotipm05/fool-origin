@@ -1,0 +1,20 @@
+/* `*it` of a read-only iterator is read-only: its prefix `operator*` returns `&const T` (refused when lowered). */
+
+class Reader {
+    value: i32;
+    pub ctor make(this &out self, value: i32) { self.value = value; }
+    pub fn operator*(this &const self) -> &const i32 { return &self.value; }
+}
+
+fn read(r: Reader) -> i32 {
+    return *r + 1;
+}
+
+fn write() {
+    var r = Reader::make(1);
+    *r = 5;
+}
+
+fn main() -> i32 {
+    return read(Reader::make(2));
+}

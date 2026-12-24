@@ -1,0 +1,39 @@
+/* Braces without a type and conversions, checked when lowered (where the type of the place is known): each function has one error. */
+#import @std:core;
+
+struct Point { pub x: i32; pub y: i32; }
+struct Hidden { pub a: i32; priv b: i32; }
+
+class Built {
+    pub value: i32;
+    pub ctor make(this &out self, value: i32) { self.value = value; }
+}
+
+class Meters {
+    pub value: i64;
+    pub ctor ~From<i32>(this &out self, value: i32) { self.value = value as i64; }
+}
+
+fn no_place() {
+    var p = { 1, 2 };
+}
+
+fn not_a_class(x: i32) -> i32 {
+    return { 1 };
+}
+
+fn by_constructors() -> Built {
+    return { 1 };
+}
+
+fn private_field() -> Hidden {
+    return { 1, 2 };
+}
+
+fn no_conversion() {
+    const m: Meters = "far";
+}
+
+fn main() -> i32 {
+    return 0;
+}

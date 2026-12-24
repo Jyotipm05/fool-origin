@@ -17,6 +17,14 @@ impl InitList<T> {
         return @ptr_read(&self.data[self.taken - 1]);
     }
 
+    fn takePlace() -> *T {
+        if (self.taken == self.count) {
+            Panic::abort("InitList::takePlace: no value is left");
+        }
+        self.taken = self.taken + 1;   /* the list no longer drops it: the caller moves it out */
+        return &self.data[self.taken - 1];
+    }
+
     dtor() {
         while (self.taken < self.count) {
             self.taken = self.taken + 1;

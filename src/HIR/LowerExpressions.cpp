@@ -46,6 +46,11 @@ TypeId Lowerer::literal_type(TypeId expected, TypeKind kind, TypeId fallback) co
 
 ExprPtr Lowerer::lower_expr(const ExprNode* e, TypeId expected) {
     if (e == nullptr) fail("missing expression", SourceSpan{});
+    if (const auto held = m_prelowered.find(e); held != m_prelowered.end()) {   // a value lowered before (the argument of a conversion)
+        ExprPtr out = std::move(held->second);
+        m_prelowered.erase(held);
+        return out;
+    }
     if (const auto* literal = dynamic_cast<const IntegerLiteralExpr*>(e)) {
         if (const TypeId real = literal_type(expected, TypeKind::Float, NO_TYPE); real != NO_TYPE && !literal->m_is_char) {
             // An integer literal adapts to a floating-point context (`scale: f32 = 1`).
@@ -104,7 +109,7 @@ ExprPtr Lowerer::lower_expr(const ExprNode* e, TypeId expected) {
     if (const auto* member = dynamic_cast<const MemberExpr*>(e)) return lower_member(member);
     if (const auto* index = dynamic_cast<const IndexExpr*>(e)) return lower_index(index);
     if (const auto* call = dynamic_cast<const CallExpr*>(e)) return lower_call(call, expected);
-    if (const auto* literal = dynamic_cast<const StructLiteralExpr*>(e)) return lower_struct_literal(literal);
+    if (const auto* literal = dynamic_cast<const StructLiteralExpr*>(e)) return lower_struct_literal(literal, expected);
     if (const auto* match = dynamic_cast<const MatchExpr*>(e)) return lower_match_expr(match, expected);
     if (const auto* lambda = dynamic_cast<const LambdaExpr*>(e)) return lower_lambda(lambda);
     if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(e); intrinsic != nullptr && intrinsic->m_type != nullptr && name_of(intrinsic->m_name) == "declval") {
@@ -546,10 +551,42 @@ ExprPtr Lowerer::lower_unary(const UnaryExpr* unary, TypeId expected) {
             return out;
         }
         case TokenKind::Star: {
+            // `*it` of a class is `*it.operator*()`: the prefix operator returns a reference to the current element, which is the place
+            const auto through_operator = [&](ExprPtr reference) {
+                const Type& reference_type = ty(reference->m_type);
+                if (reference_type.m_kind != TypeKind::Reference && reference_type.m_kind != TypeKind::Pointer) {
+                    fail("the prefix 'operator*' of a class must return a reference (&T), not '" + m_module.m_types.text(reference->m_type) + "'", unary->m_span);
+                }
+                ExprPtr out = wrap_one(ExprKind::Deref, reference_type.m_inner, std::move(reference));
+                out->m_span = unary->m_span;
+                return out;
+            };
+            if (const CallExpr* overloaded = m_checker->find_operator_call(unary)) return through_operator(lower_call(overloaded));
             ExprPtr operand = lower_expr(unary->m_operand, NO_TYPE);
             if (ty(operand->m_type).m_kind == TypeKind::Optional) {
                 const TypeId inner = ty(operand->m_type).m_inner;
                 operand = wrap_one(ExprKind::Unwrap, inner, std::move(operand));
+            }
+            if (ty(operand->m_type).m_kind == TypeKind::Named) {
+                // in generic code the checker did not know the class: the call is made here, on the operand already lowered
+                const SymbolID name = StringInterner::get().intern("prefix operator*");
+                if (bound_function(operand->m_type, name) == nullptr) {
+                    fail("'" + m_module.m_types.text(operand->m_type) + "' has no prefix 'operator*' (fn operator*(this &self) -> &T), so '*' cannot dereference it", unary->m_span);
+                }
+                auto holder = std::make_unique<IntrinsicCallExpr>();
+                holder->m_name = StringInterner::get().intern("<value>");
+                holder->m_span = unary->m_operand->m_span;
+                m_prelowered[holder.get()] = std::move(operand);
+                auto callee = std::make_unique<MemberExpr>(holder.get(), name);
+                callee->m_span = unary->m_span;
+                auto call = std::make_unique<CallExpr>();
+                call->m_callee = callee.get();
+                call->m_span = unary->m_span;
+                const CallExpr* made = call.get();
+                m_synthetic.push_back(std::move(holder));
+                m_synthetic.push_back(std::move(callee));
+                m_synthetic.push_back(std::move(call));
+                return through_operator(lower_call(made));
             }
             const Type& type = ty(operand->m_type);
             if (type.m_kind != TypeKind::Pointer && type.m_kind != TypeKind::Reference) {
@@ -672,6 +709,19 @@ ExprPtr Lowerer::lower_place(const ExprNode* target) {
     fail("assignment to something that is not a place", target->m_span);
 }
 
+bool Lowerer::writes_through_const(const Expr& place) {
+    // `*e.key() = 3` (or `e.key().field = 3`) with `key()` giving `&const K`: the checker may not know the view's type (a loop
+    // variable), the lowering does. Only a call's own result: an `&auto` result is const in the method's body but not for a caller
+    const Expr* at = &place;
+    while (at->m_kind == ExprKind::Field && !at->m_operands.empty()) at = at->m_operands[0].get();
+    if (at->m_kind != ExprKind::Deref || at->m_operands.empty()) return false;
+    const Expr& view = *at->m_operands[0];
+    if (view.m_kind != ExprKind::Call || view.m_callee == nullptr) return false;
+    if (view.m_callee->m_return_type != nullptr && view.m_callee->m_return_type->m_is_auto) return false;
+    const Type& through = ty(view.m_type);
+    return (through.m_kind == TypeKind::Pointer || through.m_kind == TypeKind::Reference) && through.m_const;
+}
+
 ExprPtr Lowerer::lower_assignment(const BinaryExpr* assign) {
     if (const auto* id = dynamic_cast<const IdentifierExpr*>(assign->m_lhs);
         id != nullptr && !find_local(id->m_identifier) && m_pass0->find_global_from(current_namespace(), id->m_identifier) == nullptr) {
@@ -683,6 +733,7 @@ ExprPtr Lowerer::lower_assignment(const BinaryExpr* assign) {
         const PreludeScope apart(*this, m_prelude != nullptr ? &steps[1] : nullptr);
         place = lower_place(assign->m_lhs);
     }
+    if (writes_through_const(*place)) fail("cannot assign through a read-only reference or pointer ('&const' / '*const')", assign->m_lhs->m_span);
     ExprPtr value = lower_operand(assign->m_rhs, place->m_type, steps[0]);
     if (value->m_type != place->m_type && !convertible(value->m_type, place->m_type)) maybe_retype(*place, value->m_type);
     value = coerce(std::move(value), place->m_type, assign->m_rhs->m_span);
@@ -702,6 +753,7 @@ ExprPtr Lowerer::lower_compound_assignment(const BinaryExpr* assign) {
     auto& read = m_compound_nodes.emplace_back(std::make_unique<BinaryExpr>(compound_operator(assign->m_op), assign->m_lhs, assign->m_rhs));
     read->m_span = assign->m_span;
     ExprPtr place = lower_place(assign->m_lhs);
+    if (writes_through_const(*place)) fail("cannot assign through a read-only reference or pointer ('&const' / '*const')", assign->m_lhs->m_span);
     ExprPtr value = lower_binary(read.get(), place->m_type);
     value = coerce(std::move(value), place->m_type, assign->m_rhs->m_span);
     ExprPtr out = node(ExprKind::Assign, void_type(), assign->m_span);
@@ -773,8 +825,19 @@ ExprPtr Lowerer::upcast_to(ExprPtr value, const ClassDeclNode* owner, SourceSpan
     }
 }
 
+void Lowerer::require_no_pointer(TypeId object, const MemberExpr* member) {
+    // a pointer reaches its members only as `(*p).x` (the checker says so where it knows the type; inside generic code, here)
+    TypeId type = object;
+    if (ty(type).m_kind == TypeKind::Optional) type = ty(type).m_inner;
+    if (ty(type).m_kind == TypeKind::Pointer) {
+        fail("a pointer reaches its members through '(*pointer)." + name_of(member->m_member) + "', not '." + name_of(member->m_member) + "'", member->m_span);
+    }
+}
+
 ExprPtr Lowerer::lower_member(const MemberExpr* member) {
-    ExprPtr object = to_value(lower_expr(member->m_object, NO_TYPE));
+    ExprPtr object = lower_expr(member->m_object, NO_TYPE);
+    require_no_pointer(object->m_type, member);
+    object = to_value(std::move(object));
     while (true) {
         const ClassView cls = class_view(object->m_type, member->m_span);
         for (size_t i = 0; i < cls.m_decl->m_fields.size(); ++i) {
@@ -875,11 +938,14 @@ const ResolvedCall* Lowerer::bind_late(const CallExpr* call, const FunctionDeclN
 }
 
 ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
-    if (const auto* path = dynamic_cast<const PathExpr*>(call->m_callee)) {
+    // a constructor call the lowering made itself (a conversion, a list in braces without a type): its owner type is known
+    const auto forced = m_call_owner.find(call);
+    const bool forced_owner = forced != m_call_owner.end();
+    if (const auto* path = dynamic_cast<const PathExpr*>(call->m_callee); path != nullptr && !forced_owner) {
         size_t index = 0;
         if (const EnumDeclNode* en = variant_path(path, index)) return lower_enum_value(en, index, call->m_args, call->m_span, path, expected);
     }
-    const ResolvedCall* resolved = m_checker->find_resolved_call(call);
+    const ResolvedCall* resolved = forced_owner ? bind_late(call, forced->second.m_ctor, nullptr) : m_checker->find_resolved_call(call);
     ExprPtr early_receiver;
     Steps early_steps;
     if (resolved == nullptr) {
@@ -897,7 +963,8 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
         // `value.method(...)` on a value whose type is a type parameter here: bound now that the type argument is known.
         if (const auto* member = dynamic_cast<const MemberExpr*>(call->m_callee); member != nullptr &&
             (!m_subst.empty() || dynamic_cast<const IdentifierExpr*>(member->m_object) != nullptr || dynamic_cast<const CallExpr*>(member->m_object) != nullptr ||
-             dynamic_cast<const IndexExpr*>(member->m_object) != nullptr)) {
+             dynamic_cast<const IndexExpr*>(member->m_object) != nullptr || dynamic_cast<const UnaryExpr*>(member->m_object) != nullptr ||
+             m_prelowered.contains(member->m_object))) {   /* `(*it).key()` too */
             /* also a variable, a call or an index whose type the checker could not name (`s` bound by `var s = it.next()`, `e.key().len()`, `map[k].len()`) */
             ExprPtr object = lower_operand(member->m_object, NO_TYPE, early_steps);
             const FunctionDeclNode* method = bound_function(value_type(object->m_type), member->m_member);
@@ -931,6 +998,9 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
         if (kind == ReceiverKind::None) fail("method call of '" + resolved->m_display + "', which has no receiver", call->m_span);
         if (early_receiver != nullptr) steps[0] = std::move(early_steps);
         receiver = early_receiver != nullptr ? std::move(early_receiver) : lower_operand(resolved->m_receiver, NO_TYPE, steps[0]);
+        if (const auto* member = dynamic_cast<const MemberExpr*>(call->m_callee); member != nullptr && member->m_object == resolved->m_receiver) {
+            require_no_pointer(receiver->m_type, member);
+        }
         if (ty(receiver->m_type).m_kind == TypeKind::Optional) {
             const TypeId inner = ty(receiver->m_type).m_inner;
             receiver = wrap_one(ExprKind::Unwrap, inner, std::move(receiver));
@@ -985,6 +1055,9 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
         const auto* path = dynamic_cast<const PathExpr*>(call->m_callee);
         if (receiver_class.has_value() && receiver_class->m_decl == owner && receiver_class->m_args.size() == owner_params.size()) {
             for (const auto& [name, arg] : std::views::zip(owner_params, receiver_class->m_args)) bindings[name] = arg;
+        } else if (const std::optional<ClassView> made = forced_owner ? lookup_class(forced->second.m_type) : std::nullopt;
+                   made.has_value() && made->m_decl == owner && made->m_args.size() == owner_params.size()) {
+            for (const auto& [name, arg] : std::views::zip(owner_params, made->m_args)) bindings[name] = arg;
         } else if (path != nullptr && !path->m_generic_args.empty() && path->m_generic_at == 0) {
             const std::vector<TypeId> written = lower_type_arguments(owner, owner->m_type_params, path->m_generic_args, name_of(owner->m_name), call->m_span);
             for (const auto& [name, arg] : std::views::zip(owner_params, written)) bindings[name] = arg;
@@ -1207,10 +1280,93 @@ ExprPtr Lowerer::lower_list_items(const IntrinsicCallExpr* items, TypeId type) {
     return out;
 }
 
-ExprPtr Lowerer::lower_struct_literal(const StructLiteralExpr* literal) {
-    const TypeId type = lower_type(literal->m_type);
+ExprPtr Lowerer::construct_with(const FunctionDeclNode* ctor, TypeId type, ExprNode* argument, SourceSpan span) {
+    auto callee = std::make_unique<PathExpr>();
+    callee->m_segments.push_back(ctor->m_name);
+    callee->m_span = span;
+    auto call = std::make_unique<CallExpr>();
+    call->m_callee = callee.get();
+    CallArg arg;
+    arg.m_expr = argument;
+    arg.m_span = span;
+    call->m_args.push_back(arg);
+    call->m_span = span;
+    const CallExpr* made = call.get();
+    m_call_owner[made] = ForcedCall{type, ctor};
+    m_synthetic.push_back(std::move(callee));
+    m_synthetic.push_back(std::move(call));
+    return lower_call(made, type);
+}
+
+ExprPtr Lowerer::convert_from(ExprPtr& value, TypeId to, SourceSpan span) {
+    // `var s: String = "ann";`: the one conversion `ctor ~From<T>` of the target type that takes the value
+    if (ty(to).m_kind != TypeKind::Named) return nullptr;
+    const std::optional<ClassView> cls = lookup_class(to);
+    if (!cls.has_value()) return nullptr;
+    const FunctionDeclNode* chosen = nullptr;
+    std::string names;
+    for (const FunctionDeclNode* ctor : conversions(cls->m_decl)) {
+        TypeId source = NO_TYPE;
+        {
+            const ContextScope context(*this, cls->m_decl);
+            SubstScope scope(*this, cls->m_bindings);
+            source = lower_type(ctor->m_params.front().m_type);
+        }
+        if (source != value->m_type && !convertible(value->m_type, source)) continue;
+        names += (names.empty() ? "" : ", ") + name_of(ctor->m_name);
+        if (chosen != nullptr) fail("'" + m_module.m_types.text(value->m_type) + "' converts to '" + m_module.m_types.text(to) + "' through more than one constructor (" + names + ")", span);
+        chosen = ctor;
+    }
+    if (chosen == nullptr) return nullptr;
+    auto holder = std::make_unique<IntrinsicCallExpr>();
+    holder->m_name = StringInterner::get().intern("<value>");
+    holder->m_span = span;
+    m_prelowered[holder.get()] = std::move(value);
+    ExprNode* argument = holder.get();
+    m_synthetic.push_back(std::move(holder));
+    return construct_with(chosen, to, argument, span);
+}
+
+ExprPtr Lowerer::lower_struct_literal(const StructLiteralExpr* literal, TypeId expected) {
+    TypeId type = NO_TYPE;
+    if (literal->m_type != nullptr) {
+        type = lower_type(literal->m_type);
+    } else {
+        // `{ ... }` without a type: the type of the place it goes to (a list element, an argument, an assignment, a `return`)
+        type = expected;
+        if (type != NO_TYPE && ty(type).m_kind == TypeKind::Optional) type = ty(type).m_inner;   // wrapped by the place
+        if (type == NO_TYPE) {
+            fail("braces without a type take the type of the place they go to, and nothing gives one here: write the type before them, e.g. 'Point { 1, 2 }'", literal->m_span);
+        }
+        if (ty(type).m_kind != TypeKind::Named || !lookup_class(type).has_value()) {
+            fail("braces cannot build a '" + m_module.m_types.text(type) + "'", literal->m_span);
+        }
+    }
     const ClassView cls = class_view(type, literal->m_span);
-    if (literal->m_list != nullptr && list_constructor(cls.m_decl) != nullptr) return lower_expr(literal->m_list, type);
+    if (literal->m_type == nullptr && name_of(cls.m_decl->m_name) == "InitList") {
+        // a parameter `items: InitList<T>` (`map.update({ ... })`): the braces are the list itself
+        const auto* call = dynamic_cast<const CallExpr*>(literal->m_list);
+        if (call == nullptr || call->m_args.size() != 1) fail("an 'InitList' is a list of values in braces: '{ a, b }', not named fields", literal->m_span);
+        return lower_list_items(static_cast<const IntrinsicCallExpr*>(call->m_args.front().m_expr), type);
+    }
+    if (literal->m_list != nullptr && list_constructor(cls.m_decl) != nullptr) {
+        if (literal->m_type == nullptr) m_call_owner[static_cast<const CallExpr*>(literal->m_list)] = ForcedCall{type, list_constructor(cls.m_decl)};
+        return lower_expr(literal->m_list, type);
+    }
+    if (literal->m_type == nullptr) {
+        // the rules the checker applies to `Type { ... }` where the type is written (in its own code, private fields are seen too)
+        const std::string text = m_module.m_types.text(type);
+        const bool has_ctor = std::ranges::any_of(cls.m_decl->m_methods, [](const FunctionDeclNode* method) { return method->m_is_ctor; });
+        if (has_ctor && !cls.m_decl->m_fields_ctor) {
+            fail("'" + text + "' is built by its constructors, not by braces" + (literal->m_values.empty() ? "" : " (and it has no list constructor '~From<InitList<T>>')"), literal->m_span);
+        }
+        if (std::ranges::any_of(cls.m_decl->m_methods, [](const FunctionDeclNode* method) { return method->m_is_dtor; })) {
+            fail("'" + text + "' has a destructor, so braces without its type cannot build it: write '" + text + " { ... }' in its own code", literal->m_span);
+        }
+        for (const ParameterDecl& field : cls.m_decl->m_fields) {
+            if (!field.m_is_pub) fail("braces without a type fill only public fields, and '" + name_of(field.m_name) + "' of '" + text + "' is not: write the type before them", literal->m_span);
+        }
+    }
     ExprPtr out = node(ExprKind::StructLit, type, literal->m_span);
     std::vector<Steps> steps(cls.m_decl->m_fields.size());   // one per operand
     size_t next_value = 0;   // `{ 1, 2 }`: the values fill the fields that exist in this instance, in order

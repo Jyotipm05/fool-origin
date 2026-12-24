@@ -41,7 +41,7 @@ fn manhattan(a: Point, b: Point) -> i32 {
 }
 
 fn move_right(p: *Point, by: i32) {
-    p.x = p.x + by;
+    (*p).x = (*p).x + by;
 }
 
 fn length(s: Segment) -> i32 {
@@ -49,7 +49,7 @@ fn length(s: Segment) -> i32 {
 }
 
 fn bump(c: *Counter) {
-    c.count = c.count + c.step;
+    (*c).count = (*c).count + (*c).step;
 }
 
 fn put_number(n: i32) {

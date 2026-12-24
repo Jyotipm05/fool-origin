@@ -243,6 +243,7 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
             case TokenKind::Ampersand:
                 return operand.known() ? make_view(Kind::Reference, false, std::move(operand)) : StaticType{};
             case TokenKind::Star:
+                if (const CallExpr* overloaded = find_operator_call(expr)) operand = infer_type(overloaded);   // `*it`: `*it.operator*()`
                 return (operand.is_view() && operand.m_pointee) ? *operand.m_pointee : StaticType{};
             case TokenKind::Tilde: return operand.m_kind == Kind::Int ? operand : StaticType{};
             case TokenKind::Bang: {
@@ -579,8 +580,26 @@ void TypeCheckerPass2::check_assignable(const StaticType& to, const ExprNode* va
     if (value == nullptr) return;
     if (!to.is_view()) check_pinned_move(value, what);
     if (!to.known()) return;
-    const std::string reason = conversion_error(to, infer_type(value));
-    if (!reason.empty()) m_diag.error(value->m_span, reason + " in " + std::string(what));
+    const StaticType from = infer_type(value);
+    const std::string reason = conversion_error(to, from);
+    if (reason.empty()) return;
+    // `var s: String = "ann";`: one conversion `ctor ~From<T>` of the target type that takes the value (one hop, never ranked)
+    if (to.m_kind == StaticType::Kind::Named) {
+        if (const ClassDeclNode* cls = m_pass0.find_class(to.m_name, to.m_module)) {
+            std::vector<std::string> fits;
+            for (const FunctionDeclNode* ctor : conversions(cls)) {
+                const StaticType source = static_type_of(ctor->m_params.front().m_type);
+                if (!source.known() || conversion_error(source, from).empty()) fits.emplace_back(text_of(ctor->m_name));
+            }
+            if (fits.size() == 1) return;
+            if (fits.size() > 1) {
+                m_diag.error(value->m_span, "'" + describe(from) + "' converts to '" + describe(to) + "' through more than one constructor (" +
+                                                join(fits, ", ", [](const std::string& name) { return name; }) + ") in " + std::string(what) + ": convert it yourself first");
+                return;
+            }
+        }
+    }
+    m_diag.error(value->m_span, reason + " in " + std::string(what));
 }
 
 void TypeCheckerPass2::check_condition(const ExprNode* condition, std::string_view what) {
