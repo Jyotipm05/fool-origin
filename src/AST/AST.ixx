@@ -246,8 +246,9 @@ public:
 class UnaryExpr : public ExprNode {
 public:
     // 1. Member variables
-    TokenKind m_op{TokenKind::Invalid}; ///< Bang, Tilde, Minus, Ampersand (address-of), Star (dereference)
+    TokenKind m_op{TokenKind::Invalid}; ///< Bang, Tilde, Minus, Ampersand (address-of), Star (dereference), PlusPlus, MinusMinus
     ExprNode* m_operand{nullptr};
+    bool m_postfix{false};              ///< `x++` / `x--` (its value is the old one); `++x` / `--x` give the new one
 
     // 2. Constructors
     UnaryExpr(TokenKind op, ExprNode* operand) : m_op(op), m_operand(operand) {}

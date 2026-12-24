@@ -105,6 +105,8 @@ const char* token_kind_to_str(TokenKind kind) {
         case TokenKind::Tilde: return "~";
         case TokenKind::LessLess: return "<<";
         case TokenKind::GreaterGreater: return ">>";
+        case TokenKind::PlusPlus: return "++";
+        case TokenKind::MinusMinus: return "--";
         case TokenKind::PlusEqual: return "+=";
         case TokenKind::MinusEqual: return "-=";
         case TokenKind::StarEqual: return "*=";
@@ -382,7 +384,9 @@ Token Lexer::next_token() {
         case ']': return make_token(TokenKind::CloseBracket, start);
         case ';': return make_token(TokenKind::Semicolon, start);
         case ',': return make_token(TokenKind::Comma, start);
-        case '+': return make_token(match('=') ? TokenKind::PlusEqual : TokenKind::Plus, start);
+        case '+':
+            if (match('+')) return make_token(TokenKind::PlusPlus, start);
+            return make_token(match('=') ? TokenKind::PlusEqual : TokenKind::Plus, start);
         case '*': return make_token(match('=') ? TokenKind::StarEqual : TokenKind::Star, start);
         case '/': return make_token(match('=') ? TokenKind::SlashEqual : TokenKind::Slash, start);
         case '%': return make_token(match('=') ? TokenKind::PercentEqual : TokenKind::Percent, start);
@@ -404,6 +408,7 @@ Token Lexer::next_token() {
             return make_token(match('.') ? TokenKind::DotDotDot : TokenKind::DotDot, start);
         case '-':
             if (match('>')) return make_token(TokenKind::Arrow, start);
+            if (match('-')) return make_token(TokenKind::MinusMinus, start);
             return make_token(match('=') ? TokenKind::MinusEqual : TokenKind::Minus, start);
         case '=':
             if (match('>')) return make_token(TokenKind::FatArrow, start);

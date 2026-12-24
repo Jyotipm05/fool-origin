@@ -129,6 +129,15 @@ impl Vec<T, A> {
         return ConstIter<T>::over(self.data, self.length);
     }
 
+    fn begin() -> Iter<T> { return Iter<T>::at(self.data, self.length, 0); }
+    fn end() -> Iter<T> { return Iter<T>::at(self.data, self.length, self.length); }
+    fn cbegin() -> ConstIter<T> { return ConstIter<T>::at(self.data, self.length, 0); }
+    fn cend() -> ConstIter<T> { return ConstIter<T>::at(self.data, self.length, self.length); }
+    fn rbegin() -> RevIter<T> { return RevIter<T>::at(self.data, self.length, self.length); }
+    fn rend() -> RevIter<T> { return RevIter<T>::at(self.data, self.length, 0); }
+    fn crbegin() -> ConstRevIter<T> { return ConstRevIter<T>::at(self.data, self.length, self.length); }
+    fn crend() -> ConstRevIter<T> { return ConstRevIter<T>::at(self.data, self.length, 0); }
+
     fn asPtr() -> *T {
         return self.data;
     }

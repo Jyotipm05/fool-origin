@@ -265,7 +265,7 @@ ExprNode* Parser::parse_unary() {
         return call;
     }
     if (k == TokenKind::Bang || k == TokenKind::Tilde || k == TokenKind::Minus || k == TokenKind::Ampersand ||
-        k == TokenKind::Star || k == TokenKind::KwAwait) {
+        k == TokenKind::Star || k == TokenKind::KwAwait || k == TokenKind::PlusPlus || k == TokenKind::MinusMinus) {
         advance();
         const NestingScope nesting(*this);   // `- - - x` recurses here, not through parse_expression
         if (m_too_deep) return nullptr;
@@ -463,6 +463,12 @@ ExprNode* Parser::parse_postfix(ExprNode* base) {
             auto* idx = m_arena.create<IndexExpr>(base, index);
             idx->m_span = span_from(start);
             base = idx;
+        } else if (check(TokenKind::PlusPlus) || check(TokenKind::MinusMinus)) {
+            // `x++` / `x--`: changes x, and its value is the one x had before
+            auto* step = m_arena.create<UnaryExpr>(advance().m_kind, base);
+            step->m_postfix = true;
+            step->m_span = span_from(start);
+            base = step;
         } else {
             return base;
         }

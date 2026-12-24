@@ -244,6 +244,11 @@ impl HashMap<K, V, H, A> {
         return ConstMapIter<K, V, H, A>::over(self);
     }
 
+    fn begin() -> MapIter<K, V, H, A> { return MapIter<K, V, H, A>::at(self, 0); }
+    fn end() -> MapIter<K, V, H, A> { return MapIter<K, V, H, A>::at(self, self.slots); }
+    fn cbegin() -> ConstMapIter<K, V, H, A> { return ConstMapIter<K, V, H, A>::at(self, 0); }
+    fn cend() -> ConstMapIter<K, V, H, A> { return ConstMapIter<K, V, H, A>::at(self, self.slots); }
+
     /* The same as keyAt / valueAt, as pointers (what the iterators keep). */
     fn keyPtr(slot: usize) -> *const K {
         if (slot >= self.slots || self.control[slot] != 1) {
@@ -376,6 +381,28 @@ impl MapIter<K, V, H, A> {
         }
         self.slot = at + 1;
     }
+
+    fn at(map: *HashMap<K, V, H, A>, slot: usize) -> MapIter<K, V, H, A> {
+        var it = MapIter<K, V, H, A>::over(map);
+        it.slot = (*map).nextSlot(slot);
+        return it;
+    }
+
+    fn operator++() {
+        var at = (*self.map).nextSlot(self.slot);
+        if (at >= (*self.map).slotCount()) {
+            Panic::abort("MapIter: '++' at the end");
+        }
+        self.slot = (*self.map).nextSlot(at + 1);
+    }
+
+    fn operator==(other: &const MapIter<K, V, H, A>) -> bool {
+        return self.map == other.map && (*self.map).nextSlot(self.slot) == (*other.map).nextSlot(other.slot);
+    }
+
+    fn operator!=(other: &const MapIter<K, V, H, A>) -> bool {
+        return self.map != other.map || (*self.map).nextSlot(self.slot) != (*other.map).nextSlot(other.slot);
+    }
 }
 
 impl ConstMapIter<K, V, H, A> {
@@ -416,5 +443,27 @@ impl ConstMapIter<K, V, H, A> {
             Panic::abort("ConstMapIter: advance() past the end");
         }
         self.slot = at + 1;
+    }
+
+    fn at(map: *const HashMap<K, V, H, A>, slot: usize) -> ConstMapIter<K, V, H, A> {
+        var it = ConstMapIter<K, V, H, A>::over(map);
+        it.slot = (*map).nextSlot(slot);
+        return it;
+    }
+
+    fn operator++() {
+        var at = (*self.map).nextSlot(self.slot);
+        if (at >= (*self.map).slotCount()) {
+            Panic::abort("ConstMapIter: '++' at the end");
+        }
+        self.slot = (*self.map).nextSlot(at + 1);
+    }
+
+    fn operator==(other: &const ConstMapIter<K, V, H, A>) -> bool {
+        return self.map == other.map && (*self.map).nextSlot(self.slot) == (*other.map).nextSlot(other.slot);
+    }
+
+    fn operator!=(other: &const ConstMapIter<K, V, H, A>) -> bool {
+        return self.map != other.map || (*self.map).nextSlot(self.slot) != (*other.map).nextSlot(other.slot);
     }
 }

@@ -1,0 +1,16 @@
+/* `++` / `--` step an integer or a float in place, or call a class's `operator++` / `operator--`. */
+
+class Plain { pub v: i32; }
+
+fn steps() {
+    const c: i32 = 1;
+    c++;   // expect-error: cannot assign through 'c': it is an immutable binding
+    var b: bool = true;
+    ++b;   // expect-error: '++' steps an integer, a float or a class with 'operator++', not 'bool'
+    var p = Plain { .v = 1 };
+    p--;   // expect-error: 'Plain' has no 'operator--'
+}
+
+fn main() -> i32 {
+    return 0;
+}

@@ -1479,7 +1479,9 @@ fn run(n: i32) -> void! {                       // `T!`: any error; `void`: no v
   1. `E2` is `Error`: the error is converted to one.
   2. Exactly one variant of the enum `E2` holds only an `E`: the error is wrapped in it.
   3. No variant holds only an `E`, and exactly one holds only an `Error`: the error is converted and wrapped in it.
-  4. `E2` is a class with `static fn from(error: E) -> E2`: it is called.
+  4. `E2` is a class with a conversion `ctor ~From<E>(this &out self, error: E)` (see "Conversions"): it builds the `E2`. Each
+     source type is its own constructor, so one error class can take several errors (`~From<ParseError>`, `~From<IoError>`).
+     It is the only way a class takes an error: a `static fn from` is an ordinary function, which `try` does not call.
 
   Otherwise it is a compile error that says what to write.
 - `try` can stand in a declaration (`var a = try f();`), an assignment, an argument, inside a `return` (`return Result::Ok(try f());`) or
@@ -1701,7 +1703,11 @@ The condition is a compile-time constant. Only the selected branch is compiled a
 | 14 | `=  +=  -=  *=  /=  %=  &=  \|=  ^=  <<=  >>=` assignments, right associative |
 
 `!` is logical not and takes a `bool`; `~` flips the bits of an integer. Each refuses the other's operand: `!count` is an error, write
-`count == 0`. `~` keeps the type, so `~(0 as usize)` is the largest `usize`; in `x & ~7` the literal takes the type of `x`. There is no `++` / `--`: write `i += 1`.
+`count == 0`. `~` keeps the type, so `~(0 as usize)` is the largest `usize`; in `x & ~7` the literal takes the type of `x`.
+
+`++x` / `x++` add 1 to an integer or a float in place (`--` takes 1 away), so the operand must be a mutable place without effects,
+as for `+=`. The prefix form gives the new value and the postfix form the old one: `var a = i++;` keeps `i`'s value before the step.
+Used as a statement (`i++;`, a `for` step) the two are the same. Of a class, both call its `operator++` / `operator--`.
 
 `<<` and `>>` shift an integer (`>>` keeps the sign of a signed value). The amount may be of any integer type; it is taken modulo
 the width of the value, so a shift is never undefined. The lexer keeps `>>` as two `>` so that `Vec<Vec<T>>` closes two lists;
@@ -1718,6 +1724,7 @@ A class gives meaning to an operator by declaring a method named `operator<op>` 
 | `a += b` (also `-= *= ...`) | `a.operator+=(b)` | `fn operator+=(this &self, other: T)` |
 | `a[i]` | `*a.operator[](i)` | `fn operator[](this &auto self, index: usize) -> &auto E` (or `this &self` / `-> &E`) |
 | `*it` | `*it.operator*()` | `fn operator*(this &self) -> &E` (no parameter: the prefix `*`) |
+| `++it`, `it++` (also `--`) | `it.operator++()` | `fn operator++(this &self)` |
 
 The parameter may be a value or a reference (`&const T`; the operand is then passed by reference, so it must be a place). A class
 declares one `operator<op>`: there is no overloading by argument type, except that `operator*` without a parameter is the prefix
@@ -1733,7 +1740,26 @@ var it = v.iter();
 while (it.hasNext()) { *it = *it * 2; it.advance(); }
 var entries = ages.iter();
 const first = (*entries).key();
-``` `operator[]` returns a reference, which is why `a[i] = x`
+```
+
+They also have the C++ pair of positions: `begin()` is the first element and `end()` one past the last, `++it` / `--it` move, and
+`==` / `!=` compare positions. `rbegin()` / `rend()` walk backwards, and the `c` forms (`cbegin()`, `cend()`, `crbegin()`,
+`crend()`) are read-only. `Vec` and `Span` have all of them; `HashMap` has `begin()` / `end()` and `cbegin()` / `cend()` (its slots
+have no order, so no backwards walk). `for (x in v)` still uses `iter()`:
+
+```fool
+for (var it = v.begin(); it != v.end(); ++it) { *it = *it * 2; }
+for (var it = v.crbegin(); it != v.crend(); ++it) { total = total * 10 + *it; }
+```
+
+The `Vec` and `Span` iterators also move by more than one: `it + n` and `it - n` give a new position, `it += n` and `it -= n`
+move `it`, `it[n]` is the element `n` steps away, and `<`, `<=`, `>`, `>=` compare positions (for the backwards walk, `rbegin()`
+comes first). `a.to(&b)` is the number of steps from `a` to `b` as an `isize`: negative when `b` comes first, so its sign says the
+direction (`v.begin().to(&end)` is the length, `end.to(&begin)` its negative). Going outside `begin()` .. `end()` stops the program,
+and so does comparing positions of different collections. Like a `const` pointer, a `const` iterator still writes through `*`
+and `[]`; only the read-only iterators (`cbegin`, `crbegin`, `constIter`) cannot. `HashMap` iterators only step forward.
+
+`operator[]` returns a reference, which is why `a[i] = x`
 and `a[i] += x` work. An operator that returns `&Self` (`return self;`) can be chained: `text << "a" << "b"`. The left operand
 may be any expression whose class is known: a variable, a field (`scanner.text << "x"`), a call's result or `*p`; the same
 holds for ordinary method calls. `this &self` operators need a mutable left operand, as a call of the method would.

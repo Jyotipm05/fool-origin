@@ -43,7 +43,9 @@ disagree, they win: fix this file.
 - `constx NAME: T = expr;` is a compile-time constant (range and overflow checked); `constx fn` can run at compile time.
 - `.` reaches members through values and references alike; a pointer only through `(*p).member` (`p.member` is an error, there is no `->`).
 - A class with a prefix `fn operator*(this &self) -> &E` (no parameter) is dereferenced like a pointer: `*it`, `(*it).member`. The stdlib
-  iterators have it, plus `advance()`.
+  iterators have it, plus `advance()`, `++` / `--`, `==` / `!=`; collections have `begin`/`end` (and `c`, `r`, `cr` forms; maps no `r`).
+  `Vec`/`Span` iterators: `it + n`, `it - n`, `+=`, `-=`, `it[n]`, `<` etc., `a.to(&b)` (signed `isize` distance).
+- `++x` / `x++` / `--`: integers and floats in place (prefix gives the new value, postfix the old); a class uses `operator++` / `operator--`.
 - `T?` is an optional; `null` only fits optionals. Use requires flow narrowing (`if (a)`, `a != null`, early return). Fields,
   globals and call results are not narrowed: bind them to a local first. A droppable `T?` is not supported yet.
 
@@ -105,7 +107,7 @@ disagree, they win: fix this file.
   `iter()` (`hasNext` / `next`). No `a..b` ranges.
 - `match` on enums (payload bindings, `_`), integers, chars, bools, strings, ranges, `|` and guards; statement or expression form.
   No nested patterns yet.
-- Errors are values: `T!E` is `Result<T, E>`; `try expr` returns the error early, converting it through `impl From<E> for E2`.
+- Errors are values: `T!E` is `Result<T, E>`; `try expr` returns the error early, converting it into a class error through its `ctor ~From<E>` (several per class; `static fn from` is not a conversion).
 
 ## 9. Casts, Conversions, Directives
 - Implicit conversions only when lossless: widening ints of the same signedness, unsigned → strictly wider signed, `f32` → `f64`,

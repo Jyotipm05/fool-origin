@@ -660,7 +660,7 @@ private:
     [[nodiscard]] ExprPtr lower_try(const IntrinsicCallExpr* intrinsic);
 
     /// The error `error` (a read of the local `name`) as a `target`, by the first rule that fits: `target` is the general `Error`: convert; one variant holds only that
-    /// error type: wrap; one variant holds only an `Error`: convert and wrap; a class with `static fn from(error)`: call it. `out` takes
+    /// error type: wrap; one variant holds only an `Error`: convert and wrap; a class: its `ctor ~From<E>`. `out` takes
     /// the statements the conversion needs first.
     [[nodiscard]] ExprPtr convert_error(ExprPtr error, SymbolID name, TypeId target, SourceSpan span, std::vector<Stmt>& out);
 
@@ -793,10 +793,13 @@ private:
     [[nodiscard]] bool writes_through_const(const Expr& place);
     /// Fails when a member is reached through a pointer with `.` (`p.x` where `(*p).x` is meant).
     void require_no_pointer(TypeId object, const MemberExpr* member);
+    /// `++x` / `x--` of an integer or a float (in place), or of a class (its `operator++` / `operator--`).
+    [[nodiscard]] ExprPtr lower_step(const UnaryExpr* unary);
     /// `Type::ctor(argument)` for a constructor of `type` that the lowering calls by itself.
     [[nodiscard]] ExprPtr construct_with(const FunctionDeclNode* ctor, TypeId type, ExprNode* argument, SourceSpan span);
     /// The value converted to `to` by the one `ctor ~From<T>` of `to` that takes it; null (and the value untouched) when there is none.
     [[nodiscard]] ExprPtr convert_from(ExprPtr& value, TypeId to, SourceSpan span);
+    [[nodiscard]] ExprPtr late_operator(const ExprNode* lhs_node, ExprNode* rhs, const std::string& operator_name, SourceSpan span);
     /// The argument of a list constructor: an `InitList<T>` (`type`) over the values, which are moved into slots of this function's frame.
     [[nodiscard]] ExprPtr lower_list_items(const IntrinsicCallExpr* items, TypeId type);
 };

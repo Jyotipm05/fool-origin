@@ -9,6 +9,15 @@ impl Span<T> {
         return ConstIter<T>::over(self.ptr, self.length);
     }
 
+    fn begin() -> Iter<T> { return Iter<T>::at(self.ptr, self.length, 0); }
+    fn end() -> Iter<T> { return Iter<T>::at(self.ptr, self.length, self.length); }
+    fn cbegin() -> ConstIter<T> { return ConstIter<T>::at(self.ptr, self.length, 0); }
+    fn cend() -> ConstIter<T> { return ConstIter<T>::at(self.ptr, self.length, self.length); }
+    fn rbegin() -> RevIter<T> { return RevIter<T>::at(self.ptr, self.length, self.length); }
+    fn rend() -> RevIter<T> { return RevIter<T>::at(self.ptr, self.length, 0); }
+    fn crbegin() -> ConstRevIter<T> { return ConstRevIter<T>::at(self.ptr, self.length, self.length); }
+    fn crend() -> ConstRevIter<T> { return ConstRevIter<T>::at(self.ptr, self.length, 0); }
+
     fn fromParts(data: *T, count: usize) -> Span<T> {
         return Span<T> { .ptr = data, .length = count };
     }

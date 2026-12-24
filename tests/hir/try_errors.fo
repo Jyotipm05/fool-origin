@@ -29,11 +29,12 @@ enum Twice {
 
 class Report {
     pub code: i32;
-    pub static fn from(error: Small) -> Report { return Report { .code = 1 }; }
+    ctor ~From<Small>(this &out self, error: Small) { self.code = 1; }
 }
 
 class Silent {
     pub code: i32;
+    pub static fn from(error: Small) -> Silent { return Silent { .code = 2 }; }   /* not a conversion: `try` does not call it */
 }
 
 fn source() -> Result<i32, Small> {
@@ -60,12 +61,12 @@ fn two_variants_fit() -> Result<i32, Twice> {
     return Result::Ok(v);
 }
 
-fn converts_with_from() -> Result<i32, Report> {
+fn converts_with_ctor() -> Result<i32, Report> {
     var v = try source();
     return Result::Ok(v);
 }
 
-fn class_without_from() -> Result<i32, Silent> {
+fn class_without_conversion() -> Result<i32, Silent> {
     var v = try source();
     return Result::Ok(v);
 }

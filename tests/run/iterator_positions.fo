@@ -1,0 +1,32 @@
+/*
+   Run test: C++-style positions: `begin()` / `end()`, `cbegin()` / `cend()`, `rbegin()` / `rend()`, `crbegin()` / `crend()` on
+   `Vec`, `begin()` / `end()` on `HashMap`; `++it` / `--it` move, `==` / `!=` compare, `*it` is the element.
+*/
+// expect-exit: 0
+
+#import @std:core;
+
+fn main() -> i32 {
+    var v: Vec<i32> = {1, 2, 3, 4};
+    for (var it = v.begin(); it != v.end(); ++it) { *it = *it * 10; }
+    if (v[0] != 10 || v[3] != 40) { return 1; }
+    var back: i32 = 0;
+    for (var it = v.crbegin(); it != v.crend(); it++) { back = back * 100 + *it / 10; }
+    if (back != 4030201) { return 2; }
+    var e = v.end();
+    --e;
+    if (*e != 40) { return 3; }
+    var r = v.rbegin();
+    *r = 7;
+    if (v[3] != 7) { return 4; }
+    var n: i32 = 0;
+    for (var it = v.cbegin(); it != v.cend(); ++it) { n = n + 1; }
+    if (n != 4) { return 5; }
+    var m: HashMap<String, i32> = {{.key = "a", .value = 1}, {.key = "b", .value = 2}};
+    var sum: i32 = 0;
+    for (var it = m.begin(); it != m.end(); ++it) { sum = sum + *(*it).value(); }
+    if (sum != 3) { return 6; }
+    var empty: Vec<i32> = {};
+    if (empty.begin() != empty.end()) { return 7; }
+    return 0;
+}

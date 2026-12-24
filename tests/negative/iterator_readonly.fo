@@ -1,0 +1,26 @@
+/* A read-only iterator (`cbegin`, `crbegin`, `constIter`) cannot change elements through `*` or `[]`, `const` binding or not. */
+
+#import @std:core;
+
+class Reader {
+    value: i32;
+    pub ctor make(this &out self, value: i32) { self.value = value; }
+    pub fn operator*(this &const self) -> &const i32 { return &self.value; }
+}
+
+fn write() {
+    var r = Reader::make(1);
+    *r = 5;   // expect-error: cannot assign through 'Reader': its '*' gives a read-only reference
+}
+
+fn writes(v: &Vec<i32>) {
+    const c = (*v).cbegin();
+    c[0] = 1;   // expect-error: cannot assign through 'ConstIter': its '[]' gives a read-only reference
+    *c = 2;     // expect-error: cannot assign through 'ConstIter': its '*' gives a read-only reference
+    var r = (*v).crbegin();
+    r[0] = 3;   // expect-error: cannot assign through 'ConstRevIter': its '[]' gives a read-only reference
+}
+
+fn main() -> i32 {
+    return 0;
+}

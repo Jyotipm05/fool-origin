@@ -12,9 +12,7 @@ fn read(r: Reader) -> i32 {
   return (+ (deref (call Reader::prefix operator* (convert:&const Reader (addr r#0)))) 1:i32);
 }
 
-fn write: not lowerable yet: cannot assign through a read-only reference or pointer ('&const' / '*const') (line 15)
-
 fn main() -> i32 {
   return (call read (call Reader::make 2:i32));
 }
-// 4 of 5 function(s) lowered
+// 4 of 4 function(s) lowered

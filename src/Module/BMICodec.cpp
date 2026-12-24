@@ -255,7 +255,7 @@ private:
         } else if (auto* n = dynamic_cast<const PathExpr*>(e)) {
             u8(ExprPath); span(n->m_span); syms(n->m_segments); generic_args(n->m_generic_args); u32(n->m_generic_at); sym(n->m_decl_module);
         } else if (auto* n = dynamic_cast<const UnaryExpr*>(e)) {
-            u8(ExprUnary); span(n->m_span); u16(static_cast<uint16_t>(n->m_op)); expr(n->m_operand);
+            u8(ExprUnary); span(n->m_span); u16(static_cast<uint16_t>(n->m_op)); expr(n->m_operand); boolean(n->m_postfix);
         } else if (auto* n = dynamic_cast<const BinaryExpr*>(e)) {
             u8(ExprBinary); span(n->m_span); u16(static_cast<uint16_t>(n->m_op)); expr(n->m_lhs); expr(n->m_rhs);
         } else if (auto* n = dynamic_cast<const CastExpr*>(e)) {
@@ -772,7 +772,9 @@ private:
         case ExprUnary: {
             sp = span();
             auto op = static_cast<TokenKind>(u16());
-            result = m_arena.create<UnaryExpr>(op, expr());
+            auto* unary = m_arena.create<UnaryExpr>(op, expr());
+            unary->m_postfix = boolean();
+            result = unary;
             break;
         }
         case ExprBinary: {

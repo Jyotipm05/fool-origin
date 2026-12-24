@@ -199,6 +199,10 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
                 return;
             }
         }
+        if (unary->m_op == TokenKind::PlusPlus || unary->m_op == TokenKind::MinusMinus) {
+            check_step(unary);
+            return;
+        }
         if (unary->m_op == TokenKind::Star) require_non_null(unary->m_operand, unary->m_span);
         if (unary->m_op == TokenKind::Bang || unary->m_op == TokenKind::Tilde) {
             const StaticType operand = infer_type(unary->m_operand);   // unknown (a generic parameter): checked after instantiation
@@ -535,6 +539,30 @@ void TypeCheckerPass2::check_struct_literal(const StructLiteralExpr* lit) {
 // ---------------------------------------------------------------------------------------------
 
 void TypeCheckerPass2::check_mutation_target(const ExprNode* target, SourceSpan span) {
+    // `*it = x`, `it[n] = x`, `(*it).f = x` of an iterator whose operator takes `this &const self`: like a `const` pointer, the
+    // binding's `const` does not matter; the operator's result decides (`&T` writes, `&const T` does not)
+    const ExprNode* place = target;
+    while (const auto* member = dynamic_cast<const MemberExpr*>(place)) place = member->m_object;
+    const ExprNode* holder = nullptr;
+    std::string_view operator_name;
+    if (const auto* unary = dynamic_cast<const UnaryExpr*>(place); unary != nullptr && unary->m_op == TokenKind::Star) {
+        holder = unary->m_operand;
+        operator_name = "prefix operator*";
+    } else if (const auto* index = dynamic_cast<const IndexExpr*>(place)) {
+        holder = index->m_base;
+        operator_name = "operator[]";
+    }
+    if (holder != nullptr && infer_type(holder).m_kind != StaticType::Kind::Pointer && !infer_type(holder).is_view()) {
+        const ClassDeclNode* cls = receiver_class(holder);
+        const FunctionDeclNode* method = cls != nullptr ? m_pass0.find_method(cls, StringInterner::get().intern(std::string(operator_name))) : nullptr;
+        if (method != nullptr && method->m_receiver.m_kind == ReceiverKind::ByConstRef) {
+            if (method->m_return_type != nullptr && method->m_return_type->is_const_view()) {
+                m_diag.error(span, "cannot assign through '" + name_of(cls->m_name) + "': its '" + std::string(operator_name == "operator[]" ? "[]" : "*") +
+                                       "' gives a read-only reference ('&const')");
+            }
+            return;
+        }
+    }
     const SymbolBinding* root = root_binding(target);
     if (root == nullptr) {
         // `*call() = x`: the reference or pointer the call returns decides (`&auto T` of a const object is `&const T`)
@@ -831,10 +859,13 @@ const ClassDeclNode* TypeCheckerPass2::receiver_class(const ExprNode* expr) {
         const ResolvedCall* resolved = find_resolved_call(call);
         return resolved != nullptr ? class_named(resolved->m_callee->m_return_type) : nullptr;
     }
-    if (const auto* unary = dynamic_cast<const UnaryExpr*>(expr); unary != nullptr && unary->m_op == TokenKind::Star) {
-        return receiver_class(unary->m_operand);   // `*p`: the class of what `p` points to
+    if (const auto* unary = dynamic_cast<const UnaryExpr*>(expr); unary != nullptr && unary->m_op == TokenKind::Star && find_operator_call(expr) == nullptr) {
+        // `*p`: the class of what `p` points to. `*it` of an iterator (a class with a prefix `operator*`) is its element: below.
+        const ClassDeclNode* operand = receiver_class(unary->m_operand);
+        static const SymbolID prefix_star = StringInterner::get().intern("prefix operator*");
+        if (operand == nullptr || m_pass0.find_method(operand, prefix_star) == nullptr) return operand;
     }
-    if (const CallExpr* call = find_operator_call(expr)) return receiver_class(call);   // `(v << 1) << 2`: the class `operator<<` returns
+    if (const CallExpr* call = find_operator_call(expr); call != nullptr && dynamic_cast<const UnaryExpr*>(expr) == nullptr) return receiver_class(call);   // `(v << 1) << 2`: the class `operator<<` returns
     StaticType type = infer_type(expr);
     while (type.is_view() && type.m_pointee) type = StaticType(*type.m_pointee);
     return type.m_kind == StaticType::Kind::Named ? m_pass0.find_class(type.m_name, type.m_module) : nullptr;
@@ -871,6 +902,28 @@ void TypeCheckerPass2::check_mutable_receiver_chain(const MemberExpr* call_membe
     if (binding->m_is_view ? binding->m_is_const_view : binding->m_binding_kind != BindingKind::Mutable) {
         m_diag.error(call_member->m_span, "cannot call '" + display + "' (takes 'this &self') on a field of immutable '" + name_of(binding->m_name) + "'");
     }
+}
+
+void TypeCheckerPass2::check_step(const UnaryExpr* unary) {
+    // `++x` / `x++` (and `--`): adds 1 to an integer or a float in place; of a class, calls its `operator++` (an iterator's step)
+    const std::string op = unary->m_op == TokenKind::PlusPlus ? "++" : "--";
+    const StaticType type = infer_type(unary->m_operand);
+    if (type.m_kind == StaticType::Kind::Named) {
+        if (const CallExpr* call = make_operator_call(unary, unary->m_operand, nullptr, "operator" + op)) {
+            check_call(call);
+            return;
+        }
+        if (const ClassDeclNode* cls = receiver_class(unary->m_operand)) {
+            m_diag.error(unary->m_span, "'" + name_of(cls->m_name) + "' has no 'operator" + op + "' (fn operator" + op + "(this &self)), so '" + op +
+                                            "' cannot step it");
+            return;
+        }
+    }
+    if (type.known() && !type.is_numeric()) {
+        m_diag.error(unary->m_span, "'" + op + "' steps an integer, a float or a class with 'operator" + op + "', not '" + describe(type) + "'");
+        return;
+    }
+    check_mutation_target(unary->m_operand, unary->m_span);
 }
 
 void TypeCheckerPass2::check_pointer_member(const MemberExpr* member) {

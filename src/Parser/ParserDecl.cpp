@@ -59,6 +59,8 @@ bool is_operator_token(TokenKind k) {
         case TokenKind::Bang:
         case TokenKind::Tilde:
         case TokenKind::LessLess:
+        case TokenKind::PlusPlus:     // `fn operator++(this &self)`: `++it` and `it++` of a class
+        case TokenKind::MinusMinus:
         case TokenKind::PlusEqual:
         case TokenKind::MinusEqual:
         case TokenKind::StarEqual:
