@@ -41,7 +41,9 @@ disagree, they win: fix this file.
 - Views: `&T` / `*T` (mutable), `&const T` / `*const T` (read-only, transitive). `const` goes **after** the `*` or `&` it restricts;
   `const* T` is rejected. Pointee constness and binding constness are independent (`const p: *T`, `var p: *const T`).
 - `constx NAME: T = expr;` is a compile-time constant (range and overflow checked); `constx fn` can run at compile time.
-- `.` reaches members through values, references and pointers alike.
+- `.` reaches members through values and references alike; a pointer only through `(*p).member` (`p.member` is an error, there is no `->`).
+- A class with a prefix `fn operator*(this &self) -> &E` (no parameter) is dereferenced like a pointer: `*it`, `(*it).member`. The stdlib
+  iterators have it, plus `advance()`.
 - `T?` is an optional; `null` only fits optionals. Use requires flow narrowing (`if (a)`, `a != null`, early return). Fields,
   globals and call results are not narrowed: bind them to a local first. A droppable `T?` is not supported yet.
 
@@ -123,12 +125,13 @@ disagree, they win: fix this file.
 
 ## 11. Proposals Are Not the Language
 - The planned type model is `docs/roadmap.md` section 1b (header conformance `class X: Base, I`, `virtual` / `override` / `shadow`,
-  unnamed primary `ctor` + `super(...)`, `copy` / `move` with `ctor ~copy` explicit unless marked `@implicit`, general `ctor ~From<T>`
+  unnamed primary `ctor` + `super(...)`, `@copy(x)` / `@move(x)` with `ctor ~copy` explicit unless marked `@implicit`, general `ctor ~From<T>`
   conversions (implicit), removal of `impl Type { }` blocks).
   None of it is accepted syntax until `docs/language.md` describes it: never write it in `stdlib/`, `tests/` or `examples/`.
   Done so far: A1 (`impl I for T;` declarations and the orphan rule) and A6 (the `virtual` / `override` / `shadow` / `final`
   modifiers, checked; calls stay static until B2), field braces (`{ .a = 1 }`, `{ 1, 2 }`, `@implicit ctor ~fields;`), the list
-  constructor `ctor ~From<InitList<T>>` and `@pinned` (2026-12-23).
+  constructor `ctor ~From<InitList<T>>` and `@pinned` (2026-12-23); braces without a type wherever the place gives one, maps from
+  `KeyValue` lists (`HashMap` `~From`, `update`) and implicit conversions `ctor ~From<T>` (2026-12-24).
 - To keep the coming migration small, new code should define methods as `fn Type::method(...)` rather than in new `impl Type { }`
   blocks. `impl Interface for Type` stays.
 

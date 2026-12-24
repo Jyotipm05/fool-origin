@@ -7,6 +7,9 @@
                   it (so they work on a `&const` view); a loop that changes elements (`&x`) over it is an error.
    Any type with these functions can be looped over; `Vec<T>` and `Span<T>` have both.
    The iterators point into the collection (they do not own it): adding or removing elements while looping over it is a mistake.
+   Like a C++ iterator, `*it` is the current element (the one `next()` would give) and `it.advance()` steps past it:
+       var it = v.iter();
+       while (it.hasNext()) { *it = *it * 2; it.advance(); }
 */
 
 /* The default walk: `next()` is a reference to the element that can change it. */
@@ -20,6 +23,8 @@ pub class Iter<T> {
     pub static fn over(data: *T, count: usize) -> Iter<T>;
     pub fn hasNext(this &const self) -> bool;
     pub fn next(this &self) -> &T;
+    pub fn operator*(this &const self) -> &T;        /* `*it`: the current element; stops the program past the end */
+    pub fn advance(this &self);                      /* steps past the current element */
 }
 
 /* The read-only walk: `next()` is a reference to the element that cannot change it. */
@@ -31,4 +36,6 @@ pub class ConstIter<T> {
     pub static fn over(data: *const T, count: usize) -> ConstIter<T>;
     pub fn hasNext(this &const self) -> bool;
     pub fn next(this &self) -> &const T;
+    pub fn operator*(this &const self) -> &const T;  /* `*it`: the current element, read-only */
+    pub fn advance(this &self);
 }

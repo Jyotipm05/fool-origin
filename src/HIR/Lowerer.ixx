@@ -108,6 +108,7 @@ bool is_untyped(const ExprNode* node) {
         dynamic_cast<const NullLiteralExpr*>(node) != nullptr) {
         return true;
     }
+    if (const auto* braces = dynamic_cast<const StructLiteralExpr*>(node); braces != nullptr && braces->m_type == nullptr) return true;   // `{ ... }` of the place's type
     if (const auto* unary = dynamic_cast<const UnaryExpr*>(node)) {
         return (unary->m_op == TokenKind::Minus || unary->m_op == TokenKind::Tilde) && is_untyped(unary->m_operand);
     }
@@ -176,6 +177,12 @@ class Lowerer final : public DropHost {
     std::vector<Stmt>* m_prelude{nullptr};           ///< where `try` puts the statements it needs before the statement being lowered (null: `try` is not allowed here)
     size_t m_try_count{0};                           ///< `try`s met in the function being lowered (their temporaries are numbered)
     std::vector<std::unique_ptr<ExprNode>> m_synthetic;   ///< nodes the lowering builds itself (the call of `From::from` in a `try`)
+    struct ForcedCall {
+        TypeId m_type{NO_TYPE};                         ///< the type the constructor builds
+        const FunctionDeclNode* m_ctor{nullptr};
+    };
+    std::unordered_map<const CallExpr*, ForcedCall> m_call_owner;   ///< constructor calls the lowering made (conversions, typeless lists)
+    std::unordered_map<const ExprNode*, ExprPtr> m_prelowered;      ///< values lowered before the call that takes them was made
     std::deque<ResolvedCall> m_late_calls;           ///< method calls bound while lowering an instance (their receiver's class was a type parameter)
     std::vector<PendingLambda> m_pending;            ///< lambdas met in the function being lowered; their bodies are lowered when it is done
     size_t m_lambda_count{0};                        ///< lambdas met so far in the function being lowered (they are numbered)
@@ -781,7 +788,15 @@ private:
     /// The type C passes a variadic argument of `type` as: integers narrower than `i32` and `bool` as `i32`, `f32` as `f64`.
     [[nodiscard]] TypeId c_promoted(TypeId type, SourceSpan span);
 
-    [[nodiscard]] ExprPtr lower_struct_literal(const StructLiteralExpr* literal);
+    [[nodiscard]] ExprPtr lower_struct_literal(const StructLiteralExpr* literal, TypeId expected);
+    /// Whether a write to `place` goes through a read-only view (`*r = x`, `r.field = x` with `r: &const T`).
+    [[nodiscard]] bool writes_through_const(const Expr& place);
+    /// Fails when a member is reached through a pointer with `.` (`p.x` where `(*p).x` is meant).
+    void require_no_pointer(TypeId object, const MemberExpr* member);
+    /// `Type::ctor(argument)` for a constructor of `type` that the lowering calls by itself.
+    [[nodiscard]] ExprPtr construct_with(const FunctionDeclNode* ctor, TypeId type, ExprNode* argument, SourceSpan span);
+    /// The value converted to `to` by the one `ctor ~From<T>` of `to` that takes it; null (and the value untouched) when there is none.
+    [[nodiscard]] ExprPtr convert_from(ExprPtr& value, TypeId to, SourceSpan span);
     /// The argument of a list constructor: an `InitList<T>` (`type`) over the values, which are moved into slots of this function's frame.
     [[nodiscard]] ExprPtr lower_list_items(const IntrinsicCallExpr* items, TypeId type);
 };

@@ -1,0 +1,27 @@
+module brace_errors hir:
+fn Built::make(value: i32) -> Built {
+  let self#1: Built;
+  (= (field self#1 .value) value#0);
+  return self#1;
+}
+
+fn Meters::~From<i32>(value: i32) -> Meters {
+  let self#1: Meters;
+  (= (field self#1 .value) (cast.unchecked:i64 value#0));
+  return self#1;
+}
+
+fn no_place: not lowerable yet: braces without a type take the type of the place they go to, and nothing gives one here: write the type before them, e.g. 'Point { 1, 2 }' (line 18)
+
+fn not_a_class: not lowerable yet: braces cannot build a 'i32' (line 22)
+
+fn by_constructors: not lowerable yet: 'Built' is built by its constructors, not by braces (and it has no list constructor '~From<InitList<T>>') (line 26)
+
+fn private_field: not lowerable yet: braces without a type fill only public fields, and 'b' of 'Hidden' is not: write the type before them (line 30)
+
+fn no_conversion: not lowerable yet: cannot convert 'StringView' to 'Meters' (line 34)
+
+fn main() -> i32 {
+  return 0:i32;
+}
+// 3 of 8 function(s) lowered

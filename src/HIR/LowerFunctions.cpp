@@ -109,6 +109,7 @@ void Lowerer::maybe_retype(const Expr& value, TypeId target) const {
 ExprPtr Lowerer::coerce(ExprPtr value, TypeId to, SourceSpan span) {
     if (value->m_type == to) return value;
     if (!convertible(value->m_type, to)) {
+        if (ExprPtr converted = convert_from(value, to, span)) return converted;
         maybe_retype(*value, to);
         fail("cannot convert '" + m_module.m_types.text(value->m_type) + "' to '" + m_module.m_types.text(to) + "'", span);
     }

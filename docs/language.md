@@ -608,8 +608,10 @@ checked for linux), are checked alone, and this error then waits for `foolc --pr
 
 Fool follows Rust's model with `mut` dropped: everything is writable unless `const` says otherwise, and `const` is
 written **after** the `*` or `&` it restricts (`*const T`, `&const T`; the C++ order `const* T` / `const& T` is a syntax
-error that names the fix). `.` reaches a member through a value, a reference or a pointer alike (`p.x`), so changing a
-variable from `T` to `&T` does not change the code using it. `*p` dereferences, `&x` takes an address.
+error that names the fix). `.` reaches a member through a value or a reference alike (`r.x`), so changing a variable from
+`T` to `&T` does not change the code using it. A **pointer** is always dereferenced where it is used: `(*p).x`, `(*p).len()`;
+`p.x` on a pointer is an error (there is no `->`), so every dereference, and with it every possible null or dangling pointer,
+is visible in the code. `*p` dereferences, `&x` takes an address.
 
 A pointer has two independent constnesses, and each is written where it belongs:
 
@@ -1715,9 +1717,23 @@ A class gives meaning to an operator by declaring a method named `operator<op>` 
 | `a + b` (also `- * / % & \| ^ << >> == != < <= > >=`) | `a.operator+(b)` | `fn operator+(this &const self, other: T) -> R` |
 | `a += b` (also `-= *= ...`) | `a.operator+=(b)` | `fn operator+=(this &self, other: T)` |
 | `a[i]` | `*a.operator[](i)` | `fn operator[](this &auto self, index: usize) -> &auto E` (or `this &self` / `-> &E`) |
+| `*it` | `*it.operator*()` | `fn operator*(this &self) -> &E` (no parameter: the prefix `*`) |
 
 The parameter may be a value or a reference (`&const T`; the operand is then passed by reference, so it must be a place). A class
-declares one `operator<op>`: there is no overloading by argument type. `operator[]` returns a reference, which is why `a[i] = x`
+declares one `operator<op>`: there is no overloading by argument type, except that `operator*` without a parameter is the prefix
+`*` and `operator*(other)` the multiplication, which may both exist.
+
+The prefix `*` makes a class behave like a pointer, as a C++ iterator does: `*it` is the element its `operator*` returns a
+reference to, so `*it = x`, `*it + 1` and `(*it).member` work, and a `&const E` result makes it read-only. It applies only to a
+class value: `*p` of a pointer or a reference still dereferences it. The stdlib iterators (`Vec`, `Span` and `HashMap`'s `iter()`
+and `constIter()`) have it, with `advance()` to step past the current element:
+
+```fool
+var it = v.iter();
+while (it.hasNext()) { *it = *it * 2; it.advance(); }
+var entries = ages.iter();
+const first = (*entries).key();
+``` `operator[]` returns a reference, which is why `a[i] = x`
 and `a[i] += x` work. An operator that returns `&Self` (`return self;`) can be chained: `text << "a" << "b"`. The left operand
 may be any expression whose class is known: a variable, a field (`scanner.text << "x"`), a call's result or `*p`; the same
 holds for ordinary method calls. `this &self` operators need a mutable left operand, as a call of the method would.
@@ -1792,8 +1808,20 @@ var z = A { .a = 3, .b = "yo" };          // the type before the braces
 - `Type { v1, v2 }` fills the fields **in declaration order**; a base class (`super`) comes first. Values may stop before the
   optional fields at the end. Too many or too few values is an error. Every field must be visible to the code that writes the braces
   (a type with a private field it cannot see is built by name or by a constructor).
-- Values and `.field = value` pairs cannot be mixed. A declaration with a type may leave the type out of the braces
-  (`var p: Point = { .x = 1, .y = 2 };`), and a literal is not allowed where it would be read as a block (an `if` / `while` condition).
+- Values and `.field = value` pairs cannot be mixed. A literal is not allowed where it would be read as a block (an `if` / `while`
+  condition).
+- **Braces without a type** take the type of the place they go to: a declaration with a type, an element of a list, an argument, an
+  assignment, a `return`. `var p = { 1, 2 };` has no such type and is an error.
+
+  ```fool
+  fn origin() -> Point { return { 0, 0 }; }
+  p = { .x = 7, .y = 8 };
+  var grid = Vec<Vec<i32>> { { 1, 2 }, { 3 } };   // inner braces: the element type
+  total({ { 1, 2 }, { 3, 4 } });                  // a parameter 'points: InitList<Point>': the braces are the list itself
+  ```
+
+  Where the type is not written, the braces fill only public fields (write the type in the type's own code to reach private ones),
+  and these rules are checked when the code is lowered, so also inside generic code.
 - **Braces never call an ordinary constructor.** Once a type declares a constructor, braces no longer fill its fields outside its own
   code (its methods and constructors), so its invariants hold. `@implicit ctor ~fields;` in the type's body allows them again, where
   that member is visible (`pub`, `pkg`, `mod`, or private):
@@ -1834,15 +1862,47 @@ var path = Path { a, b, c };                      // Path's ~From<InitList<Point
 
 - **A list constructor wins**: for a type that has one, `{ v1, v2 }` and `{}` are always its list, never its fields in order (even
   with `@implicit ctor ~fields;`, which then allows only `{ .field = value }`).
-- `~` marks the constructors the language calls by itself, so their names never clash with ordinary ones. Only `~From<InitList<T>>`
-  and `~fields` exist so far.
+- `~` marks the constructors the language calls by itself, so their names never clash with ordinary ones. `~From<InitList<T>>`,
+  `~From<T>` (conversions, below) and `~fields` exist so far.
 - The values are evaluated left to right and **moved** into the list; `take()` moves them out again, first to last. Nothing is copied, so
   types with a destructor work, and values the constructor does not take are dropped.
 - Each value must fit the element type (`value 2 of the list`), and a literal takes that type.
 - A type with constructors but no list constructor is an error for `{ v1, v2 }`.
-- An inner list writes its own type. The type may be left out only in a declaration, not in an argument, an assignment or a `return`.
+- Inner braces are of the element type, and braces without a type work wherever the place gives one (see "Struct literals").
   A macro written `for Type` ([macros.md](macros.md)) takes the braces of a declaration first.
-- An `InitList` lives in the function that wrote the braces: use it up in the constructor and do not store it.
+- An `InitList` lives in the function that wrote the braces: use it up in the constructor and do not store it. `take()` moves the
+  next value out; `takePlace()` gives a pointer to it instead, for a constructor that moves its fields out one by one
+  (`@ptr_read(&entry.key)`), and the list no longer drops it.
+
+**Maps** are built, replaced and updated from a list of `KeyValue<K, V>` (`pub key`, `pub value`, `@std:core`):
+
+```fool
+var ages: HashMap<String, i32> = { { "ann", 31 }, { .key = "bob", .value = 27 } };
+ages.update({ { "eve", 35 }, { "ann", 32 } });    // new keys are added, a key already there gets the new value
+ages = { { "dan", 22 } };                         // a new map; the old one is dropped
+```
+
+A later entry with the same key wins. `KeyValue` only carries the values in: the map's entries are read through `MapEntry` /
+`ConstMapEntry`, whose `key()` is always `&const K`, so a stored key can never be changed (`*e.key() = k` is an error).
+
+### Conversions
+
+`ctor ~From<T>(this &out self, value: T)` converts a `T` into the type, and it runs **by itself** where a value of the type is needed
+(a declaration with a type, an argument, an assignment, a field, a list element, a `return`):
+
+```fool
+class Meters {
+    pub value: i64;
+    pub ctor ~From<i32>(this &out self, value: i32) { self.value = value as i64 * 1000; }
+}
+const m: Meters = 3;
+var s: String = "text";                           // String's ~From<StringView>
+```
+
+- Each source type is its own constructor (`~From<i32>`, `~From<StringView>`); the parameter is of that type.
+- One conversion at most per value, never a chain. When more than one `~From` takes the value (`5` fits `~From<i32>` and
+  `~From<i64>`), it is an error: convert it yourself first. Candidates are never ranked.
+- A type's author decides what converts by which `~From`s they declare: keep them for conversions a reader expects.
 
 ### Pinned types
 

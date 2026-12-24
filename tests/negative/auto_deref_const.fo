@@ -1,4 +1,4 @@
-// Member access looks through views, and the constness of the view still applies to every access.
+// Member access looks through references (a pointer through '(*p).x'), and the constness of the view still applies to every access.
 
 class Vec2 {
     pub x: i32;
@@ -17,9 +17,9 @@ fn through_const_reference(v: &const Vec2) {
 }
 
 fn through_const_pointer(v: *const Vec2) {
-    v.y = 1; // expect-error: cannot assign through 'v'
+    (*v).y = 1; // expect-error: cannot assign through 'v'
 }
 
 fn unknown_member(v: *Vec2) -> i32 {
-    return v.z; // expect-error: 'Vec2' has no field 'z'
+    return (*v).z; // expect-error: 'Vec2' has no field 'z'
 }

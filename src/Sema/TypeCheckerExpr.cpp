@@ -181,6 +181,24 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
         check_struct_literal(lit);
     } else if (const auto* unary = dynamic_cast<const UnaryExpr*>(expr)) {
         check_expression(unary->m_operand);
+        if (unary->m_op == TokenKind::Star && infer_type(unary->m_operand).m_kind == StaticType::Kind::Named) {
+            // `*it` of a class (an iterator) is `*it.operator*()`: its prefix `operator*` returns a reference to the current element
+            if (const CallExpr* call = make_operator_call(unary, unary->m_operand, nullptr, "prefix operator*")) {
+                check_call(call);
+                const auto* callee = dynamic_cast<const MemberExpr*>(call->m_callee);
+                const ClassDeclNode* cls = receiver_class(unary->m_operand);
+                const FunctionDeclNode* method = cls != nullptr && callee != nullptr ? m_pass0.find_method(cls, callee->m_member) : nullptr;
+                if (method != nullptr && (method->m_return_type == nullptr || (method->m_return_type->m_kind != TypeNodeKind::Reference &&
+                                                                               method->m_return_type->m_kind != TypeNodeKind::Pointer))) {
+                    m_diag.error(unary->m_span, "the prefix 'operator*' of '" + name_of(cls->m_name) + "' must return a reference (&T) to the current element");
+                }
+                return;
+            }
+            if (const ClassDeclNode* cls = receiver_class(unary->m_operand)) {
+                m_diag.error(unary->m_span, "'" + name_of(cls->m_name) + "' has no prefix 'operator*' (fn operator*(this &self) -> &T), so '*' cannot dereference it");
+                return;
+            }
+        }
         if (unary->m_op == TokenKind::Star) require_non_null(unary->m_operand, unary->m_span);
         if (unary->m_op == TokenKind::Bang || unary->m_op == TokenKind::Tilde) {
             const StaticType operand = infer_type(unary->m_operand);   // unknown (a generic parameter): checked after instantiation
@@ -234,6 +252,7 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
         check_type_expressions(cast->m_target);
         if (!check_enum_cast(cast) && cast->m_cast_kind != CastKind::Unchecked) check_named_cast(cast);
     } else if (const auto* member = dynamic_cast<const MemberExpr*>(expr)) {
+        check_pointer_member(member);
         check_member_access(member);
     } else if (const auto* index = dynamic_cast<const IndexExpr*>(expr)) {
         const size_t errors_before = m_diag.error_count();
@@ -326,7 +345,9 @@ void TypeCheckerPass2::check_member_access(const MemberExpr* member) {
         check_bound_use(param, member->m_member, BoundUse::Field, member->m_span);   // `x.cap` with `x: T`: a field its bounds require
         return;
     }
-    const auto* object = dynamic_cast<const IdentifierExpr*>(member->m_object);
+    const ExprNode* named = member->m_object;   // a variable, or the pointer variable of `(*p).x`
+    if (const auto* deref = dynamic_cast<const UnaryExpr*>(named); deref != nullptr && deref->m_op == TokenKind::Star) named = deref->m_operand;
+    const auto* object = dynamic_cast<const IdentifierExpr*>(named);
     const SymbolBinding* binding = object != nullptr ? lookup(object->m_identifier) : nullptr;
     // A plain variable names its class; any other object (`a.b.id`, `make().id`, `(*p).id`, a global) takes it from the types it is
     // made of, so a private field cannot be reached through a longer path. Only a variable's class is sure enough to say "no field".
@@ -353,6 +374,15 @@ const FunctionDeclNode* list_constructor(const ClassDeclNode* cls) {
             items->m_generic_args.size() == 1) return method;
     }
     return nullptr;
+}
+
+std::vector<const FunctionDeclNode*> conversions(const ClassDeclNode* cls) {
+    std::vector<const FunctionDeclNode*> found;
+    if (cls == nullptr) return found;
+    for (const FunctionDeclNode* method : cls->m_methods) {
+        if (method->m_is_ctor && method->m_params.size() == 1 && name_of(method->m_name).starts_with("~From<")) found.push_back(method);
+    }
+    return found;
 }
 
 bool TypeCheckerPass2::check_list(const PathExpr* path, const IntrinsicCallExpr* items) {
@@ -398,6 +428,13 @@ bool TypeCheckerPass2::check_list(const PathExpr* path, const IntrinsicCallExpr*
 }
 
 void TypeCheckerPass2::check_struct_literal(const StructLiteralExpr* lit) {
+    if (lit->m_type == nullptr) {
+        // `{ ... }` without a type takes the type of the place it goes to (a list element, an argument, an assignment, a `return`):
+        // the lowering knows it, also inside generic code, and checks the braces against it there
+        for (const FieldInit& field : lit->m_fields) check_expression(field.m_value);
+        for (const ExprNode* value : lit->m_values) check_expression(value);
+        return;
+    }
     check_type_access(lit->m_type, lit->m_span);
     SymbolID type_name = nominal_name(lit->m_type);
     const ClassDeclNode* cls = type_name != INVALID_SYMBOL_ID ? m_pass0.find_class(type_name, lit->m_type->m_decl_module) : nullptr;
@@ -836,7 +873,15 @@ void TypeCheckerPass2::check_mutable_receiver_chain(const MemberExpr* call_membe
     }
 }
 
+void TypeCheckerPass2::check_pointer_member(const MemberExpr* member) {
+    // A pointer reaches its members only as `(*p).x`: a dereference is always written, so it is never hidden in a `.`
+    if (infer_type(member->m_object).m_kind != StaticType::Kind::Pointer) return;
+    m_diag.error(member->m_object->m_span, "a pointer reaches its members through '(*pointer)." + name_of(member->m_member) + "', not '." + name_of(member->m_member) +
+                         "'");
+}
+
 void TypeCheckerPass2::check_call(const CallExpr* call) {
+    if (const auto* member = dynamic_cast<const MemberExpr*>(call->m_callee)) check_pointer_member(member);
     const FunctionDeclNode* target = nullptr;
     std::string display;
     const FunctionDeclNode* consuming_method = nullptr;

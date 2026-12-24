@@ -165,7 +165,7 @@ fn main() -> i32 {
     words.insert(String::fromView("two"), String::fromView("dos"));
     var two = String::fromView("two");
     var spanish: *String = words.find(&two);
-    if (words.len() != 2 || @reinterpret_cast<usize>(spanish) == 0 || !spanish.equals("dos")) { bad = bad + 1; }
+    if (words.len() != 2 || @reinterpret_cast<usize>(spanish) == 0 || !(*spanish).equals("dos")) { bad = bad + 1; }
     var three = String::fromView("three");
     if (words.containsKey(&three)) { bad = bad + 1; }
 
@@ -237,7 +237,7 @@ fn main() -> i32 {
         owned.insert(2, Token::make(200));                     /* replaces: the old token goes */
         var replaced_key: u32 = 2;
         var replaced: *Token = owned.find(&replaced_key);
-        if (live != 9 || replaced.value() != 200) { bad = bad + 1; }
+        if (live != 9 || (*replaced).value() != 200) { bad = bad + 1; }
         owned.clear();
         if (live != 0) { bad = bad + 1; }
         owned.insert(1, Token::make(1));

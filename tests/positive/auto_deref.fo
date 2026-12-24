@@ -1,5 +1,5 @@
-// `.` reaches a member whether the left side is a value, a reference or a pointer, so changing a
-// variable from `T` to `&T` or `*T` does not touch the code that uses it.
+// `.` reaches a member whether the left side is a value or a reference, so changing a variable from `T` to `&T` does not
+// touch the code that uses it. A pointer is dereferenced where it is used: `(*p).x` (tests/negative/pointer_member.fo).
 
 // (module named by its path)
 
@@ -38,11 +38,11 @@ fn by_const_reference(v: &const Vec2) -> i32 {
 }
 
 fn by_pointer(v: *Vec2) -> i32 {
-    v.x = 5;
-    v.scale(2);
-    return v.x + v.length_sq();
+    (*v).x = 5;
+    (*v).scale(2);
+    return (*v).x + (*v).length_sq();
 }
 
 fn by_const_pointer(v: *const Vec2) -> i32 {
-    return v.x + v.length_sq();
+    return (*v).x + (*v).length_sq();
 }

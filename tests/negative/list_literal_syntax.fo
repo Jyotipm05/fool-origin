@@ -1,10 +1,9 @@
-/* Values and named fields do not mix, and an inner list writes its type. */
+/* Values and named fields do not mix (inner braces without a type are of the list's element type: tests/run/map_literal). */
 
 struct Point { x: i32; y: i32; }
 
 fn main() -> i32 {
     var a = Point { .x = 1, 2 };                // expect-error: '{ }' holds either values (in order) or '.field = value' pairs, not both
     var b = Point { 1, .y = 2 };                // expect-error: '{ }' holds either values (in order) or '.field = value' pairs, not both
-    var c = Vec<Vec<i32>> { {1, 2}, {3} };      // expect-error: write the type of the inner braces before them
     return 0;
 }

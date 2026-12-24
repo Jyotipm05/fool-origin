@@ -100,6 +100,8 @@ struct SymbolBinding {
 
 /// The constructor that `Type { a, b }` calls: `ctor ~From<InitList<T>>(this &out self, items: InitList<T>)`. Null: the type has none.
 [[nodiscard]] const FunctionDeclNode* list_constructor(const ClassDeclNode* cls);
+/// The conversions of a type: its constructors `~From<T>(this &out self, value: T)` (the list constructor is not one).
+[[nodiscard]] std::vector<const FunctionDeclNode*> conversions(const ClassDeclNode* cls);
 
 /// One filled parameter slot of a resolved call: the caller's argument or the parameter's default.
 /// The most values a pack holds: a call that gives more, or a generic whose pack grows on each call, stops here.
@@ -385,6 +387,7 @@ private:
     /// The end of the message for a private member of `cls` used outside: where it is private and how to open it.
     [[nodiscard]] std::string private_member_advice(const ClassDeclNode* cls, std::string_view use) const;
     void check_struct_literal(const StructLiteralExpr* lit);
+    void check_pointer_member(const MemberExpr* member);
     /// `Type { a, b }`, written by the parser as `Type::list({}(a, b))`: the type must have a list constructor and the values must fit
     /// its elements. False: reported, and the call is not checked further.
     [[nodiscard]] bool check_list(const PathExpr* path, const IntrinsicCallExpr* items);

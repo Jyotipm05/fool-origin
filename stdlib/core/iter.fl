@@ -17,6 +17,20 @@ impl Iter<T> {
         self.index = at + 1;
         return &self.data[at];
     }
+
+    fn operator*() -> &T {
+        if (self.index >= self.length) {
+            Panic::abort("Iter: '*' past the end");
+        }
+        return &self.data[self.index];
+    }
+
+    fn advance() {
+        if (self.index >= self.length) {
+            Panic::abort("Iter: advance() past the end");
+        }
+        self.index = self.index + 1;
+    }
 }
 
 impl ConstIter<T> {
@@ -35,5 +49,19 @@ impl ConstIter<T> {
         var at = self.index;
         self.index = at + 1;
         return &self.data[at];
+    }
+
+    fn operator*() -> &const T {
+        if (self.index >= self.length) {
+            Panic::abort("ConstIter: '*' past the end");
+        }
+        return &self.data[self.index];
+    }
+
+    fn advance() {
+        if (self.index >= self.length) {
+            Panic::abort("ConstIter: advance() past the end");
+        }
+        self.index = self.index + 1;
     }
 }

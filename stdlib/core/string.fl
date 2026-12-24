@@ -22,6 +22,10 @@ impl String<A> {
         self.append(view);
     }
 
+    ctor ~From<StringView>(view: StringView) {
+        self = String<A>::fromView(view);
+    }
+
     fn len() -> usize {
         return self.length;
     }

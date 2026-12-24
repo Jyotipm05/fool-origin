@@ -491,6 +491,10 @@ if (BUILD_TESTING)
               @FOOLC@ --build "${CMAKE_SOURCE_DIR}/tests/build_fail/hashmap_key.fo"
               -o "${CMAKE_BINARY_DIR}/tests_llvm/hashmap_key${CMAKE_EXECUTABLE_SUFFIX}"
               EXTRA "type 'Plain' does not meet ruleset 'Hashable', which 'K' of")
+    fool_case(llvm fail "a map's key is read-only through its entry"
+              @FOOLC@ --build "${CMAKE_SOURCE_DIR}/tests/build_fail/map_key_readonly.fo"
+              -o "${CMAKE_BINARY_DIR}/tests_llvm/map_key_readonly${CMAKE_EXECUTABLE_SUFFIX}"
+              EXTRA "cannot assign through a read-only reference or pointer")
     # `for (x in v)` over a `Vec`: `&x` needs a mutable `Vec`, and the read-only forms (and `constIter()`'s `next()`) never change an element.
     foreach(FOR_IN_ERROR "for_in_vec.fo:10:[0-9]+: error: cannot loop with '&x' over 'Vec': it is read-only here"
                          "for_in_vec.fo:18:[0-9]+: error: cannot assign through 'x': it is a const reference"
