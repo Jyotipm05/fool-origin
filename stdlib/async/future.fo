@@ -1,8 +1,37 @@
+// The language core of async (design-async.md, sections 4 and 5): what an `async fn` frame and a hand-written future share.
+// Nothing here allocates or needs an OS, so `#import @std:async:future;` works on bare metal too.
+
+/// The answer of one poll: the value, or "not yet; I will wake you when I can go on".
 pub enum Poll<T> {
     Ready(T),
     Pending,
 }
 
+/// How to wake a task: the runtime that made the waker fills these in. `data` is the runtime's own (a task cell, a flag).
+pub struct WakerVTable {
+    pub wake: fn(*u8);              // schedule the task again
+    pub clone: fn(*u8) -> *u8;      // a second waker for the same task (a timer keeps one, a socket another)
+    pub drop: fn(*u8);              // this waker is no longer needed
+}
+
+/// A handle that schedules one task again. A future that returns `Pending` keeps a clone and calls `wake` when it can go on.
+pub struct Waker {
+    pub data: *u8;
+    pub vtable: *const WakerVTable;
+
+    pub fn wake(this &const self);
+    pub fn clone(this &const self) -> Waker;
+    pub fn release(this &const self);
+}
+
+/// What every poll is given: the waker of the task being polled, and room for a runtime's extras.
+pub struct Context {
+    pub waker: Waker;
+    pub budget: u32;                // polls this task may still make before it should yield (0: no limit)
+    pub ext: *u8;                   // the runtime's own data (its reactor, its timer wheel), or null
+}
+
+/// A value that finishes later. `async fn` frames are futures; so is any type with this method.
 pub interface Future<T> {
-    fn poll(this &self) -> Poll<T>;
+    fn poll(this &self, cx: &Context) -> Poll<T>;
 }

@@ -478,10 +478,12 @@ follow later, since the self-hosted compiler is built on enums and `match`, not 
   which structs also lack today. After async: `(a, b) = f();` (and swap), reference elements, `t.get<T>()`, zero-size elements.
 - **P2** (decided 2026-12-25) `@layout(optimal)` on a struct or class: reorder its fields by the tuple rule (a class's base stays
   first). Structs and classes keep written order by default, so C sees exactly what is written.
-- **P1, due by 2026-12-31** (agreed 2026-12-24, after `++` / `--` and iterators): async. Today `async fn` and `await` are parsed and
-  checked only, and `@std:async` is a skeleton (`Poll<T>`, `Future<T>`, an `EventLoop` with epoll / IOCP / kqueue / wasm files,
-  stub `TaskScheduler`). Needed: lowering an `async fn` to a state machine (values that live across an `await` move into its frame),
-  an executor, wakers, the event loop driving I/O, and dispatch for `Future` (part of B1).
+- **P1, due by 2026-12-31** (agreed 2026-12-24, after `++` / `--` and iterators): async, planned in `docs/design-async.md`.
+  **Started 2026-12-25:** the core (`Future<T>`, `Poll<T>`, `Context`, `Waker`), the checker (future types, `await` placement and
+  typing, an unused future is an error), the state machine (locals in the frame, a state dispatch, `Poll::Ready` on return, frames
+  nested inline), `blockOn`, and inferring `T` from a bound `F: Future<T>` (`tests/run/async_basics`, `tests/negative/async_errors`).
+  Next: drop per state (cancellation), the local runtime (`spawnLocal`, `JoinHandle`, `join`, timers and `sleep`), the spawn-borrow
+  check, frames of other modules in the BMI, then the IOCP reactor.
 - **P2** HIR for reflection intrinsics, and generic functions used as values.
 - **P2** Dynamic linking: `--shared`, `[link] kind = "shared"`, `@export` with a C ABI, loading libraries at run time.
 - **P3** Hot reloading on top of dynamic linking.

@@ -167,6 +167,7 @@ private:
             }
             case ExprKind::FuncRef: return "(fn " + e.m_text + ")";
             case ExprKind::SizeOf: return std::string(e.m_index == 0 ? "(size_of " : "(align_of ") + m_module.m_types.text(e.m_subject) + ")";
+            case ExprKind::Await: return "(await " + operand(0) + ")";
             case ExprKind::Lambda: {
                 std::string text = "(lambda " + e.m_text;
                 for (size_t i = 0; i < e.m_operands.size(); ++i) text += " " + operand(i);
@@ -346,6 +347,7 @@ std::string TypeTable::text(TypeId id) const {
         case TypeKind::Tuple:
             return std::string(type.m_const ? "@c(" : "(") + join(type.m_params, ", ", [this](TypeId element) { return text(element); }) +
                    (type.m_params.size() == 1 ? ",)" : ")");
+        case TypeKind::Frame: return "future<" + name_of(type.m_name) + ">";
     }
     return "?";
 }

@@ -117,6 +117,7 @@ class Emitter {
     std::string m_body;
     bool m_builds_in_place{false};   ///< the function being emitted is a constructor of a @pinned type (it builds at `%self.out`)
     std::string m_entry_allocas;   ///< the closure environments of the function being emitted: allocated once, in its entry block
+    std::string m_frame_builders;  ///< the functions that build async fns' frames
     unsigned m_next_temp{0};
     unsigned m_next_env{0};
 
@@ -136,7 +137,13 @@ public:
                 m_calls.clear();
                 functions += emit_function(fn);
                 ++m_result.m_emitted;
-                m_result.m_functions.push_back({raw_symbol(fn.m_decl, fn.m_name), {m_calls.begin(), m_calls.end()}});
+                if (fn.m_async) {
+                    // an async fn is two functions: its poll (the body) and the function that builds its frame
+                    m_result.m_functions.push_back({raw_symbol(fn.m_decl, fn.m_name + "#poll"), {m_calls.begin(), m_calls.end()}});
+                    m_result.m_functions.push_back({raw_symbol(fn.m_decl, fn.m_name), {}});
+                } else {
+                    m_result.m_functions.push_back({raw_symbol(fn.m_decl, fn.m_name), {m_calls.begin(), m_calls.end()}});
+                }
             } catch (const Unsupported& problem) {
                 m_result.m_skipped.push_back({fn.m_name, problem.what(), raw_symbol(fn.m_decl, fn.m_name)});
             }
@@ -160,6 +167,7 @@ public:
         for (const auto& [symbol, line] : m_externs) out += line + "\n";
         if (!m_externs.empty()) out += "\n";
         out += functions;
+        out += m_frame_builders;
         for (const auto& [symbol, definition] : m_thunks) out += definition;
         // The module's run-time global initializers run before `main`: a lower priority runs first, and the build gives each
         // module a priority after those of the modules it imports.
@@ -225,6 +233,7 @@ private:
             case hir::TypeKind::Named: return named_type(id);
             case hir::TypeKind::Optional: return is_nullable_pointer(id) ? "ptr" : "{ i1, " + type(t.m_inner) + " }";
             case hir::TypeKind::Function: return "{ ptr, ptr }";   // the code's address, then the environment's
+            case hir::TypeKind::Frame: return frame_type(id);
             case hir::TypeKind::Tuple: {
                 // a literal struct, so equal tuples are equal LLVM types in every module; the elements in layout order
                 std::string body = "{ ";
@@ -251,6 +260,13 @@ private:
             case hir::TypeKind::Reference:
             case hir::TypeKind::Function: return pointer;
             case hir::TypeKind::Optional: return is_nullable_pointer(id) ? pointer : abi_align(t.m_inner);
+            case hir::TypeKind::Frame: {
+                size_t largest = 4;   // the state
+                if (const mir::Function* fn = frame_function(t.m_name)) {
+                    for (const mir::LocalId local : frame_locals(*fn)) largest = std::max(largest, abi_align(fn->m_locals[local].m_type));
+                }
+                return largest;
+            }
             case hir::TypeKind::Tuple: {
                 size_t largest = 1;
                 for (const TypeId element : t.m_params) largest = std::max(largest, abi_align(element));
@@ -314,6 +330,77 @@ private:
 
     /// A class or enum type. A payload-free enum is just its tag; a class is `%"mod.Name" = type { field types }`;
     /// an enum with payloads is `{ tag, every variant's payload values }`.
+    // ---- async frames ----------------------------------------------------------------------------
+
+    /// The MIR function (the poll) of the async fn whose frame is named `name`, when this module lowered it.
+    [[nodiscard]] const mir::Function* frame_function(SymbolID name) {
+        const std::string wanted = name_of(name);
+        for (const mir::Function& fn : m_module.m_functions) {
+            if (fn.m_async && fn.m_lowered && fn.m_name == wanted) return &fn;
+        }
+        return nullptr;
+    }
+
+    /// The locals an async fn keeps in its frame, in field order: all of them but the context of the current poll.
+    [[nodiscard]] std::vector<mir::LocalId> frame_locals(const mir::Function& fn) {
+        std::vector<mir::LocalId> locals;
+        for (size_t i = 0; i < fn.m_locals.size(); ++i) {
+            const auto id = static_cast<mir::LocalId>(i);
+            if (id == fn.m_cx || is_void(fn.m_locals[i].m_type)) continue;
+            locals.push_back(id);
+        }
+        return locals;
+    }
+
+    std::set<SymbolID> m_frames_in_progress;
+
+    /// `%"frame.<module>.<fn>"`: a struct of the frame's locals (the state among them). Defined from the async fn's MIR.
+    [[nodiscard]] std::string frame_type(TypeId id) {
+        const hir::Type& t = m_module.m_types.get(id);
+        const mir::Function* fn = frame_function(t.m_name);
+        if (fn == nullptr) {
+            throw Unsupported("the future of '" + name_of(t.m_name) + "', an async fn of another module (its frame layout is not in a BMI yet)");
+        }
+        const std::string name = "%" + quoted("frame." + raw_symbol(fn->m_decl, fn->m_name));
+        if (m_type_defs.contains(name)) return name;
+        if (m_frames_in_progress.contains(t.m_name)) {
+            throw Unsupported("the async fn '" + fn->m_name + "' awaits itself, so its frame would contain itself: box the recursive call");
+        }
+        m_frames_in_progress.insert(t.m_name);
+        std::string body = "{ ";
+        bool first = true;
+        for (const mir::LocalId local : frame_locals(*fn)) {
+            body += (first ? "" : ", ") + type(fn->m_locals[local].m_type);
+            first = false;
+        }
+        m_frames_in_progress.erase(t.m_name);
+        m_type_defs[name] = body + " }";
+        return name;
+    }
+
+    /// The function that builds the frame: state 0, the parameters in their fields, everything else zero.
+    std::string frame_builder(const mir::Function& fn) {
+        TypeId frame_id = hir::NO_TYPE;
+        for (size_t i = 0; i < m_module.m_types.size(); ++i) {
+            const hir::Type& t = m_module.m_types.get(static_cast<TypeId>(i));
+            if (t.m_kind == hir::TypeKind::Frame && name_of(t.m_name) == fn.m_name) frame_id = static_cast<TypeId>(i);
+        }
+        if (frame_id == hir::NO_TYPE) return {};   // never called in this module: no frame type was made for it
+        const std::string frame = type(frame_id);
+        const std::vector<mir::LocalId> fields = frame_locals(fn);
+        std::string params;
+        for (size_t i = 0; i < fn.m_param_count; ++i) params += (params.empty() ? "" : ", ") + type(fn.m_locals[i].m_type) + " %p" + std::to_string(i);
+        std::string out = std::string("define ") + (fn.m_is_instance ? "linkonce_odr " : "") + frame + " " + symbol_of(fn.m_decl, fn.m_name) + "(" + params + ") {\nentry:\n";
+        out += "  %frame = alloca " + frame + "\n  store " + frame + " zeroinitializer, ptr %frame\n";
+        for (size_t i = 0; i < fn.m_param_count; ++i) {
+            const auto field = std::ranges::find(fields, static_cast<mir::LocalId>(i)) - fields.begin();
+            out += "  %f" + std::to_string(i) + " = getelementptr inbounds " + frame + ", ptr %frame, i32 0, i32 " + std::to_string(field) + "\n";
+            out += "  store " + type(fn.m_locals[i].m_type) + " %p" + std::to_string(i) + ", ptr %f" + std::to_string(i) + "\n";
+        }
+        out += "  %built = load " + frame + ", ptr %frame\n  ret " + frame + " %built\n}\n\n";
+        return out;
+    }
+
     [[nodiscard]] std::string named_type(TypeId id) {
         const hir::Type& t = m_module.m_types.get(id);
         if (const hir::EnumInfo* en = m_module.find_enum(t)) {
@@ -398,7 +485,7 @@ private:
     [[nodiscard]] bool is_aggregate(TypeId id) const {
         const hir::Type& t = m_module.m_types.get(id);
         if (t.m_kind == hir::TypeKind::Optional) return !is_nullable_pointer(id);
-        if (t.m_kind == hir::TypeKind::Function || t.m_kind == hir::TypeKind::Tuple) return true;
+        if (t.m_kind == hir::TypeKind::Function || t.m_kind == hir::TypeKind::Tuple || t.m_kind == hir::TypeKind::Frame) return true;
         if (t.m_kind != hir::TypeKind::Named) return false;
         const hir::EnumInfo* en = m_module.find_enum(t);
         return en == nullptr || !en->is_plain();
@@ -834,7 +921,8 @@ private:
             by_value = by_value || is_aggregate(operand.m_type);
         }
         const std::string ret = is_void(rv.m_type) ? "void" : type(rv.m_type);
-        const std::string target = callee_symbol(rv.m_callee, rv.m_text, ret, types, by_value);
+        // the poll of an async fn's frame (`await`) is `<fn>#poll(ptr frame, ptr cx)`
+        const std::string target = callee_symbol(rv.m_callee, rv.m_op == TokenKind::KwAwait ? rv.m_text + "#poll" : rv.m_text, ret, types, by_value);
         const std::string joined = join(args, ", ", std::identity{});
         // A C variadic function is called through its own type, `i32 (ptr, ...)`: the ABI passes the extra arguments its own way
         const std::string called = is_c_variadic(rv.m_callee) ? ret + " (" + variadic_signature(rv.m_callee, types) + ")" : ret;
@@ -866,6 +954,11 @@ private:
             if (candidate.m_lowered && candidate.m_decl == callee && candidate.m_name == display) {
                 m_calls.insert(raw_symbol(candidate.m_decl, candidate.m_name));
                 return symbol_of(candidate.m_decl, candidate.m_name);
+            }
+            // the poll of an async fn of this module: `<fn>#poll`
+            if (candidate.m_lowered && candidate.m_async && candidate.m_decl == callee && display == candidate.m_name + "#poll") {
+                m_calls.insert(raw_symbol(candidate.m_decl, display));
+                return symbol_of(candidate.m_decl, display);
             }
         }
         const std::string signature = is_c_variadic(callee) ? variadic_signature(callee, types) : join(types, ", ", std::identity{});
@@ -1091,11 +1184,23 @@ private:
 
         m_builds_in_place = !fn.m_is_lambda && fn.m_ctor_self != mir::NO_LOCAL && is_pinned_ctor(fn.m_decl, fn.m_return);
         std::string params = fn.m_is_lambda ? "ptr %env" : m_builds_in_place ? "ptr sret(" + type(fn.m_return) + ") %self.out" : "";
-        for (size_t i = 0; i < fn.m_param_count; ++i) {
-            params += (params.empty() ? "" : ", ") + type(fn.m_locals[i].m_type) + " %p" + std::to_string(i);
+        if (fn.m_async) {
+            params = "ptr %frame, ptr %cx";   // the poll: the parameters are in the frame already
+        } else {
+            for (size_t i = 0; i < fn.m_param_count; ++i) {
+                params += (params.empty() ? "" : ", ") + type(fn.m_locals[i].m_type) + " %p" + std::to_string(i);
+            }
         }
         const std::string ret = is_void(fn.m_return) || m_builds_in_place ? "void" : type(fn.m_return);
-        const std::string symbol = symbol_of(fn.m_decl, fn.m_name);
+        const std::string symbol = symbol_of(fn.m_decl, fn.m_async ? fn.m_name + "#poll" : fn.m_name);
+        std::vector<mir::LocalId> in_frame;
+        std::string frame;
+        if (fn.m_async) {
+            in_frame = frame_locals(fn);
+            const std::string builder = frame_builder(fn);
+            frame = builder.empty() ? std::string{} : "%" + quoted("frame." + raw_symbol(fn.m_decl, fn.m_name));
+            m_frame_builders += builder;
+        }
 
         for (size_t b = 0; b < fn.m_blocks.size(); ++b) {
             m_body += block_label(static_cast<mir::BlockId>(b)) + ":\n";
@@ -1116,13 +1221,21 @@ private:
                 line(local_slot(id) + " = load ptr, ptr " + at);
             } else if (m_builds_in_place && id == fn.m_ctor_self) {
                 line(local_slot(id) + " = getelementptr inbounds i8, ptr %self.out, i64 0");   // `self` is the caller's place
+            } else if (fn.m_async && id != fn.m_cx && !frame.empty()) {
+                // a local of an async fn lives in its frame, so it keeps its value from one poll to the next
+                const auto field = std::ranges::find(in_frame, id) - in_frame.begin();
+                line(local_slot(id) + " = getelementptr inbounds " + frame + ", ptr %frame, i32 0, i32 " + std::to_string(field));
             } else {
                 line(local_slot(id) + " = alloca " + type(fn.m_locals[i].m_type));
             }
         }
         m_body += m_entry_allocas;
-        for (size_t i = 0; i < fn.m_param_count; ++i) {
-            line("store " + type(fn.m_locals[i].m_type) + " %p" + std::to_string(i) + ", ptr " + local_slot(static_cast<mir::LocalId>(i)));
+        if (fn.m_async) {
+            if (fn.m_cx != mir::NO_LOCAL) line("store ptr %cx, ptr " + local_slot(fn.m_cx));
+        } else {
+            for (size_t i = 0; i < fn.m_param_count; ++i) {
+                line("store " + type(fn.m_locals[i].m_type) + " %p" + std::to_string(i) + ", ptr " + local_slot(static_cast<mir::LocalId>(i)));
+            }
         }
         line("br label %" + block_label(0));
         m_body += blocks;

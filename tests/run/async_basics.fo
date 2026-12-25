@@ -1,0 +1,51 @@
+/*
+   Run test: async fn and await (design-async.md 4.1). Frames nested three deep, a hand-written future that is pending before it is
+   ready, await inside a loop, locals (a String among them) kept across awaits, async fns that give nothing, generic inference of
+   blockOn<T, F: Future<T>> from a frame and from a class, and the exact number of polls.
+*/
+// expect-exit: 0
+
+#import @std:core;
+#import @std:async;
+var POLLS: i32 = 0;
+var LOG: i32 = 0;
+class Yield: Future<i32> {
+    pub left: i32;
+    pub value: i32;
+    pub fn poll(this &self, cx: &Context) -> Poll<i32> {
+        POLLS = POLLS + 1;
+        if self.left == 0 { return Poll::Ready(self.value); }
+        self.left = self.left - 1;
+        cx.waker.wake();
+        return Poll::Pending;
+    }
+}
+fn yields(times: i32, value: i32) -> Yield { return Yield { .left = times, .value = value }; }
+async fn leaf(n: i32) -> i32 { return await yields(2, n); }
+async fn middle(n: i32) -> i32 {
+    var total = 0;
+    var i = 0;
+    while i < n {
+        total = total + await leaf(i);     // a local kept across awaits, inside a loop
+        i = i + 1;
+    }
+    return total;
+}
+async fn note(x: i32) { LOG = LOG * 10 + x; await yields(1, 0); }
+async fn top() -> i32 {
+    await note(1);
+    var s = String::fromView("abc");
+    var m = await middle(4);             // 0+1+2+3
+    await note(2);
+    return m * 100 + s.len() as i32;
+}
+fn main() -> i32 {
+    if blockOn(top()) != 603 { return 1; }
+    if LOG != 12 { return 2; }
+    if POLLS != 4 * 3 + 2 * 2 { return 3; }
+    if blockOn(yields(3, 9)) != 9 { return 4; }   // a hand-written future on its own
+    var f = leaf(5);                              // building a frame runs nothing
+    if POLLS != 4 * 3 + 2 * 2 + 4 { return 5; }
+    if blockOn(f) != 5 { return 6; }
+    return 0;
+}

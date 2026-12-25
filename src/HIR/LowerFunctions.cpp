@@ -337,7 +337,6 @@ void Lowerer::lower_pending_lambda(const PendingLambda& pending) {
 }
 
 void Lowerer::lower_body(const FunctionDeclNode* decl, const ClassDeclNode* owner, SymbolID owner_name, const Instantiation* instantiation) {
-    if (decl->m_is_async) fail("async functions (state machine lowering is not implemented)", decl->m_span);
     if (instantiation == nullptr) {
         if (!decl->m_type_params.empty()) fail("generic function lowered without type arguments", decl->m_span);
         if (owner != nullptr && !owner->m_type_params.empty()) fail("method of a generic type lowered without type arguments", decl->m_span);
@@ -380,6 +379,21 @@ void Lowerer::lower_body(const FunctionDeclNode* decl, const ClassDeclNode* owne
         declare(param.m_name, type, true, true);
     }
     m_fn->m_param_count = m_fn->m_locals.size();
+    if (decl->m_is_async) {
+        // the frame's own variables: what this poll was given, and where it stopped
+        m_fn->m_async = true;
+        m_fn->m_unit = unit_type();
+        m_fn->m_bool = simple(TypeKind::Bool);
+        m_fn->m_poll = poll_type(m_fn->m_return, decl->m_span);
+        const EnumDeclNode* poll = m_pass0->find_enum(StringInterner::get().intern("Poll"));
+        for (size_t v = 0; v < poll->m_variants.size(); ++v) {
+            if (name_of(poll->m_variants[v].m_name) == "Ready") m_fn->m_ready = v;
+            if (name_of(poll->m_variants[v].m_name) == "Pending") m_fn->m_pending = v;
+        }
+        const TypeId context = named_in_scope(StringInterner::get().intern("Context"));
+        m_fn->m_cx = declare(StringInterner::get().intern("<cx>"), view(TypeKind::Reference, false, context), false, false);
+        m_fn->m_state = declare(StringInterner::get().intern("<state>"), prim("u32"), true, false);
+    }
     if (decl->m_is_ctor) {
         // A constructor fills the object `self` field by field (the checker proved that every field is set) and hands it back.
         TypeId self_type = instantiation != nullptr ? instantiation->m_self : NO_TYPE;
