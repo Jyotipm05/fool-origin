@@ -181,6 +181,7 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
     } else if (const auto* lit = dynamic_cast<const StructLiteralExpr*>(expr)) {
         check_struct_literal(lit);
     } else if (const auto* unary = dynamic_cast<const UnaryExpr*>(expr)) {
+        if (unary->m_op == TokenKind::KwAwait) m_awaited = unary->m_operand;   // `await scope(...)`: the scope call is awaited in place
         check_expression(unary->m_operand);
         if (unary->m_op == TokenKind::KwAwait) {
             if (m_current_fn == nullptr || !m_current_fn->m_is_async) {
@@ -1329,12 +1330,16 @@ std::string TypeCheckerPass2::borrow_in(const StaticType& type, const std::strin
 
 void TypeCheckerPass2::check_spawn_borrow(const CallExpr* call) {
     const FunctionDeclNode* spawner = resolve_callee(call);
-    if (spawner == nullptr || call->m_args.empty()) return;
+    if (spawner == nullptr || spawner->m_module == INVALID_SYMBOL_ID || !name_of(spawner->m_module).contains("async")) return;
     const std::string spawner_name = name_of(spawner->m_name);
-    if ((spawner_name != "spawnLocal" && spawner_name != "spawn") || spawner->m_module == INVALID_SYMBOL_ID ||
-        !name_of(spawner->m_module).contains("async")) {
+    if (spawner_name == "scope" && spawner->m_receiver.m_kind == ReceiverKind::None && m_awaited != call) {
+        // its children may borrow this function's locals: the scope must finish (or be dropped) before they go
+        m_diag.error(call->m_span, "a 'scope(...)' must be awaited where it is written ('await scope(...)'): its children may borrow from this "
+                                   "function, so the scope cannot be kept or passed on");
         return;
     }
+    // `s.spawn(...)` of a Scope may borrow: the scope ends before what it borrows
+    if ((spawner_name != "spawnLocal" && spawner_name != "spawn") || spawner->m_receiver.m_kind != ReceiverKind::None || call->m_args.empty()) return;
     const ExprNode* future = call->m_args[0].m_expr;
     const std::string hint = ": the task may outlive what it points at; pass an owned value (a String, a Vec) or use 'scope' (see docs/workarounds.md)";
     // `spawnLocal(work(a, b))`: the arguments become the frame's parameters

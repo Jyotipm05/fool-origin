@@ -164,6 +164,7 @@ class TypeCheckerPass2 {
     bool m_strict_types{false};
     bool m_warn_shadow{false};
     CheckLevels m_checks;   ///< levels of the checks that can be turned down (design-async.md 6.3)
+    const ExprNode* m_awaited{nullptr};   ///< the operand of the `await` being checked
     std::unordered_map<const ExprNode*, StaticType> m_expr_types;     ///< inferred type of every expression checked
     std::unordered_map<const TypeNode*, StaticType> m_computed_types; ///< `@type_of(...)` / `@ref_type_of(...)` checked with the names in scope
     std::vector<ResolvedCall> m_resolved_calls;                       ///< in the order the calls were checked

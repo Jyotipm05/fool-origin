@@ -1,0 +1,20 @@
+/* A scope's children may borrow from the parent, so a 'scope(...)' must be awaited where it is written (design-async.md 6.2). */
+
+#import @std:core;
+#import @std:async;
+
+async fn add(total: &i32, n: i32) -> i32 { *total = *total + n; return n; }
+
+async fn kept() -> i32 {
+    var total: i32 = 0;
+    var s = scope((s: &Scope) capture=[total] { s.spawn(add(&total, 1)); });   // expect-error: a 'scope(...)' must be awaited where it is written
+    return 0;
+}
+
+async fn fine() -> i32 {
+    var total: i32 = 0;
+    await scope((s: &Scope) capture=[total] { s.spawn(add(&total, 1)); });   // borrowing inside a scope is allowed
+    return total;
+}
+
+fn main() -> i32 { return blockOn(fine()); }
