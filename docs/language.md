@@ -1126,10 +1126,14 @@ fn main() -> i32 {
 - A spawned task must not borrow from its caller: `spawnLocal(work(&local))` is an error, because the task may outlive the
   local. Move owned values in; literals and globals are fine. The check can be turned down (`--check-level spawn-borrow=warn`,
   `--unchecked`, or `[checks] spawn_borrow = "warn"` in `fool.toml`); see [workarounds.md](workarounds.md).
+- Children that need to borrow go in a `scope`: `await scope((s: &Scope) capture=[total] { s.spawn(add(&total, 1)); });`.
+  The lambda runs at once to add the children; the scope polls them itself, on the current thread, and is ready when all have
+  finished. A `scope(...)` must be awaited where it is written, so it cannot outlive what its children borrow; dropping it
+  cancels the children.
 - An async fn of another module is compiled again in each module that calls it (as a private copy), so its frame can sit inside
   the caller's.
 - The design, runtimes and thread pools to come, and the safety checks are in [design-async.md](design-async.md).
-- Not yet: recursion (box the call), async methods and lambdas, `scope`, I/O, threads (`spawn`, `Sendable`). A task waits by
+- Not yet: recursion (box the call), async methods and lambdas, I/O, threads (`spawn`, `Sendable`). A task waits by
   being polled again each round (no per-task wakers yet).
 
 ### Receivers

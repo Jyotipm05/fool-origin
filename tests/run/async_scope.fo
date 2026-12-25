@@ -1,0 +1,57 @@
+/*
+   Run test: scope (design-async.md 6.2). Children borrow the parent's locals (a total, a Vec), run at the same time, and the
+   scope is ready when all have finished; dropping a parent that waits on its scope drops the children it still holds.
+*/
+// expect-exit: 0
+#import @std:core;
+#import @std:async;
+#import @std:time;
+var DROPS: i32 = 0;
+class Noisy {
+    pub n: i32;
+    pub ctor make(this &out self, n: i32) { self.n = n; }
+    dtor(this &self) { DROPS = DROPS + self.n; }
+}
+async fn add(total: &i32, n: i32, ms: i64) -> i32 {
+    await sleep(Duration::ms(ms));
+    *total = *total + n;
+    return n;
+}
+async fn hold(keep: Noisy, total: &i32) -> i32 {
+    await sleep(Duration::secs(3600));
+    return keep.n;
+}
+async fn sum(values: &Vec<i32>) -> i32 {
+    var total: i32 = 0;
+    const start = Instant::now();
+    await scope((s: &Scope) capture=[total, values] {
+        for (&const v in *values) { s.spawn(add(&total, *v, 200)); }
+    });
+    if start.elapsed().asMillis() > 550 { return -1; }   // the children overlap: three 200 ms waits, not 600 ms one after another
+    return total;
+}
+async fn app() -> i32 {
+    var values: Vec<i32> = {};
+    values.push(1); values.push(2); values.push(3);
+    if await sum(&values) != 6 { return 1; }
+    return 0;
+}
+async fn cancelled() -> i32 {
+    var total: i32 = 0;
+    await scope((s: &Scope) capture=[total] { s.spawn(hold(Noisy::make(5), &total)); });
+    return 0;
+}
+fn pollOnce<T, F: Future<T>>(f: &F) -> bool {
+    var cx = Context { .waker = Waker { .data = 0 as *u8, .vtable = 0 as *WakerVTable }, .budget = 0, .ext = 0 as *u8 };
+    match f.poll(&cx) {
+        Poll::Ready(v) => { return true; }
+        Poll::Pending => { return false; }
+    }
+}
+fn main() -> i32 {
+    const r = blockOn(app());
+    if r != 0 { return r; }
+    { var c = cancelled(); if pollOnce(&c) { return 2; } }
+    if DROPS != 5 { return 3; }   // dropping the parent dropped its child
+    return 0;
+}

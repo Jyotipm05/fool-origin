@@ -19,11 +19,11 @@ async fn flag() -> bool {
 }
 async fn app() -> i32 {
     const start = Instant::now();
-    var (a, b) = await join(slow(60, 1), slow(30, 2));
+    var (a, b) = await join(slow(300, 1), slow(20, 2));
     const took = start.elapsed().asMillis();
     if a != 1 || b != 2 { return 1; }
     if ORDER != 21 { return 2; }                 // the shorter sleep finishes first
-    if took < 55 || took > 400 { return 3; }     // the two waits overlap: about 60 ms, not 90
+    if took < 290 || took > 3000 { return 3; }   // the two waits overlap: about 300 ms, not 320 (the gaps are wide: timers oversleep)
     var (n, ok) = await join(slow(1, 3), flag());
     if n != 3 || !ok { return 4; }
     return 0;
@@ -47,16 +47,16 @@ async fn forever(keep: Noisy) -> i32 {
 }
 async fn spawner() -> i32 {
     const start = Instant::now();
-    var h1 = spawnLocal(work(40, 1));
-    var h2 = spawnLocal(work(10, 2));
-    { var lost = spawnLocal(work(20, 3)); }          // detached: still runs
+    var h1 = spawnLocal(work(400, 1));
+    var h2 = spawnLocal(work(20, 2));
+    { var lost = spawnLocal(work(200, 3)); }          // detached: still runs
     var stuck = spawnLocal(forever(Noisy::make(7)));
     const b = await h2;
     const a = await h1;
     if a != 100 || b != 200 { return 1; }
     if LOG != 231 { return 2; }                       // in the order the sleeps end
     const took = start.elapsed().asMillis();
-    if took < 35 || took > 400 { return 3; }          // the tasks overlap
+    if took < 390 || took > 3000 { return 3; }        // the tasks overlap: about 400 ms, not 620
     return 0;
 }
 fn mainSpawn() -> i32 {

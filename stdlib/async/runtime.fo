@@ -62,3 +62,18 @@ pub class JoinHandle<T>: Future<T> {
 /// Runs `future` as a task of its own on this thread, beside the one that spawned it (inside `blockOn`). The tasks that have not
 /// finished when `blockOn` returns are cancelled: their futures are dropped.
 pub fn spawnLocal<T, F: Future<T>>(future: F) -> JoinHandle<T>;
+
+/// Child tasks that may borrow from the task that awaits the scope (design-async.md 6.2). The children live in the scope and are
+/// polled by it, on the parent's thread; the scope is ready once every child has finished. Dropping it cancels the children first.
+pub class Scope: Future<bool> {
+    children: *TaskHeader;
+    pub ctor make(this &out self);
+    /// Adds a child; it starts when the scope is awaited. Its value is dropped: give results back through a reference.
+    pub fn spawn<T, F: Future<T>>(this &self, future: F);
+    pub fn poll(this &self, cx: &Context) -> Poll<bool>;
+    dtor(this &self);
+}
+
+/// `await scope((s: &Scope) capture=[...] { s.spawn(work(&data)); })`: runs `body` now to add the children, then waits for all of
+/// them. A `scope(...)` call must be awaited where it is written, so the children cannot outlive what they borrow.
+pub fn scope(body: fn(&Scope)) -> Scope;

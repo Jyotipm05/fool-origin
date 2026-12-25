@@ -192,3 +192,53 @@ fn cancel_tasks() {
         task = next;
     }
 }
+
+impl Scope {
+    ctor make() { self.children = 0 as *TaskHeader; }
+    fn spawn<T, F: Future<T>>(future: F) {
+        const cell = Heap<TaskCell<T, F>>::allocate(1);
+        @ptr_write(&(*cell).future, future);
+        @ptr_write(&(*cell).result, Poll::Pending);
+        const header = Heap<TaskHeader>::allocate(1);
+        @ptr_write(header, TaskHeader {
+            .next = self.children, .cell = @reinterpret_cast<*u8>(cell), .step = TaskCell<T, F>::step,
+            .cancel = TaskCell<T, F>::cancel, .free = TaskCell<T, F>::free, .finished = false, .detached = true });
+        self.children = header;
+    }
+    fn poll(this &self, cx: &Context) -> Poll<bool> {
+        var task = self.children;
+        var kept = 0 as *TaskHeader;
+        while task != 0 as *TaskHeader {
+            const next = (*task).next;
+            const step = (*task).step;
+            if step((*task).cell, cx) {
+                release_task(task);
+            } else {
+                (*task).next = kept;
+                kept = task;
+            }
+            task = next;
+        }
+        self.children = kept;
+        if kept == 0 as *TaskHeader { return Poll::Ready(true); }
+        return Poll::Pending;
+    }
+    dtor() {
+        // cancelled (or done): the children still there are dropped before the scope, and before what they borrow
+        var task = self.children;
+        self.children = 0 as *TaskHeader;
+        while task != 0 as *TaskHeader {
+            const next = (*task).next;
+            const cancel = (*task).cancel;
+            cancel((*task).cell);
+            release_task(task);
+            task = next;
+        }
+    }
+}
+
+fn scope(body: fn(&Scope)) -> Scope {
+    var s = Scope::make();
+    body(&s);
+    return s;
+}
