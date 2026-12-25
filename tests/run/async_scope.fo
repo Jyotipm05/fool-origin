@@ -41,8 +41,11 @@ async fn cancelled() -> i32 {
     await scope((s: &Scope) capture=[total] { s.spawn(hold(Noisy::make(5), &total)); });
     return 0;
 }
+fn wakeNothing(data: *u8) {}
+fn cloneSame(data: *u8) -> *u8 { return data; }
+var QUIET: WakerVTable = WakerVTable { .wake = wakeNothing, .clone = cloneSame, .drop = wakeNothing };
 fn pollOnce<T, F: Future<T>>(f: &F) -> bool {
-    var cx = Context { .waker = Waker { .data = 0 as *u8, .vtable = 0 as *WakerVTable }, .budget = 0, .ext = 0 as *u8 };
+    var cx = Context { .waker = Waker { .data = 0 as *u8, .vtable = &QUIET }, .budget = 0, .ext = 0 as *u8 };
     match f.poll(&cx) {
         Poll::Ready(v) => { return true; }
         Poll::Pending => { return false; }

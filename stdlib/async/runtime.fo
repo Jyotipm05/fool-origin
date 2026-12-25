@@ -1,6 +1,7 @@
-// The simplest runtime: `blockOn` runs one future on the current thread until it is ready (design-async.md 3.1). Its waker only
-// records that the task was woken. Timers are kept by the runtime: a waiting `sleep` tells it how long, and when nothing was woken
-// the thread sleeps until the nearest deadline (no reactor for I/O yet).
+// The local runtime: `blockOn` runs a future, and the tasks it spawns, on the current thread (design-async.md 3.1). Each task has
+// its own waker, and a round polls only what was woken: a finished task wakes the one awaiting its handle, an expired timer the one
+// waiting on it. When nothing is woken the thread sleeps until the nearest timer; with no timer either, everything is polled again
+// (a future may return Pending without waking anyone: an extra poll is allowed). No reactor for I/O yet.
 
 #import future;
 #import @std:time;
@@ -14,8 +15,18 @@ pub async fn sleep(d: Duration);
 /// A future that is ready at `deadline`; `sleep` awaits one.
 pub class Timer: Future<bool> {
     deadline: Instant;
-    pub static fn after(d: Duration) -> Timer;
+    entry: *TimerEntry;   // its place in the runtime's list while it waits; null otherwise
+    pub ctor after(this &out self, d: Duration);
     pub fn poll(this &self, cx: &Context) -> Poll<bool>;
+    dtor(this &self);
+}
+
+/// A timer that is waiting: the runtime wakes `waker` once `deadline` has passed.
+pub struct TimerEntry {
+    pub deadline: Instant;
+    pub waker: Waker;
+    pub next: *TimerEntry;
+    pub prev: *TimerEntry;
 }
 
 /// Both futures at once, in the frame of the task that awaits it: ready with both values once both are ready.
@@ -38,6 +49,9 @@ pub struct TaskHeader {
     pub free: fn(*u8);                     // drops a result nobody took and frees the cell
     pub finished: bool;
     pub detached: bool;                    // its JoinHandle was dropped
+    pub woken: bool;                       // to be polled in the next round
+    pub joiner: Waker;                     // the task awaiting its handle (when has_joiner)
+    pub has_joiner: bool;
 }
 
 /// A spawned task's future and, once it is done, its value.
