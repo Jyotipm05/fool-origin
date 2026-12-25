@@ -487,8 +487,10 @@ follow later, since the self-hosted compiler is built on enums and `match`, not 
   compiled as private copies in each caller's module (instead of frame layouts in the BMI), a generic class's static function as
   a value (`Holder<T>::run`), and the spawn-borrow check with `--check-level`, `--unchecked`, `--show-unchecked` and `[checks]`
   (`tests/run/async_cancel`, `tests/run/async_runtime`, `tests/negative/spawn_borrow`). `scope` followed (children polled by
-  the scope; an unawaited `scope(...)` is an error; `tests/run/async_scope`, `tests/negative/scope_errors`). Next: per-task
-  wakers, async methods and lambdas, then the IOCP reactor and the thread pool.
+  the scope; an unawaited `scope(...)` is an error; `tests/run/async_scope`, `tests/negative/scope_errors`). Then smaller frames
+  (only values live across a suspension, or whose address may be used after one, are kept: `sleep` 15 fields to 3) and one
+  `switch` on the state to start each poll. Next: per-task wakers, async methods and lambdas, then the IOCP reactor and the
+  thread pool.
 - **P2** HIR for reflection intrinsics, and generic functions used as values.
 - **P2** Dynamic linking: `--shared`, `[link] kind = "shared"`, `@export` with a C ABI, loading libraries at run time.
 - **P3** Hot reloading on top of dynamic linking.
