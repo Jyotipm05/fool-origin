@@ -467,9 +467,23 @@ private:
                     error(e.m_span, "'@drop_in_place' is a statement of its own");
                 }
                 break;
-            case ExprKind::Await:
+            case ExprKind::Await: {
                 eval(*e.m_operands[0], true);   // the future moves into the frame's hidden variable; the poll only borrows it there
+                // Dropping the frame while it waits here is leaving the function at this point: everything alive in its scopes is
+                // dropped, and the future being awaited too.
+                std::vector<Stmt> cancel;
+                drop_scopes(cancel, 0, e.m_span);
+                if (m_dry == 0) {
+                    const LocalId held = e.m_local;
+                    const TypeId held_type = m_fn.m_locals[held].m_type;
+                    glue(cancel, [&]() { return local_expr(held, e.m_span); }, held_type, e.m_span);
+                    e.m_cancel = std::move(cancel);
+                    std::vector<Stmt> finish;
+                    glue(finish, [&]() { return local_expr(held, e.m_span); }, held_type, e.m_span);
+                    e.m_finish = std::move(finish);
+                }
                 return;
+            }
             default: break;
         }
         for (ExprPtr& operand : e.m_operands) eval(*operand, true);
@@ -526,6 +540,16 @@ private:
             branch.m_body.push_back(let_stmt(value, std::move(unwrap), span));
             glue(branch.m_body, [&, value]() { return local_expr(value, span); }, inner, span);
             out.push_back(std::move(branch));
+            return;
+        } else if (shape.m_kind == TypeKind::Frame) {
+            // an async fn's frame: its drop function drops what the frame holds in the state it stopped in
+            ExprPtr address = make(ExprKind::AddrOf, ref_to(type), span);
+            address->m_operands.push_back(place());
+            ExprPtr drop = make(ExprKind::Call, simple(TypeKind::Void), span);
+            drop->m_text = name_of(shape.m_name);
+            drop->m_op = TokenKind::KwAsync;   // marks the drop of a frame: `<fn>#drop(&frame)`
+            drop->m_operands.push_back(std::move(address));
+            out.push_back(expr_stmt(std::move(drop), span));
             return;
         } else if (shape.m_kind == TypeKind::Tuple) {
             // each element that needs it, in written order
@@ -642,6 +666,12 @@ private:
         m_scopes.emplace_back();
         for (LocalId id = 0; id < m_fn.m_param_count && id < m_fn.m_locals.size(); ++id) {
             if (m_fn.m_locals[id].m_is_param) declare_local(id, State::Init, m_fn.m_reason_span, prefix);
+        }
+        if (m_fn.m_async) {
+            // a frame dropped before its first poll holds only its parameters
+            std::vector<Stmt> start;
+            drop_scopes(start, 0, m_fn.m_reason_span);
+            if (m_dry == 0) m_fn.m_cancel_start = std::move(start);
         }
         m_scopes.emplace_back();
         std::vector<Stmt> out = std::move(prefix);

@@ -194,6 +194,27 @@ std::optional<int> parse_options(const int argc, char** argv, Options& options) 
             options.m_expand = true;
         } else if (arg == "--warn-shadow") {
             options.m_warn_shadow = true;
+        } else if (arg == "--check-level" && i + 1 < argc) {
+            // `--check-level spawn-borrow=warn,sendable=off`
+            std::string_view list = argv[++i];
+            while (!list.empty()) {
+                const size_t comma = list.find(',');
+                const std::string_view item = list.substr(0, comma);
+                list = comma == std::string_view::npos ? std::string_view{} : list.substr(comma + 1);
+                const size_t equals = item.find('=');
+                const std::string_view name = item.substr(0, equals);
+                const std::optional<fool::CheckLevel> level = equals == std::string_view::npos ? std::nullopt : fool::CheckLevels::parse(item.substr(equals + 1));
+                if (!fool::CheckLevels::known(name) || !level.has_value()) {
+                    std::cerr << "foolc: --check-level takes name=level pairs, separated by commas: the names are spawn-borrow, sendable, "
+                                 "shareable and await-lock, the levels error, warn and off (not '" << item << "')\n";
+                    return 2;
+                }
+                options.m_checks.set(std::string(name), *level);
+            }
+        } else if (arg == "--unchecked") {
+            for (const std::string_view name : fool::CheckLevels::NAMES) options.m_checks.set(std::string(name), fool::CheckLevel::Off);
+        } else if (arg == "--show-unchecked") {
+            options.m_checks.m_show_unchecked = true;
         } else if (arg == "-Werror") {
             options.m_werror = true;
         } else if (arg == "--cache") {

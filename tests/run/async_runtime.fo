@@ -1,0 +1,97 @@
+/*
+   Run test: the local runtime (design-async.md 3.1): join runs two futures at once, sleep waits without blocking (timers kept by
+   blockOn), spawnLocal runs tasks beside the one that spawned them, a dropped JoinHandle detaches its task, and blockOn cancels the
+   tasks still running when it returns. Also a generic class's static function taken as a value (how tasks of many types share a queue).
+*/
+// expect-exit: 0
+#import @std:core;
+#import @std:async;
+#import @std:time;
+var ORDER: i32 = 0;
+async fn slow(ms: i64, tag: i32) -> i32 {
+    await sleep(Duration::ms(ms));
+    ORDER = ORDER * 10 + tag;
+    return tag;
+}
+async fn flag() -> bool {
+    await sleep(Duration::ms(5));
+    return true;
+}
+async fn app() -> i32 {
+    const start = Instant::now();
+    var (a, b) = await join(slow(60, 1), slow(30, 2));
+    const took = start.elapsed().asMillis();
+    if a != 1 || b != 2 { return 1; }
+    if ORDER != 21 { return 2; }                 // the shorter sleep finishes first
+    if took < 55 || took > 400 { return 3; }     // the two waits overlap: about 60 ms, not 90
+    var (n, ok) = await join(slow(1, 3), flag());
+    if n != 3 || !ok { return 4; }
+    return 0;
+}
+
+var LOG: i32 = 0;
+var DROPS: i32 = 0;
+class Noisy {
+    pub n: i32;
+    pub ctor make(this &out self, n: i32) { self.n = n; }
+    dtor(this &self) { DROPS = DROPS + self.n; }
+}
+async fn work(ms: i64, tag: i32) -> i32 {
+    await sleep(Duration::ms(ms));
+    LOG = LOG * 10 + tag;
+    return tag * 100;
+}
+async fn forever(keep: Noisy) -> i32 {
+    await sleep(Duration::secs(3600));
+    return keep.n;
+}
+async fn spawner() -> i32 {
+    const start = Instant::now();
+    var h1 = spawnLocal(work(40, 1));
+    var h2 = spawnLocal(work(10, 2));
+    { var lost = spawnLocal(work(20, 3)); }          // detached: still runs
+    var stuck = spawnLocal(forever(Noisy::make(7)));
+    const b = await h2;
+    const a = await h1;
+    if a != 100 || b != 200 { return 1; }
+    if LOG != 231 { return 2; }                       // in the order the sleeps end
+    const took = start.elapsed().asMillis();
+    if took < 35 || took > 400 { return 3; }          // the tasks overlap
+    return 0;
+}
+fn mainSpawn() -> i32 {
+    const r = blockOn(spawner());
+    if r != 0 { return r; }
+    if DROPS != 7 { return 4; }                       // the unfinished task was cancelled when blockOn returned
+    return 0;
+}
+struct Erased { pub data: *u8; pub run: fn(*u8) -> i64; }
+class Holder<T> {
+    pub value: T;
+    pub extra: i64;
+    pub static fn run(data: *u8) -> i64 {
+        const typed = @reinterpret_cast<*Holder<T>>(data);
+        return (*typed).extra + @size_of<T>() as i64;
+    }
+}
+fn erase<T>(h: *Holder<T>) -> Erased {
+    return Erased { .data = @reinterpret_cast<*u8>(h), .run = Holder<T>::run };
+}
+fn erased() -> i32 {
+    var a = Holder<i64> { .value = 1, .extra = 10 };
+    var b = Holder<u8> { .value = 1, .extra = 20 };
+    var x = erase(&a);
+    var y = erase(&b);
+    const f = x.run;
+    const g = y.run;
+    if f(x.data) + g(y.data) != 39 { return 1; }
+    return 0;
+}
+fn main() -> i32 {
+    const joined = blockOn(app());
+    if joined != 0 { return joined; }
+    const spawned = mainSpawn();
+    if spawned != 0 { return 10 + spawned; }
+    if erased() != 0 { return 20; }
+    return 0;
+}

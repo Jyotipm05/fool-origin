@@ -1116,11 +1116,21 @@ fn main() -> i32 {
 - Calling an async fn and dropping the result is an error (`fetch(4);`): nothing would run. Keep the future or await it.
 - A future is moved, never copied (once polled it may point into itself). Its size is known at compile time, and an awaited
   future is stored inside the awaiting one's frame, so a chain of awaits is one block of memory with no allocation.
-- `@std:async` gives `Future<T>`, `Poll<T>`, `Context`, `Waker` and `blockOn<T, F: Future<T>>(future: F) -> T`. The design,
-  runtimes and thread pools to come, and the safety checks are in [design-async.md](design-async.md).
-- Not yet: async fns of another module awaited from this one (their frame layout is not in the BMI yet), recursion (box the call),
-  dropping a future half-way also drops what its frame holds (today those values leak), async methods and lambdas, timers, I/O,
-  `spawn`, `join`.
+- Dropping a future that has not finished cancels it: what its frame holds where it stopped (the locals alive at that `await`,
+  the future it waits on, its parameters if it never ran) is dropped, once.
+- `@std:async` gives `Future<T>`, `Poll<T>`, `Context`, `Waker` and a runtime on the current thread:
+  `blockOn<T, F: Future<T>>(future: F) -> T` runs a future to its end; `await join(a, b)` runs two futures at once and gives
+  both values as a tuple (`var (x, y) = await join(f(), g());`); `await sleep(Duration::ms(50))` waits without blocking the
+  thread; `spawnLocal(future)` runs a task beside the current one and gives a `JoinHandle<T>` to await (dropping the handle
+  detaches the task; the tasks still running when `blockOn` returns are cancelled).
+- A spawned task must not borrow from its caller: `spawnLocal(work(&local))` is an error, because the task may outlive the
+  local. Move owned values in; literals and globals are fine. The check can be turned down (`--check-level spawn-borrow=warn`,
+  `--unchecked`, or `[checks] spawn_borrow = "warn"` in `fool.toml`); see [workarounds.md](workarounds.md).
+- An async fn of another module is compiled again in each module that calls it (as a private copy), so its frame can sit inside
+  the caller's.
+- The design, runtimes and thread pools to come, and the safety checks are in [design-async.md](design-async.md).
+- Not yet: recursion (box the call), async methods and lambdas, `scope`, I/O, threads (`spawn`, `Sendable`). A task waits by
+  being polled again each round (no per-task wakers yet).
 
 ### Receivers
 

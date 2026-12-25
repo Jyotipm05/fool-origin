@@ -314,6 +314,7 @@ private:
     [[nodiscard]] TypeId frame_type(const std::string& name, TypeId output, const FunctionDeclNode* decl);
     [[nodiscard]] TypeId poll_type(TypeId output, SourceSpan span);   ///< `Poll<output>` (`Poll<()>` for void)
     ExprPtr lower_await(const UnaryExpr* unary);
+    ExprPtr lower_static_function_value(const PathExpr* path);   ///< `Holder<T>::run` as a value; null when the path is not one
     [[nodiscard]] TypeId bool_type() { return simple(TypeKind::Bool); }
     [[nodiscard]] TypeId void_type() { return simple(TypeKind::Void); }
 

@@ -146,6 +146,7 @@ struct Manifest {
     std::vector<std::string> m_allow_package_steps;      ///< `[build] allow_package_steps`: packages whose steps may run; `*`: all
     unsigned m_jobs{0};                                  ///< `[build] jobs`: steps run at the same time at most; 0: not set
     LinkConfig m_link;                                   ///< `[link]`
+    CheckLevels m_checks;                                ///< `[checks]`: levels for this package's own code (design-async.md 6.3)
     std::vector<std::pair<std::string, LinkConfig>> m_link_by_os;   ///< `[link.linux]`, `[link.windows]`, ...
 
     // 2. Member functions

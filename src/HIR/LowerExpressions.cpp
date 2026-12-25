@@ -186,6 +186,7 @@ ExprPtr Lowerer::lower_expr(const ExprNode* e, TypeId expected) {
         if (const VarDeclNode* global = m_pass0->find_namespace_global({path->m_segments.begin(), path->m_segments.end()}, current_namespace())) {
             return lower_global(global, e->m_span);
         }
+        if (ExprPtr function = lower_static_function_value(path)) return function;
         fail("qualified paths other than enum variants and namespace constants (not lowerable yet)", e->m_span);
     }
     fail("unsupported expression", e->m_span);
@@ -427,6 +428,42 @@ TypeId Lowerer::function_type_of(const FunctionDeclNode* decl) {
     for (const ParameterDecl& param : decl->m_params) type.m_params.push_back(lower_type(param.m_type));
     type.m_inner = lower_type(decl->m_return_type);
     return intern(std::move(type));
+}
+
+ExprPtr Lowerer::lower_static_function_value(const PathExpr* path) {
+    // `Type::make` / `Holder<T>::run` as a value: a static function of a class, of one instance when the class is generic (a
+    // function value made in generic code is how a runtime keeps tasks of many future types in one queue)
+    if (path->m_segments.size() != 2) return nullptr;
+    const ClassDeclNode* cls = m_pass0->find_class(path->m_segments[0]);
+    const FunctionDeclNode* declaration = cls != nullptr ? m_pass0->find_method(cls, path->m_segments[1]) : nullptr;
+    if (declaration == nullptr || declaration->m_receiver.m_kind != ReceiverKind::None || declaration->m_is_ctor || declaration->m_is_dtor ||
+        !declaration->m_type_params.empty()) {
+        return nullptr;
+    }
+    const FunctionDeclNode* callee = find_definition(declaration);
+    if (callee == nullptr) callee = declaration;
+    Bindings bindings;
+    std::string display;
+    if (!cls->m_type_params.empty()) {
+        const std::vector<TypeId> args = lower_type_arguments(cls, cls->m_type_params, path->m_generic_args, name_of(cls->m_name), path->m_span);
+        for (size_t k = 0; k < args.size(); ++k) bindings[cls->m_type_params[k].m_name] = args[k];
+        const TypeId self = instance_of(cls, args);
+        display = m_module.m_types.text(self) + "::" + name_of(declaration->m_name);
+        request_instance(callee, cls, bindings, self, display, path->m_span);
+    } else {
+        display = canonical_name(callee, cls);
+    }
+    TypeId type = NO_TYPE;
+    {
+        const ContextScope context(*this, callee);
+        const SubstScope scope(*this, bindings);
+        type = function_type_of(callee);
+    }
+    ExprPtr out = node(ExprKind::FuncRef, type, path->m_span);
+    out->m_callee = callee;
+    out->m_text = display;
+    out->m_name = callee->m_name;
+    return out;
 }
 
 ExprPtr Lowerer::lower_function_value(const FunctionDeclNode* declaration, SourceSpan span) {
@@ -1176,7 +1213,11 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
 
     // Generic callees are instantiated from their definition (its spelling of the type parameters is the one its body uses).
     const FunctionDeclNode* callee = declaration;
-    if (generic_owner || generic_fn) {
+    // An async fn of another module is lowered here too, as an instance: its frame sits inside its caller's, so its layout must be
+    // known in this module (the same symbol in every module that uses it, as a generic's instance).
+    const auto home = m_home.find(declaration);
+    const bool foreign_async = declaration->m_is_async && !generic_owner && !generic_fn && home != m_home.end() && home->second.m_pass0 != m_own.m_pass0;
+    if (generic_owner || generic_fn || foreign_async) {
         callee = find_definition(declaration);
         if (callee == nullptr) fail("definition of generic '" + resolved->m_display + "' has no definition in the module that declares it", call->m_span);
     }
@@ -1364,6 +1405,8 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
             display += ">";
         }
         request_instance(callee, owner, bindings, self_type, display, call->m_span);
+    } else if (foreign_async) {
+        request_instance(callee, owner, {}, NO_TYPE, display, call->m_span);
     }
 
     if (callee->m_is_async) return_type = frame_type(display, return_type, callee);   // the call builds the frame; nothing runs yet
@@ -1640,18 +1683,31 @@ ExprPtr Lowerer::lower_await(const UnaryExpr* unary) {
         const ClassDeclNode* cls = info != nullptr ? info->m_decl : nullptr;
         const FunctionDeclNode* method = cls != nullptr ? m_pass0->find_method(cls, StringInterner::get().intern("poll")) : nullptr;
         if (method == nullptr) fail("'await' of '" + m_module.m_types.text(future_type) + "', which has no 'poll' method", unary->m_span);
-        if (!cls->m_type_params.empty()) fail("'await' of a value of a generic class (its 'poll' is not instantiated here yet)", unary->m_span);
+        const FunctionDeclNode* callee = method;
+        Bindings bindings;
+        std::string display = canonical_name(method, cls);
+        if (!cls->m_type_params.empty()) {
+            // a generic future (`Join2<A, B>`): its poll is instantiated for this instance
+            callee = find_definition(method);
+            if (callee == nullptr) fail("the 'poll' of '" + name_of(cls->m_name) + "' has no definition", unary->m_span);
+            for (size_t k = 0; k < cls->m_type_params.size() && k < info->m_args.size(); ++k) bindings[cls->m_type_params[k].m_name] = info->m_args[k];
+            display = m_module.m_types.text(future_type) + "::" + name_of(method->m_name);
+            request_instance(callee, cls, bindings, future_type, display, unary->m_span);
+        } else if (!method->m_has_body) {
+            if (const FunctionDeclNode* definition = find_definition(method)) callee = definition;
+        }
         TypeId result = NO_TYPE;
         {
-            const ContextScope context(*this, cls);
-            result = lower_type(method->m_return_type);
+            const ContextScope context(*this, callee);
+            const SubstScope scope(*this, bindings);
+            result = lower_type(callee->m_return_type);
         }
         const EnumInfo* poll_info = m_module.find_enum(ty(result));
         if (poll_info == nullptr || poll_info->m_args.size() != 1) fail("the 'poll' of '" + name_of(cls->m_name) + "' must return 'Poll<T>'", unary->m_span);
         output = poll_info->m_args[0];
         poll = node(ExprKind::Call, result, unary->m_span);
-        poll->m_callee = method;
-        poll->m_text = canonical_name(method, cls);
+        poll->m_callee = callee;
+        poll->m_text = display;
         poll->m_name = method->m_name;
         poll->m_operands.push_back(std::move(address));
         poll->m_operands.push_back(local_read(m_fn->m_cx, unary->m_span));

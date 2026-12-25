@@ -163,6 +163,7 @@ class TypeCheckerPass2 {
     bool m_strict_names{false};
     bool m_strict_types{false};
     bool m_warn_shadow{false};
+    CheckLevels m_checks;   ///< levels of the checks that can be turned down (design-async.md 6.3)
     std::unordered_map<const ExprNode*, StaticType> m_expr_types;     ///< inferred type of every expression checked
     std::unordered_map<const TypeNode*, StaticType> m_computed_types; ///< `@type_of(...)` / `@ref_type_of(...)` checked with the names in scope
     std::vector<ResolvedCall> m_resolved_calls;                       ///< in the order the calls were checked
@@ -186,6 +187,20 @@ public:
     void set_strict_types(bool strict) { m_strict_types = strict; }
     /// Opt-in `-Wshadow`: warn when a declaration hides a variable of an enclosing scope or a global.
     void set_warn_shadow(bool enabled) { m_warn_shadow = enabled; }
+    void set_checks(CheckLevels checks) { m_checks = std::move(checks); }
+    void check_spawn_borrow(const CallExpr* call);   ///< design-async.md 6.1: a spawned task must not borrow from its caller
+    /// The path to a borrow inside a value of `type` (`'.name' is a StringView`), empty when it holds none.
+    [[nodiscard]] std::string borrow_in(const StaticType& type, const std::string& path, int depth) const;
+    /// Reports what the named check refuses, at its level: an error, a warning, or (when it is off) a note under --show-unchecked.
+    void report_check(std::string_view check, SourceSpan span, const std::string& message) {
+        switch (m_checks.level(check)) {
+            case CheckLevel::Error: m_diag.error(span, message + " [" + std::string(check) + "]"); break;
+            case CheckLevel::Warn: m_diag.warning(span, message + " [" + std::string(check) + "]"); break;
+            case CheckLevel::Off:
+                if (m_checks.m_show_unchecked) m_diag.note(span, "unchecked (" + std::string(check) + " is off): " + message);
+                break;
+        }
+    }
     /// Checks every active declaration known to the Pass 0 table. Returns true if no errors were reported.
     bool check_module();
     bool check_function(const FunctionDeclNode* fn, const ClassDeclNode* owner);

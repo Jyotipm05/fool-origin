@@ -1014,6 +1014,7 @@ void TypeCheckerPass2::check_pointer_member(const MemberExpr* member) {
 }
 
 void TypeCheckerPass2::check_call(const CallExpr* call) {
+    check_spawn_borrow(call);
     if (const auto* member = dynamic_cast<const MemberExpr*>(call->m_callee)) check_pointer_member(member);
     const FunctionDeclNode* target = nullptr;
     std::string display;
@@ -1294,6 +1295,71 @@ std::optional<StaticType> TypeCheckerPass2::future_output(const StaticType& type
         return std::nullopt;
     }
     return static_type_of(result->m_generic_args[0].m_type);
+}
+
+} // namespace fool
+
+namespace fool {
+
+std::string TypeCheckerPass2::borrow_in(const StaticType& type, const std::string& path, int depth) const {
+    if (depth > 8) return {};
+    switch (type.m_kind) {
+        case StaticType::Kind::Reference: return "'" + path + "' is a reference";
+        case StaticType::Kind::Pointer: return "'" + path + "' is a raw pointer, which says nothing about how long its target lives";
+        case StaticType::Kind::Optional: return type.m_pointee ? borrow_in(*type.m_pointee, path, depth + 1) : std::string();
+        case StaticType::Kind::Tuple:
+            for (size_t i = 0; i < type.m_params.size(); ++i) {
+                if (std::string found = borrow_in(type.m_params[i], path + "." + std::to_string(i), depth + 1); !found.empty()) return found;
+            }
+            return {};
+        case StaticType::Kind::Named: {
+            const std::string name = name_of(type.m_name);
+            if (name == "StringView" || name == "Slice" || name == "ConstSlice") return "'" + path + "' is a " + name + " into data the task does not own";
+            const ClassDeclNode* cls = m_pass0.find_class(type.m_name);
+            if (cls == nullptr || !cls->m_type_params.empty()) return {};   // a generic class: checked once instantiated (not yet)
+            for (const ParameterDecl& field : cls->m_fields) {
+                if (field.m_type == nullptr) continue;
+                if (std::string found = borrow_in(static_type_of(field.m_type), path + "." + name_of(field.m_name), depth + 1); !found.empty()) return found;
+            }
+            return {};
+        }
+        default: return {};
+    }
+}
+
+void TypeCheckerPass2::check_spawn_borrow(const CallExpr* call) {
+    const FunctionDeclNode* spawner = resolve_callee(call);
+    if (spawner == nullptr || call->m_args.empty()) return;
+    const std::string spawner_name = name_of(spawner->m_name);
+    if ((spawner_name != "spawnLocal" && spawner_name != "spawn") || spawner->m_module == INVALID_SYMBOL_ID ||
+        !name_of(spawner->m_module).contains("async")) {
+        return;
+    }
+    const ExprNode* future = call->m_args[0].m_expr;
+    const std::string hint = ": the task may outlive what it points at; pass an owned value (a String, a Vec) or use 'scope' (see docs/workarounds.md)";
+    // `spawnLocal(work(a, b))`: the arguments become the frame's parameters
+    if (const auto* inner = dynamic_cast<const CallExpr*>(future)) {
+        const FunctionDeclNode* task = resolve_callee(inner);
+        if (task != nullptr && task->m_is_async) {
+            for (size_t i = 0; i < inner->m_args.size(); ++i) {
+                const ExprNode* arg = inner->m_args[i].m_expr;
+                if (dynamic_cast<const StringLiteralExpr*>(arg) != nullptr) continue;   // a literal's view points at static data
+                if (const auto* unary = dynamic_cast<const UnaryExpr*>(arg); unary != nullptr && unary->m_op == TokenKind::Ampersand) {
+                    // `&GLOBAL` lives as long as the program
+                    if (const auto* id = dynamic_cast<const IdentifierExpr*>(unary->m_operand); id != nullptr && lookup(id->m_identifier) == nullptr) continue;
+                }
+                const std::string shown = i < task->m_params.size() ? name_of(task->m_params[i].m_name) : std::to_string(i);
+                const std::string found = borrow_in(infer_type(arg), shown, 0);
+                if (!found.empty()) {
+                    report_check("spawn-borrow", arg->m_span, "the task '" + name_of(task->m_name) + "' would borrow from its caller: " + found + hint);
+                    return;
+                }
+            }
+            return;
+        }
+    }
+    const std::string found = borrow_in(infer_type(future), "future", 0);
+    if (!found.empty()) report_check("spawn-borrow", future->m_span, "the spawned future borrows from its caller: " + found + hint);
 }
 
 } // namespace fool

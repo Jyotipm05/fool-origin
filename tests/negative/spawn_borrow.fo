@@ -1,0 +1,22 @@
+/* A spawned task must not borrow from its caller (design-async.md 6.1); owned values, literals and globals are fine. */
+
+#import @std:core;
+#import @std:async;
+
+var TOTAL: i32 = 0;
+struct Job { pub id: i32; pub name: StringView; }
+async fn count(n: &i32) -> i32 { return *n; }
+async fn log(s: StringView) -> i32 { return 0; }
+async fn runJob(j: Job) -> i32 { return j.id; }
+async fn owned(n: i32) -> i32 { return n; }
+async fn app(name: StringView) -> i32 {
+    var local: i32 = 1;
+    var a = spawnLocal(count(&local));   // expect-error: the task 'count' would borrow from its caller: 'n' is a reference
+    var b = spawnLocal(log(name));       // expect-error: 's' is a StringView into data the task does not own
+    var c = spawnLocal(runJob(Job { .id = 1, .name = name }));   // expect-error: 'j.name' is a StringView
+    var d = spawnLocal(owned(local));
+    var e = spawnLocal(log("static"));
+    var f = spawnLocal(count(&TOTAL));
+    return 0;
+}
+fn main() -> i32 { return blockOn(app("x")); }

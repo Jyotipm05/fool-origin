@@ -11,6 +11,7 @@ module;
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -55,6 +56,47 @@ struct Diagnostic {
         out += ": ";
         out += m_message;
         return out;
+    }
+};
+
+/// How a check that can refuse correct code reports (design-async.md 6.3): an error (the default), a warning, or nothing.
+enum class CheckLevel : uint8_t { Error, Warn, Off };
+
+/**
+ * @struct CheckLevels
+ * @brief The levels set for the named checks, by `[checks]` in fool.toml / overwrite.toml and by `--check-level` / `--unchecked`.
+ */
+struct CheckLevels {
+    // 1. Member variables
+    std::vector<std::pair<std::string, CheckLevel>> m_set;   ///< in the order they were set: a later one wins
+    bool m_show_unchecked{false};                            ///< `--show-unchecked`: a check that is off still notes each place
+
+    // 3. Member functions
+    static constexpr std::string_view NAMES[] = {"spawn-borrow", "sendable", "shareable", "await-lock"};
+
+    [[nodiscard]] static bool known(std::string_view name) {
+        for (const std::string_view known_name : NAMES) {
+            if (known_name == name) return true;
+        }
+        return false;
+    }
+    [[nodiscard]] static std::optional<CheckLevel> parse(std::string_view level) {
+        if (level == "error") return CheckLevel::Error;
+        if (level == "warn") return CheckLevel::Warn;
+        if (level == "off") return CheckLevel::Off;
+        return std::nullopt;
+    }
+    void set(std::string name, CheckLevel level) { m_set.emplace_back(std::move(name), level); }
+    /// `later` on top of these (the command line over the project file).
+    void add(const CheckLevels& later) {
+        m_set.insert(m_set.end(), later.m_set.begin(), later.m_set.end());
+        m_show_unchecked = m_show_unchecked || later.m_show_unchecked;
+    }
+    [[nodiscard]] CheckLevel level(std::string_view name) const {
+        for (auto it = m_set.rbegin(); it != m_set.rend(); ++it) {
+            if (it->first == name) return it->second;
+        }
+        return name == "await-lock" ? CheckLevel::Warn : CheckLevel::Error;
     }
 };
 

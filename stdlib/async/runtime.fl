@@ -1,4 +1,6 @@
+#import @std:core;
 #import future;
+#import @std:time;
 
 var WOKEN: bool = false;
 
@@ -14,9 +16,179 @@ fn blockOn<T, F: Future<T>>(future: F) -> T {
     while true {
         WOKEN = false;
         match task.poll(&cx) {
-            Poll::Ready(value) => { return value; }
+            Poll::Ready(value) => {
+                cancel_tasks();
+                return value;
+            }
             Poll::Pending => {}
         }
+        run_tasks(&cx);
+        if !WOKEN && WAIT_NS > 0 { sleepThread(Duration::ns(WAIT_NS)); }   // nothing to do until the nearest timer
+        WAIT_NS = -1;
     }
     @unreachable();
+}
+
+// The shortest wait a pending timer asked for in the last round of polls, in nanoseconds; -1: none.
+var WAIT_NS: i64 = -1;
+
+impl Timer {
+    static fn after(d: Duration) -> Timer { return Timer { .deadline = Instant::now() + d }; }
+    fn poll(this &self, cx: &Context) -> Poll<bool> {
+        const left = (self.deadline - Instant::now()).asNanos();
+        if left <= 0 { return Poll::Ready(true); }
+        if WAIT_NS < 0 || left < WAIT_NS { WAIT_NS = left; }
+        return Poll::Pending;
+    }
+}
+
+async fn sleep(d: Duration) {
+    await Timer::after(d);
+}
+
+fn join<TA, TB, A: Future<TA>, B: Future<TB>>(a: A, b: B) -> Join2<A, B, TA, TB> {
+    return Join2<A, B, TA, TB> { .a = a, .b = b, .ra = Poll::Pending, .rb = Poll::Pending };
+}
+
+impl Join2<A, B, TA, TB> {
+    fn poll(this &self, cx: &Context) -> Poll<(TA, TB)> {
+        match self.ra {
+            Poll::Pending => { @ptr_write(&self.ra, self.a.poll(cx)); }
+            Poll::Ready(v) => {}
+        }
+        match self.rb {
+            Poll::Pending => { @ptr_write(&self.rb, self.b.poll(cx)); }
+            Poll::Ready(v) => {}
+        }
+        // both ready: take the values out and leave the slots empty, so they are dropped once
+        match self.ra {
+            Poll::Pending => { return Poll::Pending; }
+            Poll::Ready(v) => {}
+        }
+        match self.rb {
+            Poll::Pending => { return Poll::Pending; }
+            Poll::Ready(v) => {}
+        }
+        const ra = @ptr_read(&self.ra);
+        const rb = @ptr_read(&self.rb);
+        @ptr_write(&self.ra, Poll::Pending);
+        @ptr_write(&self.rb, Poll::Pending);
+        match ra {
+            Poll::Ready(x) => {
+                match rb {
+                    Poll::Ready(y) => { return Poll::Ready((x, y)); }
+                    Poll::Pending => {}
+                }
+            }
+            Poll::Pending => {}
+        }
+        @unreachable();
+    }
+}
+
+// The spawned tasks that have not finished, newest first.
+var TASKS: *TaskHeader = 0 as *TaskHeader;
+
+impl TaskCell<T, F> {
+    static fn step(cell: *u8, cx: &Context) -> bool {
+        const me = @reinterpret_cast<*TaskCell<T, F>>(cell);
+        match (*me).future.poll(cx) {
+            Poll::Ready(value) => {
+                @drop_in_place(&(*me).future);   // done: what it still holds goes now, not when the handle goes
+                @ptr_write(&(*me).result, Poll::Ready(value));
+                return true;
+            }
+            Poll::Pending => { return false; }
+        }
+    }
+    static fn cancel(cell: *u8) {
+        const me = @reinterpret_cast<*TaskCell<T, F>>(cell);
+        @drop_in_place(&(*me).future);
+    }
+    static fn free(cell: *u8) {
+        const me = @reinterpret_cast<*TaskCell<T, F>>(cell);
+        @drop_in_place(&(*me).result);
+        Heap<TaskCell<T, F>>::release(me);
+    }
+    static fn take(cell: *u8) -> Poll<T> {
+        const me = @reinterpret_cast<*TaskCell<T, F>>(cell);
+        match (*me).result {
+            Poll::Pending => { return Poll::Pending; }
+            Poll::Ready(v) => {}
+        }
+        const out = @ptr_read(&(*me).result);
+        @ptr_write(&(*me).result, Poll::Pending);
+        return out;
+    }
+}
+
+// A finished task that no handle refers to: its cell and its header go.
+fn release_task(task: *TaskHeader) {
+    const free = (*task).free;
+    free((*task).cell);
+    Heap<TaskHeader>::release(task);
+}
+
+impl JoinHandle<T> {
+    ctor of(task: *TaskHeader, take: fn(*u8) -> Poll<T>) {
+        self.task = task;
+        self.take = take;
+    }
+    fn poll(this &self, cx: &Context) -> Poll<T> {
+        const take = self.take;
+        return take((*self.task).cell);
+    }
+    dtor() {
+        if (*self.task).finished { release_task(self.task); } else { (*self.task).detached = true; }
+    }
+}
+
+fn spawnLocal<T, F: Future<T>>(future: F) -> JoinHandle<T> {
+    const cell = Heap<TaskCell<T, F>>::allocate(1);
+    @ptr_write(&(*cell).future, future);
+    @ptr_write(&(*cell).result, Poll::Pending);
+    const header = Heap<TaskHeader>::allocate(1);
+    @ptr_write(header, TaskHeader {
+        .next = TASKS, .cell = @reinterpret_cast<*u8>(cell), .step = TaskCell<T, F>::step, .cancel = TaskCell<T, F>::cancel,
+        .free = TaskCell<T, F>::free, .finished = false, .detached = false });
+    TASKS = header;
+    return JoinHandle<T>::of(header, TaskCell<T, F>::take);
+}
+
+// One round over the spawned tasks; the ones spawned meanwhile wait for the next round.
+fn run_tasks(cx: &Context) {
+    var task = TASKS;
+    TASKS = 0 as *TaskHeader;
+    var kept = 0 as *TaskHeader;
+    while task != 0 as *TaskHeader {
+        const next = (*task).next;
+        const step = (*task).step;
+        if step((*task).cell, cx) {
+            (*task).finished = true;
+            WOKEN = true;   // whoever awaits its handle can go on (no waker per handle yet: every task is polled each round)
+            if (*task).detached { release_task(task); }
+        } else {
+            (*task).next = kept;
+            kept = task;
+        }
+        task = next;
+    }
+    if TASKS == 0 as *TaskHeader { TASKS = kept; return; }
+    var tail = TASKS;
+    while (*tail).next != 0 as *TaskHeader { tail = (*tail).next; }
+    (*tail).next = kept;
+}
+
+// `blockOn` is returning: the tasks still running are cancelled.
+fn cancel_tasks() {
+    var task = TASKS;
+    TASKS = 0 as *TaskHeader;
+    while task != 0 as *TaskHeader {
+        const next = (*task).next;
+        const cancel = (*task).cancel;
+        cancel((*task).cell);
+        (*task).finished = true;
+        if (*task).detached { release_task(task); }
+        task = next;
+    }
 }

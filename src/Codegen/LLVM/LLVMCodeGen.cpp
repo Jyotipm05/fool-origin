@@ -141,6 +141,7 @@ public:
                     // an async fn is two functions: its poll (the body) and the function that builds its frame
                     m_result.m_functions.push_back({raw_symbol(fn.m_decl, fn.m_name + "#poll"), {m_calls.begin(), m_calls.end()}});
                     m_result.m_functions.push_back({raw_symbol(fn.m_decl, fn.m_name), {}});
+                    m_result.m_functions.push_back({raw_symbol(fn.m_decl, fn.m_name + "#drop"), {raw_symbol(fn.m_decl, fn.m_name + "#poll")}});
                 } else {
                     m_result.m_functions.push_back({raw_symbol(fn.m_decl, fn.m_name), {m_calls.begin(), m_calls.end()}});
                 }
@@ -369,9 +370,14 @@ private:
         m_frames_in_progress.insert(t.m_name);
         std::string body = "{ ";
         bool first = true;
-        for (const mir::LocalId local : frame_locals(*fn)) {
-            body += (first ? "" : ", ") + type(fn->m_locals[local].m_type);
-            first = false;
+        try {
+            for (const mir::LocalId local : frame_locals(*fn)) {
+                body += (first ? "" : ", ") + type(fn->m_locals[local].m_type);
+                first = false;
+            }
+        } catch (...) {
+            m_frames_in_progress.erase(t.m_name);   // a later function must not see a cycle that is not there
+            throw;
         }
         m_frames_in_progress.erase(t.m_name);
         m_type_defs[name] = body + " }";
@@ -390,7 +396,7 @@ private:
         const std::vector<mir::LocalId> fields = frame_locals(fn);
         std::string params;
         for (size_t i = 0; i < fn.m_param_count; ++i) params += (params.empty() ? "" : ", ") + type(fn.m_locals[i].m_type) + " %p" + std::to_string(i);
-        std::string out = std::string("define ") + (fn.m_is_instance ? "linkonce_odr " : "") + frame + " " + symbol_of(fn.m_decl, fn.m_name) + "(" + params + ") {\nentry:\n";
+        std::string out = definition_head(fn, fn.m_name, frame, params);
         out += "  %frame = alloca " + frame + "\n  store " + frame + " zeroinitializer, ptr %frame\n";
         for (size_t i = 0; i < fn.m_param_count; ++i) {
             const auto field = std::ranges::find(fields, static_cast<mir::LocalId>(i)) - fields.begin();
@@ -398,6 +404,26 @@ private:
             out += "  store " + type(fn.m_locals[i].m_type) + " %p" + std::to_string(i) + ", ptr %f" + std::to_string(i) + "\n";
         }
         out += "  %built = load " + frame + ", ptr %frame\n  ret " + frame + " %built\n}\n\n";
+        // `<fn>#drop(ptr frame)`: a frame dropped before it finished polls once in "cancelling" state, which runs the drops of what
+        // it holds where it stopped (design-async.md 4.1: dropping a frame cancels it)
+        const auto state = std::ranges::find(fields, fn.m_state) - fields.begin();
+        out += definition_head(fn, fn.m_name + "#drop", "void", "ptr %frame");
+        out += "  %state = getelementptr inbounds " + frame + ", ptr %frame, i32 0, i32 " + std::to_string(state) + "\n";
+        out += "  %now = load i32, ptr %state\n  %done = icmp eq i32 %now, -1\n  br i1 %done, label %out, label %go\n";
+        out += "go:\n  %marked = or i32 %now, -2147483648\n  store i32 %marked, ptr %state\n";
+        out += "  %ignored = call " + type(fn.m_return) + " " + symbol_of(fn.m_decl, fn.m_name + "#poll") + "(ptr %frame, ptr null)\n";
+        out += "  br label %out\nout:\n  ret void\n}\n\n";
+        return out;
+    }
+
+    /// `define <linkage> <ret> @"<module>.<name>"(<params>) {` and the entry label; an instance is linkonce_odr, in a COMDAT where the
+    /// target has them (see emit_function).
+    std::string definition_head(const mir::Function& fn, const std::string& name, const std::string& ret, const std::string& params) {
+        const std::string symbol = symbol_of(fn.m_decl, name);
+        const bool in_comdat = fn.m_is_instance && !fn.m_is_private_copy && target_has_comdat();
+        std::string out;
+        if (in_comdat) out += "$" + symbol.substr(1) + " = comdat any\n";
+        out += std::string("define ") + (fn.m_is_private_copy ? "internal " : fn.m_is_instance ? "linkonce_odr " : "") + ret + " " + symbol + "(" + params + ")" + (in_comdat ? " comdat" : "") + " {\nentry:\n";
         return out;
     }
 
@@ -914,6 +940,15 @@ private:
             line("call void " + target + "(" + join(args, ", ", std::identity{}) + ")");
             return {};
         }
+        if (rv.m_op == TokenKind::KwAsync) {
+            // the drop of an async fn's frame: `<fn>#drop(ptr frame)`
+            const mir::Function* owner = frame_function(StringInterner::get().intern(rv.m_text));
+            if (owner == nullptr) throw Unsupported("dropping the future of '" + rv.m_text + "', an async fn of another module");
+            const std::string address = value(rv.m_operands[0]);
+            m_calls.insert(raw_symbol(owner->m_decl, rv.m_text + "#drop"));
+            line("call void " + symbol_of(owner->m_decl, rv.m_text + "#drop") + "(ptr " + address + ")");
+            return {};
+        }
         bool by_value = is_aggregate(rv.m_type);
         for (const mir::Operand& operand : rv.m_operands) {
             args.push_back(type(operand.m_type) + " " + value(operand));
@@ -1240,11 +1275,11 @@ private:
         line("br label %" + block_label(0));
         m_body += blocks;
 
-        const char* linkage = fn.m_is_lambda ? "internal " : fn.m_is_instance ? "linkonce_odr " : "";
+        const char* linkage = fn.m_is_lambda || fn.m_is_private_copy ? "internal " : fn.m_is_instance ? "linkonce_odr " : "";
         // An instantiation (`String<Global>::append`) is emitted by every module that uses it, and the linker keeps one copy. ELF does that for
         // linkonce_odr alone, but COFF (Windows) needs the function in a COMDAT of its own: without one LLVM writes a weak external per object,
         // and lld-link reports the second as a duplicate symbol. Mach-O has no COMDATs (and needs none).
-        const bool in_comdat = fn.m_is_instance && !fn.m_is_lambda && target_has_comdat();
+        const bool in_comdat = fn.m_is_instance && !fn.m_is_lambda && !fn.m_is_private_copy && target_has_comdat();
         std::string out;
         if (in_comdat) out += "$" + symbol.substr(1) + " = comdat any\n";
         // A forwarding function (`fn f(a: i32) = g(a, 1);`) is always inlined, at -O0 too: its callers call the target.

@@ -1,0 +1,70 @@
+/*
+   Run test: dropping a future that has not finished (design-async.md 4.1) drops what its frame holds in the state it stopped in:
+   the parameters of a frame never polled, the locals alive at the await and the future it awaits, nested frames inside out, and
+   nothing twice once it finished.
+*/
+// expect-exit: 0
+#import @std:async;
+var DROPS: i32 = 0;
+var NEVER_DROPS: i32 = 0;
+var WAKES: i32 = 0;
+class Noisy {
+    pub n: i32;
+    pub ctor make(this &out self, n: i32) { self.n = n; }
+    dtor(this &self) { DROPS = DROPS + self.n; }
+}
+class Never: Future<i32> {
+    pub tag: i32;
+    pub ctor make(this &out self) { self.tag = 0; }
+    pub fn poll(this &self, cx: &Context) -> Poll<i32> { return Poll::Pending; }
+    dtor(this &self) { NEVER_DROPS = NEVER_DROPS + 1; }
+}
+class Once: Future<i32> {
+    pub done: bool;
+    pub ctor make(this &out self) { self.done = false; }
+    pub fn poll(this &self, cx: &Context) -> Poll<i32> {
+        if self.done { return Poll::Ready(1); }
+        self.done = true;
+        return Poll::Pending;
+    }
+    dtor(this &self) { NEVER_DROPS = NEVER_DROPS + 100; }
+}
+fn wake_fn(data: *u8) { WAKES = WAKES + 1; }
+fn clone_fn(data: *u8) -> *u8 { return data; }
+fn drop_fn(data: *u8) {}
+var VT: WakerVTable = WakerVTable { .wake = wake_fn, .clone = clone_fn, .drop = drop_fn };
+fn pollOnce<T, F: Future<T>>(f: &F) -> bool {
+    var cx = Context { .waker = Waker { .data = 0 as *u8, .vtable = &VT }, .budget = 0, .ext = 0 as *u8 };
+    match f.poll(&cx) {
+        Poll::Ready(v) => { return true; }
+        Poll::Pending => { return false; }
+    }
+}
+async fn holds(a: Noisy) -> i32 {
+    var b = Noisy::make(10);
+    var r = await Never::make();
+    return a.n + b.n + r;
+}
+async fn outer() -> i32 {
+    var c = Noisy::make(100);
+    return await holds(Noisy::make(1000));
+}
+async fn fine() -> i32 {
+    var x = Noisy::make(5);
+    var r = await Once::make();
+    return r;
+}
+fn main() -> i32 {
+    { var f = holds(Noisy::make(1)); }                       // never polled: only the parameter
+    if DROPS != 1 || NEVER_DROPS != 0 { return 1; }
+    DROPS = 0;
+    { var f = holds(Noisy::make(1)); if pollOnce(&f) { return 2; } }
+    if DROPS != 11 || NEVER_DROPS != 1 { return 3; }          // a, b and the awaited Never
+    DROPS = 0; NEVER_DROPS = 0;
+    { var g = outer(); if pollOnce(&g) { return 4; } }
+    if DROPS != 1110 || NEVER_DROPS != 1 { return 5; }        // c, and holds' a and b
+    DROPS = 0; NEVER_DROPS = 0;
+    if blockOn(fine()) != 1 { return 6; }
+    if DROPS != 5 || NEVER_DROPS != 100 { return 7; }         // each once: no double drop at the end
+    return 0;
+}

@@ -480,6 +480,30 @@ void read_link(Reporter& reporter, const toml::Value& root, Manifest& manifest) 
     }
 }
 
+/// `[checks]`: `spawn_borrow = "warn"`; the keys are the check names with `_` for `-`.
+void read_checks(Reporter& reporter, const toml::Value& root, Manifest& manifest) {
+    const toml::Value* checks = root.find("checks");
+    if (checks == nullptr) return;
+    if (!checks->is_table()) {
+        reporter.error(*checks, std::string("'checks' must be a table, not ") + toml::Value::describe(checks->m_kind));
+        return;
+    }
+    for (const auto& [key, item] : std::views::zip(checks->m_keys, checks->m_items)) {
+        std::string name = key;
+        std::ranges::replace(name, '_', '-');
+        if (!CheckLevels::known(name)) {
+            reporter.error(item, "unknown check 'checks." + key + "' (the checks are spawn_borrow, sendable, shareable and await_lock)");
+            continue;
+        }
+        const std::optional<CheckLevel> level = item.m_kind == toml::Kind::String ? CheckLevels::parse(item.m_string) : std::nullopt;
+        if (!level.has_value()) {
+            reporter.error(item, "'checks." + key + "' must be \"error\", \"warn\" or \"off\"");
+            continue;
+        }
+        manifest.m_checks.set(std::move(name), *level);
+    }
+}
+
 void read_build(Reporter& reporter, const toml::Value& root, Manifest& manifest) {
     const toml::Value* build = root.find("build");
     if (build == nullptr) return;
@@ -666,8 +690,9 @@ Manifest load_manifest(const fs::path& dir, DiagnosticEngine& diag) {
     read_dependencies(reporter, merged, manifest);
     read_build(reporter, merged, manifest);
     read_link(reporter, merged, manifest);
+    read_checks(reporter, merged, manifest);
     for (const auto& [key, item] : std::views::zip(merged.m_keys, merged.m_items)) {
-        if (key != "package" && key != "packages" && key != "dependencies" && key != "build" && key != "link") {
+        if (key != "package" && key != "packages" && key != "dependencies" && key != "build" && key != "link" && key != "checks") {
             reporter.warning(item, "unknown table '" + key + "' (ignored)");
         }
     }

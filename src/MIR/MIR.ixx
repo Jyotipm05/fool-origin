@@ -189,6 +189,7 @@ struct Function {
     std::string m_name;
     const FunctionDeclNode* m_decl{nullptr};
     bool m_is_instance{false};            ///< an instantiation of a generic: defined by every module that uses it
+    bool m_is_private_copy{false};        ///< internal linkage: an async fn's copy for this module (see hir::Function)
     bool m_is_lambda{false};              ///< the body of a lambda: called with a closure environment before its parameters
     std::vector<Local> m_locals;          ///< the HIR locals with the same indices (parameters first), then temporaries
     size_t m_param_count{0};

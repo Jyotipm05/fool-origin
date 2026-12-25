@@ -142,6 +142,8 @@ struct Expr {
     const FunctionDeclNode* m_callee{nullptr};
     std::vector<std::unique_ptr<Expr>> m_operands;
     std::vector<MatchCase> m_arms;              ///< Match
+    std::vector<Stmt> m_cancel;                 ///< Await: what dropping the frame while it waits here drops (the drop pass fills it in)
+    std::vector<Stmt> m_finish;                 ///< Await: the drop of the awaited future once it is ready
 };
 
 enum class StmtKind : uint8_t {
@@ -267,6 +269,7 @@ struct Function {
     std::string m_name;                          ///< `f`, `Type::method`, or an instance such as `identity<i32>` / `Box<i32>::get`
     bool m_is_template{false};                   ///< a generic function (or method of a generic type): lowered once per instantiation, not itself
     bool m_is_instance{false};                   ///< one instantiation of a template: every module that needs it lowers its own copy
+    bool m_is_private_copy{false};               ///< an async fn's copy for this module's callers: internal linkage
     bool m_is_lambda{false};                     ///< the body of a lambda: the parameters are followed by one local per captured variable (Local::m_capture)
     const FunctionDeclNode* m_decl{nullptr};
     std::vector<Local> m_locals;                 ///< parameters first (receiver, then parameters), then every `let`
@@ -282,6 +285,8 @@ struct Function {
     size_t m_pending{1};
     LocalId m_cx{NO_LOCAL};                      ///< `&Context` given to this poll
     LocalId m_state{NO_LOCAL};                   ///< `u32`: 0 not started, k waiting at the k-th suspension, 0xFFFFFFFF finished
+                                                 ///< (with the high bit set: the frame is being dropped while in that state)
+    std::vector<Stmt> m_cancel_start;            ///< what dropping a frame that never ran drops: its parameters
     std::vector<Stmt> m_body;
     bool m_lowered{false};
     std::string m_reason;                        ///< why it is not lowered (when !m_lowered)
