@@ -1,0 +1,31 @@
+/*
+   Run test: @no_copy. A type without a destructor whose values are moved, never copied: binding, passing and pushing move them,
+   a reference borrows, assigning gives a moved variable a value again, and a structured binding takes one out of a tuple.
+*/
+// expect-exit: 0
+
+#import @std:core;
+
+@no_copy
+struct Handle { pub id: i32; }
+
+fn open(id: i32) -> Handle { return Handle { .id = id }; }
+fn close(h: Handle) -> i32 { return h.id; }
+fn peek(h: &const Handle) -> i32 { return h.id; }
+
+fn main() -> i32 {
+    var a = open(3);
+    if peek(&a) != 3 { return 1; }
+    var b = a;                    // moves
+    if b.id != 3 { return 2; }
+    var v: Vec<Handle> = {};
+    v.push(b);
+    v.push(open(4));
+    if v[1].id != 4 { return 3; }
+    var (h, n) = (open(7), 1);
+    if close(h) != 7 || n != 1 { return 4; }
+    a = open(9);                  // a holds a value again
+    if close(a) != 9 { return 5; }
+    if !@needs_drop<Handle>() { return 6; }   // generic code treats it as moved
+    return 0;
+}

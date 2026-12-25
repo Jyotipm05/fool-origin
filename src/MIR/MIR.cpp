@@ -277,7 +277,7 @@ private:
         TypeId current = place.m_base_type;
         for (const Projection& projection : place.m_projections) {
             if (projection.m_kind == ProjectionKind::Field) {
-                if (!is_kind(current, hir::TypeKind::Named)) error("a field is read from a value that is not a class");
+                if (!is_kind(current, hir::TypeKind::Named) && !is_kind(current, hir::TypeKind::Tuple)) error("a field is read from a value that is not a class or a tuple");
             } else if (projection.m_kind == ProjectionKind::Payload) {
                 const hir::EnumInfo* info = is_kind(current, hir::TypeKind::Named) ? m_module.find_enum(m_module.m_types.get(current)) : nullptr;
                 if (info == nullptr) {

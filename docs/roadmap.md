@@ -65,6 +65,12 @@ An index only: the details are in the sections it links to.
   assigned and updated from `KeyValue` lists; implicit conversions `ctor ~From<T>` (`String` from a `StringView`); writes through a
   `&const` view refused when lowered; a pointer reaches members only as `(*p).x`; a class's prefix `operator*` (`*it`, iterators with
   `advance()`). Decided, not built: `@copy(x)` / `@move(x)` replace the planned `copy` / `move` keywords.
+- **2026-12-25:** `@std:time` (`Duration` in i64 nanoseconds, the monotonic `Instant`, `SystemTime`, `sleepThread`; QPC /
+  `GetSystemTimePreciseAsFileTime` on Windows, `clock_gettime` / `nanosleep` on POSIX); literal suffixes declared by
+  `post literal fn ms(n: i64) -> Duration` (`250ms`, `1.5s` through an `f64` form), with the time units in `@std:time`, and string
+  prefixes by `pre literal fn re(text: StringView) -> T` (`re"[a-z]+"`); the checker
+  now knows the class of `a + b` when a class operator makes it (`var d = a + b; (d * 2).method()`). Not yet: running a literal
+  fn at compile time (constant evaluation has no class values), so `250ms` is an ordinary call that the optimizer folds.
 
 ---
 
@@ -252,8 +258,13 @@ Agreed 2026-12-22, **done** the same day (docs/language.md, "Interfaces, ruleset
   overload by the more specific condition, type aliases (`type Name<T> = ...;`).
 - **P2** A method call on the result of an index operator (`map[key].method()`, `v[i].method()`) is not bound by the checker; bind
   it to the element type, or call through a pointer from `find`.
-- **P2** Overloading by argument type (needed by `ctor from`, section 2.4); operators by argument type; declaring unary
-  operators (`-x`, `!x`; the prefix `*x` is done, 2026-12-24).
+- **P1, after async** (decided 2026-12-25): overloading by argument type, for free functions and methods (operators included).
+  A call picks the overload whose parameters match exactly, after a literal takes its context type and a value binds to a `&` /
+  `&const` parameter; implicit conversions (`~From`, widening) do not count; none or several matching is an error listing the
+  candidates; an unannotated literal prefers its default type (`abs(3)` -> `abs(i32)`). Not overloadable: `@extern` functions
+  and constructors (they keep distinct names). A function used as a value needs its expected type to pick one. Policy: the
+  stdlib's public API stays free of overloads (one name, one meaning); overloads may appear only in its implementation.
+- **P2** Declaring unary operators (`-x`, `!x`; the prefix `*x` is done, 2026-12-24).
 
 #### Later
 - Same-type variadics (`values: T...` received as a `Span<T>`); until then a `Span<T>` or an `InitList<T>`.
@@ -316,6 +327,8 @@ follow later, since the self-hosted compiler is built on enums and `match`, not 
 - **`@pinned`** marks a type that must not move (self-referential). **Done 2026-12-23**: its constructors build in place through
   a hidden destination, it is never read by value from a place, taken or returned by value, or used as a type argument
   (`tests/run/pinned`).
+- **`@no_copy`** marks a type without a destructor as move-only (it is moved like a type that needs dropping, and dropping it runs
+  nothing). **Done 2026-12-25** (`tests/run/no_copy`).
 - **Moved-from variables:** a moved-from variable is marked moved and refused until it is assigned again; that assignment
   **constructs** it (copy or move into dead storage), never runs `~assign`, so no old resource is reused or freed twice.
 - **Copyable types:** a type with a `dtor` is not copyable unless it declares `ctor ~copy(this &out self, other: &const T)`.
@@ -452,6 +465,19 @@ follow later, since the self-hosted compiler is built on enums and `match`, not 
   as variadic in LLVM so each ABI passes the extra arguments its own way; extra arguments limited to integers, floats, pointers
   and bools, with C's promotions (`tests/programs/extern_variadic`).
 - **P1** Code generation for optionals in every position, `$serialize`, reflection intrinsics, and `deserialize`.
+- **P1, before async** (decided 2026-12-25; **core built 2026-12-25**: types, values, `t.0`, `(x,)`, the reordered layout and
+  `@c(...)`, drops, generics, BMI, structured binding; left from this entry: comparison and hashing, spreading, `@len` / `@for` over
+  a tuple, the empty tuple, the C ABI classification): tuples and structured binding. `(A, B)` types and values, `t.0`, `(x,)`, `()` the empty
+  tuple; structural identity (the same element types are the same type in every module). Layout: reordered by a fixed rule (a
+  stable sort by alignment, largest first), so it is optimal and still the same across separately built modules; `@c(A, B)` is the
+  C-order tuple, for memory C reads through a pointer, an array or a field (a plain tuple behind a pointer to `@extern` is an
+  error naming `@c`); by-value tuples in `@extern` signatures are converted to C order at the call. Binding: tuples by position
+  (`var (q, r) = divmod(17, 5);`, `_` skips), structs by field name (`var { x, y } = p;`, `{ width: w }` renames, `..` for the
+  rest); `const (...)` for read-only. Comparison and hashing element by element; spreading `f(t...)`, `(a..., b...)`, `@len(t)`,
+  `@for (x in t...)`. With it: C ABI classification of aggregates passed by value to `@extern` (registers, `sret` / `byval`),
+  which structs also lack today. After async: `(a, b) = f();` (and swap), reference elements, `t.get<T>()`, zero-size elements.
+- **P2** (decided 2026-12-25) `@layout(optimal)` on a struct or class: reorder its fields by the tuple rule (a class's base stays
+  first). Structs and classes keep written order by default, so C sees exactly what is written.
 - **P1, due by 2026-12-31** (agreed 2026-12-24, after `++` / `--` and iterators): async. Today `async fn` and `await` are parsed and
   checked only, and `@std:async` is a skeleton (`Poll<T>`, `Future<T>`, an `EventLoop` with epoll / IOCP / kqueue / wasm files,
   stub `TaskScheduler`). Needed: lowering an `async fn` to a state machine (values that live across an `await` move into its frame),

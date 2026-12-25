@@ -1,0 +1,23 @@
+/* A structured binding must fit its value: the count of a tuple, the fields of a struct, and a struct with a destructor stays whole. */
+
+class Noisy {
+    pub n: i32;
+    pub ctor make(this &out self, n: i32) { self.n = n; }
+    dtor(this &self) { }
+}
+struct Point { pub x: i32; pub y: i32; pub z: i32; }
+
+fn main() -> i32 {
+    var t = (1, 2, 3);
+    var (a, b) = t;                                      // expect-error: the binding names 2 elements, but '(i32, i32, i32)' has 3 (write '_' for one you do not need)
+    var { x, y } = Point { .x = 1, .y = 2, .z = 3 };     // expect-error: 'Point' also has 'z': name it, or end the binding with '..' to leave the rest
+    var { w, .. } = Point { .x = 1, .y = 2, .z = 3 };    // expect-error: 'Point' has no field 'w'
+    var (p, q) = Point { .x = 1, .y = 2, .z = 3 };       // expect-error: 'var (...)' takes a tuple apart, and 'Point' is not a tuple
+    var { first, .. } = (1, 2);                          // expect-error: 'var { ... }' takes a struct or class apart by field name, and '(i32, i32)' is not one
+    var { n } = Noisy::make(1);                          // expect-error: 'Noisy' has a destructor, so it cannot be taken apart
+    const (c, d, e) = t;
+    c = 5;                                               // expect-error: cannot assign twice to immutable binding 'c'
+    var bad = t.5;                                       // expect-error: the tuple '(i32, i32, i32)' has 3 elements: '.5' is past the last ('.2')
+    var wrong: (i32, i32) = (1, 2, 3);                   // expect-error: cannot convert
+    return 0;
+}

@@ -1,0 +1,73 @@
+#import @std:core;
+
+impl Duration {
+    fn ns(n: i64) -> Duration { return Duration { .nanos = n }; }
+    fn us(n: i64) -> Duration { return Duration { .nanos = n * 1000 }; }
+    fn ms(n: i64) -> Duration { return Duration { .nanos = n * 1000000 }; }
+    fn secs(n: i64) -> Duration { return Duration { .nanos = n * 1000000000 }; }
+    fn mins(n: i64) -> Duration { return Duration { .nanos = n * 60000000000 }; }
+    fn hours(n: i64) -> Duration { return Duration { .nanos = n * 3600000000000 }; }
+    fn zero() -> Duration { return Duration { .nanos = 0 }; }
+
+    fn asNanos() -> i64 { return self.nanos; }
+    fn asMicros() -> i64 { return self.nanos / 1000; }
+    fn asMillis() -> i64 { return self.nanos / 1000000; }
+    fn asSecs() -> i64 { return self.nanos / 1000000000; }
+    fn asSecsF64() -> f64 { return (self.nanos as f64) / 1000000000.0; }
+    fn isNegative() -> bool { return self.nanos < 0; }
+
+    fn operator+(other: Duration) -> Duration { return Duration { .nanos = self.nanos + other.nanos }; }
+    fn operator-(other: Duration) -> Duration { return Duration { .nanos = self.nanos - other.nanos }; }
+    fn operator*(factor: i64) -> Duration { return Duration { .nanos = self.nanos * factor }; }
+    fn operator/(divisor: i64) -> Duration { return Duration { .nanos = self.nanos / divisor }; }
+    fn operator+=(other: Duration) { self.nanos = self.nanos + other.nanos; }
+    fn operator-=(other: Duration) { self.nanos = self.nanos - other.nanos; }
+    fn operator==(other: Duration) -> bool { return self.nanos == other.nanos; }
+    fn operator!=(other: Duration) -> bool { return self.nanos != other.nanos; }
+    fn operator<(other: Duration) -> bool { return self.nanos < other.nanos; }
+    fn operator<=(other: Duration) -> bool { return self.nanos <= other.nanos; }
+    fn operator>(other: Duration) -> bool { return self.nanos > other.nanos; }
+    fn operator>=(other: Duration) -> bool { return self.nanos >= other.nanos; }
+}
+
+impl Instant {
+    fn elapsed() -> Duration { return Duration::ns(Instant::now().nanos - self.nanos); }
+
+    fn operator+(d: Duration) -> Instant { return Instant { .nanos = self.nanos + d.asNanos() }; }
+    fn operator-(earlier: Instant) -> Duration { return Duration::ns(self.nanos - earlier.nanos); }
+    fn operator==(other: Instant) -> bool { return self.nanos == other.nanos; }
+    fn operator!=(other: Instant) -> bool { return self.nanos != other.nanos; }
+    fn operator<(other: Instant) -> bool { return self.nanos < other.nanos; }
+    fn operator<=(other: Instant) -> bool { return self.nanos <= other.nanos; }
+    fn operator>(other: Instant) -> bool { return self.nanos > other.nanos; }
+    fn operator>=(other: Instant) -> bool { return self.nanos >= other.nanos; }
+}
+
+impl SystemTime {
+    fn fromUnixNanos(n: i64) -> SystemTime { return SystemTime { .nanos = n }; }
+    fn sinceEpoch() -> Duration { return Duration::ns(self.nanos); }
+    fn unixSecs() -> i64 { return self.nanos / 1000000000; }
+
+    fn operator-(earlier: SystemTime) -> Duration { return Duration::ns(self.nanos - earlier.nanos); }
+    fn operator==(other: SystemTime) -> bool { return self.nanos == other.nanos; }
+    fn operator<(other: SystemTime) -> bool { return self.nanos < other.nanos; }
+}
+
+// `x` units of `unit` nanoseconds each, rounded to the nearest nanosecond
+fn from_f64(x: f64, unit: f64) -> Duration {
+    var v = x * unit;
+    if v < 0.0 { return Duration::ns((v - 0.5) as i64); }
+    return Duration::ns((v + 0.5) as i64);
+}
+
+post literal fn ns(n: i64) -> Duration { return Duration::ns(n); }
+post literal fn us(n: i64) -> Duration { return Duration::us(n); }
+post literal fn ms(n: i64) -> Duration { return Duration::ms(n); }
+post literal fn s(n: i64) -> Duration { return Duration::secs(n); }
+post literal fn min(n: i64) -> Duration { return Duration::mins(n); }
+post literal fn h(n: i64) -> Duration { return Duration::hours(n); }
+post literal fn us(n: f64) -> Duration { return from_f64(n, 1000.0); }
+post literal fn ms(n: f64) -> Duration { return from_f64(n, 1000000.0); }
+post literal fn s(n: f64) -> Duration { return from_f64(n, 1000000000.0); }
+post literal fn min(n: f64) -> Duration { return from_f64(n, 60000000000.0); }
+post literal fn h(n: f64) -> Duration { return from_f64(n, 3600000000000.0); }

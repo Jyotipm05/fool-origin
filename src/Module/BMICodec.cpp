@@ -414,6 +414,7 @@ private:
         case DeclVar: {
             const auto* n = static_cast<const VarDeclNode*>(d);
             sym(n->m_name); type(n->m_type); expr(n->m_initializer); u8(static_cast<uint8_t>(n->m_kind)); boolean(n->m_read_only_view);
+            u32(static_cast<uint32_t>(n->m_take_arity + 1)); syms(n->m_take_fields); boolean(n->m_take_rest);
             break;
         }
         case DeclFunction: {
@@ -718,7 +719,7 @@ private:
         if (guard.too_deep()) return nullptr;
         auto* t = m_arena.create<TypeNode>();
         t->m_span = span();
-        t->m_kind = enum8<TypeNodeKind>(static_cast<uint8_t>(TypeNodeKind::Intrinsic));
+        t->m_kind = enum8<TypeNodeKind>(static_cast<uint8_t>(TypeNodeKind::Tuple));
         t->m_is_const = boolean();
         t->m_is_auto = boolean();
         t->m_path = syms();
@@ -1149,6 +1150,11 @@ private:
             n->m_initializer = expr();
             n->m_kind = enum8<BindingKind>(static_cast<uint8_t>(BindingKind::Constx));
             n->m_read_only_view = boolean();
+            // stored as arity + 1 (0: not a tuple binding); a corrupt count is clamped, never overflowed
+            const uint32_t take_arity = u32();
+            n->m_take_arity = take_arity == 0 ? -1 : static_cast<int>(std::min<uint32_t>(take_arity - 1, INT32_MAX));
+            n->m_take_fields = syms();
+            n->m_take_rest = boolean();
             break;
         }
         case DeclFunction: {

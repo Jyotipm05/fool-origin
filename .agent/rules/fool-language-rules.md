@@ -90,7 +90,9 @@ disagree, they win: fix this file.
 - Functions and lambdas share `(params) -> R { body }`. A lambda sees only its parameters, locals, `capture=[a, b]` (by reference)
   and program-wide functions, types and immutable constants. A trailing block after a call is a parameterless lambda argument.
   A lambda must not outlive the frame it captures from.
-- No overloading by argument type (operators included); the only same-name methods are const pairs. Different ways to build a value have different constructor names.
+- No overloading by argument type yet (operators included); the only same-name methods are const pairs. Different ways to build a value have different constructor names. Decided 2026-12-25, built after async: overloading of free functions and methods by exact parameter match (no conversions while picking; never `@extern` or constructors); the stdlib's public API itself stays overload-free.
+- Tuples (core built 2026-12-25): `(A, B)`, `t.0`, `(x,)`; structural type identity; reordered layout by a fixed rule (stable sort by alignment, largest first); `@c(A, B)` is the C-order tuple. Structs and classes keep written order (`@layout(optimal)` opts in to reordering). Structured binding: tuples by position, structs by field name.
+- Literal functions say their position: `post literal fn name(n: i64 | f64) -> T` is a number suffix (`250ms`, `1.5s`; the i64 and f64 forms may coexist, picked by how the literal is written), `pre literal fn name(text: StringView) -> T` a string prefix (`re"..."`). `post` / `pre` / `literal` are contextual (only in that order before `fn`); plain `literal fn` is an error. Number type names are never suffixes or prefixes.
 
 ## 7. Constructors, Destructors, Ownership
 - `ctor name(this &out self, ...)` builds a value; every field must be assigned exactly once on every path before `self` is used
@@ -137,7 +139,8 @@ disagree, they win: fix this file.
   Done so far: A1 (`impl I for T;` declarations and the orphan rule) and A6 (the `virtual` / `override` / `shadow` / `final`
   modifiers, checked; calls stay static until B2), field braces (`{ .a = 1 }`, `{ 1, 2 }`, `@implicit ctor ~fields;`), the list
   constructor `ctor ~From<InitList<T>>` and `@pinned` (2026-12-23); braces without a type wherever the place gives one, maps from
-  `KeyValue` lists (`HashMap` `~From`, `update`) and implicit conversions `ctor ~From<T>` (2026-12-24).
+  `KeyValue` lists (`HashMap` `~From`, `update`) and implicit conversions `ctor ~From<T>` (2026-12-24); `@no_copy` move-only
+  types (2026-12-25: moved like a type with a destructor, nothing runs when dropped; `@pinned` forbids moving too).
 - To keep the coming migration small, new code should define methods as `fn Type::method(...)` rather than in new `impl Type { }`
   blocks. `impl Interface for Type` stays.
 

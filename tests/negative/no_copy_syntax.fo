@@ -1,0 +1,9 @@
+/* @no_copy marks a class or struct, and takes no arguments. */
+
+@no_copy(1)                         // expect-error: '@no_copy' takes no arguments
+struct Bad { pub x: i32; }
+
+@no_copy                            // expect-error: '@no_copy' applies to classes and structs
+fn f() {}
+
+fn main() -> i32 { return 0; }

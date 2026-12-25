@@ -35,6 +35,7 @@ SymbolID nominal_name(const TypeNode* type) {
         case TypeNodeKind::Optional: return nominal_name(type->m_inner);
         case TypeNodeKind::Never:
         case TypeNodeKind::Function:
+        case TypeNodeKind::Tuple:
         case TypeNodeKind::TypeOf:
         case TypeNodeKind::Intrinsic: return INVALID_SYMBOL_ID;
     }
@@ -282,7 +283,7 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
         }
         for (const ExprNode* arg : intrinsic->m_args) {
             // Reflection such as &field_count(T) takes type names, which are not value expressions.
-            const bool list = intrinsic->m_type == nullptr && text_of(intrinsic->m_name) == "{}";
+            const bool list = intrinsic->m_type == nullptr && (text_of(intrinsic->m_name) == "{}" || text_of(intrinsic->m_name) == "tuple");
             if (!list && (dynamic_cast<const IdentifierExpr*>(arg) != nullptr || dynamic_cast<const PathExpr*>(arg) != nullptr)) continue;
             check_expression(arg);
         }
@@ -349,6 +350,22 @@ void TypeCheckerPass2::check_member_access(const MemberExpr* member) {
         check_bound_use(param, member->m_member, BoundUse::Field, member->m_span);   // `x.cap` with `x: T`: a field its bounds require
         return;
     }
+    if (const StaticType object_type = infer_type(member->m_object); object_type.m_kind == StaticType::Kind::Tuple ||
+        (object_type.is_view() && object_type.m_pointee && object_type.m_pointee->m_kind == StaticType::Kind::Tuple)) {
+        // `t.1`: an element by position, within the tuple's size
+        const StaticType& tuple = object_type.m_kind == StaticType::Kind::Tuple ? object_type : *object_type.m_pointee;
+        const std::string name = name_of(member->m_member);
+        if (const auto* hidden = dynamic_cast<const IdentifierExpr*>(member->m_object); hidden != nullptr && name_of(hidden->m_identifier).starts_with("<take ")) {
+            return;   // a structured binding's own read: check_binding reported a wrong count or shape
+        }
+        if (name.empty() || name.find_first_not_of("0123456789") != std::string::npos) {
+            m_diag.error(member->m_span, "a tuple has no field '" + name + "': its elements are '.0' to '." + std::to_string(tuple.m_params.size() - 1) + "'");
+        } else if (std::stoul(name) >= tuple.m_params.size()) {
+            m_diag.error(member->m_span, "the tuple '" + describe(tuple) + "' has " + std::to_string(tuple.m_params.size()) + " elements: '." + name +
+                                             "' is past the last ('." + std::to_string(tuple.m_params.size() - 1) + "')");
+        }
+        return;
+    }
     const ExprNode* named = member->m_object;   // a variable, or the pointer variable of `(*p).x`
     if (const auto* deref = dynamic_cast<const UnaryExpr*>(named); deref != nullptr && deref->m_op == TokenKind::Star) named = deref->m_operand;
     const auto* object = dynamic_cast<const IdentifierExpr*>(named);
@@ -366,7 +383,9 @@ void TypeCheckerPass2::check_member_access(const MemberExpr* member) {
         }
         if (holder->m_base == nullptr || m_pass0.base_class(holder) == holder) break;
     }
-    if (binding != nullptr) m_diag.error(member->m_span, "'" + name_of(cls->m_name) + "' has no field '" + name_of(member->m_member) + "'");
+    const bool tuple_binding_read = object != nullptr && name_of(object->m_identifier).starts_with("<take ") &&
+                                    name_of(member->m_member).find_first_not_of("0123456789") == std::string::npos;   // `var (a, b) = point;`: reported by check_binding
+    if (binding != nullptr && !tuple_binding_read) m_diag.error(member->m_span, "'" + name_of(cls->m_name) + "' has no field '" + name_of(member->m_member) + "'");
 }
 
 const FunctionDeclNode* list_constructor(const ClassDeclNode* cls) {
@@ -862,12 +881,13 @@ const ClassDeclNode* TypeCheckerPass2::receiver_class(const ExprNode* expr) {
         return global != nullptr ? class_named(global->m_type) : nullptr;
     }
     if (const auto* member = dynamic_cast<const MemberExpr*>(expr)) {
-        const ClassDeclNode* holder = receiver_class(member->m_object);
-        if (holder == nullptr) return nullptr;
-        for (const ParameterDecl& field : holder->m_fields) {
-            if (field.m_name == member->m_member) return class_named(field.m_type);
+        if (const ClassDeclNode* holder = receiver_class(member->m_object)) {
+            for (const ParameterDecl& field : holder->m_fields) {
+                if (field.m_name == member->m_member) return class_named(field.m_type);
+            }
+            return nullptr;
         }
-        return nullptr;
+        // not a class: `t.0` of a tuple takes its class from the element type (below)
     }
     if (const auto* call = dynamic_cast<const CallExpr*>(expr)) {
         const ResolvedCall* resolved = find_resolved_call(call);
@@ -996,6 +1016,25 @@ void TypeCheckerPass2::check_call(const CallExpr* call) {
 
     if (const auto* id = dynamic_cast<const IdentifierExpr*>(call->m_callee)) {
         display = name_of(id->m_identifier);
+        // `250ms` is a call of `literal ms` (`1.5s` of `literal s f64`): say which suffix is missing, and whether only the other form exists
+        if (display.starts_with("literal pre ") && resolve_callee(call) == nullptr) {
+            const std::string prefix = display.substr(12);
+            m_diag.error(call->m_span, "no literal prefix '" + prefix + "': declare 'pre literal fn " + prefix + "(text: StringView) -> T', or import the module that does");
+            return;
+        }
+        if (display.starts_with("literal ") && resolve_callee(call) == nullptr) {
+            const bool is_float = display.ends_with(" f64");
+            const std::string suffix = display.substr(8, display.size() - 8 - (is_float ? 4 : 0));
+            const SymbolID other = StringInterner::get().intern(is_float ? "literal " + suffix : "literal " + suffix + " f64");
+            if (m_pass0.find_function_from(m_namespace, other) != nullptr) {
+                m_diag.error(call->m_span, std::string("the literal suffix '") + suffix + "' has only " + (is_float ? "an integer" : "a float") + " form ('post literal fn " +
+                                               suffix + "(n: " + (is_float ? "i64" : "f64") + ")'): write the number " + (is_float ? "without a fraction" : "with a fraction ('3.0" + suffix + "')"));
+            } else {
+                m_diag.error(call->m_span, "no literal suffix '" + suffix + "': declare 'post literal fn " + suffix + "(n: " + (is_float ? "f64" : "i64") +
+                                               ") -> T', or import the module that does (time units are in '@std:time')");
+            }
+            return;
+        }
         if (const SymbolBinding* local = lookup(id->m_identifier)) {
             check_expression(call->m_callee); // calling a local value
             callee_lambda = local->m_lambda;
@@ -1166,6 +1205,67 @@ void TypeCheckerPass2::check_call(const CallExpr* call) {
     // `this self` consumes the receiver: later uses are errors until it is assigned again.
     if (consuming_method != nullptr) {
         if (SymbolBinding* binding = lookup(receiver_name)) binding->m_is_moved = true;
+    }
+}
+
+} // namespace fool
+
+namespace fool {
+
+StaticType TypeCheckerPass2::settle_tuple(StaticType type) const {
+    // the literals of a written tuple take their default types once it is a variable's: an integer `i32`, a float `f64`
+    if (type.m_kind != StaticType::Kind::Tuple) return type;
+    type.m_literal = false;
+    for (StaticType& element : type.m_params) {
+        if (element.m_kind == StaticType::Kind::Tuple) {
+            element = settle_tuple(element);
+        } else if (element.m_literal && !element.m_char && (element.m_kind == StaticType::Kind::Int || element.m_kind == StaticType::Kind::Float)) {
+            const bool is_float = element.m_kind == StaticType::Kind::Float;
+            element.m_literal = false;
+            element.m_bits = is_float ? 64 : 32;
+            element.m_signed = true;
+            element.m_name = StringInterner::get().intern(is_float ? "f64" : "i32");
+        }
+    }
+    return type;
+}
+
+void TypeCheckerPass2::check_binding(const VarDeclNode* hidden) {
+    // `var (a, b) = t;` takes a tuple apart by position, `var { x, y } = p;` a struct or class by field name.
+    StaticType type = hidden->m_type != nullptr ? static_type_of(hidden->m_type) : settle_tuple(infer_type(hidden->m_initializer));
+    if (!type.known()) return;
+    if (hidden->m_take_arity >= 0) {
+        if (type.m_kind != StaticType::Kind::Tuple) {
+            m_diag.error(hidden->m_span, "'var (...)' takes a tuple apart, and '" + describe(type) + "' is not a tuple" +
+                                         (type.m_kind == StaticType::Kind::Named ? ": take a struct apart by field name ('var { a, b } = value;')" : ""));
+            return;
+        }
+        if (static_cast<size_t>(hidden->m_take_arity) != type.m_params.size()) {
+            m_diag.error(hidden->m_span, "the binding names " + std::to_string(hidden->m_take_arity) + " element" + (hidden->m_take_arity == 1 ? "" : "s") +
+                                         ", but '" + describe(type) + "' has " + std::to_string(type.m_params.size()) + " (write '_' for one you do not need)");
+        }
+        return;
+    }
+    const ClassDeclNode* cls = type.m_kind == StaticType::Kind::Named ? m_pass0.find_class(type.m_name, type.m_module) : nullptr;
+    if (cls == nullptr) {
+        m_diag.error(hidden->m_span, "'var { ... }' takes a struct or class apart by field name, and '" + describe(type) + "' is not one" +
+                                     (type.m_kind == StaticType::Kind::Tuple ? ": take a tuple apart by position ('var (a, b) = value;')" : ""));
+        return;
+    }
+    if (std::ranges::any_of(cls->m_methods, [](const FunctionDeclNode* method) { return method->m_is_dtor; })) {
+        m_diag.error(hidden->m_span, "'" + name_of(cls->m_name) + "' has a destructor, so it cannot be taken apart: its fields are released together");
+        return;
+    }
+    if (hidden->m_take_rest) return;
+    std::vector<std::string> missing;
+    for (const ParameterDecl& field : cls->m_fields) {
+        if (!std::ranges::contains(hidden->m_take_fields, field.m_name)) missing.push_back("'" + name_of(field.m_name) + "'");
+    }
+    if (!missing.empty()) {
+        std::string list;
+        for (const std::string& name : missing) list += (list.empty() ? "" : ", ") + name;
+        m_diag.error(hidden->m_span, "'" + name_of(cls->m_name) + "' also has " + list + ": name " + (missing.size() == 1 ? "it" : "them") +
+                                     ", or end the binding with '..' to leave the rest");
     }
 }
 

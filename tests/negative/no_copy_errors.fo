@@ -1,0 +1,17 @@
+/* A @no_copy value has one owner: reading it as a value moves it, and it is not moved out of its object. */
+
+@no_copy
+struct Handle { pub id: i32; }
+struct Pair { pub a: Handle; pub b: i32; }
+
+fn take(h: Handle) {}
+
+fn main() -> i32 {
+    var a = Handle { .id = 1 };
+    var b = a;
+    take(a);                        // expect-error: use of moved value 'a'
+    var p = Pair { .a = Handle { .id = 2 }, .b = 3 };
+    var r = p.b;                    // a plain field is still copied
+    var s = p.a;                    // expect-error: cannot move 'a' out of its object: 'Handle' is @no_copy, so a value of it has one owner
+    return 0;
+}

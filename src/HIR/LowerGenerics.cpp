@@ -581,6 +581,8 @@ bool Lowerer::mentions_unbound(const TypeNode* node, const std::unordered_set<Sy
                 if (mentions_unbound(param, generics, bindings)) return true;
             }
             return mentions_unbound(node->m_inner, generics, bindings);
+        case TypeNodeKind::Tuple:
+            return std::ranges::any_of(node->m_param_types, [&](const TypeNode* element) { return mentions_unbound(element, generics, bindings); });
         case TypeNodeKind::Never: return false;
         case TypeNodeKind::TypeOf:   // the expression may use anything: known once every type argument is
             return std::ranges::any_of(generics, [&bindings](SymbolID name) { return !bindings.contains(name); });
@@ -621,6 +623,10 @@ void Lowerer::infer(const TypeNode* pattern, TypeId actual, Bindings& bound, con
             if (type.m_kind != TypeKind::Function || type.m_params.size() != pattern->m_param_types.size()) return;
             for (const auto& [param_pattern, param] : std::views::zip(pattern->m_param_types, type.m_params)) infer(param_pattern, param, bound, generics);
             infer(pattern->m_inner, type.m_inner, bound, generics);
+            return;
+        case TypeNodeKind::Tuple:
+            if (type.m_kind != TypeKind::Tuple || type.m_params.size() != pattern->m_param_types.size()) return;
+            for (const auto& [element_pattern, element] : std::views::zip(pattern->m_param_types, type.m_params)) infer(element_pattern, element, bound, generics);
             return;
         case TypeNodeKind::Never: return;
     }

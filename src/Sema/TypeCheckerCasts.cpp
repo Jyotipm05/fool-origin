@@ -80,6 +80,13 @@ bool same_type(const StaticType& a, const StaticType& b) {
         case StaticType::Kind::Named: return a.same_nominal(b);
         case StaticType::Kind::Optional:
             return a.m_pointee && b.m_pointee && same_type(*a.m_pointee, *b.m_pointee);
+        case StaticType::Kind::Tuple: {
+            if (a.m_params.size() != b.m_params.size() || a.m_const != b.m_const) return false;
+            for (const auto& [element_a, element_b] : std::views::zip(a.m_params, b.m_params)) {
+                if (element_a.known() && element_b.known() && !same_type(element_a, element_b)) return false;
+            }
+            return true;
+        }
         case StaticType::Kind::Function: {
             if (a.m_params.size() != b.m_params.size() || !a.m_pointee || !b.m_pointee) return false;
             for (const auto& [param_a, param_b] : std::views::zip(a.m_params, b.m_params)) {
@@ -133,6 +140,13 @@ StaticType TypeCheckerPass2::static_type_of(const TypeNode* node) const {
         }
         // @if_type<(cond), A, B>: the condition is a constant only known for certain after instantiation
         return {};
+    }
+    if (node->m_kind == TypeNodeKind::Tuple) {
+        StaticType tuple;
+        tuple.m_kind = StaticType::Kind::Tuple;
+        tuple.m_const = node->m_is_const;
+        for (const TypeNode* element : node->m_param_types) tuple.m_params.push_back(static_type_of(element));
+        return tuple;
     }
     if (node->m_kind == TypeNodeKind::Function) {
         StaticType function;
@@ -266,6 +280,8 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
         return result;
     }
     if (const auto* binary = dynamic_cast<const BinaryExpr*>(expr)) {
+        // `a + b` of a class with `operator+`: the type the operator returns (`var d = a + b; d.method()` then binds)
+        if (const CallExpr* op = find_operator_call(binary)) return infer_type(op);
         switch (binary->m_op) {
             case TokenKind::LessLess:
             case TokenKind::GreaterGreater: {
@@ -308,6 +324,15 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
     if (const auto* member = dynamic_cast<const MemberExpr*>(expr)) {
         StaticType base = infer_type(member->m_object);
         while (base.is_view() && base.m_pointee) base = StaticType(*base.m_pointee);
+        if (base.m_kind == Kind::Tuple) {   // `t.1`
+            const std::string name = std::string(text_of(member->m_member));
+            if (name.empty() || name.find_first_not_of("0123456789") != std::string::npos) return {};
+            const size_t index = std::stoul(name);
+            if (index >= base.m_params.size()) return {};
+            StaticType element = base.m_params[index];
+            element.m_literal = element.m_kind == Kind::Tuple ? false : element.m_literal;
+            return element;
+        }
         if (base.m_kind != Kind::Named) return {};
         const ClassDeclNode* cls = m_pass0.find_class(base.m_name, base.m_module);
         if (cls == nullptr || !cls->m_type_params.empty()) return {};
@@ -329,6 +354,13 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
     }
     if (dynamic_cast<const MatchExpr*>(expr) != nullptr) return {};   // recorded by check_match_arms, which sees the arms' scopes
     if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(expr)) {
+        if (intrinsic->m_type == nullptr && text_of(intrinsic->m_name) == "tuple") {   // `(a, b)`
+            StaticType tuple;
+            tuple.m_kind = Kind::Tuple;
+            tuple.m_literal = true;
+            for (const ExprNode* element : intrinsic->m_args) tuple.m_params.push_back(infer_type(element));
+            return tuple;
+        }
         if (text_of(intrinsic->m_name) == "try") {
             // `try f(...)` is the Ok type of the `T!E` that `f` declares to return (when `f` is a plain function).
             if (intrinsic->m_args.size() != 1) return {};
@@ -449,6 +481,11 @@ std::string TypeCheckerPass2::describe(const StaticType& type) const {
             if (type.m_pointee && type.m_pointee->m_kind != StaticType::Kind::Void) text += " -> " + describe(*type.m_pointee);
             return text;
         }
+        case StaticType::Kind::Tuple: {
+            std::string text = type.m_const ? "@c(" : "(";
+            text += join(type.m_params, ", ", [this](const StaticType& element) { return describe(element); });
+            return text + (type.m_params.size() == 1 ? ",)" : ")");
+        }
         case StaticType::Kind::Optional: return (type.m_pointee ? describe(*type.m_pointee) : "?") + "?";
         case StaticType::Kind::Pointer:
         case StaticType::Kind::Reference: {
@@ -498,6 +535,17 @@ std::string TypeCheckerPass2::conversion_error(const StaticType& to, const Stati
             return base;
         }
         return conversion_error(*to.m_pointee, from).empty() ? std::string{} : base;
+    }
+    if (to.m_kind == Kind::Tuple || from.m_kind == Kind::Tuple) {
+        // A tuple converts to the same tuple type. A tuple written here (`(1, 2.5)`) is built in place, so it becomes any tuple of
+        // as many elements that its elements convert to (`(i64, f64)`, `@c(i64, f64)`).
+        if (to.m_kind == Kind::Void) return {};
+        if (to.m_kind != from.m_kind || to.m_params.size() != from.m_params.size()) return base;
+        if (!from.m_literal) return same_type(to, from) ? std::string{} : base;
+        for (const auto& [element_to, element_from] : std::views::zip(to.m_params, from.m_params)) {
+            if (element_to.known() && element_from.known() && !conversion_error(element_to, element_from).empty()) return base;
+        }
+        return {};
     }
     if (to.m_kind == Kind::Function || from.m_kind == Kind::Function) {
         // A function value only converts to a function type with the same parameters and result.

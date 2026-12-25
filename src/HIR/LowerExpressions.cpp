@@ -123,6 +123,9 @@ ExprPtr Lowerer::lower_expr(const ExprNode* e, TypeId expected) {
     if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(e); intrinsic != nullptr && intrinsic->m_type == nullptr && name_of(intrinsic->m_name) == "try") {
         return lower_try(intrinsic);
     }
+    if (const auto* tuple = dynamic_cast<const IntrinsicCallExpr*>(e); tuple != nullptr && tuple->m_type == nullptr && name_of(tuple->m_name) == "tuple") {
+        return lower_tuple(tuple, expected);
+    }
     if (const auto* items = dynamic_cast<const IntrinsicCallExpr*>(e); items != nullptr && items->m_type == nullptr && name_of(items->m_name) == "{}") {
         return lower_list_items(items, expected);
     }
@@ -938,6 +941,20 @@ ExprPtr Lowerer::lower_member(const MemberExpr* member) {
     ExprPtr object = lower_expr(member->m_object, NO_TYPE);
     require_no_pointer(object->m_type, member);
     object = to_value(std::move(object));
+    if (ty(object->m_type).m_kind == TypeKind::Tuple) {
+        // `t.1`: the element by position (the checker kept the index within the tuple)
+        const std::string name = name_of(member->m_member);
+        const std::vector<TypeId> elements = ty(object->m_type).m_params;
+        if (name.empty() || name.find_first_not_of("0123456789") != std::string::npos || std::stoul(name) >= elements.size()) {
+            fail("the tuple '" + m_module.m_types.text(object->m_type) + "' has no element '" + name + "'", member->m_span);
+        }
+        const size_t index = std::stoul(name);
+        ExprPtr out = node(ExprKind::Field, elements[index], member->m_span);
+        out->m_index = index;
+        out->m_name = member->m_member;
+        out->m_operands.push_back(std::move(object));
+        return out;
+    }
     while (true) {
         const ClassView cls = class_view(object->m_type, member->m_span);
         for (size_t i = 0; i < cls.m_decl->m_fields.size(); ++i) {
@@ -1520,6 +1537,28 @@ ExprPtr Lowerer::lower_struct_literal(const StructLiteralExpr* literal, TypeId e
         fail("'" + m_module.m_types.text(type) + "' has fewer fields than the " + std::to_string(literal->m_values.size()) + " values in braces",
              literal->m_values[next_value]->m_span);
     }
+    run_in_order(operand_list(*out), steps);
+    return out;
+}
+
+ExprPtr Lowerer::lower_tuple(const IntrinsicCallExpr* tuple, TypeId expected) {
+    // The place's tuple type, when it has one of this size, gives each element its type (`var t: (i64, f64) = (1, 2.5);`).
+    if (expected != NO_TYPE && ty(expected).m_kind == TypeKind::Optional) expected = ty(expected).m_inner;
+    const bool typed = expected != NO_TYPE && ty(expected).m_kind == TypeKind::Tuple && ty(expected).m_params.size() == tuple->m_args.size();
+    const std::vector<TypeId> wanted = typed ? ty(expected).m_params : std::vector<TypeId>{};
+    ExprPtr out = node(ExprKind::StructLit, NO_TYPE, tuple->m_span);
+    std::vector<Steps> steps(tuple->m_args.size());
+    Type type;
+    type.m_kind = TypeKind::Tuple;
+    type.m_const = typed && ty(expected).m_const;
+    for (size_t i = 0; i < tuple->m_args.size(); ++i) {
+        const ExprNode* element = tuple->m_args[i];
+        ExprPtr value = lower_operand(element, typed ? wanted[i] : NO_TYPE, steps[i]);
+        if (typed) value = coerce(std::move(value), wanted[i], element->m_span);
+        type.m_params.push_back(value->m_type);
+        out->m_operands.push_back(std::move(value));
+    }
+    out->m_type = intern(std::move(type));
     run_in_order(operand_list(*out), steps);
     return out;
 }

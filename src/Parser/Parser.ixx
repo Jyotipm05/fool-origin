@@ -35,6 +35,8 @@ class Parser {
     // 1. Member variables FIRST on top with 'm_' prefix
     std::vector<Token> m_tokens;
     size_t m_cursor{0};
+    std::vector<StmtNode*> m_extra_statements;   ///< statements one statement became (a structured binding), added after it to its block
+    size_t m_take_count{0};                      ///< numbers the hidden variables of structured bindings
     Arena& m_arena;
     DiagnosticEngine& m_diag;
     ModuleAST* m_current_module{nullptr};
@@ -183,6 +185,9 @@ private:
     std::string parse_module_path();
     DeclNode* parse_conditional_decl(std::vector<AttributeNode> attrs);
     FunctionDeclNode* parse_function(bool is_async);
+    [[nodiscard]] TypeNode* parse_tuple_type(bool c_layout, bool allow_generic_args, SourceLocation start);   ///< `(A, B)` / `@c(A, B)`, at the '('
+    void mark_literal_function(FunctionDeclNode* fn, bool is_pre);   ///< `post literal fn ms(n: i64)`: checked, renamed `literal ms` (`literal ms f64` for the f64 form); `pre literal fn re(text: StringView)`: `literal pre re`
+    [[nodiscard]] ExprNode* literal_suffix_call(ExprNode* literal, const Token& number);   ///< `250ms`: the call of the suffix's literal fn
     void parse_parameters(FunctionDeclNode* fn);
     /// A pack parameter `args: Ts...` is the last one, has no default and names the function's type pack, which nothing else names.
     void check_pack_parameters(FunctionDeclNode* fn);
@@ -210,6 +215,7 @@ private:
     // --- statements (ParserDecl.cpp)
     BlockStmt* parse_block();
     StmtNode* parse_statement();
+    StmtNode* parse_binding(SourceLocation start);   ///< `var (a, b) = e;` / `var { x, y } = p;`: the hidden variable; the named ones wait in m_extra_statements
     StmtNode* parse_if();
     StmtNode* parse_while();
     StmtNode* parse_for();

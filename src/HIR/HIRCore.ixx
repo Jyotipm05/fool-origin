@@ -46,7 +46,7 @@ using LocalId = uint32_t;
 inline constexpr TypeId NO_TYPE = static_cast<TypeId>(-1);
 inline constexpr LocalId NO_LOCAL = static_cast<LocalId>(-1);
 
-enum class TypeKind : uint8_t { Void, Never, Bool, Int, Float, Pointer, Reference, Named, Optional, Function };
+enum class TypeKind : uint8_t { Void, Never, Bool, Int, Float, Pointer, Reference, Named, Optional, Function, Tuple };
 
 /// One structural type. Types are interned in a TypeTable, so equal types have equal ids.
 struct Type {
@@ -54,11 +54,11 @@ struct Type {
     TypeKind m_kind{TypeKind::Void};
     unsigned m_bits{0};                  ///< Int / Float width
     bool m_signed{false};                ///< Int
-    bool m_const{false};                 ///< Pointer / Reference: the pointee is read-only
+    bool m_const{false};                 ///< Pointer / Reference: the pointee is read-only; Tuple: `@c(...)`, laid out in C order
     SymbolID m_name{INVALID_SYMBOL_ID};  ///< Int / Float / Named: the spelled name (`usize` and `u64` stay distinct)
     SymbolID m_module{INVALID_SYMBOL_ID};///< Named: the module that declares it, so two types of one name stay apart (INVALID: unknown)
     TypeId m_inner{NO_TYPE};             ///< pointee, referent, wrapped type, or the result of a Function
-    std::vector<TypeId> m_params;        ///< Function parameters
+    std::vector<TypeId> m_params;        ///< Function parameters, Tuple elements (in written order)
 
     // 2. Member functions
     [[nodiscard]] bool operator==(const Type&) const = default;

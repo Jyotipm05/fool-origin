@@ -134,7 +134,8 @@ enum class TypeNodeKind : uint8_t {
     Optional,  ///< T? (m_inner = T): a value that may be `null`
     Function,  ///< fn(A, B) -> R (m_param_types, m_inner = R; nullptr means void): a function or lambda value
     TypeOf,    ///< @type_of(expr) / @ref_type_of(expr) (m_expr, m_keep_ref): the type of an expression that is never evaluated
-    Intrinsic  ///< @remove_ref<T>, @remove_const<T>, @pointee<T>, @result_of<F, A...>, @if_type<(cond), A, B>: m_path = {name}, m_generic_args
+    Intrinsic, ///< @remove_ref<T>, @remove_const<T>, @pointee<T>, @result_of<F, A...>, @if_type<(cond), A, B>: m_path = {name}, m_generic_args
+    Tuple      ///< (A, B) / (A,): m_param_types are the elements; m_is_const marks `@c(A, B)`, the tuple laid out in C order
 };
 
 /**
@@ -762,6 +763,10 @@ public:
     ExprNode* m_initializer{nullptr};
     BindingKind m_kind{BindingKind::Mutable};
     bool m_read_only_view{false};   ///< the reference it holds is read-only whatever the initializer gives (`for (&const x in v)`)
+    // The hidden `<take N>` variable of a structured binding (checked by the checker):
+    int m_take_arity{-1};                   ///< `var (a, _, c) = t;`: how many elements are named (-1: not a tuple binding)
+    std::vector<SymbolID> m_take_fields;    ///< `var { x, y: b } = p;`: the fields taken (empty: not a struct binding)
+    bool m_take_rest{false};                ///< `var { x, .. } = p;`: the other fields are not wanted
 
     // 2. Constructors
     VarDeclNode() = default;

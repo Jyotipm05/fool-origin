@@ -1,0 +1,3 @@
+// The module '@std:time': it re-exports every module of the folder time/, so '#import @std:time;' sees all their
+// public names. Import one of them ('#import @std:time:time;') to take only that one.
+pub #import time:time;

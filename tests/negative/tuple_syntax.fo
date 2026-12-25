@@ -1,0 +1,11 @@
+/* Tuple syntax: no empty tuple yet, a one-element C tuple needs its comma, elements are named by position, a binding is var or const. */
+
+fn f(p: @c(i32)) {}                 // expect-error: a one-element tuple type is written with a comma: '@c(T,)'
+
+fn main() -> i32 {
+    var e = ();                     // expect-error: the empty tuple '()' is not supported yet
+    var t = (1, 2);
+    var n = t.01;                   // expect-error: a tuple element is named by its position: '.0', '.1', ...
+    constx (a, b) = (1, 2);         // expect-error: a structured binding is 'var' or 'const', not 'constx'
+    return 0;
+}

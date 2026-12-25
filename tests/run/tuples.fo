@@ -1,0 +1,60 @@
+/*
+   Run test: tuples. Types and values (`(A, B)`, `(x,)`, nested), `t.0` reads and writes, the reordered layout and `@c(...)`'s C
+   order, dropping the elements that need it, tuples in generic functions, behind references and inside a `Vec`.
+*/
+// expect-exit: 0
+
+#import @std:core;
+
+var DROPS: i32 = 0;
+class Noisy {
+    pub n: i32;
+    pub ctor make(this &out self, n: i32) { self.n = n; }
+    dtor(this &self) { DROPS = DROPS + self.n; }
+}
+
+fn divmod(a: i64, b: i64) -> (i64, i64) { return (a / b, a % b); }
+fn make(n: i32) -> (Noisy, i32) { return (Noisy::make(n), n * 2); }
+fn swap<A, B>(p: (A, B)) -> (B, A) { return (p.1, p.0); }
+fn sum(p: (i32, i32)) -> i32 { return p.0 + p.1; }
+fn first<T>(p: &const (T, T)) -> T { return p.0; }
+
+fn main() -> i32 {
+    var u = divmod(17, 5);
+    if u.0 != 3 || u.1 != 2 { return 1; }
+
+    var t: (u8, u64, u8) = (1, 2, 3);
+    t.2 = 9;
+    if t.0 + t.2 != 10 || t.1 != 2 { return 2; }
+    var nested: ((i32, i32), bool) = ((1, 2), true);
+    if nested.0.1 != 2 || !nested.1 { return 3; }
+    var one: (i32,) = (5,);
+    if one.0 != 5 { return 4; }
+
+    // layout: largest alignment first (16 bytes); `@c` keeps C's written order (24 bytes)
+    if @size_of<(u8, u64, u8)>() != 16 { return 5; }
+    if @size_of<@c(u8, u64, u8)>() != 24 { return 6; }
+    var c: @c(i32, f64) = (1, 2.5);
+    if c.1 != 2.5 { return 7; }
+
+    {
+        var p = make(5);
+        if p.1 != 10 || p.0.n != 5 { return 8; }
+    }
+    if DROPS != 5 { return 9; }
+    var s: (String, i32) = (String::fromView("hi"), 1);
+    if s.0.len() != 2 { return 10; }
+
+    var w = swap((1, 2.5));
+    if w.0 != 2.5 || w.1 != 1 { return 11; }
+    if sum((3, 4)) != 7 { return 12; }
+    var pr = (5, 6);
+    if first(&pr) != 5 { return 13; }
+    var v: Vec<(i32, i64)> = {};
+    v.push((1, 10));
+    v.push((2, 20));
+    var total: i64 = 0;
+    for (&const e in v) { total = total + e.1; }
+    if total != 30 { return 14; }
+    return 0;
+}
