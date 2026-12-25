@@ -189,7 +189,7 @@ public:
     /// Opt-in `-Wshadow`: warn when a declaration hides a variable of an enclosing scope or a global.
     void set_warn_shadow(bool enabled) { m_warn_shadow = enabled; }
     void set_checks(CheckLevels checks) { m_checks = std::move(checks); }
-    void check_spawn_borrow(const CallExpr* call);   ///< design-async.md 6.1: a spawned task must not borrow from its caller
+    void check_spawn_borrow(const CallExpr* call, bool awaited);   ///< design-async.md 6.1: a spawned task must not borrow from its caller
     /// The path to a borrow inside a value of `type` (`'.name' is a StringView`), empty when it holds none.
     [[nodiscard]] std::string borrow_in(const StaticType& type, const std::string& path, int depth) const;
     /// Reports what the named check refuses, at its level: an error, a warning, or (when it is off) a note under --show-unchecked.

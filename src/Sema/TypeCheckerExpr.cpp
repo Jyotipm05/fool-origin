@@ -281,7 +281,9 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
         check_expression(index->m_index);
         require_non_null(index->m_base, index->m_span);
     } else if (const auto* call = dynamic_cast<const CallExpr*>(expr)) {
+        const bool awaited = m_awaited == call;   // read first: the arguments may hold awaits of their own
         check_call(call);
+        check_spawn_borrow(call, awaited);        // after the call: its arguments are bound (a method call among them)
     } else if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(expr)) {
         if (intrinsic->m_type != nullptr) {   // @size_of<T>(), @declval<T>()
             check_type_access(intrinsic->m_type, intrinsic->m_span);
@@ -1015,7 +1017,6 @@ void TypeCheckerPass2::check_pointer_member(const MemberExpr* member) {
 }
 
 void TypeCheckerPass2::check_call(const CallExpr* call) {
-    check_spawn_borrow(call);
     if (const auto* member = dynamic_cast<const MemberExpr*>(call->m_callee)) check_pointer_member(member);
     const FunctionDeclNode* target = nullptr;
     std::string display;
@@ -1328,11 +1329,11 @@ std::string TypeCheckerPass2::borrow_in(const StaticType& type, const std::strin
     }
 }
 
-void TypeCheckerPass2::check_spawn_borrow(const CallExpr* call) {
+void TypeCheckerPass2::check_spawn_borrow(const CallExpr* call, bool awaited) {
     const FunctionDeclNode* spawner = resolve_callee(call);
     if (spawner == nullptr || spawner->m_module == INVALID_SYMBOL_ID || !name_of(spawner->m_module).contains("async")) return;
     const std::string spawner_name = name_of(spawner->m_name);
-    if (spawner_name == "scope" && spawner->m_receiver.m_kind == ReceiverKind::None && m_awaited != call) {
+    if (spawner_name == "scope" && spawner->m_receiver.m_kind == ReceiverKind::None && !awaited) {
         // its children may borrow this function's locals: the scope must finish (or be dropped) before they go
         m_diag.error(call->m_span, "a 'scope(...)' must be awaited where it is written ('await scope(...)'): its children may borrow from this "
                                    "function, so the scope cannot be kept or passed on");
@@ -1345,7 +1346,19 @@ void TypeCheckerPass2::check_spawn_borrow(const CallExpr* call) {
     // `spawnLocal(work(a, b))`: the arguments become the frame's parameters
     if (const auto* inner = dynamic_cast<const CallExpr*>(future)) {
         const FunctionDeclNode* task = resolve_callee(inner);
+        if (task == nullptr) {
+            if (const ResolvedCall* resolved = find_resolved_call(inner)) task = resolved->m_callee;   // a method call
+        }
         if (task != nullptr && task->m_is_async) {
+            // `spawnLocal(c.bump(1))` with `this &self` / `&const self`: the task keeps a reference to `c`
+            if (task->m_receiver.m_kind != ReceiverKind::None && task->m_receiver.m_kind != ReceiverKind::ByValue) {
+                const auto* member = dynamic_cast<const MemberExpr*>(inner->m_callee);
+                const auto* object = member != nullptr ? dynamic_cast<const IdentifierExpr*>(member->m_object) : nullptr;
+                if (object == nullptr || lookup(object->m_identifier) != nullptr) {   // a global object lives as long as the program
+                    report_check("spawn-borrow", inner->m_span, "the task '" + name_of(task->m_name) + "' would borrow from its caller: its receiver 'self' is a reference" + hint);
+                    return;
+                }
+            }
             for (size_t i = 0; i < inner->m_args.size(); ++i) {
                 const ExprNode* arg = inner->m_args[i].m_expr;
                 if (dynamic_cast<const StringLiteralExpr*>(arg) != nullptr) continue;   // a literal's view points at static data
