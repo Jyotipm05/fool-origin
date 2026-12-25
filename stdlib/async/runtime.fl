@@ -2,43 +2,110 @@
 #import future;
 #import @std:time;
 
-var WOKEN: bool = false;
+var WOKEN: bool = false;        // something was woken in this round
+var MAIN_WOKEN: bool = true;    // the future given to blockOn
 
-fn wake_flag(data: *u8) { WOKEN = true; }
-fn clone_flag(data: *u8) -> *u8 { return data; }
-fn drop_flag(data: *u8) {}
+fn wake_main(data: *u8) {
+    MAIN_WOKEN = true;
+    WOKEN = true;
+}
+fn wake_task(data: *u8) {
+    const task = @reinterpret_cast<*TaskHeader>(data);
+    (*task).woken = true;
+    WOKEN = true;
+}
+// No reference counts: a waker is used only while what it names lives (a timer leaves the list when it is dropped, a handle forgets
+// its joiner when it is dropped, a finished task is not woken).
+fn clone_plain(data: *u8) -> *u8 { return data; }
+fn drop_plain(data: *u8) {}
 
-var FLAG_WAKER: WakerVTable = WakerVTable { .wake = wake_flag, .clone = clone_flag, .drop = drop_flag };
+var MAIN_WAKER: WakerVTable = WakerVTable { .wake = wake_main, .clone = clone_plain, .drop = drop_plain };
+var TASK_WAKER: WakerVTable = WakerVTable { .wake = wake_task, .clone = clone_plain, .drop = drop_plain };
 
 fn blockOn<T, F: Future<T>>(future: F) -> T {
     var task = future;
-    var cx = Context { .waker = Waker { .data = 0 as *u8, .vtable = &FLAG_WAKER }, .budget = 0, .ext = 0 as *u8 };
+    var cx = Context { .waker = Waker { .data = 0 as *u8, .vtable = &MAIN_WAKER }, .budget = 0, .ext = 0 as *u8 };
+    MAIN_WOKEN = true;
     while true {
         WOKEN = false;
-        match task.poll(&cx) {
-            Poll::Ready(value) => {
-                cancel_tasks();
-                return value;
+        if MAIN_WOKEN {
+            MAIN_WOKEN = false;
+            match task.poll(&cx) {
+                Poll::Ready(value) => {
+                    cancel_tasks();
+                    return value;
+                }
+                Poll::Pending => {}
             }
-            Poll::Pending => {}
         }
-        run_tasks(&cx);
-        if !WOKEN && WAIT_NS > 0 { sleepThread(Duration::ns(WAIT_NS)); }   // nothing to do until the nearest timer
-        WAIT_NS = -1;
+        run_tasks();
+        if !WOKEN { wait_for_timers(); }
     }
     @unreachable();
 }
 
-// The shortest wait a pending timer asked for in the last round of polls, in nanoseconds; -1: none.
-var WAIT_NS: i64 = -1;
+// The timers that wait, in no order.
+var TIMERS: *TimerEntry = 0 as *TimerEntry;
+
+// Nothing was woken: sleep until the nearest timer and wake the ones that expired; with no timer, poll everything again.
+fn wait_for_timers() {
+    if TIMERS == 0 as *TimerEntry {
+        MAIN_WOKEN = true;
+        var task = TASKS;
+        while task != 0 as *TaskHeader {
+            (*task).woken = true;
+            task = (*task).next;
+        }
+        return;
+    }
+    var nearest = (*TIMERS).deadline;
+    var entry = (*TIMERS).next;
+    while entry != 0 as *TimerEntry {
+        if (*entry).deadline < nearest { nearest = (*entry).deadline; }
+        entry = (*entry).next;
+    }
+    const left = nearest - Instant::now();
+    if left.asNanos() > 0 { sleepThread(left); }
+    const now = Instant::now();
+    entry = TIMERS;
+    while entry != 0 as *TimerEntry {
+        if (*entry).deadline <= now { (*entry).waker.wake(); }   // the timer stays listed until it is polled ready or dropped
+        entry = (*entry).next;
+    }
+}
+
+fn unlist_timer(entry: *TimerEntry) {
+    if (*entry).prev != 0 as *TimerEntry { (*(*entry).prev).next = (*entry).next; } else { TIMERS = (*entry).next; }
+    if (*entry).next != 0 as *TimerEntry { (*(*entry).next).prev = (*entry).prev; }
+    Heap<TimerEntry>::release(entry);
+}
 
 impl Timer {
-    static fn after(d: Duration) -> Timer { return Timer { .deadline = Instant::now() + d }; }
+    ctor after(d: Duration) {
+        self.deadline = Instant::now() + d;
+        self.entry = 0 as *TimerEntry;
+    }
     fn poll(this &self, cx: &Context) -> Poll<bool> {
-        const left = (self.deadline - Instant::now()).asNanos();
-        if left <= 0 { return Poll::Ready(true); }
-        if WAIT_NS < 0 || left < WAIT_NS { WAIT_NS = left; }
+        if self.deadline <= Instant::now() {
+            if self.entry != 0 as *TimerEntry {
+                unlist_timer(self.entry);
+                self.entry = 0 as *TimerEntry;
+            }
+            return Poll::Ready(true);
+        }
+        if self.entry == 0 as *TimerEntry {
+            const entry = Heap<TimerEntry>::allocate(1);
+            @ptr_write(entry, TimerEntry { .deadline = self.deadline, .waker = cx.waker.clone(), .next = TIMERS, .prev = 0 as *TimerEntry });
+            if TIMERS != 0 as *TimerEntry { (*TIMERS).prev = entry; }
+            TIMERS = entry;
+            self.entry = entry;
+        } else {
+            (*self.entry).waker = cx.waker.clone();   // the latest poller is the one to wake
+        }
         return Poll::Pending;
+    }
+    dtor() {
+        if self.entry != 0 as *TimerEntry { unlist_timer(self.entry); }
     }
 }
 
@@ -136,9 +203,18 @@ impl JoinHandle<T> {
     }
     fn poll(this &self, cx: &Context) -> Poll<T> {
         const take = self.take;
-        return take((*self.task).cell);
+        const out = take((*self.task).cell);
+        match out {
+            Poll::Pending => {
+                (*self.task).joiner = cx.waker.clone();   // woken when the task finishes
+                (*self.task).has_joiner = true;
+            }
+            Poll::Ready(v) => {}
+        }
+        return out;
     }
     dtor() {
+        (*self.task).has_joiner = false;   // the awaiting task goes with its handle: never wake it
         if (*self.task).finished { release_task(self.task); } else { (*self.task).detached = true; }
     }
 }
@@ -150,22 +226,29 @@ fn spawnLocal<T, F: Future<T>>(future: F) -> JoinHandle<T> {
     const header = Heap<TaskHeader>::allocate(1);
     @ptr_write(header, TaskHeader {
         .next = TASKS, .cell = @reinterpret_cast<*u8>(cell), .step = TaskCell<T, F>::step, .cancel = TaskCell<T, F>::cancel,
-        .free = TaskCell<T, F>::free, .finished = false, .detached = false });
+        .free = TaskCell<T, F>::free, .finished = false, .detached = false, .woken = true,
+        .joiner = Waker { .data = 0 as *u8, .vtable = &TASK_WAKER }, .has_joiner = false });
     TASKS = header;
     return JoinHandle<T>::of(header, TaskCell<T, F>::take);
 }
 
-// One round over the spawned tasks; the ones spawned meanwhile wait for the next round.
-fn run_tasks(cx: &Context) {
+// One round over the spawned tasks that were woken, each polled with its own waker; the ones spawned meanwhile wait for the next.
+fn run_tasks() {
     var task = TASKS;
     TASKS = 0 as *TaskHeader;
     var kept = 0 as *TaskHeader;
     while task != 0 as *TaskHeader {
         const next = (*task).next;
-        const step = (*task).step;
-        if step((*task).cell, cx) {
+        var finished = false;
+        if (*task).woken {
+            (*task).woken = false;
+            var cx = Context { .waker = Waker { .data = @reinterpret_cast<*u8>(task), .vtable = &TASK_WAKER }, .budget = 0, .ext = 0 as *u8 };
+            const step = (*task).step;
+            finished = step((*task).cell, &cx);
+        }
+        if finished {
             (*task).finished = true;
-            WOKEN = true;   // whoever awaits its handle can go on (no waker per handle yet: every task is polled each round)
+            if (*task).has_joiner { (*task).joiner.wake(); }   // whoever awaits the handle can go on
             if (*task).detached { release_task(task); }
         } else {
             (*task).next = kept;
@@ -202,7 +285,8 @@ impl Scope {
         const header = Heap<TaskHeader>::allocate(1);
         @ptr_write(header, TaskHeader {
             .next = self.children, .cell = @reinterpret_cast<*u8>(cell), .step = TaskCell<T, F>::step,
-            .cancel = TaskCell<T, F>::cancel, .free = TaskCell<T, F>::free, .finished = false, .detached = true });
+            .cancel = TaskCell<T, F>::cancel, .free = TaskCell<T, F>::free, .finished = false, .detached = true, .woken = true,
+            .joiner = Waker { .data = 0 as *u8, .vtable = &TASK_WAKER }, .has_joiner = false });
         self.children = header;
     }
     fn poll(this &self, cx: &Context) -> Poll<bool> {

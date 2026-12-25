@@ -1135,8 +1135,10 @@ fn main() -> i32 {
 - An async fn of another module is compiled again in each module that calls it (as a private copy), so its frame can sit inside
   the caller's.
 - The design, runtimes and thread pools to come, and the safety checks are in [design-async.md](design-async.md).
-- Not yet: recursion (box the call), async methods and lambdas, I/O, threads (`spawn`, `Sendable`). A task waits by
-  being polled again each round (no per-task wakers yet).
+- Each task has its own waker, and the runtime polls only what was woken (an expired timer wakes the task waiting on it, a
+  finished task the one awaiting its handle). A hand-written future must call `cx.waker.wake()` when it can go on; one that
+  does not is still polled again, but only when nothing else is waiting.
+- Not yet: recursion (box the call), async methods and lambdas, I/O, threads (`spawn`, `Sendable`).
 
 ### Receivers
 
