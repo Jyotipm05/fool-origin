@@ -1,0 +1,80 @@
+#import @std:core;
+#import future;
+#import @std:time;
+
+// The reactor on macOS and the BSDs: a kqueue, made by the first source that registers with it (the wake-up of blocking jobs,
+// later sockets). File operations do not go through it (io@kqueue.fl does them at once); until something registers, a wait is a
+// plain sleep.
+
+@target(os = "posix")
+@extern("C", link_name = "kqueue")
+fn c_kqueue() -> i32;
+
+// struct kevent: ident, filter (i16), flags (u16), fflags (u32), data, udata: 32 bytes on 64-bit systems.
+@target(os = "posix")
+@extern("C", link_name = "kevent")
+fn c_kevent(kq: i32, changes: *u8, change_count: i32, events: *u8, event_count: i32, timeout: *i64) -> i32;
+
+const BATCH: i32 = 64;   // events taken by one wait
+
+var KQ: i32 = -1;
+var EVENTS: *u8 = 0 as *u8;
+var TIMEOUT: *i64 = 0 as *i64;   // a struct timespec: seconds, nanoseconds
+
+fn reactorPort() -> *u8 { return 0 as *u8; }
+
+fn queueIo(state: *IoState) -> bool { return false; }
+fn cancelQueuedIo(state: *IoState) {}
+
+// The kqueue, made on first use.
+fn reactor_queue() -> i32 {
+    if KQ < 0 {
+        KQ = c_kqueue();
+        EVENTS = Heap<u8>::allocate((BATCH as usize) * 32);
+        TIMEOUT = Heap<i64>::allocate(2);
+    }
+    return KQ;
+}
+
+// One struct kevent: ident; filter (i16), flags (u16) and fflags (u32) in the second word; data; udata.
+fn change(ident: u64, filter_flags: u64) {
+    var event = Heap<u64>::allocate(4);
+    event[0] = ident;
+    event[1] = filter_flags;
+    event[2] = 0;
+    event[3] = 0;
+    c_kevent(KQ, @reinterpret_cast<*u8>(event), 1, 0 as *u8, 0, 0 as *i64);
+    Heap<u64>::release(event);
+}
+
+const EVFILT_USER: u64 = 0xFFF6;   // -10 as a u16
+const WAKE_IDENT: u64 = 1;
+
+// The wake-up: a user event, registered with EV_ADD | EV_CLEAR (so a wait that reports it also resets it).
+fn prepare_wake() {
+    if KQ >= 0 && WAKE_READY { return; }
+    reactor_queue();
+    change(WAKE_IDENT, EVFILT_USER | 0x210000);                             // flags EV_ADD | EV_CLEAR (0x21)
+    WAKE_READY = true;
+}
+
+var WAKE_READY: bool = false;
+
+fn wake_reactor() { change(WAKE_IDENT, EVFILT_USER | 0x0100000000000000); }   // fflags NOTE_TRIGGER (0x01000000)
+
+fn reactor_wait(timeout_ns: i64) -> bool {
+    if KQ < 0 {
+        if timeout_ns > 0 { sleepThread(Duration::ns(timeout_ns)); }
+        return false;
+    }
+    if drain_jobs() { return true; }
+    var timeout = 0 as *i64;   // null: until an event comes
+    if timeout_ns >= 0 {
+        TIMEOUT[0] = timeout_ns / 1000000000;
+        TIMEOUT[1] = timeout_ns % 1000000000;
+        timeout = TIMEOUT;
+    }
+    // each event's udata (word 3) names what registered it; the only source so far is the wake-up, which drain_jobs answers
+    const count = c_kevent(KQ, 0 as *u8, 0, EVENTS, BATCH, timeout);
+    return drain_jobs() || count > 0;
+}

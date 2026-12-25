@@ -1,0 +1,51 @@
+/*
+   Run test: spawnBlocking (async:blocking). Jobs run on threads of their own while the async side goes on (a ticker keeps
+   ticking); results come back by value (a String too); a capture-free lambda works; a job dropped while it runs is waited for
+   before blockOn returns. The reactor learns of a finished job from its wake-up (a completion packet, an eventfd, a user event).
+*/
+// expect-exit: 0
+
+#import @std:core;
+#import @std:async;
+#import @std:time;
+
+fn slowSquare(n: i64) -> i64 {
+    sleepThread(Duration::ms(150));   // blocks its own thread only
+    return n * n;
+}
+
+fn sumTo(limit: i64) -> i64 {
+    var total: i64 = 0;
+    var i: i64 = 0;
+    while i <= limit { total = total + i; i = i + 1; }
+    return total;
+}
+
+fn label(n: i64) -> String {
+    var s = String::fromView("job-");
+    s.push(('0' as u8 + n as u8) as char8);
+    return s;
+}
+
+async fn ticker(count: &i64) {
+    var k = 0;
+    while k < 5 { await sleep(Duration::ms(20)); *count = *count + 1; k = k + 1; }
+}
+
+async fn app() -> i32 {
+    var ticks: i64 = 0;
+    // three blocking jobs at once, and the async side keeps ticking meanwhile
+    const (a, b) = await join(spawnBlocking(3, slowSquare), spawnBlocking(4, slowSquare));
+    if a != 9 || b != 16 { return 1; }
+    const (c, _) = await join(spawnBlocking(5, slowSquare), ticker(&ticks));
+    if c != 25 || ticks != 5 { return 2; }
+    if await spawnBlocking(100000, sumTo) != 5000050000 { return 4; }
+    const name = await spawnBlocking(7, label);
+    if name.len() != 5 { return 5; }
+    const doubled = await spawnBlocking(21, (n: i64) -> i64 { return n * 2; });
+    if doubled != 42 { return 6; }
+    { const dropped = spawnBlocking(6, slowSquare); }   // dropped while it runs: blockOn waits for it at the end
+    return 0;
+}
+
+fn main() -> i32 { return blockOn(app()); }

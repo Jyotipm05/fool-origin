@@ -15,4 +15,8 @@ pub class Atomic<T> {
     pub fn compareExchange(this &self, expected: T, desired: T, order: MemoryOrder = MemoryOrder::SeqCst) -> bool;
     pub fn fetchAdd(this &self, val: T, order: MemoryOrder = MemoryOrder::SeqCst) -> T;
     pub fn exchange(this &self, desired: T, order: MemoryOrder = MemoryOrder::SeqCst) -> T;
+    pub fn fetchSub(this &self, val: T, order: MemoryOrder = MemoryOrder::SeqCst) -> T;
 }
+
+/// Orders the memory accesses around it, with no atomic of its own.
+pub fn fence(order: MemoryOrder);

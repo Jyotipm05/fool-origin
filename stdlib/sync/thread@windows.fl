@@ -1,0 +1,32 @@
+#import @std:core;
+
+@target(os = "windows")
+@extern("C", link_name = "CreateThread")
+fn c_CreateThread(security: *u8, stack: usize, entry: @extern("C") fn(*u8) -> u32, arg: *u8, flags: u32, id: *u32) -> *u8;
+
+@target(os = "windows")
+@extern("C", link_name = "WaitForSingleObject")
+fn c_WaitForSingleObject(handle: *u8, ms: u32) -> u32;
+
+@target(os = "windows")
+@extern("C", link_name = "CloseHandle")
+fn c_CloseThreadHandle(handle: *u8) -> i32;
+
+// LPTHREAD_START_ROUTINE: DWORD (LPVOID)
+fn thread_main(start: *u8) -> u32 {
+    run_start(@reinterpret_cast<*ThreadStart>(start));
+    return 0;
+}
+
+fn start_thread(start: *ThreadStart) -> u64 {
+    const handle = c_CreateThread(0 as *u8, 0, thread_main, @reinterpret_cast<*u8>(start), 0, 0 as *u32);
+    return @reinterpret_cast<usize>(handle) as u64;
+}
+
+fn join_thread(handle: u64) {
+    const h = @reinterpret_cast<*u8>(handle as usize);
+    c_WaitForSingleObject(h, 0xFFFFFFFF);   // INFINITE
+    c_CloseThreadHandle(h);
+}
+
+fn detach_thread(handle: u64) { c_CloseThreadHandle(@reinterpret_cast<*u8>(handle as usize)); }

@@ -54,7 +54,7 @@ struct Type {
     TypeKind m_kind{TypeKind::Void};
     unsigned m_bits{0};                  ///< Int / Float width
     bool m_signed{false};                ///< Int
-    bool m_const{false};                 ///< Pointer / Reference: the pointee is read-only; Tuple: `@c(...)`, laid out in C order
+    bool m_const{false};                 ///< Pointer / Reference: the pointee is read-only; Tuple: `@c(...)`, laid out in C order; Function: a C function pointer
     SymbolID m_name{INVALID_SYMBOL_ID};  ///< Int / Float / Named: the spelled name (`usize` and `u64` stay distinct)
     SymbolID m_module{INVALID_SYMBOL_ID};///< Named: the module that declares it, so two types of one name stay apart (INVALID: unknown)
     TypeId m_inner{NO_TYPE};             ///< pointee, referent, wrapped type, the result of a Function, the output of a Frame (Void: none)

@@ -1,6 +1,7 @@
 #import @std:core;
 #import future;
 #import @std:time;
+#import @std:sync:thread;
 
 var WOKEN: bool = false;        // something was woken in this round
 var MAIN_WOKEN: bool = true;    // the future given to blockOn
@@ -469,4 +470,49 @@ fn complete_io(state: *IoState, bytes: u32, error: u32) {
 fn freeIo(state: *IoState) {
     @drop_in_place(&(*state).buf);
     Heap<IoState>::release(state);
+}
+
+// Blocking jobs that ended, pushed by their threads (a lock-free stack) and taken all at once by drain_jobs.
+var JOBS_DONE: *JobHeader = 0 as *JobHeader;
+
+fn jobs_done() -> *Atomic<*JobHeader> { return @reinterpret_cast<*Atomic<*JobHeader>>(&JOBS_DONE); }
+
+fn startJob(job: *JobHeader) {
+    prepare_wake();
+    ioStarted();
+    var thread = Thread::start(job_main, @reinterpret_cast<*u8>(job));   // detached as it goes out of scope
+    if !thread.isStarted() { job_main(@reinterpret_cast<*u8>(job)); }    // no thread to be had: run it here, done at the next wait
+}
+
+// The job's thread: run it, then hand it back to the thread of blockOn.
+fn job_main(arg: *u8) {
+    const job = @reinterpret_cast<*JobHeader>(arg);
+    (*job).run(arg);
+    const done = jobs_done();
+    var head: *JobHeader = (*done).load(MemoryOrder::Relaxed);
+    while true {
+        (*job).next = head;
+        if (*done).compareExchange(head, job, MemoryOrder::Release) { break; }
+        head = (*done).load(MemoryOrder::Relaxed);
+    }
+    wake_reactor();
+}
+
+// Takes every finished job and wakes its future (or frees the job when its future is gone); true when there was one.
+fn drain_jobs() -> bool {
+    const done = jobs_done();
+    if (*done).load(MemoryOrder::Relaxed) == 0 as *JobHeader { return false; }
+    var job: *JobHeader = (*done).exchange(0 as *JobHeader, MemoryOrder::Acquire);
+    while job != 0 as *JobHeader {
+        const next = (*job).next;
+        IO_PENDING = IO_PENDING - 1;
+        (*job).done = true;
+        if (*job).orphan {
+            (*job).release(@reinterpret_cast<*u8>(job));
+        } else if (*job).has_waker {
+            (*job).waker.wake();
+        }
+        job = next;
+    }
+    return true;
 }

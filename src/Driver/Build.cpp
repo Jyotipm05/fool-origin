@@ -332,6 +332,9 @@ bool build_program(const Options& options, const fs::path& source, const std::ve
     arguments.insert(arguments.end(), link.m_objects.begin(), link.m_objects.end());
     for (const std::string& folder : link.m_search) arguments.push_back("-L" + folder);
     for (const std::string& library : link.m_libs) arguments.push_back("-l" + library);
+    // what the standard library calls on each system beyond its C library: WaitOnAddress (sync) on Windows; threads elsewhere
+    if (options.m_target.m_os == "windows") arguments.push_back("-lsynchronization");
+    else if (options.m_target.m_os != "wasi" && options.m_target.m_arch != "wasm32") arguments.push_back("-pthread");
     arguments.insert(arguments.end(), link.m_args.begin(), link.m_args.end());
     arguments.insert(arguments.end(), {"-o", output.string()});
 

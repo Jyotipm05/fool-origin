@@ -59,7 +59,7 @@ struct StaticType {
     bool m_signed{false};
     bool m_char{false};                     ///< Int that is a character (`char8`, `char`): not an integer for conversions and arithmetic
     bool m_literal{false};                  ///< Type of a literal: adapts to its context
-    bool m_const{false};                    ///< Pointer/Reference: the pointee is read-only
+    bool m_const{false};                    ///< Pointer/Reference: the pointee is read-only; Function: a C function pointer (`@extern("C") fn`)
     std::shared_ptr<StaticType> m_pointee;  ///< Pointer/Reference target, the wrapped type of an Optional, the result of a Function (Void when none), the output of a Future (m_name: its async fn)
     std::vector<StaticType> m_params;       ///< Parameter types of a Function, the elements of a Tuple (m_const: `@c(...)`; m_literal: written `(a, b)` here)
 
@@ -214,6 +214,9 @@ public:
     [[nodiscard]] const CallExpr* find_operator_call(const ExprNode* expr) const;
     void check_binding(const VarDeclNode* hidden);
     [[nodiscard]] StaticType settle_tuple(StaticType type) const;
+    /// `await join(a, b)`: the output of a future a generic function returns, with its type parameters bound from the arguments
+    /// and from `F: Future<T>` bounds (the checker keeps no type arguments otherwise); none when that does not settle it.
+    [[nodiscard]] std::optional<StaticType> generic_future_output(const ExprNode* awaited);
     [[nodiscard]] std::optional<StaticType> future_output(const StaticType& type) const;   ///< what `await` of a value of `type` gives; none: not a future   ///< a tuple written `(1, 2.5)` held in a variable: `(i32, f64)`   ///< `var (a, b) = t;` / `var { x, .. } = p;`: the value fits the pattern
     /// A call of a `this &auto self` method: true when its receiver is a mutable object, so its `&auto T` result is `&T` (else `&const T`).
     [[nodiscard]] bool deduced_call_is_mutable(const CallExpr* call) const { return m_mutable_deduced_calls.contains(call); }

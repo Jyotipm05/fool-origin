@@ -1,0 +1,26 @@
+// OS threads. A thread runs a C function pointer with one argument: a named function converts to one, and what it needs travels
+// behind the pointer (the caller keeps it alive until the thread is done with it).
+
+#import @std:core;
+
+/// A running OS thread. join waits for it to end; a thread dropped without join runs on, detached.
+pub class Thread {
+    handle: u64;
+    /// Starts `entry(arg)` on a new thread; check isStarted (the system may refuse one).
+    pub ctor start(this &out self, entry: @extern("C") fn(*u8), arg: *u8);
+    pub fn isStarted(this &const self) -> bool;
+    /// Waits for the thread to end. Afterwards the Thread holds none.
+    pub fn join(this &self);
+    dtor(this &self);
+}
+
+/// What the new thread is to call: the system's entry (thread_main) unpacks it.
+class ThreadStart {
+    entry: @extern("C") fn(*u8);
+    arg: *u8;
+}
+
+// The system part (thread@windows.fl, thread@posix.fl).
+fn start_thread(start: *ThreadStart) -> u64;   // 0: refused
+fn join_thread(handle: u64);
+fn detach_thread(handle: u64);

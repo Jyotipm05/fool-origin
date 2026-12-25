@@ -14,6 +14,7 @@ module;
 #include <set>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -624,7 +625,10 @@ void TypeCheckerPass2::check_mutation_target(const ExprNode* target, SourceSpan 
         if (root->m_is_const_view) {
             m_diag.error(span, "cannot assign through '" + root_name + "': it is a const reference or pointer");
         }
-    } else if (root->m_binding_kind != BindingKind::Mutable) {
+    } else if (root->m_binding_kind != BindingKind::Mutable && !(dynamic_cast<const UnaryExpr*>(place) != nullptr &&
+                                                                   dynamic_cast<const UnaryExpr*>(place)->m_op == TokenKind::Star)) {
+        // (`(*p).f = x` writes where `p` points, not to `p`: a `const p` whose pointer type was not inferred, in generic code, is
+        // still a pointer; the operand of `*` cannot be a plain value)
         m_diag.error(span, "cannot assign through '" + root_name + "': it is an immutable binding" +
                            (root->m_binding_kind == BindingKind::Constx ? " (constx)" : " (declared with 'const')"));
     }
@@ -1304,6 +1308,58 @@ void TypeCheckerPass2::check_binding(const VarDeclNode* hidden) {
 
 namespace fool {
 
+std::optional<StaticType> TypeCheckerPass2::generic_future_output(const ExprNode* awaited) {
+    const auto* call = dynamic_cast<const CallExpr*>(awaited);
+    const auto* id = call != nullptr ? dynamic_cast<const IdentifierExpr*>(call->m_callee) : nullptr;
+    const FunctionDeclNode* fn = id != nullptr && lookup(id->m_identifier) == nullptr ? m_pass0.find_function_from(m_namespace, id->m_identifier) : nullptr;
+    if (fn == nullptr || fn->m_type_params.empty() || fn->m_return_type == nullptr || fn->m_return_type->m_kind != TypeNodeKind::Path) return std::nullopt;
+    using Map = std::unordered_map<SymbolID, StaticType>;
+    const auto bare = [](const TypeNode* node) {   // a type written as one plain name: a type parameter, perhaps
+        return node != nullptr && node->m_kind == TypeNodeKind::Path && node->m_path.size() == 1 && node->m_generic_args.empty() ? node->m_path[0] : INVALID_SYMBOL_ID;
+    };
+    const auto substituted = [&](const TypeNode* node, const Map& map) -> StaticType {
+        if (const auto found = map.find(bare(node)); found != map.end()) return found->second;
+        if (node != nullptr && node->m_kind == TypeNodeKind::Tuple) {
+            StaticType tuple;
+            tuple.m_kind = StaticType::Kind::Tuple;
+            for (const TypeNode* element : node->m_param_types) {
+                const auto found = map.find(bare(element));
+                tuple.m_params.push_back(found != map.end() ? found->second : static_type_of(element));
+            }
+            return tuple;
+        }
+        return static_type_of(node);
+    };
+    Map bound;
+    for (size_t i = 0; i < fn->m_params.size() && i < call->m_args.size(); ++i) {
+        if (const SymbolID name = bare(fn->m_params[i].m_type); name != INVALID_SYMBOL_ID) {
+            if (const StaticType argument = infer_type(call->m_args[i].m_expr); argument.known()) bound[name] = argument;
+        }
+    }
+    for (const GenericParam& param : fn->m_type_params) {   // `A: Future<TA>`: TA is what awaiting A gives
+        const TypeNode* bound_by = param.m_constraint;
+        if (bound_by == nullptr || bound_by->m_kind != TypeNodeKind::Path || bound_by->m_path.empty() || text_of(bound_by->m_path.back()) != "Future" ||
+            bound_by->m_generic_args.size() != 1 || !bound.contains(param.m_name)) {
+            continue;
+        }
+        if (const SymbolID output = bare(bound_by->m_generic_args[0].m_type); output != INVALID_SYMBOL_ID) {
+            if (auto produced = future_output(bound.at(param.m_name)); produced && produced->known()) bound[output] = *produced;
+        }
+    }
+    // the returned class's own parameters, then the `Poll<...>` its poll gives
+    const TypeNode* returned = fn->m_return_type;
+    const ClassDeclNode* cls = m_pass0.find_class(returned->m_path.back());
+    if (cls == nullptr || cls->m_type_params.size() != returned->m_generic_args.size()) return std::nullopt;
+    Map of_class;
+    for (size_t k = 0; k < cls->m_type_params.size(); ++k) of_class[cls->m_type_params[k].m_name] = substituted(returned->m_generic_args[k].m_type, bound);
+    const FunctionDeclNode* poll = m_pass0.find_method(cls, StringInterner::get().intern("poll"));
+    if (poll == nullptr || poll->m_return_type == nullptr || poll->m_return_type->m_generic_args.size() != 1) return std::nullopt;
+    StaticType output = substituted(poll->m_return_type->m_generic_args[0].m_type, of_class);
+    if (!output.known()) return std::nullopt;
+    if (output.m_kind == StaticType::Kind::Tuple && std::ranges::any_of(output.m_params, [](const StaticType& element) { return !element.known(); })) return std::nullopt;
+    return output;
+}
+
 std::optional<StaticType> TypeCheckerPass2::future_output(const StaticType& type) const {
     if (type.m_kind == StaticType::Kind::Future) return type.m_pointee ? *type.m_pointee : StaticType{};
     // a hand-written future: a class with `fn poll(this &self, cx: &Context) -> Poll<T>`
@@ -1356,6 +1412,22 @@ void TypeCheckerPass2::check_spawn_borrow(const CallExpr* call, bool awaited) {
         // its children may borrow this function's locals: the scope must finish (or be dropped) before they go
         m_diag.error(call->m_span, "a 'scope(...)' must be awaited where it is written ('await scope(...)'): its children may borrow from this "
                                    "function, so the scope cannot be kept or passed on");
+        return;
+    }
+    if (spawner_name == "spawnBlocking" && spawner->m_receiver.m_kind == ReceiverKind::None && call->m_args.size() == 2) {
+        // the job runs on another thread: what it reads must be its own (the input moves in) and its function must bring nothing along
+        const std::string why = ": a blocking job runs on another thread, which must not hold references into this function; move what it needs in as the input";
+        const ExprNode* work = call->m_args[1].m_expr;
+        if (const auto* lambda = dynamic_cast<const LambdaExpr*>(work)) {
+            if (!lambda->m_captures.empty()) {
+                report_check("sendable", lambda->m_captures.front().m_span, "the job's lambda captures '" + name_of(lambda->m_captures.front().m_name) + "'" + why);
+            }
+        } else if (const auto* id = dynamic_cast<const IdentifierExpr*>(work); id == nullptr || lookup(id->m_identifier) != nullptr) {
+            report_check("sendable", work->m_span, "pass a named function or a lambda written here (a function value may carry captures)" + why);
+        }
+        if (const std::string found = borrow_in(infer_type(call->m_args[0].m_expr), "input", 0); !found.empty()) {
+            report_check("sendable", call->m_args[0].m_expr->m_span, "the job's input holds a view: " + found + why);
+        }
         return;
     }
     // `s.spawn(...)` of a Scope may borrow: the scope ends before what it borrows

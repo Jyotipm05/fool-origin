@@ -36,6 +36,19 @@ import :lowerer;   // the Lowerer is not exported: import its partition rather t
 
 namespace fool::hir::lower_detail {
 
+namespace {
+/// `@extern("llvm", ...)`: a function the backend emits itself (an atomic operation), never one that is linked.
+bool is_intrinsic_extern(const FunctionDeclNode* fn) {
+    for (const AttributeNode& attribute : fn->m_attributes) {
+        if (StringInterner::get().resolve(attribute.m_name) != "extern") continue;
+        for (const AttributeArg& arg : attribute.m_args) {
+            if (arg.m_key == INVALID_SYMBOL_ID) return arg.m_value == "llvm";
+        }
+    }
+    return false;
+}
+} // namespace
+
 TypeId Lowerer::literal_type(TypeId expected, TypeKind kind, TypeId fallback) const {
     if (expected == NO_TYPE) return fallback;
     const Type* type = &ty(expected);
@@ -1269,7 +1282,9 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
         if (owner == nullptr && receiver_class.has_value()) owner = receiver_class->m_decl;
     }
     const bool generic_owner = owner != nullptr && !owner->m_type_params.empty();
-    const bool generic_fn = !declaration->m_type_params.empty();
+    // `@extern("llvm") fn atomic_load<T>(...)`: a generic intrinsic has no body to instantiate; the backend emits it per call
+    const bool generic_intrinsic = !declaration->m_type_params.empty() && !declaration->m_has_body && is_intrinsic_extern(declaration);
+    const bool generic_fn = !declaration->m_type_params.empty() && !generic_intrinsic;
 
     // Generic callees are instantiated from their definition (its spelling of the type parameters is the one its body uses).
     const FunctionDeclNode* callee = declaration;
@@ -1338,6 +1353,14 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
     }
     const std::vector<GenericParam> type_params = type_pack != nullptr ? expanded_type_params(callee, pack_count) : callee->m_type_params;
     for (const GenericParam& param : type_params) generics.insert(param.m_name);
+    if (generic_intrinsic) {
+        // `atomic_load<u32>(p, order)`: the written type arguments bind as they do for a generic function; the rest come from the arguments
+        if (const auto* path = dynamic_cast<const PathExpr*>(call->m_callee); path != nullptr && !path->m_generic_args.empty()) {
+            for (const auto& [param, arg] : std::views::zip(callee->m_type_params, path->m_generic_args)) {
+                if (arg.m_type != nullptr) bindings[param.m_name] = lower_type(arg.m_type);
+            }
+        }
+    }
     // `@extern fn printf(fmt: *const u8, ...)`: the arguments after the parameters have no parameter type; C promotes them
     const auto c_extra = [&](size_t slot) { return callee->m_c_variadic && slot >= callee->m_params.size(); };
     const auto param_node_of = [&](size_t slot) -> const TypeNode* {

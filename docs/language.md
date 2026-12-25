@@ -668,6 +668,13 @@ section on optionals for the full list. `*T?` is a nullable pointer. `T??` is re
 
 `fn(i32, f32) -> bool` is the type of a function value; `fn()` takes and returns nothing.
 
+`@extern("C") fn(*u8) -> u32` is a C function pointer: one address, no environment, the type to pass to a C function that
+calls back (`qsort`, `CreateThread`) or to call a pointer C gave you (`connect_ex(sock, ...)`). A named, non-generic function
+with the same parameters and result converts to it; a lambda or a Fool function value does not (it carries an environment), and
+a C function pointer does not convert back to a Fool function value. Its parameters and result are integers, floats, pointers
+or other C function pointers (not `bool`, whose C size may differ, and nothing by value). `(@extern("C") fn(i64) -> i64)?` is
+one pointer, null when absent.
+
 ### Tuples: `(A, B)`
 
 A tuple is a fixed group of values of their own types, written in parentheses with commas: the type `(i64, String)`, the value
@@ -1152,10 +1159,19 @@ fn main() -> i32 {
   while the system fills it; `bytes` is -1 on an error and 0 at the end of the file. On Windows the reads and writes are
   overlapped (one that finishes at once is ready on its first poll) and `blockOn` waits on an I/O completion port (up to the
   nearest timer); dropping an operation in flight cancels
-  it, and `blockOn` does not return before the system has let go of its buffer. Elsewhere, for now, each operation is done
-  (`pread` / `pwrite`) on its first poll.
+  it, and `blockOn` does not return before the system has let go of its buffer. On Linux they go through an io_uring (raw
+  system calls, no library) whose fd sits in the reactor's epoll set; operations started in one round reach the kernel together,
+  with one `io_uring_enter`. Where io_uring is missing or blocked (kernels before 5.6, seccomp in containers), and on macOS and
+  the BSDs (whose reactor is a kqueue), each operation is done (`pread` / `pwrite`) on its first poll.
+- Blocking work: `const n = await spawnBlocking(input, work);` runs `work(input)` on a thread of its own while the async side
+  goes on. The input moves into the job; `work` is a named function or a lambda without captures, and the input holds no view
+  (checked, as `sendable`). A finished job wakes the reactor (a completion packet, an eventfd, a kqueue user event); a dropped
+  one runs to its end, and `blockOn` waits for it.
+- Threads (`@std:sync:thread`): `var t = Thread::start(work, arg);` runs a C function pointer on a new thread, `t.join()` waits.
+  `Atomic<T>` (integers and pointers) compiles to LLVM's atomic instructions; `Mutex<T>::lock()` gives a guard that unlocks when
+  it goes.
 - Not yet: recursion (box the call), async lambdas (each would need a frame type of its own, which a function value cannot
-  name), sockets, an epoll / kqueue reactor, threads (`spawn`, `spawnBlocking`, `Sendable`).
+  name), sockets, a thread pool (`spawn`) and the `Sendable` / `Shareable` rulesets.
 
 ### Receivers
 
@@ -1485,7 +1501,8 @@ another module) is a value whose environment is empty. A lambda becomes a hidden
 function that wrote the lambda. So a lambda that captures anything must not outlive that function (returning one is not
 checked yet); named functions and lambdas with an empty capture list can be returned and stored freely. Calls through a
 function value (a variable, a parameter, a field, a lambda written in place) are indirect calls. Not supported yet: generic
-functions and methods as values, async lambdas, and passing a function value to a C function.
+functions and methods as values, async lambdas, and passing a Fool function value to a C function (a named function passes as
+an `@extern("C") fn` type, see Function types).
 
 ---
 

@@ -499,7 +499,13 @@ follow later, since the self-hosted compiler is built on enums and `match`, not 
   completions taken 64 at a time, a queue of woken tasks (a round no longer walks every task: 6x faster with 2 000 waiting),
   timers sorted by deadline, the clock frequency read once, `Vec::resize`, an async fn giving nothing spawnable (`T = ()`,
   `tests/run/async_spawn_void`), and in the compiler an index of files by unit and folder listings read once (resolving
-  imports took half the time). Next: sockets, epoll / kqueue, and the thread pool.
+  imports took half the time). Then C function pointer types (`@extern("C") fn(...)`: a named function's own address, called
+  without an environment; `tests/run/c_function_pointer`, `tests/negative/c_function_pointer`), atomics compiled to LLVM's atomic
+  instructions (generic `@extern("llvm")` intrinsics; `tests/run/atomics`), `@std:sync:thread` and a working futex mutex
+  (`tests/run/threads`), `spawnBlocking(input, work)` with the `sendable` check (`tests/run/async_blocking`,
+  `tests/negative/spawn_blocking`), the Linux reactor (epoll, file I/O through an io_uring, submissions sent once per wait) and
+  the kqueue one, each with a wake-up for finished jobs, and `await join(...)` destructured into typed names
+  (`tests/run/async_join_bindings`). Linux is tested under WSL; macOS is checked in CI. Next: sockets and the thread pool.
 - **P2** HIR for reflection intrinsics, and generic functions used as values.
 - **P2** Dynamic linking: `--shared`, `[link] kind = "shared"`, `@export` with a C ABI, loading libraries at run time.
 - **P3** Hot reloading on top of dynamic linking.

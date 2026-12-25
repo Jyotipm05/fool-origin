@@ -89,7 +89,7 @@ bool same_type(const StaticType& a, const StaticType& b) {
             return true;
         }
         case StaticType::Kind::Function: {
-            if (a.m_params.size() != b.m_params.size() || !a.m_pointee || !b.m_pointee) return false;
+            if (a.m_params.size() != b.m_params.size() || !a.m_pointee || !b.m_pointee || a.m_const != b.m_const) return false;
             for (const auto& [param_a, param_b] : std::views::zip(a.m_params, b.m_params)) {
                 // an unknown parameter type (generic, foreign) never makes two signatures differ
                 if (param_a.known() && param_b.known() && !same_type(param_a, param_b)) return false;
@@ -152,6 +152,7 @@ StaticType TypeCheckerPass2::static_type_of(const TypeNode* node) const {
     if (node->m_kind == TypeNodeKind::Function) {
         StaticType function;
         function.m_kind = StaticType::Kind::Function;
+        function.m_const = node->m_is_const;   // `@extern("C") fn(...)`: a C function pointer
         for (const TypeNode* param : node->m_param_types) function.m_params.push_back(static_type_of(param));
         StaticType result;
         if (node->m_inner == nullptr) result.m_kind = StaticType::Kind::Void;
@@ -270,7 +271,10 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
             }
             case TokenKind::Minus: return operand;
             case TokenKind::KwAwait: {   // the output of the future: `await fetch(1)` is an i32
-                const auto output = future_output(operand);
+                auto output = future_output(operand);
+                if (!output || !output->known()) {
+                    if (auto inferred = generic_future_output(unary->m_operand)) output = std::move(inferred);
+                }
                 return output && output->m_kind != Kind::Void ? *output : StaticType{};
             }
             case TokenKind::PlusPlus:
@@ -502,7 +506,7 @@ std::string TypeCheckerPass2::describe(const StaticType& type) const {
         case StaticType::Kind::Named: return std::string(text_of(type.m_name));
         case StaticType::Kind::Null: return "null";
         case StaticType::Kind::Function: {
-            std::string text = "fn(";
+            std::string text = type.m_const ? "@extern(\"C\") fn(" : "fn(";
             text += join(type.m_params, ", ", [this](const StaticType& param) { return describe(param); });
             text += ")";
             if (type.m_pointee && type.m_pointee->m_kind != StaticType::Kind::Void) text += " -> " + describe(*type.m_pointee);
@@ -579,6 +583,10 @@ std::string TypeCheckerPass2::conversion_error(const StaticType& to, const Stati
     if (to.m_kind == Kind::Function || from.m_kind == Kind::Function) {
         // A function value only converts to a function type with the same parameters and result.
         if (to.m_kind == Kind::Void) return {};
+        if (to.m_kind == Kind::Function && from.m_kind == Kind::Function && to.m_const != from.m_const) {
+            return base + (to.m_const ? ": a lambda or a Fool function value carries an environment, so it is not a C function pointer; pass a named function"
+                                      : ": a C function pointer is called as it is; it does not convert to a Fool function value");
+        }
         return (to.m_kind == from.m_kind && same_type(to, from)) ? std::string{} : base;
     }
     if (from.m_kind == Kind::Null) {
@@ -658,6 +666,31 @@ std::string TypeCheckerPass2::conversion_error(const StaticType& to, const Stati
 
 void TypeCheckerPass2::check_assignable(const StaticType& to, const ExprNode* value, std::string_view what) {
     if (value == nullptr) return;
+    const StaticType* c_pointer = to.m_kind == StaticType::Kind::Function && to.m_const ? &to
+                                : to.is_optional() && to.m_pointee && to.m_pointee->m_kind == StaticType::Kind::Function && to.m_pointee->m_const ? to.m_pointee.get() : nullptr;
+    if (const auto* id = dynamic_cast<const IdentifierExpr*>(value); c_pointer != nullptr && id != nullptr && lookup(id->m_identifier) == nullptr) {
+        // a named function as a C function pointer: one address, so not a generic one, and its signature must be the same
+        if (const FunctionDeclNode* fn = m_pass0.find_function_from(m_namespace, id->m_identifier)) {
+            if (!fn->m_type_params.empty()) {
+                m_diag.error(value->m_span, "'" + std::string(text_of(fn->m_name)) + "' is generic, so it has no single address to use as '" + describe(*c_pointer) + "'");
+                return;
+            }
+            StaticType signature;
+            signature.m_kind = StaticType::Kind::Function;
+            signature.m_const = true;
+            for (const ParameterDecl& param : fn->m_params) signature.m_params.push_back(static_type_of(param.m_type));
+            StaticType result;
+            result.m_kind = StaticType::Kind::Void;
+            if (fn->m_return_type != nullptr) result = static_type_of(fn->m_return_type);
+            signature.m_pointee = std::make_shared<StaticType>(std::move(result));
+            if (fn->m_is_async || !same_type(signature, *c_pointer)) {
+                signature.m_const = false;
+                m_diag.error(value->m_span, "cannot use '" + std::string(text_of(fn->m_name)) + "' (" + (fn->m_is_async ? "an async fn" : describe(signature)) + ") as '" +
+                                                describe(*c_pointer) + "' in " + std::string(what) + ": the parameters and the result must be the same");
+            }
+            return;
+        }
+    }
     if (!to.is_view()) check_pinned_move(value, what);
     if (!to.known()) return;
     const StaticType from = infer_type(value);

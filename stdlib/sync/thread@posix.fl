@@ -1,0 +1,30 @@
+#import @std:core;
+
+// pthread_t is an unsigned long on Linux and a pointer on macOS and the BSDs: 64 bits either way.
+@target(os = "posix")
+@extern("C", link_name = "pthread_create")
+fn c_pthread_create(thread: *u64, attr: *u8, entry: @extern("C") fn(*u8) -> *u8, arg: *u8) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "pthread_join")
+fn c_pthread_join(thread: u64, result: *u8) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "pthread_detach")
+fn c_pthread_detach(thread: u64) -> i32;
+
+// void *(*)(void *)
+fn thread_main(start: *u8) -> *u8 {
+    run_start(@reinterpret_cast<*ThreadStart>(start));
+    return 0 as *u8;
+}
+
+fn start_thread(start: *ThreadStart) -> u64 {
+    var thread: u64 = 0;
+    if c_pthread_create(&thread, 0 as *u8, thread_main, @reinterpret_cast<*u8>(start)) != 0 { return 0; }
+    return thread;
+}
+
+fn join_thread(handle: u64) { c_pthread_join(handle, 0 as *u8); }
+
+fn detach_thread(handle: u64) { c_pthread_detach(handle); }

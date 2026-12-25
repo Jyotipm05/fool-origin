@@ -233,7 +233,7 @@ private:
             case hir::TypeKind::Reference: return "ptr";
             case hir::TypeKind::Named: return named_type(id);
             case hir::TypeKind::Optional: return is_nullable_pointer(id) ? "ptr" : "{ i1, " + type(t.m_inner) + " }";
-            case hir::TypeKind::Function: return "{ ptr, ptr }";   // the code's address, then the environment's
+            case hir::TypeKind::Function: return t.m_const ? "ptr" : "{ ptr, ptr }";   // a C function pointer; else the code's address, then the environment's
             case hir::TypeKind::Frame: return frame_type(id);
             case hir::TypeKind::Tuple: {
                 // a literal struct, so equal tuples are equal LLVM types in every module; the elements in layout order
@@ -361,7 +361,10 @@ private:
         const hir::Type& t = m_module.m_types.get(id);
         const mir::Function* fn = frame_function(t.m_name);
         if (fn == nullptr) {
-            throw Unsupported("the future of '" + name_of(t.m_name) + "', an async fn of another module (its frame layout is not in a BMI yet)");
+            // here but not lowered: the reason is reported for the async fn itself
+            const bool here = std::ranges::any_of(m_module.m_functions, [&](const mir::Function& f) { return f.m_async && f.m_name == name_of(t.m_name); });
+            throw Unsupported(here ? "the future of '" + name_of(t.m_name) + "', an async fn that cannot be compiled yet (see its own error)"
+                                   : "the future of '" + name_of(t.m_name) + "', an async fn of another module (its frame layout is not in a BMI yet)");
         }
         const std::string name = "%" + quoted("frame." + raw_symbol(fn->m_decl, fn->m_name));
         if (m_type_defs.contains(name)) return name;
@@ -506,15 +509,16 @@ private:
     [[nodiscard]] bool is_nullable_pointer(TypeId id) const {
         const hir::Type& t = m_module.m_types.get(id);
         if (t.m_kind != hir::TypeKind::Optional) return false;
-        const hir::TypeKind inner = m_module.m_types.get(t.m_inner).m_kind;
-        return inner == hir::TypeKind::Pointer || inner == hir::TypeKind::Reference;
+        const hir::Type& inner = m_module.m_types.get(t.m_inner);
+        return inner.m_kind == hir::TypeKind::Pointer || inner.m_kind == hir::TypeKind::Reference || (inner.m_kind == hir::TypeKind::Function && inner.m_const);
     }
 
     /// A class, an enum with payloads, a value-holding optional or a function value: held as an LLVM struct, so it is neither an integer nor a pointer.
     [[nodiscard]] bool is_aggregate(TypeId id) const {
         const hir::Type& t = m_module.m_types.get(id);
         if (t.m_kind == hir::TypeKind::Optional) return !is_nullable_pointer(id);
-        if (t.m_kind == hir::TypeKind::Function || t.m_kind == hir::TypeKind::Tuple || t.m_kind == hir::TypeKind::Frame) return true;
+        if (t.m_kind == hir::TypeKind::Function) return !t.m_const;   // a C function pointer is one address
+        if (t.m_kind == hir::TypeKind::Tuple || t.m_kind == hir::TypeKind::Frame) return true;
         if (t.m_kind != hir::TypeKind::Named) return false;
         const hir::EnumInfo* en = m_module.find_enum(t);
         return en == nullptr || !en->is_plain();
@@ -952,6 +956,9 @@ private:
             line("call void " + symbol_of(owner->m_decl, rv.m_text + "#drop") + "(ptr " + address + ")");
             return {};
         }
+        if (rv.m_callee != nullptr && has_attribute(rv.m_callee, "extern") && extern_symbol(rv.m_callee).starts_with("llvm.atomic.")) {
+            return atomic(rv, extern_symbol(rv.m_callee).substr(12));
+        }
         bool by_value = is_aggregate(rv.m_type);
         for (const mir::Operand& operand : rv.m_operands) {
             args.push_back(type(operand.m_type) + " " + value(operand));
@@ -963,13 +970,87 @@ private:
         const std::string target = callee_symbol(rv.m_callee, rv.m_op == TokenKind::KwAwait ? rv.m_text + "#poll" : rv.m_text, ret, types, by_value);
         const std::string joined = join(args, ", ", std::identity{});
         // A C variadic function is called through its own type, `i32 (ptr, ...)`: the ABI passes the extra arguments its own way
-        const std::string called = is_c_variadic(rv.m_callee) ? ret + " (" + variadic_signature(rv.m_callee, types) + ")" : ret;
+        // and a C function declared with another type elsewhere through this call's own type, so two modules may declare one C
+        // symbol differently (`syscall` with the arguments each needs)
+        const std::string own_type = ret + " (" + join(types, ", ", std::identity{}) + ")";
+        const bool other_type = rv.m_callee != nullptr && has_attribute(rv.m_callee, "extern") && !is_c_variadic(rv.m_callee) &&
+                                m_extern_signature.contains(extern_symbol(rv.m_callee)) && m_extern_signature.at(extern_symbol(rv.m_callee)) != own_type;
+        const std::string called = is_c_variadic(rv.m_callee) ? ret + " (" + variadic_signature(rv.m_callee, types) + ")" : other_type ? own_type : ret;
         if (ret == "void") {
             line("call " + called + " " + target + "(" + joined + ")");
             return {};
         }
         const std::string result = temp();
         line(result + " = call " + called + " " + target + "(" + joined + ")");
+        return {result};
+    }
+
+    /// `core:sys:intrinsics`' `@extern("llvm", link_name = "llvm.atomic.<op>")`: an atomic instruction on an integer or a pointer. The
+    /// last operand is a MemoryOrder (Relaxed, Acquire, Release, AcqRel, SeqCst); LLVM wants it fixed, so one that is not a constant
+    /// becomes a switch over the five (folded away once the call is inlined with a constant).
+    Value atomic(const mir::Rvalue& rv, const std::string& op) {
+        const bool returns = !is_void(rv.m_type);
+        const TypeId value_type = op == "load" ? rv.m_type : op == "fence" ? hir::NO_TYPE : rv.m_operands[1].m_type;
+        std::string t;
+        std::string align;
+        if (value_type != hir::NO_TYPE) {
+            const hir::TypeKind kind = m_module.m_types.get(value_type).m_kind;
+            if (kind != hir::TypeKind::Int && kind != hir::TypeKind::Pointer && kind != hir::TypeKind::Reference) {
+                throw Unsupported("an atomic " + op + " of '" + m_module.m_types.text(value_type) + "': atomics hold integers and pointers");
+            }
+            t = type(value_type);
+            align = ", align " + std::to_string(abi_align(value_type));
+        }
+        // the orderings each operation may take, by MemoryOrder; a load cannot release nor a store acquire (the next stronger one)
+        static constexpr const char* LOAD[] = {"monotonic", "acquire", "seq_cst", "acquire", "seq_cst"};
+        static constexpr const char* STORE[] = {"monotonic", "seq_cst", "release", "release", "seq_cst"};
+        static constexpr const char* RMW[] = {"monotonic", "acquire", "release", "acq_rel", "seq_cst"};
+        static constexpr const char* FAILURE[] = {"monotonic", "acquire", "monotonic", "acquire", "seq_cst"};
+        std::vector<std::string> operands;
+        for (size_t i = 0; i + 1 < rv.m_operands.size(); ++i) operands.push_back(value(rv.m_operands[i]));
+        const auto emit = [&](size_t order) -> std::string {
+            if (op == "fence") {
+                if (order != 0) line(std::string("fence ") + RMW[order]);   // a relaxed fence orders nothing
+                return {};
+            }
+            const std::string result = temp();
+            if (op == "load") {
+                line(result + " = load atomic " + t + ", ptr " + operands[0] + " " + LOAD[order] + align);
+            } else if (op == "store") {
+                line("store atomic " + t + " " + operands[1] + ", ptr " + operands[0] + " " + STORE[order] + align);
+            } else if (op == "cmp.xchg") {
+                const std::string pair = temp();
+                line(pair + " = cmpxchg ptr " + operands[0] + ", " + t + " " + operands[1] + ", " + t + " " + operands[2] + " " + RMW[order] + " " +
+                     FAILURE[order] + align);
+                line(result + " = extractvalue { " + t + ", i1 } " + pair + ", 1");
+            } else if (op.starts_with("rmw.")) {
+                line(result + " = atomicrmw " + op.substr(4) + " ptr " + operands[0] + ", " + t + " " + operands[1] + " " + RMW[order] + align);
+            } else {
+                throw Unsupported("the intrinsic 'llvm.atomic." + op + "' (load, store, cmp.xchg, rmw.<op> and fence are known)");
+            }
+            return result;
+        };
+        const std::string order = value(rv.m_operands.back());
+        if (!order.empty() && std::ranges::all_of(order, [](char c) { return c >= '0' && c <= '9'; })) {
+            const size_t fixed = std::min<size_t>(std::stoul(order), 4);
+            const std::string result = emit(fixed);
+            return returns ? Value{result} : Value{};
+        }
+        const std::string base = "atomic" + std::to_string(m_next_temp++);
+        line("switch i32 " + order + ", label %" + base + ".4 [ i32 0, label %" + base + ".0 i32 1, label %" + base + ".1 i32 2, label %" + base +
+             ".2 i32 3, label %" + base + ".3 ]");
+        std::vector<std::string> results;
+        for (size_t k = 0; k < 5; ++k) {
+            m_body += base + "." + std::to_string(k) + ":\n";
+            results.push_back(emit(k));
+            line("br label %" + base + ".end");
+        }
+        m_body += base + ".end:\n";
+        if (!returns) return {};
+        const std::string result = temp();
+        std::string incoming;
+        for (size_t k = 0; k < 5; ++k) incoming += (k != 0 ? ", [ " : "[ ") + results[k] + ", %" + base + "." + std::to_string(k) + " ]";
+        line(result + " = phi " + type(rv.m_type) + " " + incoming);
         return {result};
     }
 
@@ -1001,8 +1082,9 @@ private:
         }
         const std::string signature = is_c_variadic(callee) ? variadic_signature(callee, types) : join(types, ", ", std::identity{});
         const std::string full = ret + " (" + signature + ")";
-        const auto declare_once = [&](const std::string& symbol, const std::string& line_text) {
+        const auto declare_once = [&](const std::string& symbol, const std::string& line_text, bool c_function = false) {
             const auto [at, inserted] = m_extern_signature.emplace(symbol, full);
+            if (!inserted && c_function) return;   // the first declaration stays; each call names its own type
             if (!inserted && at->second != full) {
                 m_result.m_problems.push_back("'" + symbol + "' is called with two different signatures: " + at->second + " and " + full);
             }
@@ -1020,7 +1102,7 @@ private:
         }
         if (by_value) throw Unsupported("a class, enum or function value passed to or returned from the C function '" + display + "' (the C layout is not implemented yet)");
         const std::string symbol = extern_symbol(callee);
-        declare_once(symbol, "declare " + ret + " @" + quoted(symbol) + "(" + signature + ")");
+        declare_once(symbol, "declare " + ret + " @" + quoted(symbol) + "(" + signature + ")", true);
         return "@" + quoted(symbol);
     }
 
@@ -1059,6 +1141,7 @@ private:
         const std::string ret = returns_nothing ? "void" : type(function_type.m_inner);
         by_value = by_value || is_aggregate(function_type.m_inner);
         const std::string target = callee_symbol(rv.m_callee, rv.m_text, ret, types, by_value);
+        if (function_type.m_const) return {target};   // `@extern("C") fn`: the function's own address, no thunk, no environment
         std::string thunk = "@" + quoted(raw_symbol(rv.m_callee, rv.m_text) + ".fv");
         if (!m_thunks.contains(thunk)) {
             std::string definition = "define internal " + ret + " " + thunk + "(ptr %env" + params + ") {\nentry:\n";
@@ -1121,6 +1204,19 @@ private:
     /// A call through a function value: its code address and environment, then the arguments.
     Value call_value(const mir::Rvalue& rv) {
         const std::string callee = value(rv.m_operands[0]);
+        if (m_module.m_types.get(rv.m_operands[0].m_type).m_const) {
+            // a C function pointer: called as it is, with the arguments only
+            std::string args;
+            for (size_t i = 1; i < rv.m_operands.size(); ++i) args += (i != 1 ? ", " : "") + type(rv.m_operands[i].m_type) + " " + value(rv.m_operands[i]);
+            const std::string ret = is_void(rv.m_type) ? "void" : type(rv.m_type);
+            if (ret == "void") {
+                line("call void " + callee + "(" + args + ")");
+                return {};
+            }
+            const std::string result = temp();
+            line(result + " = call " + ret + " " + callee + "(" + args + ")");
+            return {result};
+        }
         const std::string code = temp();
         const std::string environment = temp();
         line(code + " = extractvalue { ptr, ptr } " + callee + ", 0");

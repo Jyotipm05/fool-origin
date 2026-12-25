@@ -1,0 +1,29 @@
+// Blocking work off the async thread (design-async.md 3.2): `spawnBlocking(input, work)` runs `work(input)` on a thread of its own
+// and gives a future of the result. For calls that block: a C library, compression, a file read where the reactor takes none.
+
+#import @std:core;
+#import future;
+#import runtime;
+
+/// Runs `work(input)` on a thread of its own; await the result. `input` moves into the job, and `work` is a named function or a
+/// lambda without captures (checked, as 'sendable': captures are references into this function, which another thread must not
+/// hold). Dropping the future lets the job finish on its own; blockOn waits for it before it returns.
+pub fn spawnBlocking<A, T>(input: A, work: fn(A) -> T) -> BlockingOp<A, T>;
+
+/// The future of a blocking job's result.
+pub class BlockingOp<A, T>: Future<T> {
+    job: *BlockingJob<A, T>;
+    ctor of(this &out self, job: *BlockingJob<A, T>);
+    pub fn poll(this &self, cx: &Context) -> Poll<T>;
+    dtor(this &self);
+}
+
+// The job: the runtime's header first (it is handed around as a *JobHeader), then what the job's thread reads and writes.
+class BlockingJob<A, T> {
+    header: JobHeader;
+    input: Poll<A>;
+    result: Poll<T>;
+    work: fn(A) -> T;
+    static fn execute(job: *u8);
+    static fn free(job: *u8);
+}

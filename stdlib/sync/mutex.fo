@@ -17,7 +17,11 @@ pub class Mutex<T> {
 pub class MutexGuard<T> {
     pub lock_ref: &Mutex<T>;
 
+    ctor of(this &out self, lock: &Mutex<T>);
+
     pub fn get(this &const self) -> &const T;
     pub fn getMut(this &self) -> &T;
+    /// Unlocks now rather than at the end of the guard's scope.
     pub fn release(this self);
+    dtor(this &self);
 }

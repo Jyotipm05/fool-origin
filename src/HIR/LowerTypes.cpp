@@ -137,8 +137,23 @@ TypeId Lowerer::lower_type(const TypeNode* node) {
         case TypeNodeKind::Function: {
             Type type;
             type.m_kind = TypeKind::Function;
+            type.m_const = node->m_is_const;   // `@extern("C") fn(...)`: a C function pointer
             for (const TypeNode* param : node->m_param_types) type.m_params.push_back(lower_type(param));
             type.m_inner = lower_type(node->m_inner);
+            if (type.m_const) {
+                // C passes these the same way Fool does: integers, floats, pointers (and C function pointers); nothing by value
+                const auto c_passable = [this](TypeId id, bool result) {
+                    const Type& t = ty(id);
+                    if (t.m_kind == TypeKind::Int || t.m_kind == TypeKind::Float || t.m_kind == TypeKind::Pointer || t.m_kind == TypeKind::Reference) return true;
+                    if (t.m_kind == TypeKind::Function) return t.m_const;
+                    if (t.m_kind == TypeKind::Optional) { const Type& inner = ty(t.m_inner); return inner.m_kind == TypeKind::Pointer || (inner.m_kind == TypeKind::Function && inner.m_const); }
+                    return result && t.m_kind == TypeKind::Void;
+                };
+                for (const TypeId param : type.m_params) {
+                    if (!c_passable(param, false)) fail("a C function pointer takes integers, floats and pointers ('" + m_module.m_types.text(param) + "' is not one; for a flag use 'i32' or 'u8')", node->m_span);
+                }
+                if (!c_passable(type.m_inner, true)) fail("a C function pointer returns an integer, a float, a pointer or nothing ('" + m_module.m_types.text(type.m_inner) + "' is not one)", node->m_span);
+            }
             return intern(std::move(type));
         }
         case TypeNodeKind::Tuple: {

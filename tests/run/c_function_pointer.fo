@@ -1,0 +1,38 @@
+/*
+   Run test: C function pointers (`@extern("C") fn(...)`). C calls back into Fool (qsort with a Fool comparator); a pointer is
+   stored, passed and called; an optional one is one pointer, null when absent.
+*/
+// expect-exit: 0
+
+#import @std:core;
+
+@extern("C", link_name = "qsort")
+fn c_qsort(base: *u8, count: usize, size: usize, compare: @extern("C") fn(*const u8, *const u8) -> i32);
+
+fn by_value(a: *const u8, b: *const u8) -> i32 {
+    const x = *@reinterpret_cast<*const i64>(a);
+    const y = *@reinterpret_cast<*const i64>(b);
+    if x < y { return -1; }
+    if x > y { return 1; }
+    return 0;
+}
+
+fn twice(n: i64) -> i64 { return n * 2; }
+
+fn apply(f: @extern("C") fn(i64) -> i64, n: i64) -> i64 { return f(n); }
+
+fn main() -> i32 {
+    var v = Heap<i64>::allocate(5);
+    v[0] = 40; v[1] = -3; v[2] = 17; v[3] = 0; v[4] = 9;
+    c_qsort(@reinterpret_cast<*u8>(v), 5, 8, by_value);          // C calls back into Fool
+    if v[0] != -3 || v[1] != 0 || v[2] != 9 || v[3] != 17 || v[4] != 40 { return 1; }
+    Heap<i64>::release(v);
+    const f: @extern("C") fn(i64) -> i64 = twice;                // stored, then called
+    if f(21) != 42 || apply(twice, 5) != 10 { return 2; }
+    var maybe: (@extern("C") fn(i64) -> i64)? = null;            // nullable: one pointer, null when absent
+    if maybe != null { return 3; }
+    maybe = twice;
+    if maybe == null { return 4; }
+    if @size_of<@extern("C") fn(i64) -> i64>() != 8 { return 5; }
+    return 0;
+}

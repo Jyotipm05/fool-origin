@@ -336,9 +336,9 @@ std::string TypeTable::text(TypeId id) const {
         case TypeKind::Named: return name_of(type.m_name);
         case TypeKind::Pointer: return std::string(type.m_const ? "*const " : "*") + text(type.m_inner);
         case TypeKind::Reference: return std::string(type.m_const ? "&const " : "&") + text(type.m_inner);
-        case TypeKind::Optional: return text(type.m_inner) + "?";
+        case TypeKind::Optional: return get(type.m_inner).m_kind == TypeKind::Function ? "(" + text(type.m_inner) + ")?" : text(type.m_inner) + "?";
         case TypeKind::Function: {
-            std::string result = "fn(";
+            std::string result = type.m_const ? "@extern(\"C\") fn(" : "fn(";
             result += join(type.m_params, ", ", [this](TypeId param) { return text(param); });
             result += ")";
             if (type.m_inner != NO_TYPE && get(type.m_inner).m_kind != TypeKind::Void) result += " -> " + text(type.m_inner);

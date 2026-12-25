@@ -466,6 +466,29 @@ namespace fool {
             case TypeNodeKind::Function:
                 for (const TypeNode *param: type->m_param_types) check_type_access(param, span, generics_of);
                 check_type_access(type->m_inner, span, generics_of);
+                if (type->m_is_const) {
+                    // `@extern("C") fn(...)`: what C passes the same way Fool does (integers, floats, pointers), nothing by value
+                    using Kind = StaticType::Kind;
+                    const auto c_passable = [](const StaticType &t, bool result) {
+                        if (!t.known()) return true;   // a type parameter: settled per instance
+                        if (t.m_kind == Kind::Int || t.m_kind == Kind::Float || t.m_kind == Kind::Pointer || t.m_kind == Kind::Reference) return true;
+                        if (t.m_kind == Kind::Function) return t.m_const;
+                        if (t.m_kind == Kind::Optional && t.m_pointee) return t.m_pointee->m_kind == Kind::Pointer || (t.m_pointee->m_kind == Kind::Function && t.m_pointee->m_const);
+                        return result && t.m_kind == Kind::Void;
+                    };
+                    for (const TypeNode *param: type->m_param_types) {
+                        if (const StaticType t = static_type_of(param); !c_passable(t, false)) {
+                            m_diag.error(param->m_span, "a C function pointer takes integers, floats and pointers; '" + describe(t) + "' is not one" +
+                                                        (t.m_kind == Kind::Bool ? " (C's bool may differ: use 'i32' or 'u8')" : " (pass a pointer to it)"));
+                        }
+                    }
+                    StaticType result;
+                    result.m_kind = Kind::Void;
+                    if (type->m_inner != nullptr) result = static_type_of(type->m_inner);
+                    if (!c_passable(result, true)) {
+                        m_diag.error(type->m_inner->m_span, "a C function pointer returns an integer, a float, a pointer or nothing; '" + describe(result) + "' is not one");
+                    }
+                }
                 return;
             case TypeNodeKind::Tuple:
                 for (const TypeNode *element: type->m_param_types) check_type_access(element, span, generics_of);

@@ -1,0 +1,18 @@
+/* A C function pointer ('@extern("C") fn(...)') is a named function's own address: no environment, the same signature, and only
+   what C passes the way Fool does. */
+
+#import @std:core;
+
+fn twice(n: i64) -> i64 { return n * 2; }
+fn pick<T>(v: T) -> T { return v; }
+
+fn wrong(value: fn(i64) -> i64, c: @extern("C") fn(i64) -> i64) {
+    const a: @extern("C") fn(i64) -> i64 = (n: i64) -> i64 { return n; };   // expect-error: carries an environment, so it is not a C function pointer
+    const b: @extern("C") fn(i64) -> i64 = value;                          // expect-error: carries an environment, so it is not a C function pointer
+    const d: fn(i64) -> i64 = c;                                           // expect-error: it does not convert to a Fool function value
+    const e: @extern("C") fn(i32) -> i64 = twice;                          // expect-error: the parameters and the result must be the same
+    const g: @extern("C") fn(i64) -> i64 = pick;                           // expect-error: 'pick' is generic, so it has no single address
+}
+
+fn flags(f: @extern("C") fn(bool)) {}                                      // expect-error: C's bool may differ: use 'i32' or 'u8'
+fn text(f: @extern("C") fn() -> String) {}                                 // expect-error: a C function pointer returns an integer, a float, a pointer or nothing

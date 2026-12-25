@@ -1,0 +1,16 @@
+/* Run test: `const (a, b) = await join(...)` gives each name its element type, so methods and indexing on their fields resolve. */
+// expect-exit: 0
+
+#import @std:core;
+#import @std:async;
+class Box { pub buf: Vec<u8>; }
+async fn make() -> Box { var v: Vec<u8> = {}; v.push(4); return Box { .buf = v }; }
+async fn app() -> i32 {
+    const a = await make();
+    if a.buf[0] != 4 { return 1; }
+    const (c, d) = await join(make(), make());
+    if d.buf.len() != 1 { return 3; }
+    if c.buf[0] != 4 { return 4; }
+    return 0;
+}
+fn main() -> i32 { return blockOn(app()); }

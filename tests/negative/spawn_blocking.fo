@@ -1,0 +1,21 @@
+/* A blocking job runs on another thread: its function brings nothing along and its input holds no view (the 'sendable' check). */
+
+#import @std:core;
+#import @std:async;
+
+fn square(n: i64) -> i64 { return n * n; }
+fn size(view: StringView) -> i64 { return view.len() as i64; }
+
+async fn app() -> i32 {
+    var total: i64 = 0;
+    const a = await spawnBlocking(2, (n: i64) -> i64 capture=[total] { return n + total; });   // expect-error: the job's lambda captures 'total'
+    const f = square;
+    const b = await spawnBlocking(3, f);                                                       // expect-error: pass a named function or a lambda written here
+    var text = String::fromView("abc");
+    const v: StringView = text.asView();
+    const c = await spawnBlocking(v, size);                                                    // expect-error: 'input' is a StringView into data the task does not own
+    const d = await spawnBlocking(&total as *i64, (p: *i64) -> i64 { return *p; });           // expect-error: 'input' is a raw pointer
+    return 0;
+}
+
+fn main() -> i32 { return blockOn(app()); }

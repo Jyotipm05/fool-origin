@@ -1,0 +1,27 @@
+#import @std:core;
+
+impl Thread {
+    ctor start(entry: @extern("C") fn(*u8), arg: *u8) {
+        const start = Heap<ThreadStart>::allocate(1);
+        @ptr_write(start, ThreadStart { .entry = entry, .arg = arg });
+        self.handle = start_thread(start);
+        if self.handle == 0 { Heap<ThreadStart>::release(start); }
+    }
+    fn isStarted(this &const self) -> bool { return self.handle != 0; }
+    fn join(this &self) {
+        if self.handle == 0 { return; }
+        join_thread(self.handle);
+        self.handle = 0;
+    }
+    dtor() {
+        if self.handle != 0 { detach_thread(self.handle); }
+    }
+}
+
+// The first Fool code of a new thread: takes its start, frees it, runs it.
+fn run_start(start: *ThreadStart) {
+    const entry = (*start).entry;
+    const arg = (*start).arg;
+    Heap<ThreadStart>::release(start);
+    entry(arg);
+}
