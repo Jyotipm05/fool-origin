@@ -145,7 +145,8 @@ enum class TerminatorKind : uint8_t {
     Goto,          ///< m_target
     Branch,        ///< m_value is a bool: true -> m_target, false -> m_else
     Return,        ///< m_value when m_has_value
-    Switch,        ///< m_value is an enum value: the variant picks the case's target (m_cases); any other variant goes to m_else
+    Switch,        ///< m_value is an enum value: the variant picks the case's target (m_cases); any other variant goes to m_else.
+                   ///< On an integer (an async fn's state) a case's m_variant is the value itself
     Unreachable    ///< control cannot get here (the end of a function whose every path returned)
 };
 
@@ -201,6 +202,7 @@ struct Function {
     bool m_async{false};
     LocalId m_cx{NO_LOCAL};
     LocalId m_state{NO_LOCAL};
+    std::vector<bool> m_in_frame;         ///< async: the locals kept in the frame (live across a suspension); the rest are stack slots of the poll
     std::vector<Block> m_blocks;          ///< block 0 is the entry
     bool m_lowered{false};
     std::string m_reason;                 ///< why it is not lowered (when !m_lowered)

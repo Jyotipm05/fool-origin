@@ -1115,7 +1115,9 @@ fn main() -> i32 {
   `fn poll(this &self, cx: &Context) -> Poll<T>` (a hand-written future, `class Sleep: Future<()>`). Its value is the `T`.
 - Calling an async fn and dropping the result is an error (`fetch(4);`): nothing would run. Keep the future or await it.
 - A future is moved, never copied (once polled it may point into itself). Its size is known at compile time, and an awaited
-  future is stored inside the awaiting one's frame, so a chain of awaits is one block of memory with no allocation.
+  future is stored inside the awaiting one's frame, so a chain of awaits is one block of memory with no allocation. Only what
+  must survive an `await` is kept in the frame (values live after it, and locals whose address may be used after it); the rest
+  lives on the stack of the poll.
 - Dropping a future that has not finished cancels it: what its frame holds where it stopped (the locals alive at that `await`,
   the future it waits on, its parameters if it never ran) is dropped, once.
 - `@std:async` gives `Future<T>`, `Poll<T>`, `Context`, `Waker` and a runtime on the current thread:

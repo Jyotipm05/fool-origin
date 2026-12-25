@@ -361,7 +361,7 @@ private:
             case TerminatorKind::Switch: {
                 check_operand(end.m_value);
                 const hir::EnumInfo* info = is_kind(end.m_value.m_type, hir::TypeKind::Named) ? m_module.find_enum(m_module.m_types.get(end.m_value.m_type)) : nullptr;
-                if (info == nullptr) error("bb" + std::to_string(block) + " switches on a value that is not an enum");
+                if (info == nullptr && !is_kind(end.m_value.m_type, hir::TypeKind::Int)) error("bb" + std::to_string(block) + " switches on a value that is not an enum");   // an integer: an async fn's state
                 target(end.m_else);
                 for (const SwitchCase& arm : end.m_cases) {
                     target(arm.m_target);
@@ -476,11 +476,13 @@ std::vector<std::string> selftest() {
         finish(fn, 0, split);
         module.m_functions.push_back(std::move(fn));
     }
-    {   // a switch on an integer
+    {   // a switch on a bool (an integer is allowed: an async fn's state)
         Function fn = function("bad_switch", nothing);
         Terminator pick;
         pick.m_kind = TerminatorKind::Switch;
-        pick.m_value = int_operand(1);
+        pick.m_value.m_kind = OperandKind::Bool;
+        pick.m_value.m_type = boolean;
+        pick.m_value.m_int = 1;
         pick.m_else = 0;
         pick.m_cases.push_back({0, 5});
         finish(fn, 0, pick);

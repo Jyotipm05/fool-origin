@@ -348,6 +348,7 @@ private:
         for (size_t i = 0; i < fn.m_locals.size(); ++i) {
             const auto id = static_cast<mir::LocalId>(i);
             if (id == fn.m_cx || is_void(fn.m_locals[i].m_type)) continue;
+            if (!fn.m_in_frame.empty() && !fn.m_in_frame[i]) continue;   // not live across a suspension: a stack slot of the poll
             locals.push_back(id);
         }
         return locals;
@@ -399,7 +400,9 @@ private:
         std::string out = definition_head(fn, fn.m_name, frame, params);
         out += "  %frame = alloca " + frame + "\n  store " + frame + " zeroinitializer, ptr %frame\n";
         for (size_t i = 0; i < fn.m_param_count; ++i) {
-            const auto field = std::ranges::find(fields, static_cast<mir::LocalId>(i)) - fields.begin();
+            const auto found = std::ranges::find(fields, static_cast<mir::LocalId>(i));
+            if (found == fields.end()) continue;   // a parameter the body never reads: not kept
+            const auto field = found - fields.begin();
             out += "  %f" + std::to_string(i) + " = getelementptr inbounds " + frame + ", ptr %frame, i32 0, i32 " + std::to_string(field) + "\n";
             out += "  store " + type(fn.m_locals[i].m_type) + " %p" + std::to_string(i) + ", ptr %f" + std::to_string(i) + "\n";
         }
@@ -1160,6 +1163,14 @@ private:
     /// `match`: the tag is the value itself for a payload-free enum, else field 0 of the struct (read through its address).
     void switch_on_tag(const mir::Terminator& t) {
         const TypeId enum_type = t.m_value.m_type;
+        if (m_module.m_types.get(enum_type).m_kind == hir::TypeKind::Int) {
+            // an integer (an async fn's state): the cases are its values
+            const std::string int_t = type(enum_type);
+            std::string cases;
+            for (const mir::SwitchCase& arm : t.m_cases) cases += " " + int_t + " " + std::to_string(arm.m_variant) + ", label %" + block_label(arm.m_target);
+            line("switch " + int_t + " " + value(t.m_value) + ", label %" + block_label(t.m_else) + " [" + cases + " ]");
+            return;
+        }
         const hir::EnumInfo* en = m_module.find_enum(m_module.m_types.get(enum_type));
         if (en == nullptr) throw Unsupported("a match on '" + m_module.m_types.text(enum_type) + "'");
         const std::string tag_t = tag_type(*en);
@@ -1256,7 +1267,7 @@ private:
                 line(local_slot(id) + " = load ptr, ptr " + at);
             } else if (m_builds_in_place && id == fn.m_ctor_self) {
                 line(local_slot(id) + " = getelementptr inbounds i8, ptr %self.out, i64 0");   // `self` is the caller's place
-            } else if (fn.m_async && id != fn.m_cx && !frame.empty()) {
+            } else if (fn.m_async && id != fn.m_cx && !frame.empty() && std::ranges::find(in_frame, id) != in_frame.end()) {
                 // a local of an async fn lives in its frame, so it keeps its value from one poll to the next
                 const auto field = std::ranges::find(in_frame, id) - in_frame.begin();
                 line(local_slot(id) + " = getelementptr inbounds " + frame + ", ptr %frame, i32 0, i32 " + std::to_string(field));

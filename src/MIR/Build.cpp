@@ -105,7 +105,10 @@ public:
                 terminate(std::move(end));
             }
         }
-        if (m_source.m_async) build_dispatch(dispatch, start);
+        if (m_source.m_async) {
+            build_dispatch(dispatch, start);
+            mark_frame_locals(start);   // before pruning: it renumbers the blocks the analysis starts from
+        }
         prune_unreachable();
         return std::move(m_fn);
     }
@@ -492,7 +495,117 @@ private:
     std::vector<BlockId> m_resume;   ///< m_resume[k - 1]: where the poll goes on when the state is k
     std::vector<BlockId> m_cancel;   ///< m_cancel[k]: what dropping the frame in state k runs (0: before the first poll)
 
-    static constexpr uint32_t CANCELLING = 0x80000000u;   ///< set in the state by the frame's drop function, which then polls once
+    std::vector<BlockId> m_suspends; ///< the blocks that return Poll::Pending
+
+    static constexpr uint32_t CANCELLING = 0x80000000u;
+
+    // ---- which locals an async fn keeps in its frame ----------------------------------------------------------------------------
+
+    static void place_uses(const Place& place, std::vector<LocalId>& out) {
+        if (place.m_local != NO_LOCAL) out.push_back(place.m_local);
+        for (const Projection& projection : place.m_projections) {
+            if (projection.m_local != NO_LOCAL) out.push_back(projection.m_local);
+        }
+    }
+    static void operand_uses(const Operand& operand, std::vector<LocalId>& out) {
+        if (operand.m_kind == OperandKind::Read) place_uses(operand.m_place, out);
+    }
+    static void rvalue_uses(const Rvalue& value, std::vector<LocalId>& out) {
+        for (const Operand& operand : value.m_operands) operand_uses(operand, out);
+        if (value.m_kind == RvalueKind::AddrOf) place_uses(value.m_place, out);
+        for (const Place& capture : value.m_captures) place_uses(capture, out);
+    }
+    [[nodiscard]] static std::vector<BlockId> successors(const Block& block) {
+        const Terminator& t = block.m_terminator;
+        std::vector<BlockId> out;
+        switch (t.m_kind) {
+            case TerminatorKind::Goto: out.push_back(t.m_target); break;
+            case TerminatorKind::Branch: out = {t.m_target, t.m_else}; break;
+            case TerminatorKind::Switch:
+                for (const SwitchCase& c : t.m_cases) out.push_back(c.m_target);
+                if (t.m_else != NO_BLOCK) out.push_back(t.m_else);
+                break;
+            default: break;
+        }
+        return out;
+    }
+
+    /// A local is kept in the frame when its value must survive a suspension: it is live where a poll comes back in (the start of
+    /// the body, where the parameters arrive; each resume point; each cancel path), or its address was taken where a suspension can
+    /// still follow (the pointer may be used after it: a buffer given to a read in flight). Everything else lives on the poll's stack.
+    void mark_frame_locals(BlockId start) {
+        const size_t blocks = m_fn.m_blocks.size();
+        const size_t locals = m_fn.m_locals.size();
+        std::vector<std::vector<bool>> live_in(blocks, std::vector<bool>(locals, false));
+        std::vector<LocalId> uses;
+        for (bool changed = true; changed;) {
+            changed = false;
+            for (size_t b = blocks; b-- > 0;) {
+                const Block& block = m_fn.m_blocks[b];
+                std::vector<bool> live(locals, false);
+                for (const BlockId next : successors(block)) {
+                    for (size_t l = 0; l < locals; ++l) live[l] = live[l] || live_in[next][l];
+                }
+                uses.clear();
+                if (block.m_terminator.m_kind != TerminatorKind::Goto) operand_uses(block.m_terminator.m_value, uses);
+                for (const LocalId id : uses) live[id] = true;
+                for (auto it = block.m_statements.rbegin(); it != block.m_statements.rend(); ++it) {
+                    // a whole local written: its earlier value is dead here; a part written (a field): the rest is still needed
+                    if (it->m_kind == StatementKind::Assign && it->m_place.m_local != NO_LOCAL) {
+                        if (it->m_place.m_projections.empty()) live[it->m_place.m_local] = false;
+                        uses.clear();
+                        place_uses(it->m_place, uses);
+                        if (it->m_place.m_projections.empty()) uses.erase(uses.begin());
+                        for (const LocalId id : uses) live[id] = true;
+                    }
+                    uses.clear();
+                    rvalue_uses(it->m_value, uses);
+                    for (const LocalId id : uses) live[id] = true;
+                }
+                if (live != live_in[b]) {
+                    live_in[b] = std::move(live);
+                    changed = true;
+                }
+            }
+        }
+        std::vector<bool> in_frame(locals, false);
+        auto keep_live_at = [&](BlockId b) {
+            for (size_t l = 0; l < locals; ++l) in_frame[l] = in_frame[l] || live_in[b][l];
+        };
+        keep_live_at(start);
+        for (const BlockId b : m_resume) keep_live_at(b);
+        for (const BlockId b : m_cancel) keep_live_at(b);
+        // blocks from which a suspension can be reached
+        std::vector<bool> reaches(blocks, false);
+        for (const BlockId b : m_suspends) reaches[b] = true;
+        for (bool changed = true; changed;) {
+            changed = false;
+            for (size_t b = 0; b < blocks; ++b) {
+                if (reaches[b]) continue;
+                for (const BlockId next : successors(m_fn.m_blocks[b])) {
+                    if (reaches[next]) {
+                        reaches[b] = true;
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+        }
+        for (size_t b = 0; b < blocks; ++b) {
+            if (!reaches[b]) continue;
+            for (const Statement& statement : m_fn.m_blocks[b].m_statements) {
+                if (statement.m_value.m_kind == RvalueKind::AddrOf && statement.m_value.m_place.m_local != NO_LOCAL) {
+                    in_frame[statement.m_value.m_place.m_local] = true;
+                }
+                for (const Place& capture : statement.m_value.m_captures) {
+                    if (capture.m_local != NO_LOCAL) in_frame[capture.m_local] = true;
+                }
+            }
+        }
+        if (m_fn.m_state != NO_LOCAL) in_frame[m_fn.m_state] = true;
+        if (m_fn.m_cx != NO_LOCAL) in_frame[m_fn.m_cx] = false;   // the context is new each poll: a stack slot
+        m_fn.m_in_frame = std::move(in_frame);
+    }   ///< set in the state by the frame's drop function, which then polls once
 
     /// A cancel path: the drops, then the frame is finished.
     BlockId cancel_block(const std::vector<HirStmt>& drops, SourceSpan span) {
@@ -558,6 +671,7 @@ private:
         pick.m_else = pending;
         terminate(std::move(pick));
         m_cur = pending;
+        m_suspends.push_back(pending);
         m_resume.push_back(poll);
         m_cancel.push_back(cancel_block(e.m_cancel, e.m_span));
         leave_poll(static_cast<uint32_t>(m_resume.size()), true, std::nullopt, e.m_span);
@@ -579,29 +693,26 @@ private:
     }
 
     /// Block 0 of a poll: state 0 starts the body, state k goes on after the k-th suspension, anything else (finished) traps.
+    /// Block 0 of the poll: one switch on the state, to the start of the body, a resume point, or a cancel path (the state with
+    /// the high bit set); any other state is a poll after the end.
     void build_dispatch(BlockId dispatch, BlockId start) {
         m_cur = dispatch;
-        const TypeId bool_type = m_source.m_bool;
         m_cancel.insert(m_cancel.begin(), cancel_block(m_source.m_cancel_start, {}));
+        const BlockId finished = new_block();
+        Terminator pick;
+        pick.m_kind = TerminatorKind::Switch;   // on an integer: m_variant of each case is the value
+        pick.m_value = read(local_place(m_fn.m_state));
         for (uint32_t state = 0; state <= m_resume.size(); ++state) {
-            for (const bool cancelling : {false, true}) {
-                Rvalue test;
-                test.m_kind = RvalueKind::Binary;
-                test.m_type = bool_type;
-                test.m_op = TokenKind::EqualEqual;
-                test.m_operands.push_back(read(local_place(m_fn.m_state)));
-                test.m_operands.push_back(state_value(cancelling ? state | CANCELLING : state));
-                const Operand is_state = spill_rvalue(std::move(test), {});
-                const BlockId next = new_block();
-                const BlockId target = cancelling ? m_cancel[state] : state == 0 ? start : m_resume[state - 1];
-                branch(is_state, target, next, {});
-                m_cur = next;
-            }
+            pick.m_cases.push_back(SwitchCase{state, state == 0 ? start : m_resume[state - 1]});
+            pick.m_cases.push_back(SwitchCase{state | CANCELLING, m_cancel[state]});
         }
-        Terminator finished;
-        finished.m_kind = TerminatorKind::Unreachable;
-        finished.m_trap = true;   // polled again after it finished
-        terminate(std::move(finished));
+        pick.m_else = finished;
+        terminate(std::move(pick));
+        m_cur = finished;
+        Terminator trap;
+        trap.m_kind = TerminatorKind::Unreachable;
+        trap.m_trap = true;   // polled again after it finished
+        terminate(std::move(trap));
     }
 
     // ---- statements ----------------------------------------------------------------------------
