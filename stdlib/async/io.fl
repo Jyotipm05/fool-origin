@@ -1,0 +1,69 @@
+#import @std:core;
+#import @std:io;
+#import future;
+#import runtime;
+
+impl AsyncFile {
+    ctor open(path: StringView, mode: FileMode) { self.handle = open_file(path, mode); }
+    fn isOpen(this &const self) -> bool { return self.handle != -1; }
+    fn read(this &const self, offset: u64, buf: Vec<u8>) -> IoOp { return IoOp::of(new_io(self.handle, offset, false, buf)); }
+    fn write(this &const self, offset: u64, buf: Vec<u8>) -> IoOp { return IoOp::of(new_io(self.handle, offset, true, buf)); }
+    dtor() {
+        if self.handle != -1 { close_file(self.handle); }
+    }
+}
+
+fn new_io(handle: i64, offset: u64, write: bool, buf: Vec<u8>) -> *IoState {
+    const state = Heap<IoState>::allocate(1);
+    @ptr_write(state, IoState {
+        .status = 0, .moved = 0, .at = offset, .event = 0, .handle = handle, .offset = offset, .write = write, .buf = buf,
+        .waker = Waker { .data = 0 as *u8, .vtable = 0 as *WakerVTable }, .has_waker = false, .started = false, .done = false,
+        .orphan = false, .bytes = 0, .error = 0 });
+    return state;
+}
+
+impl IoOp {
+    ctor of(state: *IoState) { self.state = state; }
+    fn poll(this &self, cx: &Context) -> Poll<IoResult> {
+        const state = self.state;
+        if state == 0 as *IoState { @unreachable(); }   // polled again after it finished
+        if !(*state).started {
+            (*state).started = true;
+            if (*state).handle == -1 {
+                (*state).done = true;
+                (*state).error = 6;   // not open
+            } else {
+                start_io(state);
+            }
+        }
+        if !(*state).done {
+            (*state).waker = cx.waker.clone();
+            (*state).has_waker = true;
+            return Poll::Pending;
+        }
+        // done: take the buffer back and free the rest
+        var bytes = (*state).bytes as i64;
+        if (*state).error != 0 && (*state).error != 38 { bytes = -1; }   // 38: the end of the file, which is 0 bytes read
+        var buf = @ptr_read(&(*state).buf);
+        if !(*state).write && bytes >= 0 { buf.truncate(bytes as usize); }
+        Heap<IoState>::release(state);
+        self.state = 0 as *IoState;
+        return Poll::Ready(IoResult { .bytes = bytes, .buf = buf });
+    }
+    dtor() {
+        const state = self.state;
+        if state == 0 as *IoState { return; }
+        if (*state).started && !(*state).done {
+            (*state).orphan = true;   // the reactor frees it when its completion comes
+            cancel_io(state);
+            return;
+        }
+        freeIo(state);
+    }
+}
+
+fn zeroBytes(n: usize) -> Vec<u8> {
+    var out: Vec<u8> = {};
+    out.resize(n, 0);
+    return out;
+}

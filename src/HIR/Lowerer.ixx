@@ -756,6 +756,11 @@ private:
     [[nodiscard]] ExprPtr lower_unary(const UnaryExpr* unary, TypeId expected);
 
     [[nodiscard]] ExprPtr lower_binary(const BinaryExpr* binary, TypeId expected);
+    /// `p + n`, `p - n` (as `&p[n]`, `&p[-n]`) and `p - q` (the addresses' difference over the element size); `lhs` is lowered.
+    [[nodiscard]] ExprPtr lower_pointer_arithmetic(TokenKind op, ExprPtr lhs, const ExprNode* rhs_node, std::vector<Steps>& steps, SourceSpan span);
+    /// An index widened to the pointer's width (`usize` from an unsigned type, `isize` from a signed one): an address offset is
+    /// signed in the backend, so a narrower unsigned index must not be sign-extended (`p[200 as u8]` is element 200).
+    [[nodiscard]] ExprPtr widen_index(ExprPtr index);
 
     /// A place that can be assigned to or have its address taken: a local, a global, a field, a dereference or an index.
     [[nodiscard]] ExprPtr lower_place(const ExprNode* target);

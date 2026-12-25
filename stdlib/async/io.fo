@@ -1,0 +1,44 @@
+// Async file I/O (design-async.md 8): on Windows overlapped reads and writes completed by the reactor's completion port; on POSIX
+// systems, for now, pread / pwrite done on the first poll. A buffer moves into the operation and comes back with its result, so
+// nothing can touch it while the system writes into it.
+
+#import @std:core;
+#import @std:io;
+#import future;
+#import runtime;
+
+/// A file opened for async reads (FileMode::Read) or writes (FileMode::Write: created or truncated). Closed when dropped.
+pub class AsyncFile {
+    handle: i64;
+    pub ctor open(this &out self, path: StringView, mode: FileMode);
+    pub fn isOpen(this &const self) -> bool;
+    /// Reads up to `buf.len()` bytes at `offset`; the result's buffer is cut to what was read (0 at the end of the file).
+    pub fn read(this &const self, offset: u64, buf: Vec<u8>) -> IoOp;
+    /// Writes `buf` at `offset`.
+    pub fn write(this &const self, offset: u64, buf: Vec<u8>) -> IoOp;
+    dtor(this &self);
+}
+
+/// What an operation did: the bytes moved (-1 on an error) and the buffer, given back.
+pub class IoResult {
+    pub bytes: i64;
+    pub buf: Vec<u8>;
+}
+
+/// A read or a write. It starts on its first poll; dropping it while the system still works on it cancels it (the buffer is freed
+/// only once the system has let go of it).
+pub class IoOp: Future<IoResult> {
+    state: *IoState;
+    pub ctor of(this &out self, state: *IoState);
+    pub fn poll(this &self, cx: &Context) -> Poll<IoResult>;
+    dtor(this &self);
+}
+
+/// A buffer of `n` zero bytes, to read into.
+pub fn zeroBytes(n: usize) -> Vec<u8>;
+
+// The system part (io@windows.fl, io@posix.fl).
+fn open_file(path: StringView, mode: FileMode) -> i64;
+fn close_file(handle: i64);
+fn start_io(state: *IoState);
+fn cancel_io(state: *IoState);

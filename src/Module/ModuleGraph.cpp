@@ -166,9 +166,15 @@ void ModuleGraphPass1::add_source_file(const std::filesystem::path& path) {
         m_diag.error(SourceSpan{}, "cannot open file");
         return;
     }
-    std::stringstream buffer;
-    buffer << in.rdbuf();
-    std::string source = buffer.str();
+    // read in one piece, at its size (no copy through a stream buffer)
+    std::string source;
+    in.seekg(0, std::ios::end);
+    if (const std::streamoff size = in.tellg(); size > 0) {
+        source.resize(static_cast<size_t>(size));
+        in.seekg(0, std::ios::beg);
+        in.read(source.data(), size);
+        source.resize(static_cast<size_t>(in.gcount()));
+    }
 
     m_diag.set_current_file(path.string());
     ModuleAST* ast = nullptr;
@@ -210,6 +216,7 @@ void ModuleGraphPass1::add_source_file(const std::filesystem::path& path) {
         }
     }
     assign_source_file(ast, path.string());
+    m_files_by_unit[unit_key(path.string())].push_back(m_files.size());
     m_files.push_back(ModuleFile{path, role, ast});
     if (has_macros) {
         for (MacroDef& def : ast->m_macros) def.m_file = path.string();
@@ -616,12 +623,9 @@ std::filesystem::path ModuleGraphPass1::import_base(const ImportDeclNode& imp, c
 }
 
 std::vector<size_t> ModuleGraphPass1::match_files(const std::filesystem::path& base) const {
-    const std::string key = base.generic_string();
-    std::vector<size_t> matched;
-    for (size_t i = 0; i < m_files.size(); ++i) {
-        if (unit_key(m_files[i].m_path.string()) == key) matched.push_back(i);
-    }
-    return matched;   // a path names a unit, never a folder
+    // a path names a unit, never a folder; each file's unit is computed once, when it is added
+    const auto found = m_files_by_unit.find(base.generic_string());
+    return found == m_files_by_unit.end() ? std::vector<size_t>{} : found->second;
 }
 
 bool ModuleGraphPass1::load_from_disk(const std::filesystem::path& base) {
@@ -630,18 +634,26 @@ bool ModuleGraphPass1::load_from_disk(const std::filesystem::path& base) {
     std::vector<fs::path> found;
     // The files of the unit `base` names: one folder is listed, nothing else is searched.
     const fs::path dir = base.parent_path().empty() ? fs::path(".") : base.parent_path();
-    std::error_code ec;
-    if (fs::is_directory(dir, ec)) {
-        for (const auto& entry : fs::directory_iterator(dir, ec)) {
-            FileRole role;
-            if (!entry.is_regular_file(ec) || !role_for_extension(entry.path(), role)) continue;
-            if (unit_key(entry.path().string()) != key) continue;
-            if (!m_target.file_applies(entry.path())) {
-                m_skipped_files.insert(entry.path().generic_string());
-                continue;
+    // A folder is listed once (the standard library's folders are asked for again and again); its source files are kept.
+    auto listing = m_source_listings.find(dir.generic_string());
+    if (listing == m_source_listings.end()) {
+        std::vector<fs::path> sources;
+        std::error_code ec;
+        if (fs::is_directory(dir, ec)) {
+            for (const auto& entry : fs::directory_iterator(dir, ec)) {
+                FileRole role;
+                if (entry.is_regular_file(ec) && role_for_extension(entry.path(), role)) sources.push_back(entry.path());
             }
-            found.push_back(entry.path());
         }
+        listing = m_source_listings.emplace(dir.generic_string(), std::move(sources)).first;
+    }
+    for (const fs::path& file : listing->second) {
+        if (unit_key(file.string()) != key) continue;
+        if (!m_target.file_applies(file)) {
+            m_skipped_files.insert(file.generic_string());
+            continue;
+        }
+        found.push_back(file);
     }
     std::ranges::sort(found);
     for (const fs::path& file : found) add_source_file(file);

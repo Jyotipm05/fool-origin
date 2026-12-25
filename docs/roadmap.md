@@ -492,8 +492,14 @@ follow later, since the self-hosted compiler is built on enums and `match`, not 
   `switch` on the state to start each poll. Then per-task wakers (a task waiting on a long timer is polled twice, not every round;
   `tests/run/async_wakers`). Then async methods (they already lowered; the spawn-borrow check now covers a borrowed receiver),
   `race` / `Either`, `timeout`, `yieldNow`, `JoinHandle::abort`, and tasks keeping their order from round to round
-  (`tests/run/async_more`). Async lambdas wait for unique closure types or boxed futures. Next: the IOCP reactor and the
-  thread pool.
+  (`tests/run/async_more`). Async lambdas wait for unique closure types or boxed futures. Then the IOCP reactor in `blockOn`
+  and `AsyncFile` (overlapped reads and writes, cancelled in flight by dropping; `pread` / `pwrite` on POSIX for now;
+  `tests/run/async_io`), and a match that binds no payload looks at a field, a dereference or a global in place instead of
+  moving it. Then an optimization pass: the OVERLAPPED inside the operation's state, operations finished at once skip the port,
+  completions taken 64 at a time, a queue of woken tasks (a round no longer walks every task: 6x faster with 2 000 waiting),
+  timers sorted by deadline, the clock frequency read once, `Vec::resize`, an async fn giving nothing spawnable (`T = ()`,
+  `tests/run/async_spawn_void`), and in the compiler an index of files by unit and folder listings read once (resolving
+  imports took half the time). Next: sockets, epoll / kqueue, and the thread pool.
 - **P2** HIR for reflection intrinsics, and generic functions used as values.
 - **P2** Dynamic linking: `--shared`, `[link] kind = "shared"`, `@export` with a C ABI, loading libraries at run time.
 - **P3** Hot reloading on top of dynamic linking.

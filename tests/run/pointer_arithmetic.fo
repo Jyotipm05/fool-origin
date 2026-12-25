@@ -1,0 +1,50 @@
+/*
+   Run test: pointer arithmetic. `p + n` and `p - n` move by n elements (any integer type, a narrow unsigned one not
+   sign-extended), `p - q` counts the elements between two pointers, `+=` / `-=` move a pointer variable, and generic code
+   moves a `*T`. Also `p[i]` with an index narrower than a pointer.
+*/
+// expect-exit: 0
+
+#import @std:core;
+struct Pair { a: u32; b: u64; }
+fn first(p: *u64) -> *u64 { return p; }
+fn step<T>(p: *T, n: usize) -> *T { return p + n; }
+fn span<T>(a: *T, b: *T) -> isize { return b - a; }
+fn main() -> i32 {
+    var p = Heap<u64>::allocate(16);
+    var i: usize = 0;
+    while i < 16 { p[i] = i as u64 * 10; i = i + 1; }
+    if *(p + 4) != 40 { return 1; }
+    const n: u32 = 7;
+    if *(p + n) != 70 { return 2; }
+    var q = p + 9;
+    if *(q - 2) != 70 { return 3; }
+    const back: i32 = -3;
+    if *(q + back) != 60 { return 4; }
+    if q - p != 9 { return 5; }
+    if p - q != -9 { return 6; }
+    q += 3;
+    if *q != 120 { return 7; }
+    q -= 10;
+    if *q != 20 { return 8; }
+    *(p + 15) = 999;
+    if p[15] != 999 { return 9; }
+    if *(first(p) + 1) != 10 { return 10; }                  // the base is a call
+    const k: u8 = 200;                                       // a narrow unsigned index is not sign-extended
+    var bytes = Heap<u8>::allocate(256);
+    bytes[k] = 77;
+    if *(bytes + k) != 77 || bytes[200] != 77 { return 11; }
+    var pairs = Heap<Pair>::allocate(4);                     // counted in elements of 16 bytes
+    (*(pairs + 3)).b = 5;
+    if pairs[3].b != 5 || (pairs + 3) - pairs != 3 { return 12; }
+    const ro: *const u64 = p;                                // a read-only pointer moves too
+    if *(ro + 2) != 20 { return 13; }
+    var words = Heap<u32>::allocate(8);
+    words[5] = 3;
+    if *step(words, 5) != 3 || span(words, step(words, 6)) != 6 { return 14; }
+    Heap<u32>::release(words);
+    Heap<u8>::release(bytes);
+    Heap<Pair>::release(pairs);
+    Heap<u64>::release(p);
+    return 0;
+}

@@ -843,8 +843,11 @@ void Lowerer::infer_from_bounds(const std::vector<GenericParam>& params, Binding
         const SymbolID interface = constraint->m_path.back();
         const Type type = m_module.m_types.get(actual->second);
         if (type.m_kind == TypeKind::Frame) {
-            // an async fn's frame is a `Future<output>`
-            if (name_of(interface) == "Future" && constraint->m_generic_args.size() == 1) infer(constraint->m_generic_args[0].m_type, type.m_inner, bound, generics);
+            // an async fn's frame is a `Future<output>`, `Future<()>` when it gives nothing (so `Poll<T>::Ready` still has a value to bind)
+            if (name_of(interface) == "Future" && constraint->m_generic_args.size() == 1) {
+                const TypeId output = m_module.m_types.get(type.m_inner).m_kind == TypeKind::Void ? unit_type() : type.m_inner;
+                infer(constraint->m_generic_args[0].m_type, output, bound, generics);
+            }
             continue;
         }
         const ClassInfo* info = type.m_kind == TypeKind::Named ? m_module.find_class(type) : nullptr;

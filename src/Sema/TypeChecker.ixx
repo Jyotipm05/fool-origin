@@ -357,6 +357,8 @@ private:
     void check_assignable(const StaticType& to, const ExprNode* value, std::string_view what);
     void check_condition(const ExprNode* condition, std::string_view what);
     void check_operands(const BinaryExpr* binary);
+    /// `p + n`, `p - n` (n an integer, counted in elements) and `p - q` (two pointers to one type); anything else on a view is an error.
+    void check_pointer_arithmetic(const BinaryExpr* binary, const StaticType& lhs, const StaticType& rhs);
     [[nodiscard]] bool is_nominal(const StaticType& type) const;
     [[nodiscard]] std::optional<uint64_t> type_size(const StaticType& type, unsigned depth = 0) const;
     [[nodiscard]] std::optional<uint64_t> type_alignment(const StaticType& type, unsigned depth = 0) const;

@@ -821,6 +821,9 @@ ExprPtr Lowerer::lower_binary(const BinaryExpr* binary, TypeId expected) {
         lhs = lower_operand(binary->m_lhs, rhs->m_type, steps[0]);
     } else {
         lhs = lower_operand(binary->m_lhs, lhs_untyped ? hint : NO_TYPE, steps[0]);
+        if (!comparison && ty(lhs->m_type).m_kind == TypeKind::Pointer && (binary->m_op == TokenKind::Plus || binary->m_op == TokenKind::Minus)) {
+            return lower_pointer_arithmetic(binary->m_op, std::move(lhs), binary->m_rhs, steps, span);
+        }
         rhs = lower_operand(binary->m_rhs, lhs->m_type, steps[1]);
     }
     const bool equality = binary->m_op == TokenKind::EqualEqual || binary->m_op == TokenKind::ExclaimEqual;
@@ -1037,11 +1040,68 @@ ExprPtr Lowerer::lower_index(const IndexExpr* index) {
     const TypeId element = ty(base->m_type).m_inner;   // copied: interning below may move the type table
     ExprPtr position = lower_operand(index->m_index, prim("usize"), steps[1]);
     if (ty(position->m_type).m_kind != TypeKind::Int) fail("an index must be an integer", index->m_index->m_span);
+    position = widen_index(std::move(position));
     run_in_order({&base, &position}, steps);
     ExprPtr out = node(ExprKind::Index, element, index->m_span);
     out->m_operands.push_back(std::move(base));
     out->m_operands.push_back(std::move(position));
     return out;
+}
+
+ExprPtr Lowerer::widen_index(ExprPtr index) {
+    const Type& type = ty(index->m_type);
+    const TypeId wide = type.m_signed ? prim("isize") : prim("usize");
+    if (type.m_bits >= ty(wide).m_bits) return index;
+    ExprPtr cast = node(ExprKind::Cast, wide, index->m_span);
+    cast->m_cast = CastKind::Unchecked;   // zero-extends an unsigned value, sign-extends a signed one
+    cast->m_operands.push_back(std::move(index));
+    return cast;
+}
+
+ExprPtr Lowerer::lower_pointer_arithmetic(TokenKind op, ExprPtr lhs, const ExprNode* rhs_node, std::vector<Steps>& steps, SourceSpan span) {
+    const TypeId pointer = lhs->m_type;
+    const TypeId element = ty(pointer).m_inner;   // copied: interning below may move the type table
+    if (ty(element).m_kind == TypeKind::Void) fail("pointer arithmetic on '" + m_module.m_types.text(pointer) + "' ('void' has no size)", span);
+    ExprPtr rhs = lower_operand(rhs_node, prim("isize"), steps[1]);
+    const TypeId isize = prim("isize");
+    const auto cast_to = [&](ExprPtr value, TypeId to, CastKind kind) {
+        ExprPtr cast = node(ExprKind::Cast, to, value->m_span);
+        cast->m_cast = kind;
+        cast->m_operands.push_back(std::move(value));
+        return cast;
+    };
+    if (ty(rhs->m_type).m_kind == TypeKind::Pointer) {
+        // `p - q`: (address of p - address of q) / size of the element, a signed count
+        if (op != TokenKind::Minus) fail("'p + q' of two pointers", span);
+        run_in_order({&lhs, &rhs}, steps);
+        ExprPtr bytes = node(ExprKind::Binary, isize, span);
+        bytes->m_op = TokenKind::Minus;
+        bytes->m_operands.push_back(cast_to(std::move(lhs), isize, CastKind::Reinterpret));
+        bytes->m_operands.push_back(cast_to(std::move(rhs), isize, CastKind::Reinterpret));
+        ExprPtr size = node(ExprKind::SizeOf, prim("usize"), span);
+        size->m_subject = element;
+        size->m_index = 0;
+        ExprPtr out = node(ExprKind::Binary, isize, span);
+        out->m_op = TokenKind::Slash;
+        out->m_operands.push_back(std::move(bytes));
+        out->m_operands.push_back(cast_to(std::move(size), isize, CastKind::Unchecked));
+        return out;
+    }
+    if (ty(rhs->m_type).m_kind != TypeKind::Int) fail("pointer arithmetic by '" + m_module.m_types.text(rhs->m_type) + "' (the amount must be an integer)", span);
+    // `p + n` is `&p[n]`, `p - n` is `&p[-n]`: one address computation, counted in elements
+    ExprPtr offset = widen_index(std::move(rhs));
+    if (op == TokenKind::Minus) {
+        if (offset->m_type != isize) offset = cast_to(std::move(offset), isize, CastKind::Unchecked);
+        ExprPtr negated = node(ExprKind::Unary, isize, span);
+        negated->m_op = TokenKind::Minus;
+        negated->m_operands.push_back(std::move(offset));
+        offset = std::move(negated);
+    }
+    run_in_order({&lhs, &offset}, steps);
+    ExprPtr place = node(ExprKind::Index, element, span);
+    place->m_operands.push_back(std::move(lhs));
+    place->m_operands.push_back(std::move(offset));
+    return wrap_one(ExprKind::AddrOf, pointer, std::move(place));
 }
 
 const FunctionDeclNode* Lowerer::bound_function(TypeId type, SymbolID name) {

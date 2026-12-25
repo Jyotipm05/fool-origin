@@ -1,0 +1,33 @@
+/*
+   Run test: an async fn that gives nothing is a `Future<()>`, so the generic runtime parts take it like any other future:
+   spawnLocal (awaited or detached), join and race.
+*/
+// expect-exit: 0
+
+#import @std:core;
+#import @std:async;
+#import @std:time;
+
+var DONE: i32 = 0;
+
+async fn work(ms: i64) {
+    await sleep(Duration::ms(ms));
+    DONE = DONE + 1;
+}
+
+async fn app() -> i32 {
+    var h = spawnLocal(work(5));
+    { var detached = spawnLocal(work(1)); }
+    await h;
+    await join(work(1), work(2));
+    match await race(work(1), work(500)) {
+        Either::First(_) => {}
+        Either::Second(_) => { return 10; }
+    }
+    await sleep(Duration::ms(20));
+    return DONE;
+}
+
+fn main() -> i32 {
+    return blockOn(app()) - 5;   // two spawned, two joined, the winner of the race
+}

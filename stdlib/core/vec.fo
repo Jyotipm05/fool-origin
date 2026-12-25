@@ -31,6 +31,7 @@ pub class Vec<T, A: Allocator = Global> {
     pub fn set(this &self, index: usize, value: T);
     pub fn asPtr(this &const self) -> *T;
     pub fn truncate(this &self, length: usize);
+    pub fn resize(this &self, length: usize, value: T) requires IsScalar<T>;   /* grows with copies of `value`, or truncates */
     pub fn clear(this &self);
     dtor(this &self);
 

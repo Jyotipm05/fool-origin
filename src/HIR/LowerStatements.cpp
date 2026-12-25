@@ -985,6 +985,19 @@ Stmt Lowerer::lower_match(const MatchStmt* match_stmt) {
         pop_scope();
         s.m_arms.push_back(std::move(lowered));
     }
+    // A match that binds no payload value only reads the tag: a place inside something else (`self.slot`, `*p`, a global) is
+    // looked at where it is, where moving it out would be an error. A whole local still moves into the match (and is dropped
+    // at its end), as before.
+    const auto is_place = [](const Expr* e) {
+        if (e->m_kind == ExprKind::Global || e->m_kind == ExprKind::Deref) return true;
+        if (e->m_kind != ExprKind::Field && e->m_kind != ExprKind::Index) return false;
+        while (e->m_kind == ExprKind::Field || e->m_kind == ExprKind::Index) e = e->m_operands[0].get();
+        return e->m_kind == ExprKind::Local || e->m_kind == ExprKind::Global || e->m_kind == ExprKind::Deref;
+    };
+    const bool binds = std::ranges::any_of(s.m_arms, [](const MatchCase& arm) {
+        return std::ranges::any_of(arm.m_bindings, [](const LocalId id) { return id != NO_LOCAL; });
+    });
+    if (!binds && is_place(s.m_expr.get())) s.m_inspect = true;
     return s;
 }
 

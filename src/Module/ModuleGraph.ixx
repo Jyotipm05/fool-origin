@@ -128,6 +128,8 @@ class ModuleGraphPass1 {
     std::map<std::string, ModuleNode> m_modules;   ///< Ordered by name for deterministic output
     std::vector<SymbolID> m_topological_order;
     std::vector<ModuleFile> m_files;                       ///< every parsed file, in the order it was added
+    std::unordered_map<std::string, std::vector<size_t>> m_files_by_unit;   ///< `unit_key` -> indices in `m_files` (an import looks up its unit)
+    std::unordered_map<std::string, std::vector<std::filesystem::path>> m_source_listings;   ///< folder -> its source files, listed once
     std::set<std::string> m_loaded;                        ///< normalized paths of those files
     std::map<const ImportDeclNode*, ResolvedImport> m_resolved;
     std::filesystem::path m_std_root{"stdlib"};            ///< what `@std:` means
