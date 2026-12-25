@@ -1,0 +1,22 @@
+#import future;
+
+var WOKEN: bool = false;
+
+fn wake_flag(data: *u8) { WOKEN = true; }
+fn clone_flag(data: *u8) -> *u8 { return data; }
+fn drop_flag(data: *u8) {}
+
+var FLAG_WAKER: WakerVTable = WakerVTable { .wake = wake_flag, .clone = clone_flag, .drop = drop_flag };
+
+fn blockOn<T, F: Future<T>>(future: F) -> T {
+    var task = future;
+    var cx = Context { .waker = Waker { .data = 0 as *u8, .vtable = &FLAG_WAKER }, .budget = 0, .ext = 0 as *u8 };
+    while true {
+        WOKEN = false;
+        match task.poll(&cx) {
+            Poll::Ready(value) => { return value; }
+            Poll::Pending => {}
+        }
+    }
+    @unreachable();
+}

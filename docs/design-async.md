@@ -1,6 +1,7 @@
 # Async in Fool: design plan
 
-Status: **proposed** (2026-12-25), not built. Nothing here is a language rule until it is agreed.
+Status: **building** (started 2026-12-25 with the defaults below; the open decisions in section 10 can still change names).
+Workarounds for the checks described here are collected in [workarounds.md](workarounds.md).
 
 ## 1. Goals
 
@@ -44,8 +45,8 @@ async fn fetch(id: i32) -> i32 {
 async fn app() -> i32 {
     var a = await fetch(1);             // one after the other: 200 ms in all
     var b = await fetch(2);
-    var both = await join(fetch(3), fetch(4));     // both at once: 100 ms; a Pair<i32, i32>
-    return a + b + both.first + both.second;
+    var (c, d) = await join(fetch(3), fetch(4));   // both at once: 100 ms; a tuple (i32, i32)
+    return a + b + c + d;
 }
 
 fn main() -> i32 {
@@ -337,8 +338,91 @@ The runtime puts a budget in the context (for example 128 operations); each I/O 
 `spawn` returns a `JoinHandle<T>`, which is itself a future: `await handle` gives the result (or the panic message);
 dropping it detaches the task; `handle.cancel()` drops the frame at its next await.
 
-**Structured concurrency** (a later step): `await scope(|s| { s.spawn(a()); s.spawn(b()); })` waits for every child before
-returning, so children may borrow from the parent's frame.
+### 6.1 The spawn-borrow rule
+
+A spawned task runs on its own: the function that spawned it may return, and its locals go away, while the task still runs. So
+**a frame given to `spawn` / `spawnLocal` must not borrow from its caller**:
+
+```fool
+async fn serve(cfg: &const Config) {
+    var buf: [u8; 4096];
+    spawnLocal(handle(&buf));         // error: the task borrows 'buf', a local of 'serve', which may end first
+    spawnLocal(log(cfg.name));        // error: 'cfg.name' is a StringView into the caller's data
+    spawnLocal(handle_owned(buf));    // fine: the array is moved into the task
+    spawnLocal(log("started"));       // fine: a literal's view points at static data
+}
+```
+
+What the check looks at, in the frame type of the future passed to `spawn` (its parameters and, through them, every field):
+
+- **Refused:** a reference `&T` / `&const T`, a `StringView` or another view type, a struct, tuple, optional or enum holding one,
+  and a generic argument that turns out to be one (checked when the generic code is instantiated, like `@pinned`).
+- **Allowed:** owned values (`String`, `Vec<T>`, `Box<T>`), `Arc<T>`, references to statics and globals, and a string literal's
+  view (the compiler knows it is static).
+- **Raw pointers** `*T` are refused unless the pointee type is marked `@unsafe_sendable` or the check is turned off
+  (section 6.3): a pointer says nothing about how long its target lives.
+- The error names the path to the borrow: "'job.name' is a StringView: the task may outlive what it points at; pass a String,
+  an Arc, or use 'scope' (see workarounds.md)".
+
+Fool has no lifetimes, so the rule is coarse: it also refuses data that happens to live long enough (a local of `main`, a leaked
+`Box`). If Fool ever gets lifetimes or regions, the rule can accept those without breaking code written for the strict rule.
+
+### 6.2 `scope`: children that may borrow
+
+`scope` runs child tasks that may borrow from the parent, because it does not return until every child has finished:
+
+```fool
+async fn checksum_all(files: &const Vec<String>) -> u64 {
+    var total: u64 = 0;
+    await scope(|s| {
+        for (&const name in files) {
+            s.spawn(add_checksum(name.asView(), &total));   // borrows `files` and `total`: fine inside a scope
+        }
+    });                                                      // every child is done here
+    return total;
+}
+```
+
+The danger is a parent that is **forgotten, not dropped**: Rust has no safe scoped spawn for futures because a future can be leaked
+(`mem::forget`) while children on other threads still borrow its frame. Fool avoids it in two steps:
+
+1. **First (built with the local runtime): children live inside the scope's frame.** The scope polls them itself, like `join`
+   over a list. They run concurrently on the parent's thread, never on another one. If the parent is leaked, nothing polls the
+   children any more, so nothing can touch the borrowed data: safe with no further rule. Cancelling the parent (dropping it)
+   drops the children first.
+2. **Later: parallel children** on the pool's threads. This needs the guarantee that a frame with live children is never leaked
+   (no `@ptr_read` of it without a drop, no storing it where it is never dropped). That rule is decided before this step is built.
+
+The IOCP buffer case follows the same idea: a read in flight keeps its buffer, and dropping the read cancels it and waits for the
+OS to release the buffer before the frame is freed.
+
+### 6.3 Turning checks off
+
+Every check of this design that can refuse correct code can be lowered to a warning or turned off, for one compilation or for a
+whole project. The checks are named:
+
+| Check | What it refuses |
+| :--- | :--- |
+| `spawn-borrow` | a spawned frame that holds a reference, a view or a raw pointer (6.1) |
+| `sendable` | a frame given to a thread pool that holds a value that is not `Sendable` (section 7) |
+| `shareable` | `&const T` used from several threads when `T` is not `Shareable` (section 7) |
+| `await-lock` | holding a blocking `MutexGuard` across an `await` (a warning by default) |
+
+- **One compilation:** `foolc --check-level spawn-borrow=warn` (or `=off`, `=error`); several are separated by commas
+  (`--check-level spawn-borrow=off,sendable=warn`). `--unchecked` is short for `=off` on every check above.
+- **A project:** in `fool.toml` (or a personal `overwrite.toml`):
+
+  ```toml
+  [checks]
+  spawn_borrow = "warn"     # "error" (default), "warn" or "off"
+  sendable     = "error"
+  await_lock   = "off"
+  ```
+
+  The command line wins over the file. A package's own `[checks]` apply to its own code only: a dependency cannot turn a check
+  off for the project that uses it.
+- A check that is off is still reported by `foolc --show-unchecked`, which lists every place it would have refused, so turning a
+  check off never hides where the risk is.
 
 ## 7. Threads and safety
 
@@ -375,8 +459,11 @@ and channels, `scope`, `Runtime<S, R, T>` parts.
 
 ## 10. Open decisions
 
+(Built with the proposed answer unless the user changes it.)
+
 1. The four levels and the names above (`block_on`, `spawn` / `spawnLocal` / `spawnBlocking`, `PoolRuntime`, `Runtime<S, R, T>`).
 2. The moving rule instead of a `Pin` type.
 3. `Context` with `waker`, an optional `budget` and an `ext` slot.
 4. `Sendable` / `Shareable` as compiler-checked rulesets.
 5. Whether `async fn main()` should be allowed as shorthand for `block_on` (proposed: not at first).
+6. The spawn-borrow rule (6.1), `scope` with children in the parent's frame first (6.2), and the check levels (6.3).

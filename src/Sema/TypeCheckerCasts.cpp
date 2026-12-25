@@ -80,6 +80,7 @@ bool same_type(const StaticType& a, const StaticType& b) {
         case StaticType::Kind::Named: return a.same_nominal(b);
         case StaticType::Kind::Optional:
             return a.m_pointee && b.m_pointee && same_type(*a.m_pointee, *b.m_pointee);
+        case StaticType::Kind::Future: return a.m_name == b.m_name;   // the frame of one async fn
         case StaticType::Kind::Tuple: {
             if (a.m_params.size() != b.m_params.size() || a.m_const != b.m_const) return false;
             for (const auto& [element_a, element_b] : std::views::zip(a.m_params, b.m_params)) {
@@ -268,6 +269,10 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
                 return type;
             }
             case TokenKind::Minus: return operand;
+            case TokenKind::KwAwait: {   // the output of the future: `await fetch(1)` is an i32
+                const auto output = future_output(operand);
+                return output && output->m_kind != Kind::Void ? *output : StaticType{};
+            }
             case TokenKind::PlusPlus:
             case TokenKind::MinusMinus:
                 return operand.is_numeric() ? operand : StaticType{};   // of a class: its operator, whose result is not a value
@@ -402,6 +407,16 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
                 if (owner == nullptr || owner->m_type_params.empty()) fn = resolved->m_callee;
             }
         }
+        if (fn != nullptr && fn->m_is_async) {
+            // calling an async fn runs nothing: it builds the function's frame, a future of its result
+            StaticType future;
+            future.m_kind = Kind::Future;
+            future.m_name = fn->m_name;
+            future.m_pointee = std::make_shared<StaticType>();
+            if (fn->m_return_type == nullptr) future.m_pointee->m_kind = Kind::Void;
+            else if (fn->m_type_params.empty()) *future.m_pointee = static_type_of(fn->m_return_type);
+            return future;
+        }
         if (fn == nullptr || !fn->m_type_params.empty() || fn->m_return_type == nullptr) return {};
         StaticType result = static_type_of(fn->m_return_type);
         if (fn->m_return_type->m_is_auto) result.m_const = !deduced_call_is_mutable(call);   // `&auto T`: the receiver decides
@@ -481,6 +496,8 @@ std::string TypeCheckerPass2::describe(const StaticType& type) const {
             if (type.m_pointee && type.m_pointee->m_kind != StaticType::Kind::Void) text += " -> " + describe(*type.m_pointee);
             return text;
         }
+        case StaticType::Kind::Future:
+            return "future of '" + std::string(text_of(type.m_name)) + "'" + (type.m_pointee && type.m_pointee->known() ? " (gives " + describe(*type.m_pointee) + ")" : "");
         case StaticType::Kind::Tuple: {
             std::string text = type.m_const ? "@c(" : "(";
             text += join(type.m_params, ", ", [this](const StaticType& element) { return describe(element); });

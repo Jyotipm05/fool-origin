@@ -20,6 +20,7 @@ module;
 
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -79,17 +80,31 @@ public:
             copy.m_capture = local.m_capture;
             m_fn.m_locals.push_back(copy);
         }
+        BlockId dispatch = NO_BLOCK;
+        if (m_source.m_async) {
+            m_fn.m_async = true;
+            m_fn.m_cx = m_source.m_cx;
+            m_fn.m_state = m_source.m_state;
+            m_fn.m_return = m_source.m_poll;
+            dispatch = new_block();   // block 0: filled in at the end, once every suspension point is known
+        }
         m_cur = new_block();
+        const BlockId start = m_cur;
         lower_block(m_source.m_body);
         if (!m_fn.m_blocks[m_cur].m_terminated) {
-            Terminator end;
-            if (m_hir.m_types.get(m_source.m_return).m_kind == hir::TypeKind::Void) {
-                end.m_kind = TerminatorKind::Return;
+            if (m_source.m_async && m_hir.m_types.get(m_source.m_return).m_kind == hir::TypeKind::Void) {
+                finish_async(std::nullopt, m_source.m_decl != nullptr ? m_source.m_decl->m_span : SourceSpan{});
             } else {
-                end.m_kind = TerminatorKind::Unreachable;   // the checker proved every path returns
+                Terminator end;
+                if (m_hir.m_types.get(m_source.m_return).m_kind == hir::TypeKind::Void) {
+                    end.m_kind = TerminatorKind::Return;
+                } else {
+                    end.m_kind = TerminatorKind::Unreachable;   // the checker proved every path returns
+                }
+                terminate(std::move(end));
             }
-            terminate(std::move(end));
         }
+        if (m_source.m_async) build_dispatch(dispatch, start);
         prune_unreachable();
         return std::move(m_fn);
     }
@@ -331,6 +346,7 @@ private:
                 value.m_kind = RvalueKind::Call;
                 value.m_text = e.m_text;
                 value.m_callee = e.m_callee;
+                value.m_op = e.m_op;   // KwAwait: the poll of an async fn's frame
                 value.m_operands = lower_operands(e.m_operands);
                 return value;
             case hir::ExprKind::CallValue:
@@ -405,6 +421,7 @@ private:
                 if (e.m_op == TokenKind::AmpAmp || e.m_op == TokenKind::PipePipe) return lower_short_circuit(e);
                 break;
             case hir::ExprKind::Match: return lower_match_value(e);
+            case hir::ExprKind::Await: return lower_await(e);
             case hir::ExprKind::Assign:
                 lower_assignment(e);
                 return unit(e.m_type);
@@ -469,6 +486,99 @@ private:
         }
     }
 
+    // ---- async ---------------------------------------------------------------------------------
+
+    std::vector<BlockId> m_resume;   ///< m_resume[k - 1]: where the poll goes on when the state is k
+
+    [[nodiscard]] Operand state_value(uint32_t state) const {
+        Operand operand;
+        operand.m_kind = OperandKind::Int;
+        operand.m_type = m_fn.m_locals[m_fn.m_state].m_type;
+        operand.m_int = state;
+        return operand;
+    }
+
+    /// Ends this poll with `Poll::Ready(value)` (or `Poll::Pending` when `pending`), after recording the state to come back to.
+    void leave_poll(uint32_t state, bool pending, std::optional<Operand> value, SourceSpan span) {
+        assign(local_place(m_fn.m_state), use(state_value(state)), span);
+        Rvalue result;
+        result.m_kind = RvalueKind::Variant;
+        result.m_type = m_fn.m_return;
+        result.m_index = pending ? m_source.m_pending : m_source.m_ready;
+        result.m_text = pending ? "Poll::Pending" : "Poll::Ready";
+        if (!pending) {
+            if (!value) {   // a future that gives nothing is ready with `()`
+                Rvalue unit_value;
+                unit_value.m_kind = RvalueKind::Aggregate;
+                unit_value.m_type = m_source.m_unit;
+                value = spill_rvalue(std::move(unit_value), span);
+            }
+            result.m_operands.push_back(std::move(*value));
+        }
+        Terminator done;
+        done.m_kind = TerminatorKind::Return;
+        done.m_span = span;
+        done.m_value = spill_rvalue(std::move(result), span);
+        done.m_has_value = true;
+        terminate(std::move(done));
+    }
+
+    void finish_async(std::optional<Operand> value, SourceSpan span) { leave_poll(0xFFFFFFFFu, false, std::move(value), span); }
+
+    /// `await f`: the future moves into its hidden variable; then poll it, and while it is pending, return Pending and come back to
+    /// the poll on the next call.
+    Operand lower_await(const HirExpr& e) {
+        assign(local_place(e.m_local), lower_rvalue(*e.m_operands[0]), e.m_span);
+        const BlockId poll = new_block();
+        jump(poll);
+        m_cur = poll;
+        const Operand result = spill_rvalue(lower_rvalue(*e.m_operands[1]), e.m_span);
+        const BlockId ready = new_block();
+        const BlockId pending = new_block();
+        Terminator pick;
+        pick.m_kind = TerminatorKind::Switch;
+        pick.m_span = e.m_span;
+        pick.m_value = result;
+        pick.m_cases.push_back(SwitchCase{e.m_index, ready});
+        pick.m_else = pending;
+        terminate(std::move(pick));
+        m_cur = pending;
+        m_resume.push_back(poll);
+        leave_poll(static_cast<uint32_t>(m_resume.size()), true, std::nullopt, e.m_span);
+        m_cur = ready;
+        if (m_hir.m_types.get(e.m_type).m_kind == hir::TypeKind::Void) return unit(e.m_type);
+        Place payload = result.m_place;
+        Projection projection;
+        projection.m_kind = ProjectionKind::Payload;
+        projection.m_type = e.m_type;
+        projection.m_variant = e.m_index;
+        projection.m_index = 0;
+        payload.m_projections.push_back(projection);
+        return spill(read(std::move(payload)), e.m_span);
+    }
+
+    /// Block 0 of a poll: state 0 starts the body, state k goes on after the k-th suspension, anything else (finished) traps.
+    void build_dispatch(BlockId dispatch, BlockId start) {
+        m_cur = dispatch;
+        const TypeId bool_type = m_source.m_bool;
+        for (uint32_t state = 0; state <= m_resume.size(); ++state) {
+            Rvalue test;
+            test.m_kind = RvalueKind::Binary;
+            test.m_type = bool_type;
+            test.m_op = TokenKind::EqualEqual;
+            test.m_operands.push_back(read(local_place(m_fn.m_state)));
+            test.m_operands.push_back(state_value(state));
+            const Operand is_state = spill_rvalue(std::move(test), {});
+            const BlockId next = new_block();
+            branch(is_state, state == 0 ? start : m_resume[state - 1], next, {});
+            m_cur = next;
+        }
+        Terminator finished;
+        finished.m_kind = TerminatorKind::Unreachable;
+        finished.m_trap = true;   // polled again after it finished
+        terminate(std::move(finished));
+    }
+
     // ---- statements ----------------------------------------------------------------------------
 
     void lower_block(const std::vector<HirStmt>& body) {
@@ -485,6 +595,13 @@ private:
                 break;
             case hir::StmtKind::Expr: lower_effect(*s.m_expr); break;
             case hir::StmtKind::Return: {
+                if (m_source.m_async) {
+                    std::optional<Operand> value;
+                    if (s.m_expr) value = lower_value(*s.m_expr);
+                    finish_async(std::move(value), s.m_span);
+                    m_cur = new_block();
+                    break;
+                }
                 Terminator done;
                 done.m_kind = TerminatorKind::Return;
                 done.m_span = s.m_span;

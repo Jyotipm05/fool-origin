@@ -1,0 +1,7 @@
+// The simplest runtime: `blockOn` runs one future on the current thread until it is ready (design-async.md 3.1). Its waker only
+// records that the task was woken; with nothing to wait on (no reactor yet) it polls again at once.
+
+#import future;
+
+/// Runs `future` to its end on this thread and gives its value: the bridge from ordinary code into async code.
+pub fn blockOn<T, F: Future<T>>(future: F) -> T;

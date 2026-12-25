@@ -194,6 +194,12 @@ struct Function {
     size_t m_param_count{0};
     LocalId m_ctor_self{NO_LOCAL};   ///< a constructor: the local of the object it builds (a @pinned type's is the caller's place)
     TypeId m_return{NO_TYPE};
+    // An async fn: every local but m_cx lives in its frame (the frame type `future<m_name>`), and the function is its `poll`: block 0
+    // jumps on the local m_state to where the last poll stopped; m_return is `Poll<T>`. Codegen also makes the function that builds
+    // the frame from the parameters (state 0).
+    bool m_async{false};
+    LocalId m_cx{NO_LOCAL};
+    LocalId m_state{NO_LOCAL};
     std::vector<Block> m_blocks;          ///< block 0 is the entry
     bool m_lowered{false};
     std::string m_reason;                 ///< why it is not lowered (when !m_lowered)

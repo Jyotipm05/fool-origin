@@ -111,6 +111,8 @@ struct DropPass::Impl {
         DropKind result = DropKind::None;
         if (shape.m_kind == TypeKind::Optional) {
             result = kind_of(shape.m_inner);   // `Token?` is dropped with its flag: the value only when there is one
+        } else if (shape.m_kind == TypeKind::Frame) {
+            result = DropKind::Needs;   // a frame is moved, never copied (it may point into itself once polled); dropping it runs nothing yet
         } else if (shape.m_kind == TypeKind::Tuple) {
             for (const TypeId element : shape.m_params) {   // a tuple needs what any of its elements needs
                 const DropKind inner = kind_of(element);
@@ -465,6 +467,9 @@ private:
                     error(e.m_span, "'@drop_in_place' is a statement of its own");
                 }
                 break;
+            case ExprKind::Await:
+                eval(*e.m_operands[0], true);   // the future moves into the frame's hidden variable; the poll only borrows it there
+                return;
             default: break;
         }
         for (ExprPtr& operand : e.m_operands) eval(*operand, true);

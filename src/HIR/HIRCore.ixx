@@ -46,7 +46,7 @@ using LocalId = uint32_t;
 inline constexpr TypeId NO_TYPE = static_cast<TypeId>(-1);
 inline constexpr LocalId NO_LOCAL = static_cast<LocalId>(-1);
 
-enum class TypeKind : uint8_t { Void, Never, Bool, Int, Float, Pointer, Reference, Named, Optional, Function, Tuple };
+enum class TypeKind : uint8_t { Void, Never, Bool, Int, Float, Pointer, Reference, Named, Optional, Function, Tuple, Frame };
 
 /// One structural type. Types are interned in a TypeTable, so equal types have equal ids.
 struct Type {
@@ -57,7 +57,8 @@ struct Type {
     bool m_const{false};                 ///< Pointer / Reference: the pointee is read-only; Tuple: `@c(...)`, laid out in C order
     SymbolID m_name{INVALID_SYMBOL_ID};  ///< Int / Float / Named: the spelled name (`usize` and `u64` stay distinct)
     SymbolID m_module{INVALID_SYMBOL_ID};///< Named: the module that declares it, so two types of one name stay apart (INVALID: unknown)
-    TypeId m_inner{NO_TYPE};             ///< pointee, referent, wrapped type, or the result of a Function
+    TypeId m_inner{NO_TYPE};             ///< pointee, referent, wrapped type, the result of a Function, the output of a Frame (Void: none)
+    // Frame: the state machine of the async fn m_name (its HIR function name, an instance's spelling included): a future of m_inner
     std::vector<TypeId> m_params;        ///< Function parameters, Tuple elements (in written order)
 
     // 2. Member functions
@@ -107,7 +108,9 @@ enum class ExprKind : uint8_t {
     FuncRef,    ///< a named function used as a value: m_callee / m_text as in Call; m_type is its function type
     Lambda,     ///< a closure: m_text names the hidden function the body became; operands are Local reads of the captured variables (taken by address)
     CallValue,  ///< a call through a function value: operands[0] is the function value, then the arguments in parameter order
-    SizeOf      ///< `@size_of<T>()` (m_index 0) or `@align_of<T>()` (m_index 1) of m_subject; a `usize` the backend computes from the layout
+    SizeOf,     ///< `@size_of<T>()` (m_index 0) or `@align_of<T>()` (m_index 1) of m_subject; a `usize` the backend computes from the layout
+    Await       ///< in an async fn: operands[0] is the future, moved into the hidden local m_local; operands[1] polls it (a `Poll<T>`);
+                ///< m_index is the variant `Ready`, whose payload is the value (m_type; void when the future gives nothing)
 };
 
 /// One arm of a Match, statement or expression (HIR): the variant it handles (or everything else, for `_`) and the locals bound to the payload.
@@ -270,6 +273,15 @@ struct Function {
     size_t m_param_count{0};
     TypeId m_return{NO_TYPE};
     LocalId m_ctor_self{NO_LOCAL};               ///< a constructor: the object it builds (never dropped by the function itself; it is what the function returns)
+    // An async fn (design-async.md 4.1): its locals live in its frame, and it is entered through `poll`, which returns m_poll.
+    bool m_async{false};
+    TypeId m_poll{NO_TYPE};                      ///< `Poll<T>` of the output (`Poll<()>` when it gives nothing)
+    TypeId m_unit{NO_TYPE};                      ///< `()`: the value a future that gives nothing is ready with
+    TypeId m_bool{NO_TYPE};                      ///< `bool`, for the state tests
+    size_t m_ready{0};                           ///< the variants of Poll
+    size_t m_pending{1};
+    LocalId m_cx{NO_LOCAL};                      ///< `&Context` given to this poll
+    LocalId m_state{NO_LOCAL};                   ///< `u32`: 0 not started, k waiting at the k-th suspension, 0xFFFFFFFF finished
     std::vector<Stmt> m_body;
     bool m_lowered{false};
     std::string m_reason;                        ///< why it is not lowered (when !m_lowered)

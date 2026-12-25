@@ -62,6 +62,12 @@ std::vector<TypeId> Lowerer::lower_type_arguments(const DeclNode* owner, const s
 bool Lowerer::implements(TypeId type, const InterfaceDeclNode* interface, const std::vector<TypeId>& args) {
     const Type shape = ty(type);   // a copy: lowering the arguments of an interface may add types
     if (shape.m_kind == TypeKind::Reference || shape.m_kind == TypeKind::Pointer) return implements(shape.m_inner, interface, args);
+    if (shape.m_kind == TypeKind::Frame) {
+        // an async fn's frame is a `Future<output>` (`Future<()>` when it gives nothing)
+        if (name_of(interface->m_name) != "Future") return false;
+        const TypeId output = ty(shape.m_inner).m_kind == TypeKind::Void ? unit_type() : shape.m_inner;
+        return args.empty() || args.front() == output;
+    }
     if (shape.m_kind != TypeKind::Named) {
         const std::string rule = name_of(interface->m_name);
         return rule == "Equatable" || rule == "Comparable" || rule == "Numeric" || rule == "Droppable";   // what the language gives its scalars
@@ -820,6 +826,46 @@ void Lowerer::request_instance(const FunctionDeclNode* decl, const ClassDeclNode
     instantiation.m_self = self;
     instantiation.m_name = std::move(name);
     m_queue.push_back(std::move(instantiation));
+}
+
+} // namespace fool::hir::lower_detail
+
+namespace fool::hir::lower_detail {
+
+void Lowerer::infer_from_bounds(const std::vector<GenericParam>& params, Bindings& bound, const std::unordered_set<SymbolID>& generics) {
+    for (const GenericParam& param : params) {
+        const TypeNode* constraint = param.m_constraint;
+        const auto actual = bound.find(param.m_name);
+        if (constraint == nullptr || actual == bound.end() || constraint->m_kind != TypeNodeKind::Path || constraint->m_path.empty() ||
+            constraint->m_generic_args.empty()) {
+            continue;
+        }
+        const SymbolID interface = constraint->m_path.back();
+        const Type type = m_module.m_types.get(actual->second);
+        if (type.m_kind == TypeKind::Frame) {
+            // an async fn's frame is a `Future<output>`
+            if (name_of(interface) == "Future" && constraint->m_generic_args.size() == 1) infer(constraint->m_generic_args[0].m_type, type.m_inner, bound, generics);
+            continue;
+        }
+        const ClassInfo* info = type.m_kind == TypeKind::Named ? m_module.find_class(type) : nullptr;
+        if (info == nullptr || info->m_decl == nullptr || !info->m_decl->m_type_params.empty()) continue;   // generic classes: not yet
+        for (const TypeNode* promised : info->m_decl->m_interfaces) {
+            if (promised == nullptr || promised->m_kind != TypeNodeKind::Path || promised->m_path.empty() || promised->m_path.back() != interface ||
+                promised->m_generic_args.size() != constraint->m_generic_args.size()) {
+                continue;
+            }
+            for (size_t k = 0; k < promised->m_generic_args.size(); ++k) {
+                if (promised->m_generic_args[k].m_type == nullptr || constraint->m_generic_args[k].m_type == nullptr) continue;
+                TypeId argument = NO_TYPE;
+                {
+                    const ContextScope context(*this, info->m_decl);   // the class's own spelling of the interface's arguments
+                    argument = lower_type(promised->m_generic_args[k].m_type);
+                }
+                infer(constraint->m_generic_args[k].m_type, argument, bound, generics);
+            }
+            break;
+        }
+    }
 }
 
 } // namespace fool::hir::lower_detail

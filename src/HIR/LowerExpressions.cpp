@@ -510,6 +510,7 @@ ExprPtr Lowerer::lower_value_call(const CallExpr* call, const ResolvedCall* reso
 
 ExprPtr Lowerer::lower_unary(const UnaryExpr* unary, TypeId expected) {
     switch (unary->m_op) {
+        case TokenKind::KwAwait: return lower_await(unary);
         case TokenKind::Minus: {
             ExprPtr operand = lower_expr(unary->m_operand, expected);
             const TypeId type = operand->m_type;
@@ -1086,6 +1087,22 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
              m_prelowered.contains(member->m_object))) {   /* `(*it).key()` too */
             /* also a variable, a call or an index whose type the checker could not name (`s` bound by `var s = it.next()`, `e.key().len()`, `map[k].len()`) */
             ExprPtr object = lower_operand(member->m_object, NO_TYPE, early_steps);
+            if (const TypeId frame = value_type(object->m_type); ty(frame).m_kind == TypeKind::Frame && name_of(member->m_member) == "poll") {
+                // `f.poll(cx)` on an async fn's frame (generic code such as `blockOn` polling its `F`): the frame's own poll
+                if (call->m_args.size() != 1) fail("'poll' of a future takes one argument, the '&Context'", call->m_span);
+                if (!early_steps.empty()) fail("polling a frame that is computed in the call itself (keep it in a variable first)", call->m_span);
+                if (const Type& held = ty(object->m_type); held.m_kind != TypeKind::Reference && held.m_kind != TypeKind::Pointer) {
+                    object = wrap_one(ExprKind::AddrOf, view(TypeKind::Reference, false, frame), std::move(object));
+                }
+                const auto decl = m_frames.find(ty(frame).m_name);
+                ExprPtr poll = node(ExprKind::Call, poll_type(ty(frame).m_inner, call->m_span), call->m_span);
+                poll->m_callee = decl != m_frames.end() ? decl->second : nullptr;
+                poll->m_text = name_of(ty(frame).m_name);
+                poll->m_op = TokenKind::KwAwait;
+                poll->m_operands.push_back(std::move(object));
+                poll->m_operands.push_back(lower_expr(call->m_args[0].m_expr, NO_TYPE));   // the `&Context` itself, not what it refers to
+                return poll;
+            }
             const FunctionDeclNode* method = bound_function(value_type(object->m_type), member->m_member);
             if (method != nullptr && method->m_receiver.m_kind == ReceiverKind::ByMutRef) {
                 // a const pair: `begin const` when the object cannot change (a `&const` / `*const` view, a `const` local)
@@ -1273,6 +1290,10 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
             bindings[owner_params[k]] = lower_type(param.m_default_type);
         }
     }
+    if (generic_fn) {
+        const ContextScope context(*this, callee);
+        infer_from_bounds(type_params, bindings, generics);
+    }
     for (const SymbolID name : generics) {
         if (!bindings.contains(name)) fail("cannot infer the type argument '" + name_of(name) + "' of '" + resolved->m_display + "'", call->m_span);
     }
@@ -1345,6 +1366,7 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
         request_instance(callee, owner, bindings, self_type, display, call->m_span);
     }
 
+    if (callee->m_is_async) return_type = frame_type(display, return_type, callee);   // the call builds the frame; nothing runs yet
     ExprPtr out = node(ExprKind::Call, return_type, call->m_span);
     out->m_callee = callee;
     out->m_text = display;
@@ -1560,6 +1582,86 @@ ExprPtr Lowerer::lower_tuple(const IntrinsicCallExpr* tuple, TypeId expected) {
     }
     out->m_type = intern(std::move(type));
     run_in_order(operand_list(*out), steps);
+    return out;
+}
+
+} // namespace fool::hir::lower_detail
+
+namespace fool::hir::lower_detail {
+
+TypeId Lowerer::unit_type() {
+    Type unit;
+    unit.m_kind = TypeKind::Tuple;
+    return intern(std::move(unit));
+}
+
+TypeId Lowerer::frame_type(const std::string& name, TypeId output, const FunctionDeclNode* decl) {
+    Type frame;
+    frame.m_kind = TypeKind::Frame;
+    frame.m_name = StringInterner::get().intern(name);
+    frame.m_inner = output;
+    m_frames[frame.m_name] = decl;
+    return intern(std::move(frame));
+}
+
+TypeId Lowerer::poll_type(TypeId output, SourceSpan span) {
+    const EnumDeclNode* poll = m_pass0->find_enum(StringInterner::get().intern("Poll"));
+    const ClassDeclNode* context = m_pass0->find_class(StringInterner::get().intern("Context"));
+    if (poll == nullptr || context == nullptr) {
+        fail("async code needs '#import @std:async;' (or '#import @std:async:future;'): 'Poll' and 'Context' come from there", span);
+    }
+    return enum_type(poll, span, {ty(output).m_kind == TypeKind::Void ? unit_type() : output});
+}
+
+ExprPtr Lowerer::lower_await(const UnaryExpr* unary) {
+    // `await f`: the future moves into a hidden variable of the frame, then it is polled there until it is ready (the MIR builder
+    // makes the loop: poll, and on Pending remember where to come back, and return Pending)
+    if (m_fn == nullptr || !m_fn->m_async) fail("'await' outside an async fn", unary->m_span);
+    ExprPtr future = to_value(lower_expr(unary->m_operand, NO_TYPE));
+    const TypeId future_type = future->m_type;
+    const Type shape = ty(future_type);
+    const LocalId held = declare(StringInterner::get().intern("<future " + std::to_string(m_await_count++) + ">"), future_type, true, false);
+    ExprPtr address = wrap_one(ExprKind::AddrOf, view(TypeKind::Reference, false, future_type), local_read(held, unary->m_span));
+    TypeId output = NO_TYPE;
+    ExprPtr poll;
+    if (shape.m_kind == TypeKind::Frame) {
+        // the async fn's own poll: `<name>#poll(&frame, cx)`
+        output = shape.m_inner;
+        const auto decl = m_frames.find(shape.m_name);
+        poll = node(ExprKind::Call, poll_type(output, unary->m_span), unary->m_span);
+        poll->m_callee = decl != m_frames.end() ? decl->second : nullptr;
+        poll->m_text = name_of(shape.m_name);
+        poll->m_op = TokenKind::KwAwait;   // marks the call of a frame's poll
+        poll->m_operands.push_back(std::move(address));
+        poll->m_operands.push_back(local_read(m_fn->m_cx, unary->m_span));
+    } else {
+        // a hand-written future: its method `poll(this &self, cx: &Context) -> Poll<T>`
+        const ClassInfo* info = shape.m_kind == TypeKind::Named ? m_module.find_class(shape) : nullptr;
+        const ClassDeclNode* cls = info != nullptr ? info->m_decl : nullptr;
+        const FunctionDeclNode* method = cls != nullptr ? m_pass0->find_method(cls, StringInterner::get().intern("poll")) : nullptr;
+        if (method == nullptr) fail("'await' of '" + m_module.m_types.text(future_type) + "', which has no 'poll' method", unary->m_span);
+        if (!cls->m_type_params.empty()) fail("'await' of a value of a generic class (its 'poll' is not instantiated here yet)", unary->m_span);
+        TypeId result = NO_TYPE;
+        {
+            const ContextScope context(*this, cls);
+            result = lower_type(method->m_return_type);
+        }
+        const EnumInfo* poll_info = m_module.find_enum(ty(result));
+        if (poll_info == nullptr || poll_info->m_args.size() != 1) fail("the 'poll' of '" + name_of(cls->m_name) + "' must return 'Poll<T>'", unary->m_span);
+        output = poll_info->m_args[0];
+        poll = node(ExprKind::Call, result, unary->m_span);
+        poll->m_callee = method;
+        poll->m_text = canonical_name(method, cls);
+        poll->m_name = method->m_name;
+        poll->m_operands.push_back(std::move(address));
+        poll->m_operands.push_back(local_read(m_fn->m_cx, unary->m_span));
+    }
+    if (output == unit_type()) output = void_type();
+    ExprPtr out = node(ExprKind::Await, output, unary->m_span);
+    out->m_local = held;
+    out->m_index = m_fn->m_ready;
+    out->m_operands.push_back(std::move(future));
+    out->m_operands.push_back(std::move(poll));
     return out;
 }
 

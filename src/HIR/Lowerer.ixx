@@ -188,6 +188,8 @@ class Lowerer final : public DropHost {
     size_t m_lambda_count{0};                        ///< lambdas met so far in the function being lowered (they are numbered)
     std::unordered_map<const FunctionDeclNode*, const ClassDeclNode*> m_method_owner;   ///< methods declared inside a class body -> that class
     std::unordered_set<SymbolID> m_registering;      ///< enums whose payload types are being lowered right now
+    std::unordered_map<SymbolID, const FunctionDeclNode*> m_frames;   ///< the async fn of each frame type made so far (by frame name)
+    size_t m_await_count{0};                         ///< numbers the hidden locals that hold awaited futures
     std::unordered_set<SymbolID> m_registering_classes;   ///< classes whose field types are being lowered right now
     const FunctionDeclNode* m_signature{nullptr};    ///< the function whose parameter or result types are being lowered: `@type_of` sees its parameters
     TypeId m_signature_self{NO_TYPE};                ///< the receiver's type for m_signature (an instance's owner), else found from the declaration
@@ -308,6 +310,10 @@ private:
     [[nodiscard]] std::optional<TypeId> primitive(std::string_view name);
 
     [[nodiscard]] TypeId prim(std::string_view name) { return *primitive(name); }
+    [[nodiscard]] TypeId unit_type();                                  ///< `()`, the empty tuple
+    [[nodiscard]] TypeId frame_type(const std::string& name, TypeId output, const FunctionDeclNode* decl);
+    [[nodiscard]] TypeId poll_type(TypeId output, SourceSpan span);   ///< `Poll<output>` (`Poll<()>` for void)
+    ExprPtr lower_await(const UnaryExpr* unary);
     [[nodiscard]] TypeId bool_type() { return simple(TypeKind::Bool); }
     [[nodiscard]] TypeId void_type() { return simple(TypeKind::Void); }
 
@@ -445,6 +451,9 @@ private:
 
     /// Binds generic parameters by matching a parameter's written type against the type of its argument.
     void infer(const TypeNode* pattern, TypeId actual, Bindings& bound, const std::unordered_set<SymbolID>& generics) const;
+    /// `fn run<T, F: Future<T>>(f: F)`: a parameter still unbound is read from the bound of one that is (`F` = a class `: Future<i32>`,
+    /// or an async fn's frame, gives `T` = `i32`).
+    void infer_from_bounds(const std::vector<GenericParam>& params, Bindings& bound, const std::unordered_set<SymbolID>& generics);
 
     /// The class a method belongs to: the one written in `fn Owner::name`, else the one whose body declares it.
     [[nodiscard]] const ClassDeclNode* owner_of(const FunctionDeclNode* fn) const;

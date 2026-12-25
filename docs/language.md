@@ -1079,11 +1079,48 @@ As in Rust, **items are order independent and statements are strictly ordered**.
 ```fool
 fn add(a: i32, b: i32) -> i32 { return a + b; }
 fn log(message: *const u8);                         // signature only, in a .fo
-async fn fetch(url: *const u8) -> i32;              // async functions are parsed and checked, not lowered yet
+async fn fetch(id: i32) -> i32;                     // an async function: see "Async functions" below
 ```
 
 Functions and lambdas share one syntax, `(params) -> result { body }`; giving it a name makes a function:
 `double_it = (x: i32) -> i32 { return x * 2; };`.
+
+### Async functions
+
+`async fn` declares a function that can wait without blocking its thread. Calling it runs **nothing**: it builds the function's
+*frame* (its parameters and the variables it keeps across waits), a value called a future. `await` runs a future to its end and
+gives its value; while the future waits, the whole chain of awaiting functions returns to whoever polls it, and continues later
+where it stopped.
+
+```fool
+#import @std:async;
+
+async fn fetch(id: i32) -> i32 {
+    var raw = await readRecord(id);    // waits here; the thread is free meanwhile
+    return raw * 10;
+}
+
+async fn app() -> i32 {
+    var a = await fetch(1);            // one after the other
+    var f = fetch(2);                  // a future: nothing has run yet
+    return a + await f;
+}
+
+fn main() -> i32 {
+    return blockOn(app());             // ordinary code runs a future with a runtime; `blockOn` is the simplest
+}
+```
+
+- `await` is allowed only inside an `async fn`, on a future: the call of an async fn, or a value of a class with
+  `fn poll(this &self, cx: &Context) -> Poll<T>` (a hand-written future, `class Sleep: Future<()>`). Its value is the `T`.
+- Calling an async fn and dropping the result is an error (`fetch(4);`): nothing would run. Keep the future or await it.
+- A future is moved, never copied (once polled it may point into itself). Its size is known at compile time, and an awaited
+  future is stored inside the awaiting one's frame, so a chain of awaits is one block of memory with no allocation.
+- `@std:async` gives `Future<T>`, `Poll<T>`, `Context`, `Waker` and `blockOn<T, F: Future<T>>(future: F) -> T`. The design,
+  runtimes and thread pools to come, and the safety checks are in [design-async.md](design-async.md).
+- Not yet: async fns of another module awaited from this one (their frame layout is not in the BMI yet), recursion (box the call),
+  dropping a future half-way also drops what its frame holds (today those values leak), async methods and lambdas, timers, I/O,
+  `spawn`, `join`.
 
 ### Receivers
 
@@ -2276,5 +2313,5 @@ missed error is possible but a wrong one should not be.
 - **Iteration over collections** and any use of `in`; `++` / `--`. Operators declared by a class cannot be overloaded by argument type, and unary operators (`-x`, `!x`) cannot be declared.
 - **`deserialize`**, compile-time evaluation of reflection, serialization code.
 - **Generics:** constant generic arguments; operators on values of a type parameter are checked only when instantiated.
-- **HIR for** async functions, reflection intrinsics, and generic functions or methods used as values (those functions are
+- **HIR for** reflection intrinsics, and generic functions or methods used as values (those functions are
   reported by `--dump-hir` as "not lowerable yet" with the reason).

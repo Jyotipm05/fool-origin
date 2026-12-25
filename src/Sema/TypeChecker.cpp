@@ -1602,6 +1602,11 @@ namespace fool {
             }
         } else if (const auto *expr_stmt = dynamic_cast<const ExprStmt *>(stmt)) {
             check_final_expression(expr_stmt->m_expr);
+            if (const StaticType value = infer_type(expr_stmt->m_expr); value.m_kind == StaticType::Kind::Future) {
+                // the call only built the frame: nothing of the async fn runs until it is awaited or given to a runtime
+                m_diag.error(expr_stmt->m_expr->m_span, "calling the async fn '" + name_of(value.m_name) + "' only builds its future, and it is dropped here unused: write 'await " +
+                                                        name_of(value.m_name) + "(...)', or keep the future in a variable");
+            }
         } else if (const auto *decl_stmt = dynamic_cast<const DeclStmt *>(stmt)) {
             if (const auto *var = dynamic_cast<const VarDeclNode *>(decl_stmt->m_decl)) check_var_decl(var);
         } else if (const auto *each = dynamic_cast<const PackForStmt *>(stmt)) {

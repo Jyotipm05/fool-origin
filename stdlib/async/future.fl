@@ -1,0 +1,14 @@
+fn Waker::wake(this &const self) {
+    const call = (*self.vtable).wake;
+    call(self.data);
+}
+
+fn Waker::clone(this &const self) -> Waker {
+    const call = (*self.vtable).clone;
+    return Waker { .data = call(self.data), .vtable = self.vtable };
+}
+
+fn Waker::release(this &const self) {
+    const call = (*self.vtable).drop;
+    call(self.data);
+}

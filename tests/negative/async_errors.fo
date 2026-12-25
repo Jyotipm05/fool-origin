@@ -1,0 +1,16 @@
+/* `await` belongs in an async fn and takes a future; calling an async fn only builds its future, which must not be thrown away. */
+
+#import @std:async;
+
+async fn fetch(id: i32) -> i32 { return id * 10; }
+
+async fn app() -> i32 {
+    var f = fetch(2);
+    var b: i32 = await f;
+    var bad: bool = await fetch(3);          // expect-error: cannot convert 'i32' to 'bool'
+    await 5;                                 // expect-error: 'await' needs a future (the call of an async fn, or a value with 'fn poll(this &self, cx: &Context) -> Poll<T>'), and 'integer literal' is not one
+    fetch(4);                                // expect-error: calling the async fn 'fetch' only builds its future, and it is dropped here unused
+    return b;
+}
+
+fn plain() -> i32 { return await fetch(1); }   // expect-error: 'await' is only allowed inside an 'async fn'

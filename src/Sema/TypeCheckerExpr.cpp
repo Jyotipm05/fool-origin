@@ -182,6 +182,15 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
         check_struct_literal(lit);
     } else if (const auto* unary = dynamic_cast<const UnaryExpr*>(expr)) {
         check_expression(unary->m_operand);
+        if (unary->m_op == TokenKind::KwAwait) {
+            if (m_current_fn == nullptr || !m_current_fn->m_is_async) {
+                m_diag.error(unary->m_span, "'await' is only allowed inside an 'async fn' (from ordinary code, run a future with 'block_on(...)')");
+            }
+            if (const StaticType operand = infer_type(unary->m_operand); operand.known() && !future_output(operand)) {
+                m_diag.error(unary->m_operand->m_span, "'await' needs a future (the call of an async fn, or a value with 'fn poll(this &self, cx: &Context) -> Poll<T>'), and '" +
+                                                       describe(operand) + "' is not one");
+            }
+        }
         if (unary->m_op == TokenKind::Star && infer_type(unary->m_operand).m_kind == StaticType::Kind::Named) {
             // `*it` of a class (an iterator) is `*it.operator*()`: its prefix `operator*` returns a reference to the current element
             if (const CallExpr* call = make_operator_call(unary, unary->m_operand, nullptr, "prefix operator*")) {
@@ -1267,6 +1276,24 @@ void TypeCheckerPass2::check_binding(const VarDeclNode* hidden) {
         m_diag.error(hidden->m_span, "'" + name_of(cls->m_name) + "' also has " + list + ": name " + (missing.size() == 1 ? "it" : "them") +
                                      ", or end the binding with '..' to leave the rest");
     }
+}
+
+} // namespace fool
+
+namespace fool {
+
+std::optional<StaticType> TypeCheckerPass2::future_output(const StaticType& type) const {
+    if (type.m_kind == StaticType::Kind::Future) return type.m_pointee ? *type.m_pointee : StaticType{};
+    // a hand-written future: a class with `fn poll(this &self, cx: &Context) -> Poll<T>`
+    const ClassDeclNode* cls = type.m_kind == StaticType::Kind::Named ? m_pass0.find_class(type.m_name, type.m_module) : nullptr;
+    if (cls == nullptr) return std::nullopt;
+    const FunctionDeclNode* poll = m_pass0.find_method(cls, StringInterner::get().intern("poll"));
+    if (poll == nullptr || poll->m_return_type == nullptr) return std::nullopt;
+    const TypeNode* result = poll->m_return_type;
+    if (result->m_kind != TypeNodeKind::Path || result->m_path.empty() || text_of(result->m_path.back()) != "Poll" || result->m_generic_args.size() != 1) {
+        return std::nullopt;
+    }
+    return static_type_of(result->m_generic_args[0].m_type);
 }
 
 } // namespace fool
