@@ -1124,7 +1124,11 @@ fn main() -> i32 {
   `blockOn<T, F: Future<T>>(future: F) -> T` runs a future to its end; `await join(a, b)` runs two futures at once and gives
   both values as a tuple (`var (x, y) = await join(f(), g());`); `await sleep(Duration::ms(50))` waits without blocking the
   thread; `spawnLocal(future)` runs a task beside the current one and gives a `JoinHandle<T>` to await (dropping the handle
-  detaches the task; the tasks still running when `blockOn` returns are cancelled).
+  detaches the task, `h.abort()` cancels it; the tasks still running when `blockOn` returns are cancelled). Also
+  `await race(a, b)` (an `Either<TA, TB>`: `Either::First(x)` or `Either::Second(y)`, and the loser is cancelled),
+  `await timeout(d, f)` (the value as a `T?`, null when `d` passed first) and `await yieldNow()` (let the other tasks run).
+- Methods can be async too (`pub async fn bump(this &self) -> i32`); spawning one that borrows its object
+  (`spawnLocal(c.bump())` with `this &self`) is refused like any other borrow.
 - A spawned task must not borrow from its caller: `spawnLocal(work(&local))` is an error, because the task may outlive the
   local. Move owned values in; literals and globals are fine. The check can be turned down (`--check-level spawn-borrow=warn`,
   `--unchecked`, or `[checks] spawn_borrow = "warn"` in `fool.toml`); see [workarounds.md](workarounds.md).
@@ -1138,7 +1142,8 @@ fn main() -> i32 {
 - Each task has its own waker, and the runtime polls only what was woken (an expired timer wakes the task waiting on it, a
   finished task the one awaiting its handle). A hand-written future must call `cx.waker.wake()` when it can go on; one that
   does not is still polled again, but only when nothing else is waiting.
-- Not yet: recursion (box the call), async methods and lambdas, I/O, threads (`spawn`, `Sendable`).
+- Not yet: recursion (box the call), async lambdas (each would need a frame type of its own, which a function value cannot
+  name), I/O, threads (`spawn`, `Sendable`).
 
 ### Receivers
 

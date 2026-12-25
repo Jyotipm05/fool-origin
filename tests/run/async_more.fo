@@ -1,0 +1,97 @@
+/*
+   Run test: async methods (&self, &const self, static, of a generic class), race (the loser is cancelled), timeout (a value or
+   null), yieldNow (tasks take turns, in a stable order) and JoinHandle::abort (the task is dropped at once).
+*/
+// expect-exit: 0
+
+#import @std:core;
+#import @std:async;
+#import @std:time;
+
+class Counter {
+    pub n: i32;
+    pub ctor make(this &out self, n: i32) { self.n = n; }
+    pub async fn bump(this &self, by: i32) -> i32 {
+        await sleep(Duration::ms(1));
+        self.n = self.n + by;
+        return self.n;
+    }
+    pub async fn peek(this &const self) -> i32 { return self.n; }
+    pub static async fn make_later(n: i32) -> Counter {
+        await sleep(Duration::ms(1));
+        return Counter::make(n);
+    }
+}
+class Box2<T> {
+    pub v: T;
+    pub async fn get(this &const self) -> T { return self.v; }
+}
+var DROPS: i32 = 0;
+var ORDER: i32 = 0;
+class Noisy {
+    pub n: i32;
+    pub ctor make(this &out self, n: i32) { self.n = n; }
+    dtor(this &self) { DROPS = DROPS + self.n; }
+}
+async fn after(ms: i64, v: i32) -> i32 {
+    await sleep(Duration::ms(ms));
+    return v;
+}
+async fn holding(keep: Noisy, ms: i64) -> bool {
+    await sleep(Duration::ms(ms));
+    return keep.n > 0;
+}
+async fn step(tag: i32, times: i32) -> i32 {
+    var i = 0;
+    while i < times {
+        ORDER = ORDER * 10 + tag;
+        await yieldNow();
+        i = i + 1;
+    }
+    return tag;
+}
+async fn others() -> i32 {
+    match await race(after(200, 1), holding(Noisy::make(5), 2000)) {
+        Either::First(v) => { if v != 1 { return 1; } }
+        Either::Second(b) => { return 2; }
+    }
+    if DROPS != 5 { return 3; }                   // the loser was cancelled with the race
+    const fast = await timeout(Duration::ms(500), after(10, 7));
+    if (fast) { const got: i32 = fast; if got != 7 { return 8; } } else { return 4; }
+    const slow = await timeout(Duration::ms(20), after(2000, 8));
+    if slow != null { return 5; }
+    var a = spawnLocal(step(1, 3));
+    var b = spawnLocal(step(2, 3));
+    await a; await b;
+    if ORDER != 121212 && ORDER != 212121 { return 100 + ORDER % 100; }   // yieldNow lets the other task run between steps
+    DROPS = 0;
+    var c = spawnLocal(holding(Noisy::make(9), 2000));
+    await yieldNow();                             // c starts and waits
+    c.abort();
+    if DROPS != 9 { return 6; }                   // aborted: dropped at once
+    return 0;
+}
+fn runOthers() -> i32 {
+    const start = Instant::now();
+    const r = blockOn(others());
+    if r != 0 { return r; }
+    if start.elapsed().asMillis() > 1500 { return 7; }   // nothing waited for the long sleeps
+    return 0;
+}
+async fn methods() -> i32 {
+    var c = Counter::make(1);
+    if await c.bump(2) != 3 { return 1; }
+    if await c.peek() != 3 { return 2; }
+    var d = await Counter::make_later(5);
+    if d.n != 5 { return 3; }
+    var b = Box2<i32> { .v = 9 };
+    if await b.get() != 9 { return 4; }
+    return 0;
+}
+fn main() -> i32 {
+    const m = blockOn(methods());
+    if m != 0 { return m; }
+    const o = runOthers();
+    if o != 0 { return 20 + o; }
+    return 0;
+}

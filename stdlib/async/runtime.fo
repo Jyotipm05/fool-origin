@@ -50,6 +50,7 @@ pub struct TaskHeader {
     pub finished: bool;
     pub detached: bool;                    // its JoinHandle was dropped
     pub woken: bool;                       // to be polled in the next round
+    pub linked: bool;                      // still in the runtime's list (freed once unlinked and no handle refers to it)
     pub joiner: Waker;                     // the task awaiting its handle (when has_joiner)
     pub has_joiner: bool;
 }
@@ -70,6 +71,8 @@ pub class JoinHandle<T>: Future<T> {
     take: fn(*u8) -> Poll<T>;
     pub ctor of(this &out self, task: *TaskHeader, take: fn(*u8) -> Poll<T>);
     pub fn poll(this &self, cx: &Context) -> Poll<T>;
+    /// Cancels the task now (its future is dropped where it stopped), unless it already finished.
+    pub fn abort(this self);
     dtor(this &self);
 }
 
@@ -91,3 +94,36 @@ pub class Scope: Future<bool> {
 /// `await scope((s: &Scope) capture=[...] { s.spawn(work(&data)); })`: runs `body` now to add the children, then waits for all of
 /// them. A `scope(...)` call must be awaited where it is written, so the children cannot outlive what they borrow.
 pub fn scope(body: fn(&Scope)) -> Scope;
+
+/// The value of a `race`: which future finished first, with its value.
+pub enum Either<A, B> {
+    First(A),
+    Second(B),
+}
+
+/// Both futures at once; ready with the value of the first to finish. The other is dropped (cancelled) with the race. When both
+/// are ready in the same poll, the first one wins.
+pub fn race<TA, TB, A: Future<TA>, B: Future<TB>>(a: A, b: B) -> Race2<A, B, TA, TB>;
+
+pub class Race2<A: Future<TA>, B: Future<TB>, TA, TB>: Future<Either<TA, TB>> {
+    pub a: A;
+    pub b: B;
+    pub fn poll(this &self, cx: &Context) -> Poll<Either<TA, TB>>;
+}
+
+/// `future`, or null when `d` passes first (the future is then dropped: cancelled).
+pub fn timeout<T, F: Future<T>>(d: Duration, future: F) -> Timeout<F, T>;
+
+pub class Timeout<F: Future<T>, T>: Future<T?> {
+    pub future: F;
+    pub timer: Timer;
+    pub fn poll(this &self, cx: &Context) -> Poll<T?>;
+}
+
+/// Lets the other tasks run before this one goes on: pending once, after waking itself.
+pub fn yieldNow() -> YieldNow;
+
+pub class YieldNow: Future<bool> {
+    pub done: bool;
+    pub fn poll(this &self, cx: &Context) -> Poll<bool>;
+}

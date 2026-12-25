@@ -213,9 +213,16 @@ impl JoinHandle<T> {
         }
         return out;
     }
+    fn abort(this self) {
+        if !(*self.task).finished {
+            const cancel = (*self.task).cancel;
+            cancel((*self.task).cell);
+            (*self.task).finished = true;   // the runtime unlinks it at its next round
+        }
+    }
     dtor() {
         (*self.task).has_joiner = false;   // the awaiting task goes with its handle: never wake it
-        if (*self.task).finished { release_task(self.task); } else { (*self.task).detached = true; }
+        if (*self.task).linked { (*self.task).detached = true; } else { release_task(self.task); }
     }
 }
 
@@ -226,7 +233,7 @@ fn spawnLocal<T, F: Future<T>>(future: F) -> JoinHandle<T> {
     const header = Heap<TaskHeader>::allocate(1);
     @ptr_write(header, TaskHeader {
         .next = TASKS, .cell = @reinterpret_cast<*u8>(cell), .step = TaskCell<T, F>::step, .cancel = TaskCell<T, F>::cancel,
-        .free = TaskCell<T, F>::free, .finished = false, .detached = false, .woken = true,
+        .free = TaskCell<T, F>::free, .finished = false, .detached = false, .woken = true, .linked = true,
         .joiner = Waker { .data = 0 as *u8, .vtable = &TASK_WAKER }, .has_joiner = false });
     TASKS = header;
     return JoinHandle<T>::of(header, TaskCell<T, F>::take);
@@ -236,11 +243,12 @@ fn spawnLocal<T, F: Future<T>>(future: F) -> JoinHandle<T> {
 fn run_tasks() {
     var task = TASKS;
     TASKS = 0 as *TaskHeader;
-    var kept = 0 as *TaskHeader;
+    var kept = 0 as *TaskHeader;        // the tasks still running, in their order
+    var kept_tail = 0 as *TaskHeader;
     while task != 0 as *TaskHeader {
         const next = (*task).next;
-        var finished = false;
-        if (*task).woken {
+        var finished = (*task).finished;   // aborted: unlinked without a poll
+        if (!finished && (*task).woken) {
             (*task).woken = false;
             var cx = Context { .waker = Waker { .data = @reinterpret_cast<*u8>(task), .vtable = &TASK_WAKER }, .budget = 0, .ext = 0 as *u8 };
             const step = (*task).step;
@@ -248,18 +256,20 @@ fn run_tasks() {
         }
         if finished {
             (*task).finished = true;
+            (*task).linked = false;
             if (*task).has_joiner { (*task).joiner.wake(); }   // whoever awaits the handle can go on
             if (*task).detached { release_task(task); }
         } else {
-            (*task).next = kept;
-            kept = task;
+            (*task).next = 0 as *TaskHeader;
+            if kept == 0 as *TaskHeader { kept = task; } else { (*kept_tail).next = task; }
+            kept_tail = task;
         }
         task = next;
     }
-    if TASKS == 0 as *TaskHeader { TASKS = kept; return; }
-    var tail = TASKS;
-    while (*tail).next != 0 as *TaskHeader { tail = (*tail).next; }
-    (*tail).next = kept;
+    // the tasks spawned during this round go after the ones that were there
+    if kept == 0 as *TaskHeader { return; }
+    (*kept_tail).next = TASKS;
+    TASKS = kept;
 }
 
 // `blockOn` is returning: the tasks still running are cancelled.
@@ -268,9 +278,12 @@ fn cancel_tasks() {
     TASKS = 0 as *TaskHeader;
     while task != 0 as *TaskHeader {
         const next = (*task).next;
-        const cancel = (*task).cancel;
-        cancel((*task).cell);
-        (*task).finished = true;
+        if !(*task).finished {
+            const cancel = (*task).cancel;
+            cancel((*task).cell);
+            (*task).finished = true;
+        }
+        (*task).linked = false;
         if (*task).detached { release_task(task); }
         task = next;
     }
@@ -285,7 +298,7 @@ impl Scope {
         const header = Heap<TaskHeader>::allocate(1);
         @ptr_write(header, TaskHeader {
             .next = self.children, .cell = @reinterpret_cast<*u8>(cell), .step = TaskCell<T, F>::step,
-            .cancel = TaskCell<T, F>::cancel, .free = TaskCell<T, F>::free, .finished = false, .detached = true, .woken = true,
+            .cancel = TaskCell<T, F>::cancel, .free = TaskCell<T, F>::free, .finished = false, .detached = true, .woken = true, .linked = true,
             .joiner = Waker { .data = 0 as *u8, .vtable = &TASK_WAKER }, .has_joiner = false });
         self.children = header;
     }
@@ -325,4 +338,57 @@ fn scope(body: fn(&Scope)) -> Scope {
     var s = Scope::make();
     body(&s);
     return s;
+}
+
+fn race<TA, TB, A: Future<TA>, B: Future<TB>>(a: A, b: B) -> Race2<A, B, TA, TB> {
+    return Race2<A, B, TA, TB> { .a = a, .b = b };
+}
+
+impl Race2<A, B, TA, TB> {
+    fn poll(this &self, cx: &Context) -> Poll<Either<TA, TB>> {
+        match self.a.poll(cx) {
+            Poll::Ready(x) => { return Poll::Ready(Either::First(x)); }
+            Poll::Pending => {}
+        }
+        match self.b.poll(cx) {
+            Poll::Ready(y) => { return Poll::Ready(Either::Second(y)); }
+            Poll::Pending => {}
+        }
+        return Poll::Pending;
+    }
+}
+
+fn timeout<T, F: Future<T>>(d: Duration, future: F) -> Timeout<F, T> {
+    return Timeout<F, T> { .future = future, .timer = Timer::after(d) };
+}
+
+impl Timeout<F, T> {
+    fn poll(this &self, cx: &Context) -> Poll<T?> {
+        match self.future.poll(cx) {
+            Poll::Ready(value) => {
+                const some: T? = value;
+                return Poll::Ready(some);
+            }
+            Poll::Pending => {}
+        }
+        match self.timer.poll(cx) {
+            Poll::Ready(expired) => {
+                const none: T? = null;
+                return Poll::Ready(none);
+            }
+            Poll::Pending => {}
+        }
+        return Poll::Pending;
+    }
+}
+
+fn yieldNow() -> YieldNow { return YieldNow { .done = false }; }
+
+impl YieldNow {
+    fn poll(this &self, cx: &Context) -> Poll<bool> {
+        if self.done { return Poll::Ready(true); }
+        self.done = true;
+        cx.waker.wake();   // polled again in the next round, after the others
+        return Poll::Pending;
+    }
 }

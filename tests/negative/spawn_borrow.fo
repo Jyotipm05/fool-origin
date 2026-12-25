@@ -9,6 +9,12 @@ async fn count(n: &i32) -> i32 { return *n; }
 async fn log(s: StringView) -> i32 { return 0; }
 async fn runJob(j: Job) -> i32 { return j.id; }
 async fn owned(n: i32) -> i32 { return n; }
+class Counter {
+    pub n: i32;
+    pub async fn bump(this &self) -> i32 { self.n = self.n + 1; return self.n; }
+    pub async fn into(this self) -> i32 { return self.n; }
+}
+var SHARED: Counter = Counter { .n = 0 };
 async fn app(name: StringView) -> i32 {
     var local: i32 = 1;
     var a = spawnLocal(count(&local));   // expect-error: the task 'count' would borrow from its caller: 'n' is a reference
@@ -17,6 +23,10 @@ async fn app(name: StringView) -> i32 {
     var d = spawnLocal(owned(local));
     var e = spawnLocal(log("static"));
     var f = spawnLocal(count(&TOTAL));
+    var counter = Counter { .n = 1 };
+    var g = spawnLocal(counter.bump());        // expect-error: its receiver 'self' is a reference
+    var h = spawnLocal(SHARED.bump());
+    var k = spawnLocal(counter.into());
     return 0;
 }
 fn main() -> i32 { return blockOn(app("x")); }
