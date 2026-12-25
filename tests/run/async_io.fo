@@ -1,0 +1,67 @@
+/*
+   Run test: async file I/O (async:io). Writes at offsets, two reads at once under join, a read cut at the end of the file and one
+   past it, an operation dropped before it started, a file that does not exist, and a read dropped while the system works on it
+   (cancelled; blockOn waits for the system to let go of its buffer before it returns). On Windows the reactor is an I/O
+   completion port; elsewhere the operations are done on their first poll.
+*/
+// expect-exit: 0
+
+#import @std:core;
+#import @std:io;
+#import @std:async;
+#import @std:time;
+fn bytesOf(text: StringView) -> Vec<u8> {
+    var out: Vec<u8> = {};
+    var s = String::fromView(text);
+    var i: usize = 0;
+    while i < text.len() { out.push(s[i] as u8); i = i + 1; }
+    return out;
+}
+fn wakeNothing(data: *u8) {}
+fn cloneSame(data: *u8) -> *u8 { return data; }
+var QUIET: WakerVTable = WakerVTable { .wake = wakeNothing, .clone = cloneSame, .drop = wakeNothing };
+fn pollOnce<T, F: Future<T>>(f: &F) -> bool {
+    var cx = Context { .waker = Waker { .data = 0 as *u8, .vtable = &QUIET }, .budget = 0, .ext = 0 as *u8 };
+    match f.poll(&cx) {
+        Poll::Ready(_) => { return true; }
+        Poll::Pending => { return false; }
+    }
+}
+async fn app(path: String) -> i32 {
+    {
+        var out = AsyncFile::open(path.asView(), FileMode::Write);
+        if !out.isOpen() { return 1; }
+        const w = await out.write(0, bytesOf("hello async world"));
+        if w.bytes != 17 { return 2; }
+        const w2 = await out.write(6, bytesOf("ASYNC"));
+        if w2.bytes != 5 { return 3; }
+    }
+    var f = AsyncFile::open(path.asView(), FileMode::Read);
+    if !f.isOpen() { return 4; }
+    var (a, b) = await join(f.read(0, zeroBytes(5)), f.read(6, zeroBytes(5)));
+    var { bytes, buf } = a;
+    if bytes != 5 || buf[0] != 104 { return 5; }                 // 'h'
+    var { bytes: bn, buf: bbuf } = b;
+    if bn != 5 || bbuf[0] != 65 { return 6; }                    // 'A'              // 'h' and 'A'
+    var { bytes: tn, buf: tbuf } = await f.read(12, zeroBytes(100));
+    if tn != 5 || tbuf.len() != 5 { return 7; }                  // cut to what was there
+    const past = await f.read(1000, zeroBytes(10));
+    if past.bytes != 0 { return 8; }                             // the end of the file
+    { var dropped = f.read(0, zeroBytes(4096)); }                 // never started: freed at once
+    {
+        var inflight = f.read(0, zeroBytes(1 << 20));
+        pollOnce(&inflight);                                    // started; dropped before its completion is seen
+    }
+    var missing = AsyncFile::open("no/such/file.bin", FileMode::Read);
+    if missing.isOpen() { return 9; }
+    const bad = await missing.read(0, zeroBytes(4));
+    if bad.bytes != -1 { return 10; }
+    const again = await f.read(0, zeroBytes(2));                 // a class from 'await': its fields' methods resolve
+    if again.buf.len() != 2 { return 11; }
+    return 0;
+}
+fn main() -> i32 {
+    const r = blockOn(app(String::fromView("async_io_test.bin")));
+    File::remove("async_io_test.bin");
+    return r;
+}

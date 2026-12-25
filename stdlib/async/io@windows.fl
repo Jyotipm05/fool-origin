@@ -1,0 +1,83 @@
+#import @std:core;
+#import @std:io;
+#import future;
+#import runtime;
+
+@target(os = "windows")
+@extern("C", link_name = "CreateFileA")
+fn c_CreateFileA(name: *const char8, access: u32, share: u32, security: *u8, disposition: u32, flags: u32, template: *u8) -> *u8;
+
+@target(os = "windows")
+@extern("C", link_name = "ReadFile")
+fn c_ReadFile(file: *u8, buf: *u8, len: u32, read: *u32, overlapped: *IoState) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "WriteFile")
+fn c_WriteFile(file: *u8, buf: *u8, len: u32, written: *u32, overlapped: *IoState) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "CancelIoEx")
+fn c_CancelIoEx(file: *u8, overlapped: *IoState) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "SetFileCompletionNotificationModes")
+fn c_SetFileCompletionNotificationModes(file: *u8, flags: u8) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "CloseHandle")
+fn c_CloseHandle(file: *u8) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "CreateIoCompletionPort")
+fn c_AssociatePort(file: *u8, port: *u8, key: usize, threads: u32) -> *u8;
+
+@target(os = "windows")
+@extern("C", link_name = "GetLastError")
+fn c_LastError() -> u32;
+
+fn as_handle(handle: i64) -> *u8 { return @reinterpret_cast<*u8>(handle as isize); }
+
+fn open_file(path: StringView, mode: FileMode) -> i64 {
+    var access: u32 = 0x80000000;   // GENERIC_READ
+    var creation: u32 = 3;          // OPEN_EXISTING
+    if mode == FileMode::Write {
+        access = 0x40000000;        // GENERIC_WRITE
+        creation = 2;               // CREATE_ALWAYS
+    }
+    var native: String = String::fromView(path);
+    // FILE_SHARE_READ | FILE_SHARE_WRITE; FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED
+    const file = c_CreateFileA(native.asCStr(), access, 3, 0 as *u8, creation, 0x40000080, 0 as *u8);
+    const handle = @reinterpret_cast<isize>(file) as i64;
+    if handle == -1 { return -1; }
+    c_AssociatePort(file, reactorPort(), 0, 0);   // its completions come to the reactor
+    // FILE_SKIP_COMPLETION_PORT_ON_SUCCESS | FILE_SKIP_SET_EVENT_ON_HANDLE: an operation that finishes at once (a cached read)
+    // queues no packet, so it is done on its first poll instead of a trip through the port
+    c_SetFileCompletionNotificationModes(file, 3);
+    return handle;
+}
+
+fn close_file(handle: i64) { c_CloseHandle(as_handle(handle)); }
+
+fn start_io(state: *IoState) {
+    const len = (*state).buf.len() as u32;
+    var ok: i32 = 0;
+    if (*state).write {
+        ok = c_WriteFile(as_handle((*state).handle), (*state).buf.asPtr(), len, 0 as *u32, state);
+    } else {
+        ok = c_ReadFile(as_handle((*state).handle), (*state).buf.asPtr(), len, 0 as *u32, state);
+    }
+    if ok != 0 {   // done at once: no packet comes (the skip mode set at open)
+        (*state).done = true;
+        (*state).bytes = (*state).moved as u32;
+        return;
+    }
+    if c_LastError() == 997 {   // ERROR_IO_PENDING: the completion comes to the port
+        ioStarted();
+        return;
+    }
+    (*state).done = true;
+    (*state).error = c_LastError();
+    if (*state).error == 0 { (*state).error = 1; }
+}
+
+fn cancel_io(state: *IoState) { c_CancelIoEx(as_handle((*state).handle), state); }

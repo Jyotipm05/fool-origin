@@ -1,0 +1,12 @@
+#import @std:core;
+#import future;
+#import @std:time;
+
+// No reactor yet on POSIX systems: async:io completes each operation on its first poll, so nothing is ever in flight here.
+
+fn reactorPort() -> *u8 { return 0 as *u8; }
+
+fn reactor_wait(timeout_ns: i64) -> bool {
+    if timeout_ns > 0 { sleepThread(Duration::ns(timeout_ns)); }
+    return false;
+}

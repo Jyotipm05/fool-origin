@@ -42,15 +42,17 @@ pub class Join2<A: Future<TA>, B: Future<TB>, TA, TB>: Future<(TA, TB)> {
 
 /// One spawned task, as the runtime keeps it: the task's own type is behind `cell`, reached through the functions of its `TaskCell`.
 pub struct TaskHeader {
-    pub next: *TaskHeader;
+    pub next: *TaskHeader;                 // the runtime's list of running tasks (a scope's own list for its children)
+    pub prev: *TaskHeader;
+    pub ready_next: *TaskHeader;           // the queue of woken tasks
     pub cell: *u8;
     pub step: fn(*u8, &Context) -> bool;   // polls the task once: true when it finished
     pub cancel: fn(*u8);                   // drops the future of a task that did not finish
     pub free: fn(*u8);                     // drops a result nobody took and frees the cell
     pub finished: bool;
     pub detached: bool;                    // its JoinHandle was dropped
-    pub woken: bool;                       // to be polled in the next round
-    pub linked: bool;                      // still in the runtime's list (freed once unlinked and no handle refers to it)
+    pub woken: bool;                       // in the queue of woken tasks
+    pub linked: bool;                      // still in the runtime's list (freed once out of the list and the queue, with no handle)
     pub joiner: Waker;                     // the task awaiting its handle (when has_joiner)
     pub has_joiner: bool;
 }
@@ -127,3 +129,35 @@ pub class YieldNow: Future<bool> {
     pub done: bool;
     pub fn poll(this &self, cx: &Context) -> Poll<bool>;
 }
+
+/// One I/O operation the reactor completes (async:io starts it). It starts with the system's OVERLAPPED (fields are laid out in
+/// declaration order), so the address the system gives back with a completion is the state's own. The buffer belongs to the
+/// operation while it is in flight.
+pub class IoState {
+    pub status: u64;       // OVERLAPPED.Internal: the operation's status once it completed
+    pub moved: u64;        // OVERLAPPED.InternalHigh: the bytes it moved
+    pub at: u64;           // OVERLAPPED.Offset and OffsetHigh, low half first
+    pub event: u64;        // OVERLAPPED.hEvent: unused
+    pub handle: i64;
+    pub offset: u64;
+    pub write: bool;
+    pub buf: Vec<u8>;
+    pub waker: Waker;
+    pub has_waker: bool;
+    pub started: bool;
+    pub done: bool;
+    pub orphan: bool;      // its future was dropped while in flight: the reactor frees it when the system lets go of it
+    pub bytes: u32;
+    pub error: u32;
+}
+
+/// The reactor's completion port (Windows), made on first use; null where the system has none (the POSIX fallback).
+pub fn reactorPort() -> *u8;
+/// An operation was handed to the system / finished: blockOn waits for the reactor only while some are in flight.
+pub fn ioStarted();
+/// Frees an operation's state and its buffer.
+pub fn freeIo(state: *IoState);
+
+// The system part (runtime@windows.fl, runtime@posix.fl): wait up to `timeout_ns` (-1: until something completes) for completions
+// and wake their futures; true when one completed.
+fn reactor_wait(timeout_ns: i64) -> bool;

@@ -4,7 +4,12 @@ Status: **building** (started 2026-12-25 with the defaults below; the open decis
 Built so far: async fns and `await`, cancellation by drop, `blockOn`, `join`, `sleep`, `spawnLocal` / `JoinHandle`, and the
 spawn-borrow check with its levels (6.1, 6.3), and `scope` step 1 (6.2: children in the scope, polled by it; the call written
 `scope((s: &Scope) capture=[...] { ... })`, since lambdas take a typed parameter and a capture list). Per-task wakers followed: a round polls only
-what was woken. Not yet: the reactor and the thread pool.
+what was woken. Then the Windows reactor: `blockOn` waits on an I/O completion port, and `AsyncFile` reads and writes are
+overlapped operations completed there (section 6's buffer rule: the buffer moves into the operation; a dropped operation is
+cancelled with `CancelIoEx` and freed when its completion comes). POSIX systems do the operation on its first poll for now.
+The local runtime keeps a queue of woken tasks, so a round polls only those (a waker adds its task once), and its timers sorted by
+deadline, so the nearest is the first and the expired ones are a prefix.
+Not yet: sockets, epoll / kqueue, and the thread pool.
 Workarounds for the checks described here are collected in [workarounds.md](workarounds.md).
 
 ## 1. Goals

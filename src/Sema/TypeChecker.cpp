@@ -1805,6 +1805,12 @@ namespace fool {
         binding.m_constant = constant;
         binding.m_lambda = dynamic_cast<const LambdaExpr*>(var->m_initializer);
         if (var->m_type == nullptr && var->m_initializer != nullptr) binding.m_static_type = settle_tuple(infer_type(var->m_initializer));
+        // Any other initializer whose inferred type is a class (`const r = await read();`): the binding names that class, so a
+        // method of one of its fields (`r.buf.len()`) resolves as it does for a declared type.
+        if (var->m_type == nullptr && binding.m_type_name == INVALID_SYMBOL_ID && binding.m_static_type.m_kind == StaticType::Kind::Named &&
+            m_pass0.find_class(binding.m_static_type.m_name, binding.m_static_type.m_module) != nullptr) {
+            binding.m_type_name = binding.m_static_type.m_name;
+        }
         // `var r = it.next();`: a reference or pointer whose type is inferred is a view like a declared one, so writing through a
         // `&const T` / `*const T` it holds is an error, and the class it points to is known.
         if (var->m_type == nullptr && binding.m_static_type.is_view() && !binding.m_is_view) {

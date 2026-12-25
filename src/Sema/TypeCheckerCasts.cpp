@@ -303,6 +303,18 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
             case TokenKind::Caret: {
                 StaticType lhs = infer_type(binary->m_lhs);
                 StaticType rhs = infer_type(binary->m_rhs);
+                if (lhs.m_kind == Kind::Pointer && (binary->m_op == TokenKind::Plus || binary->m_op == TokenKind::Minus)) {
+                    if (rhs.m_kind == Kind::Int && !rhs.m_char) return lhs;   // `p + n`, `p - n`: a pointer of the same type
+                    if (binary->m_op == TokenKind::Minus && rhs.m_kind == Kind::Pointer) {
+                        StaticType distance;   // `q - p`: the elements between them, signed
+                        distance.m_kind = Kind::Int;
+                        distance.m_name = StringInterner::get().intern("isize");
+                        distance.m_bits = m_pass0.target().m_pointer_width;
+                        distance.m_signed = true;
+                        return distance;
+                    }
+                    return {};
+                }
                 if (!lhs.is_numeric() || !rhs.is_numeric()) return {};
                 if (lhs.m_literal && rhs.m_literal) return lhs.m_kind == Kind::Float ? lhs : rhs.m_kind == Kind::Float ? rhs : lhs;
                 if (lhs.m_literal) return rhs;
@@ -727,8 +739,12 @@ void TypeCheckerPass2::check_operands(const BinaryExpr* binary) {
                                                : "; check the optional with 'if (x)' first"));
         return;
     }
+    if (arithmetic && (lhs.is_view() || rhs.is_view())) {
+        check_pointer_arithmetic(binary, lhs, rhs);
+        return;
+    }
     const auto judged = [&](const StaticType& t) { return t.m_kind == Kind::Int || t.m_kind == Kind::Float || t.m_kind == Kind::Bool; };
-    if (!judged(lhs) || !judged(rhs)) return; // views, classes and the like: operators on them are not modelled
+    if (!judged(lhs) || !judged(rhs)) return; // classes and the like: operators on them are not modelled
 
     const std::string symbol = [&] {
         switch (op) {
@@ -765,6 +781,35 @@ void TypeCheckerPass2::check_operands(const BinaryExpr* binary) {
     if (!conversion_error(lhs, rhs).empty() && !conversion_error(rhs, lhs).empty()) {
         m_diag.error(binary->m_span, "mismatched operand types for '" + symbol + "': '" + describe(lhs) + "' and '" +
                                      describe(rhs) + "'; convert one side with @static_cast");
+    }
+}
+
+void TypeCheckerPass2::check_pointer_arithmetic(const BinaryExpr* binary, const StaticType& lhs, const StaticType& rhs) {
+    using Kind = StaticType::Kind;
+    const TokenKind op = compound_operator(binary->m_op) != TokenKind::Invalid ? compound_operator(binary->m_op) : binary->m_op;   // `p += n` is `p + n`
+    const std::string symbol = op == TokenKind::Plus ? "+" : op == TokenKind::Minus ? "-" : op == TokenKind::Star ? "*" : op == TokenKind::Slash ? "/" : "%";
+    const std::string shown = "'" + describe(lhs) + "' and '" + describe(rhs) + "'";
+    if (lhs.m_kind == Kind::Reference || rhs.m_kind == Kind::Reference) {
+        m_diag.error(binary->m_span, "operator '" + symbol + "' cannot be applied to " + shown +
+                                         ": a reference names one object; use a pointer ('*T') to move through memory");
+        return;
+    }
+    const bool offset = lhs.m_kind == Kind::Pointer && rhs.m_kind == Kind::Int && !rhs.m_char && (op == TokenKind::Plus || op == TokenKind::Minus);
+    const bool distance = lhs.m_kind == Kind::Pointer && rhs.m_kind == Kind::Pointer && op == TokenKind::Minus;
+    if (!offset && !distance) {
+        const bool swapped = op == TokenKind::Plus && rhs.m_kind == Kind::Pointer && lhs.m_kind == Kind::Int;
+        m_diag.error(binary->m_span, "operator '" + symbol + "' cannot be applied to " + shown +
+                                         (swapped ? ": write the pointer first ('p + n')"
+                                                  : ": pointer arithmetic is 'p + n' and 'p - n' (n an integer, counted in elements) and 'p - q' (two pointers to one type)"));
+        return;
+    }
+    const StaticType pointee = lhs.m_pointee ? *lhs.m_pointee : StaticType{};
+    if (pointee.m_kind == Kind::Void) {
+        m_diag.error(binary->m_span, "pointer arithmetic on '" + describe(lhs) + "': 'void' has no size; cast to '*u8' to count in bytes");
+        return;
+    }
+    if (distance && rhs.m_pointee && pointee.known() && rhs.m_pointee->known() && describe(pointee) != describe(*rhs.m_pointee)) {
+        m_diag.error(binary->m_span, "'p - q' needs two pointers to one type, found " + shown);
     }
 }
 

@@ -154,6 +154,21 @@ impl Vec<T, A> {
         }
     }
 
+    fn resize(length: usize, value: T) {
+        if (length <= self.length) {
+            self.truncate(length);
+            return;
+        }
+        self.reserve(length);
+        /* plain values: one store per slot, with no capacity check (a loop the optimizer turns into a memset) */
+        var i: usize = self.length;
+        while (i < length) {
+            self.data[i] = value;
+            i = i + 1;
+        }
+        self.length = length;
+    }
+
     fn clear() {
         self.truncate(0);
     }

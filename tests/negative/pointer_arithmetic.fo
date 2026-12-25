@@ -1,0 +1,24 @@
+/* Pointer arithmetic is 'p + n' and 'p - n' (n an integer, counted in elements) and 'p - q' (two pointers to one type). */
+
+#import @std:core;
+
+fn wrong(p: *u64, v: *void, r: &u64, q: *u32) {
+    var a = p + p;        // expect-error: pointer arithmetic is 'p + n' and 'p - n'
+    var b = 3 + p;        // expect-error: write the pointer first ('p + n')
+    var c = p * 2;        // expect-error: operator '*' cannot be applied to '*u64' and 'integer literal'
+    var d = v + 1;        // expect-error: 'void' has no size; cast to '*u8' to count in bytes
+    var e = r + 1;        // expect-error: a reference names one object
+    var f = p - q;        // expect-error: 'p - q' needs two pointers to one type
+    var g = p + 'x';      // expect-error: operator '+' cannot be applied to '*u64' and 'char literal'
+    const k = p;
+    k += 1;               // expect-error: cannot assign twice to immutable binding 'k'
+}
+
+fn fine(p: *u64, q: *const u64, n: i32) -> isize {
+    var m = p + n;
+    m -= 2;
+    const back = q + 1;
+    return m - p;
+}
+
+fn main() -> i32 { return 0; }

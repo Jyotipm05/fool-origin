@@ -649,6 +649,11 @@ never rebinds it, and `var r: &const Point` does the opposite.
 - **Conversions.** `const` can be added to a view (`*T` to `*const T`) but never removed implicitly, and `&T` and `*T`
   convert to each other. Only the outermost view changes implicitly: `*T` to `*const T` is fine, but `**T` to
   `**const T` needs `@reinterpret_cast<**const T>(x)`, because the pointee type changes.
+- **Pointer arithmetic** (pointers only, as in C): `p + n` and `p - n` move by `n` elements of `T` (`n` of any integer type;
+  `p + 1` of a `*u64` is 8 bytes on), `p += n` and `p -= n` move a pointer variable, and `p - q` is the number of elements
+  between two pointers to one type, an `isize`. `*(p + n)` is `p[n]`. The pointer comes first (`n + p` is an error), `*void`
+  has no size (cast to `*u8` to count bytes), and a reference never moves (it names one object). Nothing checks that the
+  result stays inside the block.
 - **Nullable.** `*const T?` is a nullable read-only pointer: the `?` covers the whole type.
 - **Error messages** print types in this spelling (`cannot convert '*const i32' to '*i32' (discards const)`).
 
@@ -1142,8 +1147,15 @@ fn main() -> i32 {
 - Each task has its own waker, and the runtime polls only what was woken (an expired timer wakes the task waiting on it, a
   finished task the one awaiting its handle). A hand-written future must call `cx.waker.wake()` when it can go on; one that
   does not is still polled again, but only when nothing else is waiting.
+- Files: `var f = AsyncFile::open(path, FileMode::Read);` then `var { bytes, buf } = await f.read(offset, zeroBytes(4096));`
+  (and `f.write(offset, buf)`). The buffer moves into the operation and comes back in its `IoResult`, so nothing can touch it
+  while the system fills it; `bytes` is -1 on an error and 0 at the end of the file. On Windows the reads and writes are
+  overlapped (one that finishes at once is ready on its first poll) and `blockOn` waits on an I/O completion port (up to the
+  nearest timer); dropping an operation in flight cancels
+  it, and `blockOn` does not return before the system has let go of its buffer. Elsewhere, for now, each operation is done
+  (`pread` / `pwrite`) on its first poll.
 - Not yet: recursion (box the call), async lambdas (each would need a frame type of its own, which a function value cannot
-  name), I/O, threads (`spawn`, `Sendable`).
+  name), sockets, an epoll / kqueue reactor, threads (`spawn`, `spawnBlocking`, `Sendable`).
 
 ### Receivers
 

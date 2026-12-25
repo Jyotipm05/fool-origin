@@ -11,6 +11,6 @@ fn run() {
     // expect-error: as mutable more than once
     swap(&x, &x);
     // expect-error: because it is mutably borrowed in this call
-    swap(&x, &y as &i32 + x);
+    swap(&x, &y as *i32 + x);
     return;
 }

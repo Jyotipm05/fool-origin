@@ -1,0 +1,46 @@
+#import @std:core;
+#import future;
+#import @std:time;
+
+// The reactor on Windows: an I/O completion port. blockOn waits on it when nothing is ready, up to the nearest timer.
+
+@target(os = "windows")
+@extern("C", link_name = "CreateIoCompletionPort")
+fn c_CreateIoCompletionPort(file: *u8, existing: *u8, key: usize, threads: u32) -> *u8;
+
+// OVERLAPPED_ENTRY is four 8-byte words: the key, the OVERLAPPED (here an IoState), Internal and the bytes moved.
+@target(os = "windows")
+@extern("C", link_name = "GetQueuedCompletionStatusEx")
+fn c_GetQueuedCompletionStatusEx(port: *u8, entries: *u64, count: u32, removed: *u32, ms: u32, alertable: i32) -> i32;
+
+const BATCH: u32 = 64;   // completions taken by one call
+
+var PORT: *u8 = 0 as *u8;
+var ENTRIES: *u64 = 0 as *u64;
+
+fn reactorPort() -> *u8 {
+    if PORT == 0 as *u8 {
+        PORT = c_CreateIoCompletionPort(@reinterpret_cast<*u8>(-1 as isize), 0 as *u8, 0, 1);   // INVALID_HANDLE_VALUE: a new port
+        ENTRIES = Heap<u64>::allocate((BATCH * 4) as usize);
+    }
+    return PORT;
+}
+
+fn reactor_wait(timeout_ns: i64) -> bool {
+    if PORT == 0 as *u8 { return false; }
+    var ms: u32 = 0xFFFFFFFF;   // INFINITE
+    if timeout_ns >= 0 { ms = ((timeout_ns + 999999) / 1000000) as u32; }
+    var removed: u32 = 0;
+    if c_GetQueuedCompletionStatusEx(PORT, ENTRIES, BATCH, &removed, ms, 0) == 0 { return false; }   // timed out
+    var i: u32 = 0;
+    while i < removed {
+        const state = @reinterpret_cast<*IoState>(ENTRIES[(i * 4 + 1) as usize] as usize);
+        // the status the system left in OVERLAPPED.Internal: 0 is success, STATUS_END_OF_FILE is 0 bytes read
+        var error: u32 = 0;
+        const status = (*state).status as u32;
+        if status == 0xC0000011 { error = 38; } else if status != 0 { error = status; }
+        complete_io(state, (*state).moved as u32, error);
+        i = i + 1;
+    }
+    return removed > 0;
+}

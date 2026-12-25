@@ -635,6 +635,25 @@ void TypeCheckerPass2::check_assignment(const BinaryExpr* assign) {
     // The right-hand side is evaluated first, so `x = x + 1` never sees the new `x`.
     check_expression(assign->m_rhs);
 
+    if (assign->m_op == TokenKind::PlusEqual || assign->m_op == TokenKind::MinusEqual) {
+        // `p += n` / `p -= n` on a pointer: `p = p + n`, moved by n elements
+        if (const StaticType target = infer_type(lhs); target.m_kind == StaticType::Kind::Pointer) {
+            check_expression(lhs);
+            const auto* id = dynamic_cast<const IdentifierExpr*>(lhs);
+            if (const SymbolBinding* binding = id != nullptr ? lookup(id->m_identifier) : nullptr) {
+                if (binding->m_binding_kind == BindingKind::Constx) {
+                    m_diag.error(lhs->m_span, "cannot assign to constant '" + name_of(id->m_identifier) + "'");
+                } else if (binding->m_binding_kind == BindingKind::Immutable) {
+                    m_diag.error(lhs->m_span, "cannot assign twice to immutable binding '" + name_of(id->m_identifier) + "' (declared with 'const')");
+                }
+            } else {
+                check_mutation_target(lhs, lhs->m_span);
+            }
+            check_pointer_arithmetic(assign, target, infer_type(assign->m_rhs));
+            return;
+        }
+    }
+
     if (const auto* id = dynamic_cast<const IdentifierExpr*>(lhs)) {
         SymbolID name = id->m_identifier;
         if (SymbolBinding* binding = lookup(name)) {

@@ -17,12 +17,15 @@ fn c_GetSystemTimePreciseAsFileTime(time: *u64);
 @extern("C", link_name = "Sleep")
 fn c_Sleep(ms: u32);
 
+// The counter's frequency is fixed at boot: read once, not on every `now()`.
+var FREQ: i64 = 0;
+
 impl Instant {
     fn now() -> Instant {
         var count: i64 = 0;
-        var freq: i64 = 1;
+        if FREQ == 0 { c_QueryPerformanceFrequency(&FREQ); }
+        const freq = FREQ;
         c_QueryPerformanceCounter(&count);
-        c_QueryPerformanceFrequency(&freq);
         // whole seconds and the rest apart, so count * 1e9 cannot overflow
         var nanos = (count / freq) * 1000000000 + ((count % freq) * 1000000000) / freq;
         return Instant { .nanos = nanos };

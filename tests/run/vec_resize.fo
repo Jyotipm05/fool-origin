@@ -1,0 +1,21 @@
+/*
+   Run test: `Vec::resize` grows a vector of plain values with copies of a value, and truncates it when the length is smaller.
+*/
+// expect-exit: 0
+
+#import @std:core;
+
+fn main() -> i32 {
+    var v: Vec<u8> = {};
+    v.resize(1000, 7);
+    if (v.len() != 1000 || v[0] != 7 || v[999] != 7) { return 1; }
+    v.push(9);
+    v.resize(3, 0);                     /* smaller: truncated */
+    if (v.len() != 3 || v[2] != 7) { return 2; }
+    v.resize(5, 4);                     /* the old values stay, the new ones are copies */
+    if (v[2] != 7 || v[3] != 4 || v[4] != 4) { return 3; }
+    var w: Vec<i64> = {};
+    w.resize(4, -1);
+    if (w.len() != 4 || w[3] != -1) { return 4; }
+    return 0;
+}
