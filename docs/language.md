@@ -44,6 +44,9 @@ old style `file_posix.fl` is a warning that names the new name: such a file is n
 - **Identifiers:** letters, digits and `_`, not starting with a digit. Names are case-sensitive.
 - **Integer literals:** decimal (`4096`), hexadecimal (`0xFF`), binary (`0b1010`); `_` may separate digits (`5_000_000`).
 - **Float literals:** `2.5`, `1.0`.
+- **Literal suffixes and prefixes:** a name written right after a decimal literal, with no space, calls the `post literal fn` of that
+  name (`250ms`, `1.5s`); a name right before a string calls the `pre literal fn` of that name (`re"[a-z]+"`)
+  ([Literal functions](#literal-functions)). Number type names are neither (`10u8` is an error: write `10 as u8`).
 - **Strings:** `"text"` is a `StringView` of any bytes (in a `*const u8` or `*const char8` context, the address of its bytes, which end in a zero).
   The escapes `\n \r \t \0 \\ \" \'` and `\xHH` stand for one byte each, and `\u{H...}` (one to six hex digits) for the UTF-8 bytes of a Unicode scalar
   value. The lexer checks them; an unknown escape or a `\u{...}` that is a surrogate or above U+10FFFF is an error.
@@ -54,6 +57,7 @@ old style `file_posix.fl` is a warning that names the new name: such a file is n
   write `'a' as u32`). The escapes are the ones of strings; exactly one character is allowed.
 - **Keywords:** `import module pub priv namespace class struct enum interface ruleset blueprint impl fn async await this var const constx mut ref
   return if else for in while break continue try catch true false null as`. `in` and `ref` are reserved and not used by any construct yet.
+  `post`, `pre` and `literal` are keywords only as `post literal fn` / `pre literal fn`; elsewhere they are ordinary names.
 - **Marker characters:** `#import` (import directive), `@` (compile-time directive, never an operator),
   `$` (the `$serialize` attribute), `&` (address-of, reference types, and reflection when followed by
   `field_count(`, `type_name(` or `is_serializable(`).
@@ -659,6 +663,32 @@ section on optionals for the full list. `*T?` is a nullable pointer. `T??` is re
 
 `fn(i32, f32) -> bool` is the type of a function value; `fn()` takes and returns nothing.
 
+### Tuples: `(A, B)`
+
+A tuple is a fixed group of values of their own types, written in parentheses with commas: the type `(i64, String)`, the value
+`(17, name)`. One element needs a comma (`(i32,)`, `(5,)`); `(x)` is `x` in parentheses. Elements are named by position, `t.0`,
+`t.1` (`t.0.1` reaches into a nested tuple), and are read and written like fields.
+
+```fool
+fn divmod(a: i64, b: i64) -> (i64, i64) { return (a / b, a % b); }
+
+var r = divmod(17, 5);              // (i64, i64)
+var t: (u8, u64, u8) = (1, 2, 3);   // a written tuple takes the element types of its place
+t.2 = 9;
+var pairs: Vec<(i32, StringView)> = {};
+```
+
+- **Same elements, same type:** tuple types are structural, so `(i32, f64)` is one type in every module and every generic
+  instance (`fn swap<A, B>(p: (A, B)) -> (B, A)` infers `A` and `B` from a tuple argument).
+- **Layout:** the elements are placed largest alignment first, keeping the written order among equals, so `(u8, u64, u8)` takes
+  16 bytes, not C's 24. The rule depends only on the element types, so separately built modules agree on it.
+- **`@c(A, B)`** is the tuple laid out in C's written order (`@c(u8, u64, u8)` is 24 bytes, like `struct { uint8_t; uint64_t;
+  uint8_t; }`): for memory a C function reads through a pointer, an array or a field. It is a different type from `(A, B)`; a
+  written tuple becomes either.
+- Dropping a tuple drops its elements that need it, in written order. A part that needs dropping is moved out only by a
+  structured binding (`var (s, n) = pair;`), not by `var s = pair.0;`.
+- Not yet: the empty tuple `()`, `==` / `<` / hashing of tuples, `f(t...)` and `(a..., b...)`, `(a, b) = f();`.
+
 ### Classes, structs and enums
 
 ```fool
@@ -1011,6 +1041,28 @@ bool and char locals, `if`, `while`, `for`, recursion and calls of other `constx
 `constx fn` declared above it in the module. Inside a macro template, `$( expression )` runs a constant expression while the macro expands.
 A `const` / `constx` binding must have an initializer. A variable needs a type or an initializer.
 
+#### Literal functions
+
+A literal fn gives a literal a meaning, and says where its name goes. `post literal fn` declares a suffix of numbers: `250ms`
+calls `ms` with `250`; its parameter is `i64` for integer literals or `f64` for float literals (`1.5s`), and a suffix may have both
+forms. `pre literal fn` declares a prefix of strings: `re"[a-z]+"` calls `re` with the text; its parameter is a `StringView`. A
+literal fn is a plain function of a module (no receiver, owner or type parameters) with a result. It lives apart from ordinary
+functions, so `fn ms(...)` may exist beside it. Literal fns are reached like any function: declared in the module or imported
+(`#import @std:time;` brings the suffixes `ns us ms s min h`).
+
+```fool
+post literal fn mm(n: i64) -> Length { return Length::mm(n); }
+post literal fn cm(n: i64) -> Length { return Length::mm(n * 10); }
+post literal fn cm(n: f64) -> Length { return Length::mm((n * 10.0) as i64); }
+pre literal fn path(text: StringView) -> Path { return Path::from(text); }
+
+var gap = 25mm + 1.5cm;     // `3cm` and `1.5cm` pick the form; `2.5mm` is an error (mm has no f64 form)
+var assets = path"assets/textures";
+```
+
+A literal fn is called at run time like any function (its argument is a constant, so the optimizer folds it); running it inside
+the compiler waits for constant evaluation of class values.
+
 ### Order of declarations
 
 As in Rust, **items are order independent and statements are strictly ordered**.
@@ -1178,7 +1230,29 @@ error); the compiler calls it when the value goes away (next section).
 
 ### Ownership, moves and drops
 
-A type **needs dropping** when it declares a `dtor` or has a field that needs dropping (a `struct Pair { a: Token; b: Token; }`
+#### Copied or moved: the default
+
+Whether `var b = a;` copies or moves is decided by the type, never by the place it is written, and **classes and structs follow the
+same rule** (they differ only in the default visibility of their members). There are no copy or move constructors to write: a copy
+and a move both copy the bytes; a move also leaves the old variable empty.
+
+| The type | `var b = a;` | Afterwards |
+| :--- | :--- | :--- |
+| Numbers, `bool`, `char`, pointers `*T`, references `&T`, `StringView`, function values | **copies** | `a` and `b` are both usable |
+| A class or struct with no `dtor`, no `@no_copy` and only copied fields (`struct Point { x: i32; y: i32; }`) | **copies** | both usable, changing one leaves the other alone |
+| A class or struct with a `dtor` | **moves** | `a` is empty until assigned again |
+| A class or struct marked `@no_copy` | **moves** | the same; dropping it runs nothing |
+| A class or struct with a field that moves (`struct Named { name: String; }`) | **moves** | the same, without writing anything |
+| A tuple, an optional `T?`, an enum | **follows its parts**: moves if any element, the value or a payload moves | |
+| A class or struct marked `@pinned` | **refused** | reach it through a reference (`&a`) |
+
+So the standard library's owners (`String`, `Vec<T>`, `HashMap<K, V>`) move, and so does anything holding one. A value that moves
+is copied only by code that builds a new one (`String::fromView(s.asView())`; there is no general `clone()` yet); to share it
+without copying, borrow it with `&` / `&const`.
+
+#### Owners and drops
+
+A type **needs dropping** when it declares a `dtor`, is `@no_copy` (moved like one, with nothing to run), or has a field that needs dropping (a `struct Pair { a: Token; b: Token; }`
 needs it without writing anything: its glue drops the fields in the order they are declared, after the destructor of the type
 itself). Such a value has exactly one owner, and the compiler runs the destructor when the owner goes:
 
@@ -1358,6 +1432,24 @@ A name must be declared before it is assigned: `x = value;` with no `x` in scope
 
 An initializer is evaluated before the new name enters scope, so `var c: i32 = c + 1;` does not see the new `c`. A local
 variable cannot be used above its declaration (see "Order of declarations").
+
+#### Structured binding
+
+`var` and `const` can take a value apart into new variables: a tuple **by position**, a struct or class **by field name**.
+
+```fool
+var (q, r) = divmod(17, 5);                  // q = 3, r = 2
+const (id, _, score) = row;                  // `_` leaves an element out
+var { x, y } = point;                        // the fields `x` and `y`, in any order
+var { width: w, height: h, .. } = rect;      // `width: w` renames; `..` leaves the other fields
+```
+
+- A tuple binding names every element (`_` for one not needed); a struct binding names every field unless it ends with `..`.
+  Fields are matched by name, so reordering a struct's fields never swaps the variables (C++ binds by position).
+- The value is moved (or copied) once, and each named part moves into its variable, so parts that need dropping (a `String`)
+  are taken out whole; the parts not named are dropped with the rest of the value. A class with a destructor stays whole: it
+  cannot be taken apart.
+- `const (...)` / `const { ... }` makes every new variable read-only. `var (a, b): (i64, i64) = ...` may give the value's type.
 
 ### Scopes
 
@@ -1974,6 +2066,28 @@ var b = a;                         // error: 'SmallString' is @pinned: it stays 
 - A pinned type is not a type argument (`Vec<SmallString>` is refused when it is instantiated): generic code moves its values.
   Keep a pointer to it instead.
 
+### Move-only types: `@no_copy`
+
+A type without a destructor is plain data: `var b = a;` copies it and both stay usable. `@no_copy` makes such a type move-only,
+for a value that stands for something there must be one of (a handle, a token, a capability) though dropping it releases nothing:
+
+```fool
+@no_copy
+struct Handle { pub id: i32; }
+
+var a = open(3);
+var b = a;          // moves: `a` is empty now
+peek(&a);           // error: use of moved value 'a'
+```
+
+- Its values follow the rules of a value that needs dropping (see "Ownership, moves and drops"): reading the whole value moves it,
+  a field holding one is not moved out of its object (borrow it), and a struct or tuple holding one is moved too. Dropping it runs
+  nothing.
+- It can be moved, so it can be returned, passed, stored in a `Vec` (`@needs_drop<Handle>()` is `true`: generic code moves it) and
+  taken out of a tuple by a structured binding. To forbid moving too, use `@pinned`.
+- In C++ terms: a class with a destructor, or `@no_copy`, has its copy constructor deleted and keeps a (bitwise) move; `@pinned`
+  deletes both. Fool has no user-written copy or move constructors.
+
 ---
 
 ## 8. Directives
@@ -1985,6 +2099,7 @@ var b = a;                         // error: 'SmallString' is @pinned: it stays 
 | `@inline(...)` | inlining hint |
 | `@align_as(N)` | alignment of a type |
 | `@pinned` | a class or struct whose values stay where they were built ([Pinned types](#pinned-types)) |
+| `@no_copy` | a class or struct whose values are moved, never copied, though it has no destructor ([Move-only types](#move-only-types-no_copy)) |
 | `@if` / `@elif` / `@else` | compile-time conditional, at top level or inside a function |
 | `$serialize(format = "json")` | make a class, struct or enum serializable; `format` is `json` (default), `binary` or `text` |
 

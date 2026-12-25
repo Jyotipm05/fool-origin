@@ -299,6 +299,7 @@ namespace fool {
                     return nominal_name(type->m_inner);
                 case TypeNodeKind::Never:
                 case TypeNodeKind::Function:
+                case TypeNodeKind::Tuple:
                 case TypeNodeKind::TypeOf:
                 case TypeNodeKind::Intrinsic:
                     return INVALID_SYMBOL_ID;
@@ -376,6 +377,11 @@ namespace fool {
                     out = "fn(";
                     for (size_t k = 0; k < type->m_param_types.size(); ++k) out += (k == 0 ? "" : ", ") + render_type(type->m_param_types[k], substitution);
                     return out + ") -> " + render_type(type->m_inner, substitution);
+                }
+                case TypeNodeKind::Tuple: {
+                    out = type->m_is_const ? "@c(" : "(";
+                    for (size_t k = 0; k < type->m_param_types.size(); ++k) out += (k == 0 ? "" : ", ") + render_type(type->m_param_types[k], substitution);
+                    return out + (type->m_param_types.size() == 1 ? ",)" : ")");
                 }
             }
             return out;
@@ -460,6 +466,9 @@ namespace fool {
             case TypeNodeKind::Function:
                 for (const TypeNode *param: type->m_param_types) check_type_access(param, span, generics_of);
                 check_type_access(type->m_inner, span, generics_of);
+                return;
+            case TypeNodeKind::Tuple:
+                for (const TypeNode *element: type->m_param_types) check_type_access(element, span, generics_of);
                 return;
             case TypeNodeKind::Never:
             case TypeNodeKind::TypeOf:   // its expression is checked with the names in scope (check_type_expressions)
@@ -1718,6 +1727,7 @@ namespace fool {
 
     void TypeCheckerPass2::check_var_decl(const VarDeclNode *var) {
         if (var->m_initializer != nullptr) check_expression(var->m_initializer);
+        if (var->m_initializer != nullptr && (var->m_take_arity >= 0 || !var->m_take_fields.empty() || var->m_take_rest)) check_binding(var);
         check_type_access(var->m_type, var->m_span);
         check_type_expressions(var->m_type);
 
@@ -1779,11 +1789,17 @@ namespace fool {
                     // `var walk = values.iter();`: a method that returns a class (`Iter<T>`) builds a value of that class
                     if (const SymbolID returned = nominal_name(method->m_callee->m_return_type); m_pass0.find_class(returned, method->m_callee->m_return_type->m_decl_module) != nullptr) binding.m_type_name = returned;
                 }
+            } else if (const CallExpr *op = find_operator_call(var->m_initializer)) {
+                // `var d = a + b;` of a class with `operator+`: a value of the class the operator returns
+                if (const ResolvedCall *method = find_resolved_call(op); method != nullptr && method->m_callee->m_return_type != nullptr &&
+                                                                       method->m_callee->m_return_type->m_kind == TypeNodeKind::Path) {
+                    if (const SymbolID returned = nominal_name(method->m_callee->m_return_type); m_pass0.find_class(returned, method->m_callee->m_return_type->m_decl_module) != nullptr) binding.m_type_name = returned;
+                }
             }
         }
         binding.m_constant = constant;
         binding.m_lambda = dynamic_cast<const LambdaExpr*>(var->m_initializer);
-        if (var->m_type == nullptr && var->m_initializer != nullptr) binding.m_static_type = infer_type(var->m_initializer);
+        if (var->m_type == nullptr && var->m_initializer != nullptr) binding.m_static_type = settle_tuple(infer_type(var->m_initializer));
         // `var r = it.next();`: a reference or pointer whose type is inferred is a view like a declared one, so writing through a
         // `&const T` / `*const T` it holds is an error, and the class it points to is known.
         if (var->m_type == nullptr && binding.m_static_type.is_view() && !binding.m_is_view) {

@@ -111,6 +111,12 @@ struct DropPass::Impl {
         DropKind result = DropKind::None;
         if (shape.m_kind == TypeKind::Optional) {
             result = kind_of(shape.m_inner);   // `Token?` is dropped with its flag: the value only when there is one
+        } else if (shape.m_kind == TypeKind::Tuple) {
+            for (const TypeId element : shape.m_params) {   // a tuple needs what any of its elements needs
+                const DropKind inner = kind_of(element);
+                if (inner == DropKind::Unsupported) result = DropKind::Unsupported;
+                else if (inner == DropKind::Needs && result == DropKind::None) result = DropKind::Needs;
+            }
         } else if (shape.m_kind == TypeKind::Named) {
             if (m_in_progress.contains(type)) return DropKind::None;
             m_in_progress.insert(type);
@@ -118,7 +124,9 @@ struct DropPass::Impl {
                 const ClassDeclNode* decl = info->m_decl;
                 const std::vector<ClassFieldInfo> fields = info->m_fields;
                 const bool has_destructor = std::ranges::any_of(decl->m_methods, [](const FunctionDeclNode* method) { return method->m_is_dtor; });
-                if (has_destructor) result = DropKind::Needs;
+                // `@no_copy`: moved like a value with a destructor, though dropping it runs nothing
+                const bool no_copy = std::ranges::any_of(decl->m_attributes, [](const AttributeNode& attribute) { return name_of(attribute.m_name) == "no_copy"; });
+                if (has_destructor || no_copy) result = DropKind::Needs;
                 for (const ClassFieldInfo& field : fields) {
                     const DropKind inner = kind_of(field.m_type);
                     if (inner == DropKind::Unsupported) result = DropKind::Unsupported;
@@ -173,6 +181,18 @@ class Elaborator {
     };
     std::vector<Loop> m_loops;
     std::vector<LocalId> m_pending;             ///< variables moved by the statement under way: their flag is cleared after it
+    std::unordered_map<LocalId, std::unordered_set<size_t>> m_taken;   ///< the hidden variable of a structured binding: the parts moved out of it
+
+    /// `<take N>`, the hidden variable of `var (a, b) = ...;` / `var { x, y } = ...;`: its parts are moved out one by one.
+    /// Why a value of `type` cannot be copied: it needs dropping, or its type is `@no_copy` (and moving is all it needs).
+    [[nodiscard]] std::string one_owner(TypeId type) {
+        const ClassInfo* info = m_pass.m_host.class_of(type);
+        const bool no_copy = info != nullptr && info->m_decl != nullptr &&
+                             std::ranges::any_of(info->m_decl->m_attributes, [](const AttributeNode& attribute) { return name_of(attribute.m_name) == "no_copy"; });
+        return no_copy ? "'" + m_module.m_types.text(type) + "' is @no_copy, so a value of it has one owner" : "a value that needs dropping has one owner";
+    }
+
+    [[nodiscard]] bool is_take(LocalId id) const { return id < m_fn.m_locals.size() && name_of(m_fn.m_locals[id].m_name).starts_with("<take "); }
 
 public:
     // 2. Constructors
@@ -381,16 +401,20 @@ private:
                 eval(*e.m_operands[0], value && kind(e.m_type) == DropKind::Needs);
                 return;
             case ExprKind::Field:
+                if (value && kind(e.m_type) == DropKind::Needs && e.m_operands[0]->m_kind == ExprKind::Local && is_take(e.m_operands[0]->m_local)) {
+                    m_taken[e.m_operands[0]->m_local].insert(e.m_index);   // a structured binding takes this part: the rest is dropped later
+                    return;
+                }
                 eval(*e.m_operands[0], false);
                 if (value && kind(e.m_type) == DropKind::Needs) {
-                    error(e.m_span, "cannot move '" + name_of(e.m_name) + "' out of its object: a value that needs dropping has one owner (borrow it with '&')");
+                    error(e.m_span, "cannot move '" + name_of(e.m_name) + "' out of its object: " + one_owner(e.m_type) + " (borrow it with '&')");
                 }
                 return;
             case ExprKind::Index:
                 eval(*e.m_operands[0], true);
                 eval(*e.m_operands[1], true);
                 if (value && kind(e.m_type) == DropKind::Needs) {
-                    error(e.m_span, "cannot move an element out of '[]': a value that needs dropping has one owner (borrow it with '&')");
+                    error(e.m_span, "cannot move an element out of '[]': " + one_owner(e.m_type) + " (borrow it with '&')");
                 }
                 return;
             case ExprKind::Deref:
@@ -498,6 +522,21 @@ private:
             glue(branch.m_body, [&, value]() { return local_expr(value, span); }, inner, span);
             out.push_back(std::move(branch));
             return;
+        } else if (shape.m_kind == TypeKind::Tuple) {
+            // each element that needs it, in written order
+            const std::vector<TypeId> elements = shape.m_params;
+            for (size_t i = 0; i < elements.size(); ++i) {
+                if (kind(elements[i]) != DropKind::Needs) continue;
+                const TypeId element_type = elements[i];
+                glue(out, [&, i, element_type]() {
+                    ExprPtr element = make(ExprKind::Field, element_type, span);
+                    element->m_index = i;
+                    element->m_name = StringInterner::get().intern(std::to_string(i));
+                    element->m_operands.push_back(place());
+                    return element;
+                }, element_type, span);
+            }
+            return;
         } else if (shape.m_kind == TypeKind::Named) {
             if (const EnumInfo* en = m_module.find_enum(shape)) {
                 if (kind(type) == DropKind::Needs) enum_glue(out, place, *en, span);
@@ -527,6 +566,30 @@ private:
     }
 
     void drop_local(std::vector<Stmt>& out, LocalId id, SourceSpan span) {
+        if (is_take(id)) {
+            // only the parts no binding took (`_`, `..`): each element of a tuple, each field of a struct (it has no destructor)
+            const TypeId type = m_fn.m_locals[id].m_type;
+            const Type shape = m_module.m_types.get(type);
+            std::vector<std::pair<TypeId, SymbolID>> parts;
+            if (shape.m_kind == TypeKind::Tuple) {
+                for (size_t i = 0; i < shape.m_params.size(); ++i) parts.emplace_back(shape.m_params[i], StringInterner::get().intern(std::to_string(i)));
+            } else if (const ClassInfo* info = m_pass.m_host.class_of(type)) {
+                for (const ClassFieldInfo& field : info->m_fields) parts.emplace_back(field.m_type, field.m_name);
+            }
+            const std::unordered_set<size_t> taken = m_taken[id];
+            for (size_t i = 0; i < parts.size(); ++i) {
+                if (taken.contains(i) || kind(parts[i].first) != DropKind::Needs) continue;
+                const auto [part_type, part_name] = parts[i];
+                glue(out, [&, i, part_type, part_name]() {
+                    ExprPtr part = make(ExprKind::Field, part_type, span);
+                    part->m_index = i;
+                    part->m_name = part_name;
+                    part->m_operands.push_back(local_expr(id, span));
+                    return part;
+                }, part_type, span);
+            }
+            return;
+        }
         glue(out, [&]() { return local_expr(id, span); }, m_fn.m_locals[id].m_type, span);
     }
 

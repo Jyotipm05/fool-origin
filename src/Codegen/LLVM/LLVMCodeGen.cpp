@@ -225,8 +225,71 @@ private:
             case hir::TypeKind::Named: return named_type(id);
             case hir::TypeKind::Optional: return is_nullable_pointer(id) ? "ptr" : "{ i1, " + type(t.m_inner) + " }";
             case hir::TypeKind::Function: return "{ ptr, ptr }";   // the code's address, then the environment's
+            case hir::TypeKind::Tuple: {
+                // a literal struct, so equal tuples are equal LLVM types in every module; the elements in layout order
+                std::string body = "{ ";
+                const std::vector<size_t> order = tuple_order(id);
+                for (size_t slot = 0; slot < order.size(); ++slot) body += (slot == 0 ? "" : ", ") + type(t.m_params[order[slot]]);
+                return body + " }";
+            }
         }
         throw Unsupported("the type '" + m_module.m_types.text(id) + "'");
+    }
+
+    /// The alignment the layout rule of tuples sorts by: a scalar's size, a pointer's width, the largest of an aggregate's parts.
+    [[nodiscard]] size_t abi_align(TypeId id) {
+        const hir::Type& t = m_module.m_types.get(id);
+        const std::string& triple = m_options.m_target_triple;
+        const size_t pointer = triple.starts_with("wasm32") || triple.starts_with("i386") || triple.starts_with("i686") || triple.starts_with("arm") ? 4 : 8;
+        switch (t.m_kind) {
+            case hir::TypeKind::Void:
+            case hir::TypeKind::Never:
+            case hir::TypeKind::Bool: return 1;
+            case hir::TypeKind::Int:
+            case hir::TypeKind::Float: return std::max<size_t>(1, t.m_bits / 8);
+            case hir::TypeKind::Pointer:
+            case hir::TypeKind::Reference:
+            case hir::TypeKind::Function: return pointer;
+            case hir::TypeKind::Optional: return is_nullable_pointer(id) ? pointer : abi_align(t.m_inner);
+            case hir::TypeKind::Tuple: {
+                size_t largest = 1;
+                for (const TypeId element : t.m_params) largest = std::max(largest, abi_align(element));
+                return largest;
+            }
+            case hir::TypeKind::Named: {
+                size_t largest = 1;
+                if (const hir::EnumInfo* en = m_module.find_enum(t)) {
+                    if (en->is_plain()) return en->m_underlying != hir::NO_TYPE ? abi_align(en->m_underlying) : 4;
+                    largest = en->m_underlying != hir::NO_TYPE ? abi_align(en->m_underlying) : 4;
+                    for (const hir::EnumVariantInfo& variant : en->m_variants) {
+                        for (const TypeId payload : variant.m_payload) largest = std::max(largest, abi_align(payload));
+                    }
+                } else if (const hir::ClassInfo* cls = m_module.find_class(t)) {
+                    for (const hir::ClassFieldInfo& field : cls->m_fields) largest = std::max(largest, abi_align(field.m_type));
+                }
+                return largest;
+            }
+        }
+        return 1;
+    }
+
+    /// Where a tuple's elements sit: `order[slot]` is the element in that slot. A `@c(...)` tuple keeps the written order; any other
+    /// is sorted by alignment, largest first, keeping the written order among equals, so it depends only on the element types.
+    [[nodiscard]] std::vector<size_t> tuple_order(TypeId id) {
+        const hir::Type& t = m_module.m_types.get(id);
+        std::vector<size_t> order(t.m_params.size());
+        for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+        if (t.m_const) return order;
+        std::vector<size_t> aligns;
+        for (const TypeId element : t.m_params) aligns.push_back(abi_align(element));
+        std::ranges::stable_sort(order, [&aligns](size_t a, size_t b) { return aligns[a] > aligns[b]; });
+        return order;
+    }
+
+    /// The slot of element `index` of a tuple (the inverse of tuple_order).
+    [[nodiscard]] size_t tuple_slot(TypeId id, size_t index) {
+        const std::vector<size_t> order = tuple_order(id);
+        return static_cast<size_t>(std::ranges::find(order, index) - order.begin());
     }
 
     /// The qualified spelling of a class or enum: `<module>.<name>`.
@@ -335,7 +398,7 @@ private:
     [[nodiscard]] bool is_aggregate(TypeId id) const {
         const hir::Type& t = m_module.m_types.get(id);
         if (t.m_kind == hir::TypeKind::Optional) return !is_nullable_pointer(id);
-        if (t.m_kind == hir::TypeKind::Function) return true;
+        if (t.m_kind == hir::TypeKind::Function || t.m_kind == hir::TypeKind::Tuple) return true;
         if (t.m_kind != hir::TypeKind::Named) return false;
         const hir::EnumInfo* en = m_module.find_enum(t);
         return en == nullptr || !en->is_plain();
@@ -455,7 +518,8 @@ private:
                 }
                 case mir::ProjectionKind::Field: {
                     const std::string element = temp();
-                    line(element + " = getelementptr " + type(current_type) + ", ptr " + current + ", i32 0, i32 " + std::to_string(projection.m_index));
+                    const size_t slot = m_module.m_types.get(current_type).m_kind == hir::TypeKind::Tuple ? tuple_slot(current_type, projection.m_index) : projection.m_index;
+                    line(element + " = getelementptr " + type(current_type) + ", ptr " + current + ", i32 0, i32 " + std::to_string(slot));
                     current = element;
                     break;
                 }
@@ -575,7 +639,8 @@ private:
         for (size_t i = 0; i < rv.m_operands.size(); ++i) {
             const std::string v = value(rv.m_operands[i]);
             const std::string next = temp();
-            line(next + " = insertvalue " + struct_type + " " + current + ", " + type(rv.m_operands[i].m_type) + " " + v + ", " + std::to_string(i));
+            const size_t slot = m_module.m_types.get(rv.m_type).m_kind == hir::TypeKind::Tuple ? tuple_slot(rv.m_type, i) : i;
+            line(next + " = insertvalue " + struct_type + " " + current + ", " + type(rv.m_operands[i].m_type) + " " + v + ", " + std::to_string(slot));
             current = next;
         }
         return {current};

@@ -1,0 +1,46 @@
+/*
+   Run test: @std:time (Duration, Instant, SystemTime, sleepThread) and its literal suffixes (`250ms`, `1.5s`), plus a user
+   `post literal fn` that lives beside an ordinary function of the same name.
+*/
+// expect-exit: 0
+
+#import @std:core;
+#import @std:time;
+
+struct Len { mm: i64; }
+post literal fn mm(n: i64) -> Len { return Len { .mm = n }; }
+post literal fn cm(n: i64) -> Len { return Len { .mm = n * 10 }; }
+post literal fn cm(n: f64) -> Len { return Len { .mm = (n * 10.0) as i64 }; }
+fn mm(x: i32) -> i32 { return x + 1; }
+
+struct Tag { size: usize; }
+pre literal fn tag(text: StringView) -> Tag { return Tag { .size = text.len() }; }
+
+fn main() -> i32 {
+    var d = Duration::ms(250) + Duration::us(500);
+    if d.asMicros() != 250500 { return 1; }
+    d += 1ms;
+    if (d * 2).asMicros() != 503000 { return 2; }
+    var n = 10ms - 30ms;
+    if !n.isNegative() || n.asMillis() != -20 { return 3; }
+
+    var frame = 16ms + 667us;
+    if frame.asMicros() != 16667 { return 4; }
+    if 1.5s != Duration::ms(1500) { return 5; }
+    if 2h != 120min { return 6; }
+    if 0.25ms.asNanos() != 250000 { return 7; }
+    if 1_000ns != 1us { return 8; }
+
+    var t0 = Instant::now();
+    sleepThread(20ms);
+    var took = t0.elapsed();
+    if took < 20ms || took > 5s { return 9; }
+    var later = t0 + 1s;
+    if !(later > t0) || later - t0 != 1s { return 10; }
+    if SystemTime::now().unixSecs() < 1700000000 { return 11; }
+
+    var len = 25mm.mm + 3cm.mm + 1.5cm.mm;
+    if len != 70 || mm(4) != 5 { return 12; }
+    if tag"hello".size != 5 { return 13; }
+    return 0;
+}

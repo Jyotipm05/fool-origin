@@ -208,6 +208,9 @@ std::string type_to_string(const TypeNode* type) {
             return "!";
         case TypeNodeKind::Optional:
             return type_to_string(type->m_inner) + "?";
+        case TypeNodeKind::Tuple:
+            return std::string(type->m_is_const ? "@c(" : "(") + join(type->m_param_types, ", ", [](const TypeNode* element) { return type_to_string(element); }) +
+                   (type->m_param_types.size() == 1 ? ",)" : ")");
         case TypeNodeKind::Function: {
             std::string text = "fn(";
             text += join(type->m_param_types, ", ", [](const TypeNode* param) { return type_to_string(param); });
@@ -369,9 +372,13 @@ void SymbolTablePass0::validate_attributes(const DeclNode* decl) {
             // `@pinned class S { ... }`: a value of S stays where it was built (it points into itself)
             if (dynamic_cast<const ClassDeclNode*>(decl) == nullptr) m_diag.error(attr.m_span, "'@pinned' applies to classes and structs");
             if (!attr.m_args.empty()) m_diag.error(attr.m_span, "'@pinned' takes no arguments");
+        } else if (name == "no_copy") {
+            // `@no_copy struct Handle { ... }`: a value of Handle is moved, never copied, though it has no destructor
+            if (dynamic_cast<const ClassDeclNode*>(decl) == nullptr) m_diag.error(attr.m_span, "'@no_copy' applies to classes and structs");
+            if (!attr.m_args.empty()) m_diag.error(attr.m_span, "'@no_copy' takes no arguments");
         } else if (name != "inline" && name != "align_as") {
             m_diag.error(attr.m_span, "unknown attribute '@" + std::string(name) +
-                                      "' (expected target, extern, inline, align_as or pinned)");
+                                      "' (expected target, extern, inline, align_as, pinned or no_copy)");
         }
     }
 }

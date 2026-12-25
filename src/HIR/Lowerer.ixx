@@ -634,6 +634,7 @@ private:
 
     /// Lowers one operand of several; what it needs first goes to `steps` (nowhere when such statements are not allowed here).
     [[nodiscard]] ExprPtr lower_operand(const ExprNode* e, TypeId expected, Steps& steps);
+    [[nodiscard]] ExprPtr lower_tuple(const IntrinsicCallExpr* tuple, TypeId expected);   ///< `(a, b)`: a StructLit of a tuple type
 
     /// Puts the steps of the operands in front of the statement so that the operands still run from left to right: an operand
     /// with a later one that has steps is evaluated into a local before those steps. `operands` are finished (converted) values.

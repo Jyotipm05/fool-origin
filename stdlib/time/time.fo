@@ -1,0 +1,91 @@
+#import @std:core;
+
+/*
+   A span of time: a signed count of nanoseconds in an `i64` (about +-292 years). One type for every unit, unlike C++'s
+   `duration<Rep, Period>`: `Duration::ms(250)` and `Duration::secs(1)` add without conversions. Negative values are allowed
+   (`a - b` where b is later); the `as...` accessors truncate toward zero.
+*/
+pub class Duration {
+    nanos: i64;
+
+    pub static fn ns(n: i64) -> Duration;
+    pub static fn us(n: i64) -> Duration;
+    pub static fn ms(n: i64) -> Duration;
+    pub static fn secs(n: i64) -> Duration;
+    pub static fn mins(n: i64) -> Duration;
+    pub static fn hours(n: i64) -> Duration;
+    pub static fn zero() -> Duration;
+
+    pub fn asNanos(this &const self) -> i64;
+    pub fn asMicros(this &const self) -> i64;
+    pub fn asMillis(this &const self) -> i64;
+    pub fn asSecs(this &const self) -> i64;
+    pub fn asSecsF64(this &const self) -> f64;
+    pub fn isNegative(this &const self) -> bool;
+
+    pub fn operator+(this &const self, other: Duration) -> Duration;
+    pub fn operator-(this &const self, other: Duration) -> Duration;
+    pub fn operator*(this &const self, factor: i64) -> Duration;
+    pub fn operator/(this &const self, divisor: i64) -> Duration;
+    pub fn operator+=(this &self, other: Duration);
+    pub fn operator-=(this &self, other: Duration);
+    pub fn operator==(this &const self, other: Duration) -> bool;
+    pub fn operator!=(this &const self, other: Duration) -> bool;
+    pub fn operator<(this &const self, other: Duration) -> bool;
+    pub fn operator<=(this &const self, other: Duration) -> bool;
+    pub fn operator>(this &const self, other: Duration) -> bool;
+    pub fn operator>=(this &const self, other: Duration) -> bool;
+}
+
+/*
+   A point on the monotonic clock: it never goes back (unlike `SystemTime`) and has no meaning outside this process, so it is for
+   measuring and for timers. `later - earlier` is a `Duration`, `instant + duration` an `Instant`.
+*/
+pub class Instant {
+    nanos: i64;
+
+    pub static fn now() -> Instant;
+    pub fn elapsed(this &const self) -> Duration;      /* now() - self */
+
+    pub fn operator+(this &const self, d: Duration) -> Instant;
+    pub fn operator-(this &const self, earlier: Instant) -> Duration;
+    pub fn operator==(this &const self, other: Instant) -> bool;
+    pub fn operator!=(this &const self, other: Instant) -> bool;
+    pub fn operator<(this &const self, other: Instant) -> bool;
+    pub fn operator<=(this &const self, other: Instant) -> bool;
+    pub fn operator>(this &const self, other: Instant) -> bool;
+    pub fn operator>=(this &const self, other: Instant) -> bool;
+}
+
+/* Wall-clock time, as nanoseconds since the Unix epoch (1970-01-01 00:00 UTC). It can jump (the clock is set), so measure with `Instant`. */
+pub class SystemTime {
+    nanos: i64;
+
+    pub static fn now() -> SystemTime;
+    pub static fn fromUnixNanos(n: i64) -> SystemTime;
+    pub fn sinceEpoch(this &const self) -> Duration;
+    pub fn unixSecs(this &const self) -> i64;
+
+    pub fn operator-(this &const self, earlier: SystemTime) -> Duration;
+    pub fn operator==(this &const self, other: SystemTime) -> bool;
+    pub fn operator<(this &const self, other: SystemTime) -> bool;
+}
+
+/* Blocks the calling thread for at least `d` (nothing for zero or negative). Inside async code, `await sleep(d)` waits without blocking. */
+pub fn sleepThread(d: Duration);
+
+/*
+   Time literals: `250ms`, `16ms + 667us`, `1.5s`, `5min`, `2h`. The integer forms are exact; a float form (`1.5s`) rounds to
+   whole nanoseconds. A suffix sticks to the digits (`250ms`, not `250 ms`).
+*/
+pub post literal fn ns(n: i64) -> Duration;
+pub post literal fn us(n: i64) -> Duration;
+pub post literal fn ms(n: i64) -> Duration;
+pub post literal fn s(n: i64) -> Duration;
+pub post literal fn min(n: i64) -> Duration;
+pub post literal fn h(n: i64) -> Duration;
+pub post literal fn us(n: f64) -> Duration;
+pub post literal fn ms(n: f64) -> Duration;
+pub post literal fn s(n: f64) -> Duration;
+pub post literal fn min(n: f64) -> Duration;
+pub post literal fn h(n: f64) -> Duration;

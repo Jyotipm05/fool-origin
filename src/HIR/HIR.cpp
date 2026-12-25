@@ -343,6 +343,9 @@ std::string TypeTable::text(TypeId id) const {
             if (type.m_inner != NO_TYPE && get(type.m_inner).m_kind != TypeKind::Void) result += " -> " + text(type.m_inner);
             return result;
         }
+        case TypeKind::Tuple:
+            return std::string(type.m_const ? "@c(" : "(") + join(type.m_params, ", ", [this](TypeId element) { return text(element); }) +
+                   (type.m_params.size() == 1 ? ",)" : ")");
     }
     return "?";
 }

@@ -915,7 +915,27 @@ DeclNode* Parser::parse_declaration() {
     }
 
     DeclNode* decl = nullptr;
-    switch (current().m_kind) {
+    const auto at_literal_fn = [&](size_t at) {
+        const Token& word = peek(at);
+        return word.m_kind == TokenKind::Identifier && StringInterner::get().resolve(word.m_symbol_id) == "literal" && peek(at + 1).m_kind == TokenKind::KwFn;
+    };
+    if ((check_identifier("post") || check_identifier("pre")) && at_literal_fn(1)) {
+        // `post literal fn ms(n: i64) -> Duration` (`250ms`), `pre literal fn re(text: StringView) -> Regex` (`re"[a-z]+"`):
+        // `post`, `pre` and `literal` are keywords only in this order, right before `fn`
+        const bool is_pre = check_identifier("pre");
+        advance();
+        advance();
+        advance();
+        if (FunctionDeclNode* fn = parse_function(false)) {
+            mark_literal_function(fn, is_pre);
+            decl = fn;
+        }
+    } else if (check_identifier("literal") && peek().m_kind == TokenKind::KwFn) {
+        error_here("a literal fn says where its name goes: 'post literal fn' for a suffix ('250ms'), 'pre literal fn' for a prefix ('re\"...\"')");
+        advance();
+        advance();
+        decl = parse_function(false);
+    } else switch (current().m_kind) {
         case TokenKind::HashImport:
             decl = parse_import();
             break;
@@ -1309,6 +1329,54 @@ FunctionDeclNode* Parser::parse_lambda_function_decl() {
     fn->m_name = name.m_symbol_id;
     consume(TokenKind::Semicolon, "Expected ';' after the function definition");
     return fn;
+}
+
+namespace {
+/// The suffixes a literal fn may not take: the names of the built-in number types (`10u8` stays free for them).
+bool is_number_type_name(std::string_view name) {
+    static constexpr std::string_view names[] = {"i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize", "f32", "f64"};
+    for (const std::string_view type : names) {
+        if (name == type) return true;
+    }
+    return false;
+}
+}
+
+void Parser::mark_literal_function(FunctionDeclNode* fn, bool is_pre) {
+    const std::string suffix(StringInterner::get().resolve(fn->m_name));
+    if (is_pre) {
+        // one `StringView` parameter: the text of the string after the prefix
+        const TypeNode* type = fn->m_params.size() == 1 ? fn->m_params.front().m_type : nullptr;
+        const bool text = type != nullptr && type->m_kind == TypeNodeKind::Path && type->m_path.size() == 1 && type->m_generic_args.empty() &&
+                          StringInterner::get().resolve(type->m_path.front()) == "StringView";
+        if (fn->m_owner != INVALID_SYMBOL_ID || fn->m_receiver.m_kind != ReceiverKind::None || !fn->m_type_params.empty()) {
+            error(fn->m_span, "a literal fn is a plain function of a module: no receiver, owner or type parameters");
+        }
+        if (!text) error(fn->m_span, "a 'pre' literal fn takes one 'StringView' parameter (for '" + suffix + "\"...\"'); numbers take a 'post' literal fn");
+        if (is_number_type_name(suffix)) error(fn->m_span, "'" + suffix + "' is the name of a number type and cannot be a literal prefix");
+        if (suffix == "u8") error(fn->m_span, "'u8\"...\"' is the built-in UTF-8 string literal and cannot be a literal prefix");
+        if (fn->m_return_type == nullptr) error(fn->m_span, "a literal fn returns the value the literal stands for ('pre literal fn " + suffix + "(text: StringView) -> T')");
+        fn->m_name = StringInterner::get().intern("literal pre " + suffix);
+        return;
+    }
+    if (is_number_type_name(suffix)) {
+        error(fn->m_span, "'" + suffix + "' is the name of a number type and cannot be a literal suffix");
+    }
+    if (fn->m_owner != INVALID_SYMBOL_ID || fn->m_receiver.m_kind != ReceiverKind::None || !fn->m_type_params.empty()) {
+        error(fn->m_span, "a literal fn is a plain function of a module: no receiver, owner or type parameters");
+    }
+    // one parameter, `i64` (the integer form: `250ms`) or `f64` (the float form: `1.5s`)
+    bool is_float = false;
+    const TypeNode* type = fn->m_params.size() == 1 ? fn->m_params.front().m_type : nullptr;
+    const std::string type_name = type != nullptr && type->m_kind == TypeNodeKind::Path && type->m_path.size() == 1 && type->m_generic_args.empty()
+                                      ? std::string(StringInterner::get().resolve(type->m_path.front())) : std::string();
+    if (type_name == "f64") {
+        is_float = true;
+    } else if (type_name != "i64") {
+        error(fn->m_span, "a 'post' literal fn takes one parameter, 'i64' (for '250" + suffix + "') or 'f64' (for '1.5" + suffix + "'); strings take a 'pre' literal fn");
+    }
+    if (fn->m_return_type == nullptr) error(fn->m_span, "a literal fn returns the value the literal stands for ('post literal fn " + suffix + "(n: i64) -> T')");
+    fn->m_name = StringInterner::get().intern("literal " + suffix + (is_float ? " f64" : ""));
 }
 
 FunctionDeclNode* Parser::parse_function(bool is_async) {
@@ -2242,6 +2310,8 @@ BlockStmt* Parser::parse_block() {
     while (!check(TokenKind::CloseBrace) && !is_at_end()) {
         size_t before = m_cursor;
         if (StmtNode* stmt = parse_statement()) block->m_statements.push_back(stmt);
+        for (StmtNode* extra : m_extra_statements) block->m_statements.push_back(extra);
+        m_extra_statements.clear();
         if (m_cursor == before) advance();
     }
     m_no_struct_literal = saved_no_struct;
@@ -2840,6 +2910,91 @@ StmtNode* Parser::parse_conditional_stmt() {
     return stmt;
 }
 
+StmtNode* Parser::parse_binding(SourceLocation start) {
+    // `var (q, r) = divmod(17, 5);` / `const { x, y: py, .. } = point;` become a hidden variable holding the value and one variable per
+    // name, read from it: `var <take N> = divmod(17, 5); var q = <take N>.0; var r = <take N>.1;`. Parts that are not named stay in the
+    // hidden variable and are dropped with it.
+    const Token keyword = advance();
+    if (keyword.m_kind == TokenKind::KwConstx) error(keyword.m_span, "a structured binding is 'var' or 'const', not 'constx'");
+    const BindingKind kind = keyword.m_kind == TokenKind::KwVar ? BindingKind::Mutable : BindingKind::Immutable;
+    const bool tuple = check(TokenKind::OpenParen);
+    advance();
+    struct Part {
+        SymbolID m_from{INVALID_SYMBOL_ID};   // the field (struct) or the position (tuple), as a member name
+        SymbolID m_name{INVALID_SYMBOL_ID};   // the variable
+        SourceSpan m_span;
+    };
+    std::vector<Part> parts;
+    size_t position = 0;
+    bool rest = false;
+    const TokenKind close = tuple ? TokenKind::CloseParen : TokenKind::CloseBrace;
+    while (!check(close) && !is_at_end()) {
+        if (!tuple && match(TokenKind::DotDot)) {
+            rest = true;
+            break;
+        }
+        const Token name = consume(TokenKind::Identifier, tuple ? "Expected a name or '_' in the tuple binding" : "Expected a field name or '..' in the struct binding");
+        if (name.m_kind == TokenKind::Invalid) {
+            synchronize_statement();
+            return nullptr;
+        }
+        Part part;
+        part.m_span = name.m_span;
+        if (tuple) {
+            part.m_from = StringInterner::get().intern(std::to_string(position++));
+            if (StringInterner::get().resolve(name.m_symbol_id) != "_") part.m_name = name.m_symbol_id;
+        } else {
+            part.m_from = name.m_symbol_id;
+            part.m_name = name.m_symbol_id;
+            if (match(TokenKind::Colon)) {   // `width: w` binds the field `width` to `w`
+                const Token renamed = consume(TokenKind::Identifier, "Expected the variable's name after ':'");
+                part.m_name = renamed.m_symbol_id;
+            }
+        }
+        if (part.m_name != INVALID_SYMBOL_ID) {
+            for (const Part& earlier : parts) {
+                if (earlier.m_name == part.m_name) error(part.m_span, "'" + std::string(StringInterner::get().resolve(part.m_name)) + "' is bound twice");
+            }
+        }
+        parts.push_back(part);
+        if (!match(TokenKind::Comma)) break;
+    }
+    consume(close, tuple ? "Expected ')' to close the tuple binding" : "Expected '}' to close the struct binding");
+    auto* hidden = m_arena.create<VarDeclNode>();
+    hidden->m_name = StringInterner::get().intern("<take " + std::to_string(m_take_count++) + ">");
+    hidden->m_kind = BindingKind::Mutable;
+    if (tuple) hidden->m_take_arity = static_cast<int>(position);
+    hidden->m_take_rest = rest;
+    if (!tuple) {
+        for (const Part& part : parts) hidden->m_take_fields.push_back(part.m_from);
+        if (parts.empty() && !rest) error(span_from(start), "a struct binding names at least one field ('var { x } = p;')");
+    }
+    if (match(TokenKind::Colon)) hidden->m_type = parse_type();
+    consume(TokenKind::Equal, "Expected '=' and a value after the binding");
+    hidden->m_initializer = parse_expression();
+    consume(TokenKind::Semicolon, "Expected ';' after the binding");
+    hidden->m_span = span_from(start);
+    if (hidden->m_initializer == nullptr) return nullptr;
+    for (const Part& part : parts) {
+        if (part.m_name == INVALID_SYMBOL_ID) continue;   // `_`
+        auto* from = m_arena.create<IdentifierExpr>(hidden->m_name);
+        from->m_span = part.m_span;
+        auto* read = m_arena.create<MemberExpr>(from, part.m_from);
+        read->m_span = part.m_span;
+        auto* var = m_arena.create<VarDeclNode>();
+        var->m_name = part.m_name;
+        var->m_kind = kind;
+        var->m_initializer = read;
+        var->m_span = part.m_span;
+        auto* stmt = m_arena.create<DeclStmt>(var);
+        stmt->m_span = part.m_span;
+        m_extra_statements.push_back(stmt);
+    }
+    auto* stmt = m_arena.create<DeclStmt>(hidden);
+    stmt->m_span = hidden->m_span;
+    return stmt;
+}
+
 StmtNode* Parser::parse_statement() {
     const NestingScope nesting(*this);
     if (m_too_deep) return nullptr;
@@ -2862,6 +3017,7 @@ StmtNode* Parser::parse_statement() {
         case TokenKind::KwVar:
         case TokenKind::KwConst:
         case TokenKind::KwConstx: {
+            if (peek().m_kind == TokenKind::OpenParen || peek().m_kind == TokenKind::OpenBrace) return parse_binding(start);
             VarDeclNode* var = parse_var_decl();
             if (var == nullptr) return nullptr;
             var->m_span = span_from(start);

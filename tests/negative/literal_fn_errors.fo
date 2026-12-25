@@ -1,0 +1,15 @@
+/* A literal suffix must name a `post literal fn` in scope, in the form the literal is written in (`3cm` needs the `i64` form). */
+
+struct Len { mm: i64; }
+
+post literal fn cm(n: f64) -> Len { return Len { .mm = (n * 10.0) as i64 }; }
+post literal fn mm(n: i64) -> Len { return Len { .mm = n }; }
+
+fn main() -> i32 {
+    var a = 5km;                 // expect-error: no literal suffix 'km': declare 'post literal fn km(n: i64) -> T'
+    var b = 3cm;                 // expect-error: the literal suffix 'cm' has only a float form ('post literal fn cm(n: f64)'): write the number with a fraction ('3.0cm')
+    var c = 2.5mm;               // expect-error: the literal suffix 'mm' has only an integer form ('post literal fn mm(n: i64)'): write the number without a fraction
+    var p = sql"SELECT 1";       // expect-error: no literal prefix 'sql': declare 'pre literal fn sql(text: StringView) -> T'
+    var ok = 3.0cm;
+    return 0;
+}

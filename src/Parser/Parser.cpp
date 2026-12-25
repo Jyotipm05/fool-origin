@@ -410,6 +410,22 @@ ExprNode* Parser::parse_postfix(ExprNode* base) {
                 if (match(TokenKind::OpenParen)) consume(TokenKind::CloseParen, "Expected ')'");
                 continue;
             }
+            if (check(TokenKind::IntegerLiteral) || check(TokenKind::FloatLiteral)) {
+                // `t.0`: an element of a tuple; `t.0.1` reaches the lexer as `t` `.` `0.1`, so a float is two steps
+                const Token index = advance();
+                const std::string text(index.m_raw_lexeme);
+                const size_t dot = text.find('.');
+                for (const std::string& step : dot == std::string::npos ? std::vector<std::string>{text} : std::vector<std::string>{text.substr(0, dot), text.substr(dot + 1)}) {
+                    if (step.empty() || step.find_first_not_of("0123456789") != std::string::npos || (step.size() > 1 && step[0] == '0')) {
+                        error(index.m_span, "a tuple element is named by its position: '.0', '.1', ...");
+                        return base;
+                    }
+                    auto* mem = m_arena.create<MemberExpr>(base, StringInterner::get().intern(step));
+                    mem->m_span = span_from(start);
+                    base = mem;
+                }
+                continue;
+            }
             Token member = consume(TokenKind::Identifier, "Expected member name after '.'");
             if (member.m_kind == TokenKind::Invalid) return base;
             auto* mem = m_arena.create<MemberExpr>(base, member.m_symbol_id);
@@ -483,7 +499,7 @@ ExprNode* Parser::parse_number() {
     if (tok.m_kind == TokenKind::FloatLiteral) {
         auto* lit = m_arena.create<FloatLiteralExpr>(std::strtod(text.c_str(), nullptr));
         lit->m_span = span_from(start);
-        return lit;
+        return literal_suffix_call(lit, tok);
     }
 
     int base = 10;
@@ -503,7 +519,35 @@ ExprNode* Parser::parse_number() {
     }
     auto* lit = m_arena.create<IntegerLiteralExpr>(static_cast<int64_t>(value));
     lit->m_span = span_from(start);
-    return lit;
+    return literal_suffix_call(lit, tok);
+}
+
+ExprNode* Parser::literal_suffix_call(ExprNode* literal, const Token& number) {
+    // A suffix is a name written right after the digits, with no space: `250ms`, `1.5s`.
+    if (!check(TokenKind::Identifier) || current().m_span.m_start.m_offset != number.m_span.m_end.m_offset) return literal;
+    const Token suffix = advance();
+    const std::string name(StringInterner::get().resolve(suffix.m_symbol_id));
+    const std::string_view digits = number.m_raw_lexeme;
+    if (digits.size() > 1 && digits[0] == '0' && (digits[1] == 'x' || digits[1] == 'X' || digits[1] == 'b' || digits[1] == 'B')) {
+        error(SourceSpan{number.m_span.m_start, suffix.m_span.m_end}, "a literal suffix follows a decimal literal ('" + name + "' after '" + std::string(digits) + "')");
+        return literal;
+    }
+    if (name == "i8" || name == "i16" || name == "i32" || name == "i64" || name == "isize" || name == "u8" || name == "u16" || name == "u32" ||
+        name == "u64" || name == "usize" || name == "f32" || name == "f64") {
+        error(SourceSpan{number.m_span.m_start, suffix.m_span.m_end}, "number literals take no type suffix: write '" + std::string(digits) + " as " + name + "', or give the variable a type");
+        return literal;
+    }
+    const bool is_float = number.m_kind == TokenKind::FloatLiteral;
+    auto* callee = m_arena.create<IdentifierExpr>(StringInterner::get().intern("literal " + name + (is_float ? " f64" : "")));
+    callee->m_span = suffix.m_span;
+    auto* call = m_arena.create<CallExpr>();
+    call->m_callee = callee;
+    CallArg arg;
+    arg.m_expr = literal;
+    arg.m_span = literal->m_span;
+    call->m_args.push_back(arg);
+    call->m_span = SourceSpan{number.m_span.m_start, suffix.m_span.m_end};
+    return call;
 }
 
 bool Parser::looks_like_struct_body() const {
@@ -848,6 +892,23 @@ ExprNode* Parser::parse_primary() {
             return lit;
         }
         case TokenKind::Identifier:
+            if (peek().m_kind == TokenKind::StringLiteral && peek().m_span.m_start.m_offset == current().m_span.m_end.m_offset) {
+                // `re"[a-z]+"`: a prefix right before a string, with no space, calls the `pre literal fn` of that name
+                const Token prefix = advance();
+                const Token text = advance();
+                auto* lit = m_arena.create<StringLiteralExpr>(stable_text(text.m_raw_lexeme));
+                lit->m_span = text.m_span;
+                auto* callee = m_arena.create<IdentifierExpr>(StringInterner::get().intern("literal pre " + std::string(StringInterner::get().resolve(prefix.m_symbol_id))));
+                callee->m_span = prefix.m_span;
+                auto* call = m_arena.create<CallExpr>();
+                call->m_callee = callee;
+                CallArg arg;
+                arg.m_expr = lit;
+                arg.m_span = lit->m_span;
+                call->m_args.push_back(arg);
+                call->m_span = span_from(start);
+                return call;
+            }
             return parse_path_expression();
         case TokenKind::At:
             return parse_intrinsic_call();
@@ -860,7 +921,28 @@ ExprNode* Parser::parse_primary() {
             bool saved_angle = m_in_angle_list;
             m_no_struct_literal = false;
             m_in_angle_list = false;
+            if (check(TokenKind::CloseParen)) {
+                error_here("the empty tuple '()' is not supported yet");
+                advance();
+                m_no_struct_literal = saved_no_struct;
+                m_in_angle_list = saved_angle;
+                auto* placeholder = m_arena.create<IntegerLiteralExpr>(int64_t{0});   // so nothing else is reported for it
+                placeholder->m_span = span_from(start);
+                return placeholder;
+            }
             ExprNode* inner = parse_expression();
+            if (check(TokenKind::Comma)) {
+                // `(a, b)`, `(a,)`: a tuple, held as the intrinsic `@tuple(a, b)` (its elements are its arguments)
+                auto* tuple = m_arena.create<IntrinsicCallExpr>();
+                tuple->m_name = StringInterner::get().intern("tuple");
+                tuple->m_args.push_back(inner);
+                while (match(TokenKind::Comma) && !check(TokenKind::CloseParen)) tuple->m_args.push_back(parse_expression());
+                m_no_struct_literal = saved_no_struct;
+                m_in_angle_list = saved_angle;
+                consume(TokenKind::CloseParen, "Expected ')' to close the tuple");
+                tuple->m_span = span_from(start);
+                return tuple;
+            }
             m_no_struct_literal = saved_no_struct;
             m_in_angle_list = saved_angle;
             consume(TokenKind::CloseParen, "Expected ')' to close parenthesized expression");
@@ -1001,6 +1083,13 @@ TypeNode* Parser::parse_type_without_optional(bool allow_generic_args) {
         return view->m_inner ? view : nullptr;
     }
 
+    if (check(TokenKind::OpenParen)) return parse_tuple_type(false, allow_generic_args, start);
+    if (check(TokenKind::At) && peek().m_kind == TokenKind::Identifier && peek(2).m_kind == TokenKind::OpenParen &&
+        StringInterner::get().resolve(peek().m_symbol_id) == "c") {
+        advance();
+        advance();
+        return parse_tuple_type(true, allow_generic_args, start);   // `@c(i32, f64)`: the tuple in C order
+    }
     if (check(TokenKind::At) && peek().m_kind == TokenKind::Identifier) {
         if (TypeNode* computed = parse_computed_type(allow_generic_args)) return computed;
         return nullptr;
@@ -1030,6 +1119,33 @@ TypeNode* Parser::parse_type_without_optional(bool allow_generic_args) {
 
 /// A type computed at compile time, after '@': `@type_of(expr)`, `@ref_type_of(expr)`, or a type function such as
 /// `@remove_ref<T>`, `@remove_const<T>`, `@pointee<T>`, `@result_of<F, A, B>` and `@if_type<(cond), A, B>`.
+TypeNode* Parser::parse_tuple_type(bool c_layout, bool allow_generic_args, SourceLocation start) {
+    // `(i32, f64)`, `(i32,)`; `(T)` alone is `T` in parentheses
+    consume(TokenKind::OpenParen, "Expected '('");
+    if (check(TokenKind::CloseParen)) {
+        error_here("the empty tuple '()' is not supported yet");
+        advance();
+        return nullptr;
+    }
+    auto* tuple = m_arena.create<TypeNode>(TypeNodeKind::Tuple);
+    tuple->m_is_const = c_layout;
+    bool trailing_comma = false;
+    while (!check(TokenKind::CloseParen) && !is_at_end()) {
+        TypeNode* element = parse_type(allow_generic_args);
+        if (element == nullptr) return nullptr;
+        tuple->m_param_types.push_back(element);
+        trailing_comma = match(TokenKind::Comma);
+        if (!trailing_comma) break;
+    }
+    consume(TokenKind::CloseParen, "Expected ')' to close the tuple type");
+    if (tuple->m_param_types.size() == 1 && !trailing_comma) {
+        if (c_layout) error(span_from(start), "a one-element tuple type is written with a comma: '@c(T,)'");
+        else return tuple->m_param_types.front();   // `(T)`: parentheses only
+    }
+    tuple->m_span = span_from(start);
+    return tuple;
+}
+
 TypeNode* Parser::parse_computed_type(bool allow_generic_args) {
     const SourceLocation start = current().m_span.m_start;
     const std::string name(peek().m_raw_lexeme);

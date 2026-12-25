@@ -1,0 +1,20 @@
+/*
+   `post literal fn` declarations take one `i64` or `f64` parameter and return a value, `pre literal fn` one `StringView`; a plain
+   `literal fn` must say which. A suffix follows a decimal literal and is never a number type.
+*/
+
+struct Len { mm: i64; }
+
+post literal fn u8(n: i64) -> Len { return Len { .mm = n }; }        // expect-error: 'u8' is the name of a number type and cannot be a literal suffix
+post literal fn bad(n: i32) -> Len { return Len { .mm = 0 }; }       // expect-error: a 'post' literal fn takes one parameter, 'i64' (for '250bad') or 'f64' (for '1.5bad')
+post literal fn none(n: i64) { }                                     // expect-error: a literal fn returns the value the literal stands for
+post literal fn mm(n: i64) -> Len { return Len { .mm = n }; }
+literal fn km(n: i64) -> Len { return Len { .mm = n }; }        // expect-error: a literal fn says where its name goes: 'post literal fn' for a suffix
+pre literal fn num(n: i64) -> Len { return Len { .mm = n }; }   // expect-error: a 'pre' literal fn takes one 'StringView' parameter
+pre literal fn i32(text: StringView) -> Len { return Len { .mm = 0 }; }   // expect-error: 'i32' is the name of a number type and cannot be a literal prefix
+
+fn main() -> i32 {
+    var c = 10u8;                // expect-error: number literals take no type suffix: write '10 as u8', or give the variable a type
+    var d = 0b101mm;             // expect-error: a literal suffix follows a decimal literal ('mm' after '0b101')
+    return 0;
+}

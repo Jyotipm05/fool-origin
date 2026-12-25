@@ -141,6 +141,13 @@ TypeId Lowerer::lower_type(const TypeNode* node) {
             type.m_inner = lower_type(node->m_inner);
             return intern(std::move(type));
         }
+        case TypeNodeKind::Tuple: {
+            Type type;
+            type.m_kind = TypeKind::Tuple;
+            type.m_const = node->m_is_const;
+            for (const TypeNode* element : node->m_param_types) type.m_params.push_back(lower_type(element));
+            return intern(std::move(type));
+        }
         case TypeNodeKind::TypeOf: return lower_type_of(node);
         case TypeNodeKind::Intrinsic: return lower_type_function(node);
         case TypeNodeKind::Path: break;

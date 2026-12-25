@@ -1,0 +1,47 @@
+#import @std:core;
+
+@target(os = "windows")
+@extern("C", link_name = "QueryPerformanceCounter")
+fn c_QueryPerformanceCounter(count: *i64) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "QueryPerformanceFrequency")
+fn c_QueryPerformanceFrequency(freq: *i64) -> i32;
+
+// FILETIME is two u32 halves, low first: on little-endian Windows that is one u64.
+@target(os = "windows")
+@extern("C", link_name = "GetSystemTimePreciseAsFileTime")
+fn c_GetSystemTimePreciseAsFileTime(time: *u64);
+
+@target(os = "windows")
+@extern("C", link_name = "Sleep")
+fn c_Sleep(ms: u32);
+
+impl Instant {
+    fn now() -> Instant {
+        var count: i64 = 0;
+        var freq: i64 = 1;
+        c_QueryPerformanceCounter(&count);
+        c_QueryPerformanceFrequency(&freq);
+        // whole seconds and the rest apart, so count * 1e9 cannot overflow
+        var nanos = (count / freq) * 1000000000 + ((count % freq) * 1000000000) / freq;
+        return Instant { .nanos = nanos };
+    }
+}
+
+impl SystemTime {
+    fn now() -> SystemTime {
+        var ft: u64 = 0;
+        c_GetSystemTimePreciseAsFileTime(&ft);
+        // 100 ns ticks since 1601-01-01; the Unix epoch is 11644473600 s later
+        var ticks = (ft as i64) - 116444736000000000;
+        return SystemTime { .nanos = ticks * 100 };
+    }
+}
+
+fn sleepThread(d: Duration) {
+    var ns = d.asNanos();
+    if ns <= 0 { return; }
+    var ms = (ns + 999999) / 1000000;   // round up: sleep at least `d`
+    c_Sleep(ms as u32);
+}

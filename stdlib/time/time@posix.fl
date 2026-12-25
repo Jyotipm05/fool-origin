@@ -1,0 +1,51 @@
+#import @std:core;
+
+// struct timespec on 64-bit Linux, Android, macOS and the BSDs: two 64-bit fields.
+struct Timespec {
+    sec: i64;
+    nsec: i64;
+}
+
+@target(os = "posix")
+@extern("C", link_name = "clock_gettime")
+fn c_clock_gettime(clock: i32, ts: *Timespec) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "nanosleep")
+fn c_nanosleep(req: *const Timespec, rem: *Timespec) -> i32;
+
+const CLOCK_REALTIME: i32 = 0;
+@target(os = "linux")
+@target(os = "android")
+@target(os = "openbsd")
+const CLOCK_MONOTONIC: i32 = 1;
+@target(os = "darwin")
+const CLOCK_MONOTONIC: i32 = 6;
+@target(os = "freebsd")
+@target(os = "netbsd")
+const CLOCK_MONOTONIC: i32 = 4;
+
+fn read_clock(clock: i32) -> i64 {
+    var ts = Timespec { .sec = 0, .nsec = 0 };
+    c_clock_gettime(clock, &ts);
+    return ts.sec * 1000000000 + ts.nsec;
+}
+
+impl Instant {
+    fn now() -> Instant { return Instant { .nanos = read_clock(CLOCK_MONOTONIC) }; }
+}
+
+impl SystemTime {
+    fn now() -> SystemTime { return SystemTime { .nanos = read_clock(CLOCK_REALTIME) }; }
+}
+
+fn sleepThread(d: Duration) {
+    var ns = d.asNanos();
+    if ns <= 0 { return; }
+    var req = Timespec { .sec = ns / 1000000000, .nsec = ns % 1000000000 };
+    var rem = Timespec { .sec = 0, .nsec = 0 };
+    // interrupted by a signal: sleep the rest
+    while c_nanosleep(&req, &rem) != 0 {
+        req = rem;
+    }
+}

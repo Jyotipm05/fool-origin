@@ -49,7 +49,7 @@ export namespace fool {
  * inferred (generics, calls into other modules, ...); checks that need it are skipped, never guessed.
  */
 struct StaticType {
-    enum class Kind : uint8_t { Unknown, Int, Float, Bool, Void, Pointer, Reference, Named, Optional, Null, Function };
+    enum class Kind : uint8_t { Unknown, Int, Float, Bool, Void, Pointer, Reference, Named, Optional, Null, Function, Tuple };
 
     // 1. Member variables
     Kind m_kind{Kind::Unknown};
@@ -61,7 +61,7 @@ struct StaticType {
     bool m_literal{false};                  ///< Type of a literal: adapts to its context
     bool m_const{false};                    ///< Pointer/Reference: the pointee is read-only
     std::shared_ptr<StaticType> m_pointee;  ///< Pointer/Reference target, the wrapped type of an Optional, the result of a Function (Void when none)
-    std::vector<StaticType> m_params;       ///< Parameter types of a Function
+    std::vector<StaticType> m_params;       ///< Parameter types of a Function, the elements of a Tuple (m_const: `@c(...)`; m_literal: written `(a, b)` here)
 
     // 2. Member functions
     [[nodiscard]] bool known() const { return m_kind != Kind::Unknown; }
@@ -196,6 +196,8 @@ public:
     [[nodiscard]] const ResolvedCall* find_resolved_call(const CallExpr* call) const;
     /// The call an operator expression (`a + b`, `a += b`, `a[i]`) of a class means: `a.operator+(b)`; null for a built-in operator.
     [[nodiscard]] const CallExpr* find_operator_call(const ExprNode* expr) const;
+    void check_binding(const VarDeclNode* hidden);
+    [[nodiscard]] StaticType settle_tuple(StaticType type) const;   ///< a tuple written `(1, 2.5)` held in a variable: `(i32, f64)`   ///< `var (a, b) = t;` / `var { x, .. } = p;`: the value fits the pattern
     /// A call of a `this &auto self` method: true when its receiver is a mutable object, so its `&auto T` result is `&T` (else `&const T`).
     [[nodiscard]] bool deduced_call_is_mutable(const CallExpr* call) const { return m_mutable_deduced_calls.contains(call); }
     /// The branch of a compile-time `@if` / `@elif` / `@else` statement that is active for the target, or nullptr when none is.

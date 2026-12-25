@@ -1,0 +1,35 @@
+/*
+   Run test: structured binding. Tuples by position (`_` skips), structs by field name (`y: py` renames, `..` leaves the rest);
+   the parts that need dropping move into the new variables, and those not taken are dropped with the value.
+*/
+// expect-exit: 0
+
+#import @std:core;
+var DROPS: i32 = 0;
+class Noisy { pub n: i32; pub ctor make(this &out self, n: i32) { self.n = n; } dtor(this &self) { DROPS = DROPS + self.n; } }
+struct Point { pub x: i32; pub y: i32; pub z: i32; }
+struct Holder { pub a: Noisy; pub b: Noisy; pub c: i32; }
+fn divmod(a: i64, b: i64) -> (i64, i64) { return (a / b, a % b); }
+fn make(n: i32) -> (Noisy, i32, Noisy) { return (Noisy::make(n), n * 2, Noisy::make(100)); }
+fn main() -> i32 {
+    var (q, r) = divmod(17, 5);
+    if q != 3 || r != 2 { return 1; }
+    const { x, y: py, .. } = Point { .x = 1, .y = 2, .z = 3 };
+    if x + py != 3 { return 2; }
+    {
+        var (noisy, twice, _) = make(5);
+        if noisy.n != 5 || twice != 10 { return 3; }
+        DROPS = 0;
+    }
+    if DROPS != 105 { return 4; }
+    DROPS = 0;
+    {
+        var { b, .. } = Holder { .a = Noisy::make(1), .b = Noisy::make(2), .c = 3 };
+        if b.n != 2 { return 5; }
+    }
+    if DROPS != 3 { return 6; }
+    var pair = (String::fromView("ab"), 7);
+    var (s, k) = pair;
+    if s.len() != 2 || k != 7 { return 7; }
+    return 0;
+}
