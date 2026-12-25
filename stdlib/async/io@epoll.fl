@@ -22,8 +22,9 @@ fn open_file(path: StringView, mode: FileMode) -> i64 {
 
 fn close_file(handle: i64) { ffi::c_close(handle as i32); }
 
-// No reactor yet: the operation is done here, on its first poll.
+// Queued on the reactor's io_uring; without one, done here on its first poll.
 fn start_io(state: *IoState) {
+    if queueIo(state) { return; }
     const len = (*state).buf.len();
     var moved: isize = 0;
     if (*state).write {
@@ -39,4 +40,4 @@ fn start_io(state: *IoState) {
     }
 }
 
-fn cancel_io(state: *IoState) {}
+fn cancel_io(state: *IoState) { cancelQueuedIo(state); }

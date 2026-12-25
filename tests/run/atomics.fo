@@ -1,0 +1,24 @@
+/* Run test: atomics (core:atomic), emitted as LLVM atomic instructions, and a generic type after `as` (`p as *Atomic<u32>`). */
+// expect-exit: 0
+
+#import @std:core;
+fn bump(a: &Atomic<u32>, order: MemoryOrder) -> u32 { return a.fetchAdd(1, order); }
+fn main() -> i32 {
+    var a = Atomic<u32>::new(7);
+    if a.load() != 7 { return 1; }
+    a.store(10, MemoryOrder::Release);
+    if a.load(MemoryOrder::Acquire) != 10 { return 2; }
+    if bump(&a, MemoryOrder::Relaxed) != 10 || a.load() != 11 { return 3; }
+    if !a.compareExchange(11, 20) || a.compareExchange(11, 30) || a.load() != 20 { return 4; }
+    if a.exchange(5) != 20 || a.fetchSub(2) != 5 || a.load() != 3 { return 5; }
+    var p = Atomic<*u8>::new(0 as *u8);
+    var byte: u8 = 1;
+    p.store(&byte as *u8);
+    if p.load() != &byte as *u8 { return 6; }
+    fence(MemoryOrder::SeqCst);
+    var w = Atomic<i64>::new(-1);
+    if w.fetchAdd(1) != -1 || w.load() != 0 { return 7; }
+    return 0;
+}
+
+fn viaCast(p: *u8) -> u32 { return (*(p as *Atomic<u32>)).load(MemoryOrder::Acquire); }

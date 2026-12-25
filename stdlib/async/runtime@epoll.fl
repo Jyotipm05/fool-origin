@@ -1,0 +1,272 @@
+#import @std:core;
+#import future;
+#import @std:time;
+
+// The reactor on Linux: blockOn waits in epoll, and file reads and writes go through an io_uring whose fd sits in the epoll set (a
+// regular file is always "ready" to epoll, so only io_uring makes its I/O asynchronous). Operations are queued as they start and
+// handed to the kernel together, with one io_uring_enter, when blockOn next waits. Where io_uring is missing or blocked (kernels
+// before 5.6, seccomp in containers), queueIo says no and async:io does each operation at once on its first poll.
+
+@target(os = "posix")
+@extern("C", link_name = "syscall")
+fn c_uring_syscall(nr: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -> i64;
+
+@target(os = "posix")
+@extern("C", link_name = "mmap")
+fn c_map(addr: *void, length: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> *u8;
+
+@target(os = "posix")
+@extern("C", link_name = "close")
+fn c_close_fd(fd: i32) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "eventfd")
+fn c_eventfd(initial: u32, flags: i32) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "read")
+fn c_read_fd(fd: i32, buf: *u8, len: usize) -> isize;
+
+@target(os = "posix")
+@extern("C", link_name = "write")
+fn c_write_fd(fd: i32, buf: *u8, len: usize) -> isize;
+
+@target(os = "posix")
+@extern("C", link_name = "epoll_create1")
+fn c_epoll_create1(flags: i32) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "epoll_ctl")
+fn c_epoll_ctl(epfd: i32, op: i32, fd: i32, event: *u8) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "epoll_wait")
+fn c_epoll_wait(epfd: i32, events: *u8, count: i32, ms: i32) -> i32;
+
+// struct epoll_event is packed on x86-64 (u32 events, then u64 data: 12 bytes) and naturally aligned elsewhere (16 bytes).
+@target(arch = "x86_64")
+const EPOLL_EVENT: usize = 12;
+@target(arch = "x86_64")
+const EPOLL_DATA: usize = 4;
+@target(arch = "aarch64")
+const EPOLL_EVENT: usize = 16;
+@target(arch = "aarch64")
+const EPOLL_DATA: usize = 8;
+@target(arch = "riscv64")
+const EPOLL_EVENT: usize = 16;
+@target(arch = "riscv64")
+const EPOLL_DATA: usize = 8;
+
+const SYS_IO_URING_SETUP: i64 = 425;   // the same number on every 64-bit Linux
+const SYS_IO_URING_ENTER: i64 = 426;
+const RING_ENTRIES: i64 = 256;
+const OP_ASYNC_CANCEL: u64 = 14;
+const OP_READ: u64 = 22;
+const OP_WRITE: u64 = 23;
+const MAP_SHARED_POPULATE: i32 = 0x8001;
+const BATCH: i32 = 64;                 // epoll events taken by one wait
+
+var EPOLL: i32 = -1;
+var EVENTS: *u8 = 0 as *u8;
+var WAKE_FD: i32 = -1;                 // an eventfd other threads write to end a wait (epoll data 1)
+var RING_TRIED: bool = false;
+var RING_FD: i32 = -1;                 // -1: no ring (not tried yet, or the kernel refused one)
+var SQ_HEAD: *u32 = 0 as *u32;
+var SQ_TAIL: *u32 = 0 as *u32;
+var SQ_ARRAY: *u32 = 0 as *u32;
+var SQ_MASK: u32 = 0;
+var SQ_ENTRIES: u32 = 0;
+var SQES: *u64 = 0 as *u64;            // 64-byte submission entries, eight words each
+var CQ_HEAD: *u32 = 0 as *u32;
+var CQ_TAIL: *u32 = 0 as *u32;
+var CQ_MASK: u32 = 0;
+var CQES: *u64 = 0 as *u64;            // 16-byte completion entries: user_data, then res and flags
+var QUEUED: u32 = 0;                   // entries written since the last io_uring_enter
+
+fn reactorPort() -> *u8 { return 0 as *u8; }
+
+// The epoll set, made on first use; `data` names what each fd is (0 the ring, 1 the wake-up).
+fn setup_epoll() {
+    if EPOLL >= 0 { return; }
+    EPOLL = c_epoll_create1(0x80000);   // EPOLL_CLOEXEC
+    EVENTS = Heap<u8>::allocate((BATCH as usize) * 16);
+}
+
+fn watch(fd: i32, data: u64) {
+    var event = Heap<u64>::allocate(2);
+    event[0] = 0;
+    event[1] = 0;
+    *@reinterpret_cast<*u32>(event) = 1;                                   // EPOLLIN
+    *@reinterpret_cast<*u64>(@reinterpret_cast<*u8>(event) + EPOLL_DATA) = data;
+    c_epoll_ctl(EPOLL, 1, fd, @reinterpret_cast<*u8>(event));             // EPOLL_CTL_ADD
+    Heap<u64>::release(event);
+}
+
+fn prepare_wake() {
+    if WAKE_FD >= 0 { return; }
+    setup_epoll();
+    WAKE_FD = c_eventfd(0, 0x80800);   // EFD_CLOEXEC | EFD_NONBLOCK
+    watch(WAKE_FD, 1);
+}
+
+fn wake_reactor() {
+    var one: u64 = 1;
+    c_write_fd(WAKE_FD, @reinterpret_cast<*u8>(&one), 8);
+}
+
+fn mapped(p: *u8) -> bool { return @reinterpret_cast<isize>(p) != -1; }   // MAP_FAILED is -1
+fn word_at(base: *u8, offset: u32) -> *u32 { return @reinterpret_cast<*u32>(base + offset as usize); }
+
+// The ring and the epoll set, made on the first queued operation.
+fn setup_ring() -> bool {
+    if RING_TRIED { return RING_FD >= 0; }
+    RING_TRIED = true;
+    // struct io_uring_params: 30 words; the submission ring's offsets start at word 10, the completion ring's at word 20
+    var params = Heap<u32>::allocate(30);
+    var i: usize = 0;
+    while i < 30 { params[i] = 0; i += 1; }
+    const fd = c_uring_syscall(SYS_IO_URING_SETUP, RING_ENTRIES, @reinterpret_cast<isize>(params) as i64, 0, 0, 0, 0) as i32;
+    if fd < 0 {
+        Heap<u32>::release(params);
+        return false;
+    }
+    const sq_entries = params[0];
+    const cq_entries = params[1];
+    var sq_size = (params[16] + sq_entries * 4) as usize;    // sq_off.array, then one index per entry
+    var cq_size = (params[25] + cq_entries * 16) as usize;   // cq_off.cqes, then the entries
+    const single = (params[5] & 1) != 0;                      // IORING_FEAT_SINGLE_MMAP: both rings in one mapping
+    if single && cq_size > sq_size { sq_size = cq_size; }
+    const sq = c_map(0 as *void, sq_size, 3, MAP_SHARED_POPULATE, fd, 0);
+    var cq = sq;
+    if !single { cq = c_map(0 as *void, cq_size, 3, MAP_SHARED_POPULATE, fd, 0x8000000); }        // IORING_OFF_CQ_RING
+    const sqes = c_map(0 as *void, (sq_entries * 64) as usize, 3, MAP_SHARED_POPULATE, fd, 0x10000000);   // IORING_OFF_SQES
+    if !mapped(sq) || !mapped(cq) || !mapped(sqes) {
+        c_close_fd(fd);
+        Heap<u32>::release(params);
+        return false;
+    }
+    SQ_HEAD = word_at(sq, params[10]);
+    SQ_TAIL = word_at(sq, params[11]);
+    SQ_MASK = *word_at(sq, params[12]);
+    SQ_ENTRIES = sq_entries;
+    SQ_ARRAY = word_at(sq, params[16]);
+    SQES = @reinterpret_cast<*u64>(sqes);
+    CQ_HEAD = word_at(cq, params[20]);
+    CQ_TAIL = word_at(cq, params[21]);
+    CQ_MASK = *word_at(cq, params[22]);
+    CQES = @reinterpret_cast<*u64>(cq + params[25] as usize);
+    Heap<u32>::release(params);
+    // the ring's fd turns readable while completions wait: one epoll wait covers it, the wake-up and, later, sockets
+    setup_epoll();
+    watch(fd, 0);
+    RING_FD = fd;
+    return true;
+}
+
+// Hands the queued entries to the kernel.
+fn submit_queued() {
+    if QUEUED == 0 { return; }
+    const taken = c_uring_syscall(SYS_IO_URING_ENTER, RING_FD as i64, QUEUED as i64, 0, 0, 0, 0);
+    if taken > 0 { QUEUED = QUEUED - taken as u32; }   // a refusal (a full completion ring) is tried again at the next wait
+}
+
+// The next free submission entry, its words cleared; a full ring is handed to the kernel first.
+fn next_entry() -> *u64 {
+    const tail = *SQ_TAIL;
+    if tail - (*@reinterpret_cast<*Atomic<u32>>(SQ_HEAD)).load(MemoryOrder::Acquire) >= SQ_ENTRIES {
+        submit_queued();
+        if tail - (*@reinterpret_cast<*Atomic<u32>>(SQ_HEAD)).load(MemoryOrder::Acquire) >= SQ_ENTRIES { return 0 as *u64; }
+    }
+    const index = tail & SQ_MASK;
+    const entry = SQES + (index * 8) as usize;
+    var i: usize = 0;
+    while i < 8 { entry[i] = 0; i += 1; }
+    SQ_ARRAY[index as usize] = index;
+    return entry;
+}
+
+fn push_entry() {
+    (*@reinterpret_cast<*Atomic<u32>>(SQ_TAIL)).store(*SQ_TAIL + 1, MemoryOrder::Release);
+    QUEUED = QUEUED + 1;
+}
+
+fn queueIo(state: *IoState) -> bool {
+    if !setup_ring() { return false; }
+    const entry = next_entry();
+    if entry == 0 as *u64 { return false; }   // the kernel holds a full ring: done at once instead
+    var op = OP_READ;
+    if (*state).write { op = OP_WRITE; }
+    entry[0] = op | ((((*state).handle as i32) as u32 as u64) << 32);   // opcode, flags, ioprio, then the fd
+    entry[1] = (*state).offset;
+    entry[2] = @reinterpret_cast<usize>((*state).buf.asPtr()) as u64;
+    entry[3] = (*state).buf.len() as u32 as u64;
+    entry[4] = @reinterpret_cast<usize>(state) as u64;                 // user_data: the operation
+    push_entry();
+    ioStarted();
+    return true;
+}
+
+fn cancelQueuedIo(state: *IoState) {
+    if RING_FD < 0 { return; }
+    const entry = next_entry();
+    if entry == 0 as *u64 { return; }   // it completes on its own; the buffer is freed then
+    entry[0] = OP_ASYNC_CANCEL | ((-1 as i32) as u32 as u64 << 32);
+    entry[2] = @reinterpret_cast<usize>(state) as u64;   // the user_data of the operation to cancel; this entry's own is 0
+    push_entry();
+}
+
+// Takes the completions that wait and wakes their futures; the count of operations completed.
+fn harvest() -> u32 {
+    var head = *CQ_HEAD;
+    const tail = (*@reinterpret_cast<*Atomic<u32>>(CQ_TAIL)).load(MemoryOrder::Acquire);
+    var completed: u32 = 0;
+    while head != tail {
+        const entry = CQES + ((head & CQ_MASK) * 2) as usize;
+        const data = entry[0];
+        const result = (entry[1] as u32) as i32;
+        head = head + 1;
+        if data == 0 { continue; }   // a cancel request's own completion
+        const state = @reinterpret_cast<*IoState>(data as usize);
+        if result < 0 {
+            var error = (-result) as u32;
+            if error == 38 { error = 5; }   // ENOSYS would read as the end of the file (38 there): report EIO
+            complete_io(state, 0, error);
+        } else {
+            complete_io(state, result as u32, 0);
+        }
+        completed = completed + 1;
+    }
+    (*@reinterpret_cast<*Atomic<u32>>(CQ_HEAD)).store(head, MemoryOrder::Release);
+    return completed;
+}
+
+fn reactor_wait(timeout_ns: i64) -> bool {
+    if EPOLL < 0 {
+        if timeout_ns > 0 { sleepThread(Duration::ns(timeout_ns)); }
+        return false;
+    }
+    var any = drain_jobs();
+    if RING_FD >= 0 {
+        submit_queued();
+        if harvest() > 0 { any = true; }   // done while they were handed over (a cached read)
+    }
+    if any || timeout_ns == 0 { return any; }
+    var ms: i32 = -1;
+    if timeout_ns > 0 {
+        const rounded = (timeout_ns + 999999) / 1000000;
+        if rounded > 0x7FFFFFFF { ms = 0x7FFFFFFF; } else { ms = rounded as i32; }
+    }
+    const count = c_epoll_wait(EPOLL, EVENTS, BATCH, ms);
+    var i: i32 = 0;
+    while i < count {
+        const data = *@reinterpret_cast<*u64>(EVENTS + (i as usize) * EPOLL_EVENT + EPOLL_DATA);
+        if data == 1 {   // the wake-up: reset it (drain_jobs takes the jobs below)
+            var sink: u64 = 0;
+            c_read_fd(WAKE_FD, @reinterpret_cast<*u8>(&sink), 8);
+        }
+        i = i + 1;
+    }
+    if RING_FD >= 0 && harvest() > 0 { any = true; }   // the ring's event (data 0) brought completions
+    if drain_jobs() { any = true; }
+    return any;
+}

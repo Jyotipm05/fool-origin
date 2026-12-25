@@ -1,5 +1,6 @@
-// Async file I/O (design-async.md 8): on Windows overlapped reads and writes completed by the reactor's completion port; on POSIX
-// systems, for now, pread / pwrite done on the first poll. A buffer moves into the operation and comes back with its result, so
+// Async file I/O (design-async.md 8): on Windows overlapped reads and writes completed by the reactor's completion port; on Linux
+// an io_uring whose completions the reactor's epoll wait picks up; on macOS and the BSDs (and where io_uring is blocked) pread /
+// pwrite done on the first poll. A buffer moves into the operation and comes back with its result, so
 // nothing can touch it while the system writes into it.
 
 #import @std:core;
@@ -37,7 +38,7 @@ pub class IoOp: Future<IoResult> {
 /// A buffer of `n` zero bytes, to read into.
 pub fn zeroBytes(n: usize) -> Vec<u8>;
 
-// The system part (io@windows.fl, io@posix.fl).
+// The system part (io@windows.fl, io@epoll.fl, io@kqueue.fl).
 fn open_file(path: StringView, mode: FileMode) -> i64;
 fn close_file(handle: i64);
 fn start_io(state: *IoState);

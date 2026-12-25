@@ -108,6 +108,21 @@ void Lowerer::maybe_retype(const Expr& value, TypeId target) const {
 
 ExprPtr Lowerer::coerce(ExprPtr value, TypeId to, SourceSpan span) {
     if (value->m_type == to) return value;
+    if (value->m_kind == ExprKind::FuncRef && ty(to).m_kind == TypeKind::Optional) {
+        // `(@extern("C") fn(...))?`: the named function as the C pointer, then wrapped
+        const TypeId inner = ty(to).m_inner;
+        if (ty(inner).m_kind == TypeKind::Function && ty(inner).m_const) return wrap_one(ExprKind::Wrap, to, coerce(std::move(value), inner, span));
+    }
+    if (value->m_kind == ExprKind::FuncRef && ty(to).m_kind == TypeKind::Function && ty(to).m_const) {
+        // a named function as a C function pointer (`@extern("C") fn(...)`): its own address, with no environment
+        Type plain = ty(to);
+        plain.m_const = false;
+        if (intern(std::move(plain)) != value->m_type) {
+            fail("cannot convert '" + m_module.m_types.text(value->m_type) + "' to '" + m_module.m_types.text(to) + "': the parameters or the result differ", span);
+        }
+        value->m_type = to;
+        return value;
+    }
     if (!convertible(value->m_type, to)) {
         if (ExprPtr converted = convert_from(value, to, span)) return converted;
         maybe_retype(*value, to);

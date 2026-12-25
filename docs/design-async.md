@@ -6,10 +6,14 @@ spawn-borrow check with its levels (6.1, 6.3), and `scope` step 1 (6.2: children
 `scope((s: &Scope) capture=[...] { ... })`, since lambdas take a typed parameter and a capture list). Per-task wakers followed: a round polls only
 what was woken. Then the Windows reactor: `blockOn` waits on an I/O completion port, and `AsyncFile` reads and writes are
 overlapped operations completed there (section 6's buffer rule: the buffer moves into the operation; a dropped operation is
-cancelled with `CancelIoEx` and freed when its completion comes). POSIX systems do the operation on its first poll for now.
+cancelled with `CancelIoEx` and freed when its completion comes). Linux waits in epoll and does file I/O through an io_uring
+(raw system calls; submissions go to the kernel once per wait); macOS and the BSDs wait in a kqueue and do file I/O on the first
+poll. `spawnBlocking(input, work)` runs a job on a thread of its own and wakes the reactor when it ends (a completion packet, an
+eventfd, an `EVFILT_USER` event); the input moves in and the function captures nothing (the `sendable` check, until the
+`Sendable` ruleset exists).
 The local runtime keeps a queue of woken tasks, so a round polls only those (a waker adds its task once), and its timers sorted by
 deadline, so the nearest is the first and the expired ones are a prefix.
-Not yet: sockets, epoll / kqueue, and the thread pool.
+Not yet: sockets, the thread pool (`spawn`), and the `Sendable` / `Shareable` rulesets.
 Workarounds for the checks described here are collected in [workarounds.md](workarounds.md).
 
 ## 1. Goals

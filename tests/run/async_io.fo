@@ -2,7 +2,7 @@
    Run test: async file I/O (async:io). Writes at offsets, two reads at once under join, a read cut at the end of the file and one
    past it, an operation dropped before it started, a file that does not exist, and a read dropped while the system works on it
    (cancelled; blockOn waits for the system to let go of its buffer before it returns). On Windows the reactor is an I/O
-   completion port; elsewhere the operations are done on their first poll.
+   completion port, on Linux an io_uring under epoll; on macOS the operations are done on their first poll.
 */
 // expect-exit: 0
 

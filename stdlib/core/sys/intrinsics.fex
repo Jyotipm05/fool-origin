@@ -1,14 +1,23 @@
+// Atomic operations, emitted by the compiler as LLVM's atomic instructions (T: an integer or a pointer). `order` is a MemoryOrder
+// (0 Relaxed, 1 Acquire, 2 Release, 3 AcqRel, 4 SeqCst).
+
 @extern("llvm", link_name = "llvm.atomic.load")
-pub fn atomic_load(ptr: *const void, order: i32) -> usize;
+pub fn atomic_load<T>(ptr: *const T, order: i32) -> T;
 
 @extern("llvm", link_name = "llvm.atomic.store")
-pub fn atomic_store(ptr: *void, val: usize, order: i32);
+pub fn atomic_store<T>(ptr: *T, val: T, order: i32);
 
 @extern("llvm", link_name = "llvm.atomic.cmp.xchg")
-pub fn atomic_cas(ptr: *void, expected: usize, desired: usize, order: i32) -> bool;
+pub fn atomic_cas<T>(ptr: *T, expected: T, desired: T, order: i32) -> bool;
 
 @extern("llvm", link_name = "llvm.atomic.rmw.add")
-pub fn atomic_fetch_add(ptr: *void, val: usize, order: i32) -> usize;
+pub fn atomic_fetch_add<T>(ptr: *T, val: T, order: i32) -> T;
+
+@extern("llvm", link_name = "llvm.atomic.rmw.sub")
+pub fn atomic_fetch_sub<T>(ptr: *T, val: T, order: i32) -> T;
 
 @extern("llvm", link_name = "llvm.atomic.rmw.xchg")
-pub fn atomic_swap(ptr: *void, desired: usize, order: i32) -> usize;
+pub fn atomic_swap<T>(ptr: *T, desired: T, order: i32) -> T;
+
+@extern("llvm", link_name = "llvm.atomic.fence")
+pub fn atomic_fence(order: i32);

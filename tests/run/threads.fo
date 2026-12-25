@@ -1,0 +1,37 @@
+/* Run test: OS threads (sync:thread) with a mutex and an atomic counter shared by four threads. */
+// expect-exit: 0
+
+#import @std:core;
+#import @std:sync;
+
+class Shared {
+    pub lock: Mutex<i64>;
+    pub plain: Atomic<i64>;
+}
+
+fn work(arg: *u8) {
+    const shared = @reinterpret_cast<*Shared>(arg);
+    var i: i32 = 0;
+    while i < 20000 {
+        var guard = (*shared).lock.lock();
+        *guard.getMut() = *guard.get() + 1;   // a plain add, safe only under the lock
+        guard.release();
+        (*shared).plain.fetchAdd(1);
+        i = i + 1;
+    }
+}
+
+fn main() -> i32 {
+    var shared = Shared { .lock = Mutex<i64>::create(0), .plain = Atomic<i64>::new(0) };
+    const arg = @reinterpret_cast<*u8>(&shared as *Shared);
+    var a = Thread::start(work, arg);
+    var b = Thread::start(work, arg);
+    var c = Thread::start(work, arg);
+    if !a.isStarted() || !b.isStarted() || !c.isStarted() { return 1; }
+    work(arg);
+    a.join(); b.join(); c.join();
+    if a.isStarted() { return 2; }
+    if shared.plain.load() != 80000 { return 3; }
+    if shared.lock.data != 80000 { return 4; }
+    return 0;
+}

@@ -213,7 +213,21 @@ ExprNode* Parser::parse_expression(int min_precedence) {
         while (extra_tokens-- > 0) advance();
 
         if (op == TokenKind::KwAs) {
-            TypeNode* target = parse_type(/*allow_generic_args=*/false);
+            // `p as *Atomic<u32>`: generic arguments only when a '>' closes them right before what cannot go on a comparison
+            // chain (`)`, `,`, `;`, `]`, `}`, a block's `{`, `==`, `!=`); otherwise `x as i32 < y` keeps its comparison
+            TypeNode* target = nullptr;
+            {
+                const size_t save = m_cursor;
+                begin_speculation();
+                TypeNode* generic = parse_type(/*allow_generic_args=*/true);
+                const bool ok = end_speculation() && generic != nullptr &&
+                                (check(TokenKind::CloseParen) || check(TokenKind::Comma) || check(TokenKind::Semicolon) ||
+                                 check(TokenKind::CloseBracket) || check(TokenKind::CloseBrace) || check(TokenKind::OpenBrace) ||
+                                 check(TokenKind::EqualEqual) || check(TokenKind::ExclaimEqual));
+                if (ok) target = generic;
+                else m_cursor = save;
+            }
+            if (target == nullptr) target = parse_type(/*allow_generic_args=*/false);
             auto* cast = m_arena.create<CastExpr>(lhs, target);
             cast->m_span = span_from(start);
             lhs = cast;
@@ -1089,6 +1103,27 @@ TypeNode* Parser::parse_type_without_optional(bool allow_generic_args) {
         advance();
         advance();
         return parse_tuple_type(true, allow_generic_args, start);   // `@c(i32, f64)`: the tuple in C order
+    }
+    if (check(TokenKind::At) && peek().m_kind == TokenKind::Identifier && peek(2).m_kind == TokenKind::OpenParen &&
+        StringInterner::get().resolve(peek().m_symbol_id) == "extern") {
+        // `@extern("C") fn(*u8) -> u32`: a C function pointer (one address, no environment), for callbacks and pointers C hands out
+        advance();   // '@'
+        advance();   // 'extern'
+        advance();   // '('
+        if (!check(TokenKind::StringLiteral) || current().m_raw_lexeme != "\"C\"") {
+            error_here("a function pointer type names its ABI as '@extern(\"C\") fn(...)': only \"C\" is supported");
+        }
+        if (check(TokenKind::StringLiteral)) advance();   // reported above when it is not "C": parsing goes on as if it were
+        consume(TokenKind::CloseParen, "Expected ')' after '@extern(\"C\"'");
+        if (!check(TokenKind::KwFn)) {
+            error_here("Expected 'fn(...)' after '@extern(\"C\")' in a type: '@extern(\"C\") fn(*u8) -> u32'");
+            return nullptr;
+        }
+        TypeNode* fn_type = parse_type_without_optional(allow_generic_args);
+        if (fn_type == nullptr) return nullptr;
+        fn_type->m_is_const = true;   // on a Function type: the C ABI (see TypeNode::m_is_const)
+        fn_type->m_span = span_from(start);
+        return fn_type;
     }
     if (check(TokenKind::At) && peek().m_kind == TokenKind::Identifier) {
         if (TypeNode* computed = parse_computed_type(allow_generic_args)) return computed;

@@ -1,0 +1,61 @@
+#import @std:core;
+#import future;
+#import runtime;
+
+fn spawnBlocking<A, T>(input: A, work: fn(A) -> T) -> BlockingOp<A, T> {
+    const job = Heap<BlockingJob<A, T>>::allocate(1);
+    @ptr_write(job, BlockingJob<A, T> {
+        .header = JobHeader {
+            .next = 0 as *JobHeader, .run = BlockingJob<A, T>::execute, .release = BlockingJob<A, T>::free,
+            .waker = Waker { .data = 0 as *u8, .vtable = 0 as *WakerVTable }, .has_waker = false, .done = false, .orphan = false },
+        .input = Poll::Ready(input), .result = Poll::Pending, .work = work });
+    startJob(@reinterpret_cast<*JobHeader>(job));
+    return BlockingOp<A, T>::of(job);
+}
+
+impl BlockingJob<A, T> {
+    // on the job's thread
+    static fn execute(job: *u8) {
+        const self_job = @reinterpret_cast<*BlockingJob<A, T>>(job);
+        match @ptr_read(&(*self_job).input) {
+            Poll::Ready(value) => {
+                @ptr_write(&(*self_job).input, Poll::Pending);
+                const out = (*self_job).work(value);
+                @ptr_write(&(*self_job).result, Poll::Ready(out));
+            }
+            Poll::Pending => {}
+        }
+    }
+    static fn free(job: *u8) {
+        const self_job = @reinterpret_cast<*BlockingJob<A, T>>(job);
+        @drop_in_place(self_job);
+        Heap<BlockingJob<A, T>>::release(self_job);
+    }
+}
+
+impl BlockingOp<A, T> {
+    ctor of(job: *BlockingJob<A, T>) { self.job = job; }
+    fn poll(this &self, cx: &Context) -> Poll<T> {
+        const job = self.job;
+        if job == 0 as *BlockingJob<A, T> { @unreachable(); }   // polled again after it finished
+        if !(*job).header.done {
+            (*job).header.waker = cx.waker.clone();
+            (*job).header.has_waker = true;
+            return Poll::Pending;
+        }
+        const out = @ptr_read(&(*job).result);
+        @ptr_write(&(*job).result, Poll::Pending);
+        BlockingJob<A, T>::free(@reinterpret_cast<*u8>(job));
+        self.job = 0 as *BlockingJob<A, T>;
+        return out;
+    }
+    dtor() {
+        const job = self.job;
+        if job == 0 as *BlockingJob<A, T> { return; }
+        if !(*job).header.done {
+            (*job).header.orphan = true;   // the runtime frees it when its thread is done
+            return;
+        }
+        BlockingJob<A, T>::free(@reinterpret_cast<*u8>(job));
+    }
+}

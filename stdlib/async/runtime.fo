@@ -157,7 +157,34 @@ pub fn reactorPort() -> *u8;
 pub fn ioStarted();
 /// Frees an operation's state and its buffer.
 pub fn freeIo(state: *IoState);
+/// Queues a read or a write of `state` on the reactor (io_uring on Linux), handed to the system with the next wait; false where
+/// the reactor takes no file operations (Windows starts its own; elsewhere the operation is done at once).
+pub fn queueIo(state: *IoState) -> bool;
+/// Asks the reactor to cancel an operation queueIo took; its completion still comes (and frees it when it is orphaned).
+pub fn cancelQueuedIo(state: *IoState);
 
-// The system part (runtime@windows.fl, runtime@posix.fl): wait up to `timeout_ns` (-1: until something completes) for completions
+/// The part every blocking job (async:blocking) starts with. `run` is called on the job's own thread; the rest belongs to the
+/// thread of blockOn, which learns of the end through the reactor and then wakes the job's future (or calls `release` when the
+/// future was dropped).
+pub class JobHeader {
+    pub next: *JobHeader;   // in the stack of finished jobs
+    pub run: fn(*u8);
+    pub release: fn(*u8);
+    pub waker: Waker;
+    pub has_waker: bool;
+    pub done: bool;
+    pub orphan: bool;
+}
+
+/// Runs `job` on a thread of its own (on this one when the system refuses a thread); blockOn waits for it like an I/O operation.
+pub fn startJob(job: *JobHeader);
+
+// The system part (runtime@windows.fl, runtime@epoll.fl, runtime@kqueue.fl): wait up to `timeout_ns` (-1: until something completes) for completions
 // and wake their futures; true when one completed.
 fn reactor_wait(timeout_ns: i64) -> bool;
+// The reactor's wake-up from another thread (a finished blocking job): prepare_wake makes it, on the thread of blockOn, before
+// the first job starts; wake_reactor ends a wait from any thread. reactor_wait calls drain_jobs.
+fn prepare_wake();
+fn wake_reactor();
+// Takes the finished blocking jobs and wakes their futures; true when there was one (runtime.fl, called by reactor_wait).
+fn drain_jobs() -> bool;

@@ -1,0 +1,42 @@
+#import @std:core;
+#import @std:io;
+#import @std:io:sys:ffi;
+#import future;
+#import runtime;
+
+@target(os = "posix")
+@extern("C", link_name = "pread")
+fn c_pread(fd: i32, buf: *u8, len: usize, offset: i64) -> isize;
+
+@target(os = "posix")
+@extern("C", link_name = "pwrite")
+fn c_pwrite(fd: i32, buf: *u8, len: usize, offset: i64) -> isize;
+
+fn open_file(path: StringView, mode: FileMode) -> i64 {
+    var native: String = String::fromView(path);
+    var fd: i32 = -1;
+    if mode == FileMode::Write { fd = ffi::c_creat(native.asCStr(), 438); } else { fd = ffi::c_open(native.asCStr(), 0, 0); }   // 0666 / O_RDONLY
+    if fd < 0 { return -1; }
+    return fd as i64;
+}
+
+fn close_file(handle: i64) { ffi::c_close(handle as i32); }
+
+// macOS and the BSDs have no asynchronous file reads that suit a reactor: the operation is done here, on its first poll.
+fn start_io(state: *IoState) {
+    const len = (*state).buf.len();
+    var moved: isize = 0;
+    if (*state).write {
+        moved = c_pwrite((*state).handle as i32, (*state).buf.asPtr(), len, (*state).offset as i64);
+    } else {
+        moved = c_pread((*state).handle as i32, (*state).buf.asPtr(), len, (*state).offset as i64);
+    }
+    (*state).done = true;
+    if moved < 0 {
+        (*state).error = 5;
+    } else {
+        (*state).bytes = moved as u32;
+    }
+}
+
+fn cancel_io(state: *IoState) {}
