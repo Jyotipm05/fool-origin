@@ -229,6 +229,9 @@ void Lowerer::lower_function(const FunctionDeclNode* decl, const ClassDeclNode* 
     fn.m_name = instantiation != nullptr ? instantiation->m_name : canonical_name(decl, owner);
     fn.m_decl = decl;
     fn.m_is_instance = instantiation != nullptr;
+    // An async fn lowered for another module's caller (or a generic one) is a private copy: its frame layout comes from this module's
+    // lowering, so its builder, poll and drop must never mix with another object's copy, as linkonce_odr per symbol could do.
+    fn.m_is_private_copy = instantiation != nullptr && decl->m_is_async;
     fn.m_reason_span = decl->m_span;
     m_module.m_functions.push_back(std::move(fn));
     m_fn = &m_module.m_functions.back();

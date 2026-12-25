@@ -66,6 +66,7 @@ public:
         m_fn.m_name = m_source.m_name;
         m_fn.m_decl = m_source.m_decl;
         m_fn.m_is_instance = m_source.m_is_instance;
+        m_fn.m_is_private_copy = m_source.m_is_private_copy;
         m_fn.m_is_lambda = m_source.m_is_lambda;
         m_fn.m_param_count = m_source.m_param_count;
         m_fn.m_ctor_self = m_source.m_ctor_self;
@@ -489,6 +490,20 @@ private:
     // ---- async ---------------------------------------------------------------------------------
 
     std::vector<BlockId> m_resume;   ///< m_resume[k - 1]: where the poll goes on when the state is k
+    std::vector<BlockId> m_cancel;   ///< m_cancel[k]: what dropping the frame in state k runs (0: before the first poll)
+
+    static constexpr uint32_t CANCELLING = 0x80000000u;   ///< set in the state by the frame's drop function, which then polls once
+
+    /// A cancel path: the drops, then the frame is finished.
+    BlockId cancel_block(const std::vector<HirStmt>& drops, SourceSpan span) {
+        const BlockId saved = m_cur;
+        const BlockId block = new_block();
+        m_cur = block;
+        lower_block(drops);
+        leave_poll(0xFFFFFFFFu, true, std::nullopt, span);
+        m_cur = saved;
+        return block;
+    }
 
     [[nodiscard]] Operand state_value(uint32_t state) const {
         Operand operand;
@@ -544,9 +559,13 @@ private:
         terminate(std::move(pick));
         m_cur = pending;
         m_resume.push_back(poll);
+        m_cancel.push_back(cancel_block(e.m_cancel, e.m_span));
         leave_poll(static_cast<uint32_t>(m_resume.size()), true, std::nullopt, e.m_span);
         m_cur = ready;
-        if (m_hir.m_types.get(e.m_type).m_kind == hir::TypeKind::Void) return unit(e.m_type);
+        if (m_hir.m_types.get(e.m_type).m_kind == hir::TypeKind::Void) {
+            lower_block(e.m_finish);
+            return unit(e.m_type);
+        }
         Place payload = result.m_place;
         Projection projection;
         projection.m_kind = ProjectionKind::Payload;
@@ -554,24 +573,30 @@ private:
         projection.m_variant = e.m_index;
         projection.m_index = 0;
         payload.m_projections.push_back(projection);
-        return spill(read(std::move(payload)), e.m_span);
+        const Operand value = spill(read(std::move(payload)), e.m_span);
+        lower_block(e.m_finish);   // the future is done: drop what is left of it
+        return value;
     }
 
     /// Block 0 of a poll: state 0 starts the body, state k goes on after the k-th suspension, anything else (finished) traps.
     void build_dispatch(BlockId dispatch, BlockId start) {
         m_cur = dispatch;
         const TypeId bool_type = m_source.m_bool;
+        m_cancel.insert(m_cancel.begin(), cancel_block(m_source.m_cancel_start, {}));
         for (uint32_t state = 0; state <= m_resume.size(); ++state) {
-            Rvalue test;
-            test.m_kind = RvalueKind::Binary;
-            test.m_type = bool_type;
-            test.m_op = TokenKind::EqualEqual;
-            test.m_operands.push_back(read(local_place(m_fn.m_state)));
-            test.m_operands.push_back(state_value(state));
-            const Operand is_state = spill_rvalue(std::move(test), {});
-            const BlockId next = new_block();
-            branch(is_state, state == 0 ? start : m_resume[state - 1], next, {});
-            m_cur = next;
+            for (const bool cancelling : {false, true}) {
+                Rvalue test;
+                test.m_kind = RvalueKind::Binary;
+                test.m_type = bool_type;
+                test.m_op = TokenKind::EqualEqual;
+                test.m_operands.push_back(read(local_place(m_fn.m_state)));
+                test.m_operands.push_back(state_value(cancelling ? state | CANCELLING : state));
+                const Operand is_state = spill_rvalue(std::move(test), {});
+                const BlockId next = new_block();
+                const BlockId target = cancelling ? m_cancel[state] : state == 0 ? start : m_resume[state - 1];
+                branch(is_state, target, next, {});
+                m_cur = next;
+            }
         }
         Terminator finished;
         finished.m_kind = TerminatorKind::Unreachable;

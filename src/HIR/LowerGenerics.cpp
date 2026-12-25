@@ -848,7 +848,9 @@ void Lowerer::infer_from_bounds(const std::vector<GenericParam>& params, Binding
             continue;
         }
         const ClassInfo* info = type.m_kind == TypeKind::Named ? m_module.find_class(type) : nullptr;
-        if (info == nullptr || info->m_decl == nullptr || !info->m_decl->m_type_params.empty()) continue;   // generic classes: not yet
+        if (info == nullptr || info->m_decl == nullptr) continue;
+        Bindings class_bindings;   // an instance (`Join2<A, B>`): its own arguments, for the interface's spelling
+        for (size_t k = 0; k < info->m_decl->m_type_params.size() && k < info->m_args.size(); ++k) class_bindings[info->m_decl->m_type_params[k].m_name] = info->m_args[k];
         for (const TypeNode* promised : info->m_decl->m_interfaces) {
             if (promised == nullptr || promised->m_kind != TypeNodeKind::Path || promised->m_path.empty() || promised->m_path.back() != interface ||
                 promised->m_generic_args.size() != constraint->m_generic_args.size()) {
@@ -859,6 +861,7 @@ void Lowerer::infer_from_bounds(const std::vector<GenericParam>& params, Binding
                 TypeId argument = NO_TYPE;
                 {
                     const ContextScope context(*this, info->m_decl);   // the class's own spelling of the interface's arguments
+                    const SubstScope scope(*this, class_bindings);
                     argument = lower_type(promised->m_generic_args[k].m_type);
                 }
                 infer(constraint->m_generic_args[k].m_type, argument, bound, generics);

@@ -242,6 +242,13 @@ std::unique_ptr<CheckedModule> check_module_group(const fool::ModuleGraphPass1& 
     checker.set_strict_names(true);
     checker.set_strict_types(true);
     checker.set_warn_shadow(options.m_warn_shadow);
+    {
+        // the `[checks]` of the package this module belongs to (its own code only), then the command line over them
+        fool::CheckLevels checks;
+        if (!node.m_files.empty()) checks = graph.manifest_for(graph.project_dir_of(node.m_files.front().m_path.parent_path())).m_checks;
+        checks.add(options.m_checks);
+        checker.set_checks(std::move(checks));
+    }
     if (checker.check_module() && options.m_check_borrow) fool::BorrowCheckerPass(*table, diag).check_module();
     if (options.m_dump_calls && !diag.has_errors()) {
         std::cout << "module " << fool::StringInterner::get().resolve(node.m_name) << ":\n";
@@ -332,6 +339,7 @@ void check_single_file(const fs::path& path, const std::string& source, const fo
 
     fool::TypeCheckerPass2 checker(pass0, diag);
     checker.set_warn_shadow(options.m_warn_shadow);
+    checker.set_checks(options.m_checks);
     if (checker.check_module() && options.m_check_borrow) fool::BorrowCheckerPass(pass0, diag).check_module();
     if (options.m_dump_calls && !diag.has_errors()) dump_resolved_calls(checker);
     if (options.m_dump_types && !diag.has_errors()) dump_expression_types(checker);

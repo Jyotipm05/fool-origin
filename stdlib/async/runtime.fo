@@ -1,7 +1,64 @@
 // The simplest runtime: `blockOn` runs one future on the current thread until it is ready (design-async.md 3.1). Its waker only
-// records that the task was woken; with nothing to wait on (no reactor yet) it polls again at once.
+// records that the task was woken. Timers are kept by the runtime: a waiting `sleep` tells it how long, and when nothing was woken
+// the thread sleeps until the nearest deadline (no reactor for I/O yet).
 
 #import future;
+#import @std:time;
 
 /// Runs `future` to its end on this thread and gives its value: the bridge from ordinary code into async code.
 pub fn blockOn<T, F: Future<T>>(future: F) -> T;
+
+/// Waits for `d` without blocking the thread: other futures (the other side of a `join`) go on meanwhile.
+pub async fn sleep(d: Duration);
+
+/// A future that is ready at `deadline`; `sleep` awaits one.
+pub class Timer: Future<bool> {
+    deadline: Instant;
+    pub static fn after(d: Duration) -> Timer;
+    pub fn poll(this &self, cx: &Context) -> Poll<bool>;
+}
+
+/// Both futures at once, in the frame of the task that awaits it: ready with both values once both are ready.
+pub fn join<TA, TB, A: Future<TA>, B: Future<TB>>(a: A, b: B) -> Join2<A, B, TA, TB>;
+
+pub class Join2<A: Future<TA>, B: Future<TB>, TA, TB>: Future<(TA, TB)> {
+    pub a: A;
+    pub b: B;
+    pub ra: Poll<TA>;
+    pub rb: Poll<TB>;
+    pub fn poll(this &self, cx: &Context) -> Poll<(TA, TB)>;
+}
+
+/// One spawned task, as the runtime keeps it: the task's own type is behind `cell`, reached through the functions of its `TaskCell`.
+pub struct TaskHeader {
+    pub next: *TaskHeader;
+    pub cell: *u8;
+    pub step: fn(*u8, &Context) -> bool;   // polls the task once: true when it finished
+    pub cancel: fn(*u8);                   // drops the future of a task that did not finish
+    pub free: fn(*u8);                     // drops a result nobody took and frees the cell
+    pub finished: bool;
+    pub detached: bool;                    // its JoinHandle was dropped
+}
+
+/// A spawned task's future and, once it is done, its value.
+pub class TaskCell<T, F: Future<T>> {
+    pub future: F;
+    pub result: Poll<T>;
+    pub static fn step(cell: *u8, cx: &Context) -> bool;
+    pub static fn cancel(cell: *u8);
+    pub static fn free(cell: *u8);
+    pub static fn take(cell: *u8) -> Poll<T>;
+}
+
+/// The value of a spawned task: awaiting it gives the task's value. Dropping it detaches the task, which still runs to its end.
+pub class JoinHandle<T>: Future<T> {
+    task: *TaskHeader;
+    take: fn(*u8) -> Poll<T>;
+    pub ctor of(this &out self, task: *TaskHeader, take: fn(*u8) -> Poll<T>);
+    pub fn poll(this &self, cx: &Context) -> Poll<T>;
+    dtor(this &self);
+}
+
+/// Runs `future` as a task of its own on this thread, beside the one that spawned it (inside `blockOn`). The tasks that have not
+/// finished when `blockOn` returns are cancelled: their futures are dropped.
+pub fn spawnLocal<T, F: Future<T>>(future: F) -> JoinHandle<T>;

@@ -1,6 +1,8 @@
 # Async in Fool: design plan
 
 Status: **building** (started 2026-12-25 with the defaults below; the open decisions in section 10 can still change names).
+Built so far: async fns and `await`, cancellation by drop, `blockOn`, `join`, `sleep`, `spawnLocal` / `JoinHandle`, and the
+spawn-borrow check with its levels (6.1, 6.3). Not yet: `scope` (6.2), per-task wakers, the reactor and the thread pool.
 Workarounds for the checks described here are collected in [workarounds.md](workarounds.md).
 
 ## 1. Goals

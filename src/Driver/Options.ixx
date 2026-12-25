@@ -19,6 +19,7 @@ module;
 
 export module fool.driver.options;
 
+import fool.diagnostics;
 import fool.sema;
 import fool.llvm;
 import fool.bmi;
@@ -51,6 +52,7 @@ struct Options {
     bool m_check_borrow{false};
     bool m_prelude{false};                 ///< `--prelude`: every file outside std imports `* from @std:prelude`
     bool m_warn_shadow{false};
+    fool::CheckLevels m_checks;   ///< `--check-level`, `--unchecked`, `--show-unchecked` (over the project's `[checks]`)
     bool m_werror{false};
     bool m_dump_calls{false};
     bool m_dump_types{false};

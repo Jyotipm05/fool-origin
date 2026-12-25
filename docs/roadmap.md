@@ -482,8 +482,12 @@ follow later, since the self-hosted compiler is built on enums and `match`, not 
   **Started 2026-12-25:** the core (`Future<T>`, `Poll<T>`, `Context`, `Waker`), the checker (future types, `await` placement and
   typing, an unused future is an error), the state machine (locals in the frame, a state dispatch, `Poll::Ready` on return, frames
   nested inline), `blockOn`, and inferring `T` from a bound `F: Future<T>` (`tests/run/async_basics`, `tests/negative/async_errors`).
-  Next: drop per state (cancellation), the local runtime (`spawnLocal`, `JoinHandle`, `join`, timers and `sleep`), the spawn-borrow
-  check, frames of other modules in the BMI, then the IOCP reactor.
+  **Then (same day):** cancellation (dropping a frame drops what it holds in its state: `<fn>#drop`), the local runtime (`join`,
+  `sleep` with timers kept by `blockOn`, `spawnLocal` and `JoinHandle`, cancelling unfinished tasks), async fns of other modules
+  compiled as private copies in each caller's module (instead of frame layouts in the BMI), a generic class's static function as
+  a value (`Holder<T>::run`), and the spawn-borrow check with `--check-level`, `--unchecked`, `--show-unchecked` and `[checks]`
+  (`tests/run/async_cancel`, `tests/run/async_runtime`, `tests/negative/spawn_borrow`). Next: `scope`, per-task wakers, async
+  methods and lambdas, then the IOCP reactor and the thread pool.
 - **P2** HIR for reflection intrinsics, and generic functions used as values.
 - **P2** Dynamic linking: `--shared`, `[link] kind = "shared"`, `@export` with a C ABI, loading libraries at run time.
 - **P3** Hot reloading on top of dynamic linking.
