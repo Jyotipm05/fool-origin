@@ -11,6 +11,7 @@
 module;
 
 #include <algorithm>
+#include <functional>
 #include <atomic>
 #include <cstdint>
 #include <cstdlib>
@@ -116,26 +117,16 @@ std::string resolve_clang(const Options& options) {
 
 /// Runs a command (the first argument is the program) and returns its exit status, or nullopt with `error` set when it could not be
 /// started or an argument cannot be passed.
-std::optional<int> run_command(const std::vector<std::string>& arguments, std::string& error) {
-#ifdef _WIN32
-    // Started directly, without cmd.exe, which would expand `%VAR%` in a path and cannot quote one that ends in '\'.
-    const fool::platform::ProcessResult run = fool::platform::run_process(arguments, {}, {}, {});
+std::optional<int> run_command(const std::vector<std::string>& arguments, std::string& error, const fs::path& cwd = {}) {
+    // Started directly, without a shell (cmd.exe would expand `%VAR%` in a path and cannot quote one that ends in '\').
+    // CLANG_SPAWN_CC1=0: the clang driver compiles in its own process instead of starting a second one per input file
+    // (some builds of clang, such as the Windows one, start one by default).
+    const fool::platform::ProcessResult run = fool::platform::run_process(arguments, cwd, {{"CLANG_SPAWN_CC1", "0"}}, {}, {});
     if (!run.m_started) {
         error = run.m_error;
         return std::nullopt;
     }
     return run.m_status;
-#else
-    std::string command;
-    for (const std::string& argument : arguments) {
-        if (!command.empty()) command += " ";
-        if (!fool::quote_argument(argument, command)) {
-            error = "the argument '" + argument + "' cannot be passed to clang (it contains a line break)";
-            return std::nullopt;
-        }
-    }
-    return std::system(command.c_str());
-#endif
 }
 
 /// Whether lld, which ThinLTO links with, is beside `clang` or on the PATH.
@@ -210,30 +201,56 @@ std::vector<fs::path> compile_modules(const Options& options, const std::string&
             temporary.push_back(objects[i]);
         }
     }
-    unsigned jobs = options.m_jobs != 0 ? options.m_jobs : std::max(1u, std::thread::hardware_concurrency());
+    // The modules to compile go into one chunk per job, balanced by the size of their IR (largest first, each into the
+    // lightest chunk), and each chunk is one clang run over all of its files: starting clang and setting it up costs about as
+    // much as compiling a small module, and a program has many small modules.
+    const unsigned jobs = options.m_jobs != 0 ? options.m_jobs : std::max(1u, std::thread::hardware_concurrency());
+    std::vector<size_t> pending;
+    for (size_t i = 0; i < modules.size(); ++i) {
+        if (!cached[i]) pending.push_back(i);
+    }
+    std::ranges::stable_sort(pending, std::ranges::greater{}, [&](size_t i) { return modules[i].m_result.m_ir.size(); });
+    std::vector<std::vector<size_t>> chunks(std::min<size_t>(jobs, pending.size()));
+    std::vector<size_t> load(chunks.size(), 0);
+    for (const size_t i : pending) {
+        const size_t lightest = static_cast<size_t>(std::ranges::min_element(load) - load.begin());
+        chunks[lightest].push_back(i);
+        load[lightest] += modules[i].m_result.m_ir.size() + 4096;   // a small module still costs its own setup
+    }
+    std::string program = clang;
+    if (fs::path(clang).has_parent_path()) program = fs::absolute(clang).string();   // the runs start in their own folders
     std::atomic<size_t> next{0};
     std::atomic<bool> failed{false};
     std::mutex report_mutex;
     std::string failure;
     auto worker = [&] {
-        for (size_t i = next++; i < modules.size() && !failed; i = next++) {
-            if (cached[i]) continue;
-            // Written under a temporary name and renamed, so that a build that is killed never leaves a half object in the cache.
-            const fs::path partial = fs::path(objects[i]).concat(".part" + std::to_string(i));
-            std::vector<std::string> arguments{clang};
-            arguments.insert(arguments.end(), flags.begin(), flags.end());
-            arguments.insert(arguments.end(), {"-Wno-override-module", "-c", "-x", "ir", ll_paths[i].string(), "-o", partial.string()});
-            std::string error;
-            const std::optional<int> status = run_command(arguments, error);
+        for (size_t c = next++; c < chunks.size() && !failed; c = next++) {
+            // clang writes `<input stem>.o` for each input into the folder it runs in: a fresh folder per chunk, and every object
+            // is then renamed into place, so a build that is killed never leaves a half object in the cache.
             std::error_code ignored;
+            const fs::path folder = fs::absolute(ll_paths[chunks[c].front()]).concat(".chunk");
+            fs::remove_all(folder, ignored);
+            fs::create_directories(folder, ignored);
+            std::vector<std::string> arguments{program};
+            arguments.insert(arguments.end(), flags.begin(), flags.end());
+            arguments.insert(arguments.end(), {"-Wno-override-module", "-c", "-x", "ir"});
+            for (const size_t i : chunks[c]) arguments.push_back(fs::absolute(ll_paths[i]).string());
+            std::string error;
+            const std::optional<int> status = run_command(arguments, error, folder);
             if (status && *status == 0) {
-                fs::rename(partial, objects[i], ignored);   // fails harmlessly when a module with the same IR got there first
-                if (fs::exists(objects[i], ignored)) continue;
-                error = "cannot write '" + objects[i].string() + "'";
+                for (const size_t i : chunks[c]) {
+                    const fs::path made = folder / fs::path(ll_paths[i]).filename().replace_extension(".o");
+                    fs::rename(made, objects[i], ignored);   // fails harmlessly when a module with the same IR got there first
+                    if (!fs::exists(objects[i], ignored)) {
+                        error = "cannot write '" + objects[i].string() + "'";
+                        break;
+                    }
+                }
             } else if (status) {
                 error = "'" + clang + "' failed (status " + std::to_string(*status) + ")";
             }
-            fs::remove(partial, ignored);
+            fs::remove_all(folder, ignored);
+            if (error.empty()) continue;
             std::lock_guard lock(report_mutex);
             failed = true;
             if (failure.empty()) failure = error;
@@ -241,8 +258,7 @@ std::vector<fs::path> compile_modules(const Options& options, const std::string&
         }
     };
     std::vector<std::thread> threads;
-    const size_t count = std::min<size_t>(jobs, modules.size());
-    for (size_t t = 1; t < count; ++t) threads.emplace_back(worker);
+    for (size_t t = 1; t < chunks.size(); ++t) threads.emplace_back(worker);
     worker();
     for (std::thread& thread : threads) thread.join();
     if (failed) {
