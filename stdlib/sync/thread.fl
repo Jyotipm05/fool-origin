@@ -1,4 +1,5 @@
 #import @std:core;
+#import @std:sync:sys:ffi;
 
 impl Thread {
     ctor start(entry: @extern("C") fn(*u8), arg: *u8) {
@@ -17,6 +18,9 @@ impl Thread {
         if self.handle != 0 { detach_thread(self.handle); }
     }
 }
+
+fn waitOnAddress(address: *Atomic<u32>, expected: u32) { ffi::platform_wait(address, expected); }
+fn wakeAddress(address: *Atomic<u32>, count: i32) { ffi::platform_wake(address, count); }
 
 // The first Fool code of a new thread: takes its start, frees it, runs it.
 fn run_start(start: *ThreadStart) {

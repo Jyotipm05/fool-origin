@@ -77,6 +77,7 @@ struct ImportedModule {
     [[nodiscard]] bool hides(SymbolID name) const { return m_hidden.contains(name) && !m_aliases.contains(name); }
     /// (Types and `::` paths are renamed by the parser, which reports a hidden name; functions and globals are hidden here.)
     [[nodiscard]] SymbolID original_of(SymbolID name) const {
+        if (m_aliases.empty()) return name;   // nearly every import renames nothing
         const auto found = m_aliases.find(name);
         return found == m_aliases.end() ? name : found->second;
     }
@@ -107,6 +108,16 @@ class SymbolTablePass0 {
     std::vector<ImportedModule> m_imports;     ///< one per resolved `#import` target
     std::vector<ImportedModule> m_views;       ///< what is visible: the imports plus what they re-export
     std::vector<ImportedModule> m_exports;     ///< what importers of this module see through its `pub #import`s
+    /// Answers of the lookups through m_views (find_class and the like, table_of), which run thousands of times while a module is
+    /// checked and each scan every view. An answer stays right while m_views and every table's declarations stay as they were:
+    /// the cache is dropped when m_views grows or any table registers a declaration (s_generation moves).
+    /// Assumes one thread checks (s_generation is a plain counter, the cache is mutable state of a const table; foolc's threads
+    /// only run clang) and that a view is not changed after it is pushed: add_import, compose and apply_uses fill in m_only,
+    /// m_aliases and m_hidden on a local copy before the push_back.
+    mutable std::unordered_map<std::uint64_t, const void*> m_view_cache;
+    mutable size_t m_view_cache_views{0};
+    mutable std::uint64_t m_view_cache_generation{0};
+    static inline std::uint64_t s_generation = 1;   ///< moves whenever any table registers a declaration or an import (one thread checks)
     std::unordered_map<SymbolID, std::vector<FunctionDeclNode*>> m_functions; ///< Free functions by name
     std::unordered_map<SymbolID, std::vector<FunctionDeclNode*>> m_methods;   ///< `Owner::name` and class-body methods, keyed by owner
     std::unordered_map<SymbolID, ClassDeclNode*> m_classes;
@@ -260,6 +271,13 @@ public:
     [[nodiscard]] DiagnosticEngine& diagnostics() const { return m_diag; }
 
 private:
+    /// The cached answer of a lookup through the views (`kind` tells the lookups apart), or nullptr when there is none yet.
+    [[nodiscard]] const SymbolTablePass0* table_of_uncached(SymbolID module) const;
+    [[nodiscard]] const void* const* view_cache_find(std::uint32_t kind, SymbolID name) const;
+    void view_cache_store(std::uint32_t kind, SymbolID name, const void* answer) const;
+    /// `name` in the `map` of the imported tables, as the views admit it (find_class without the module's own declarations).
+    template <class Map>
+    [[nodiscard]] typename Map::mapped_type find_in_views(Map SymbolTablePass0::* map, std::uint32_t kind, SymbolID name) const;
     bool evaluate_target_attributes(const DeclNode* decl);
     void collect_one(DeclNode* decl, SymbolID section);
     void register_declaration(DeclNode* decl);

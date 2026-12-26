@@ -20,7 +20,8 @@ pub class AsyncFile {
     dtor(this &self);
 }
 
-/// What an operation did: the bytes moved (-1 on an error) and the buffer, given back.
+/// What an operation did: the bytes moved (-1 on an error) and the buffer, given back. An accept (async:net) gives the new socket
+/// in `bytes`.
 pub class IoResult {
     pub bytes: i64;
     pub buf: Vec<u8>;

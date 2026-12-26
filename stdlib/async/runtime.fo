@@ -1,13 +1,44 @@
-// The local runtime: `blockOn` runs a future, and the tasks it spawns, on the current thread (design-async.md 3.1). Each task has
-// its own waker, and a round polls only what was woken: a finished task wakes the one awaiting its handle, an expired timer the one
-// waiting on it. When nothing is woken the thread sleeps until the nearest timer; with no timer either, everything is polled again
-// (a future may return Pending without waking anyone: an extra poll is allowed). No reactor for I/O yet.
+// The runtime: `blockOn` runs a future, and the tasks it spawns with spawnLocal, on the current thread (design-async.md 3.1); `spawn`
+// runs a task on a pool of worker threads, started with the first spawn and stopped when blockOn returns (3.2). Each task has its
+// own waker, and a round polls only what was woken: a finished task wakes the one awaiting its handle, an expired timer the one
+// waiting on it. When nothing is woken the thread of blockOn waits in the reactor (I/O completions, wake-ups from other threads)
+// or sleeps until the nearest timer; with nothing that could wake anyone, everything is polled again (a future may return Pending
+// without waking anyone: an extra poll is allowed).
+//
+// While the pool runs, the runtime's lists (timers, queues, I/O in flight) are shared between threads and guarded by one lock that
+// a thread may take again (lockRuntime); without a pool the lock costs a test of a flag. Task headers are recycled, not freed, while
+// the pool runs: a waker that comes late finds a finished task (or another task, which then gets one extra poll) instead of freed
+// memory.
 
 #import future;
 #import @std:time;
+#import @std:sync:thread;
 
-/// Runs `future` to its end on this thread and gives its value: the bridge from ordinary code into async code.
+/// Runs `future` to its end on this thread and gives its value: the bridge from ordinary code into async code. Not to be called
+/// from inside a task.
 pub fn blockOn<T, F: Future<T>>(future: F) -> T;
+
+/// How the thread pool is set up.
+pub struct PoolConfig {
+    pub workers: u32;   // worker threads; 0: one per logical processor
+}
+
+/// `PoolRuntime::create(PoolConfig { .workers = 8 }).blockOn(serve())`: blockOn with a pool of a chosen size for `spawn`.
+pub class PoolRuntime {
+    workers: u32;
+    pub static fn create(config: PoolConfig) -> PoolRuntime;
+    pub fn blockOn<T, F: Future<T>>(this &const self, future: F) -> T;
+}
+
+/// Runs `future` as a task on the thread pool: each poll may happen on any worker. What the task holds must be Sendable (checked,
+/// as 'sendable': no references, raw pointers or Rc-like values in its arguments and locals). Inside blockOn only; the tasks that
+/// have not finished when blockOn returns are cancelled.
+pub fn spawn<T, F: Future<T>>(future: F) -> JoinHandle<T>;
+
+/// The runtime's lock, for the runtime's own parts (async:io, async:blocking, async:net, async:sync): taken around what the thread
+/// of blockOn and the workers both touch. A thread may take it again while it holds it; it does nothing while no pool runs.
+pub fn lockRuntime();
+pub fn unlockRuntime();
 
 /// Waits for `d` without blocking the thread: other futures (the other side of a `join`) go on meanwhile.
 pub async fn sleep(d: Duration);
@@ -55,6 +86,9 @@ pub struct TaskHeader {
     pub linked: bool;                      // still in the runtime's list (freed once out of the list and the queue, with no handle)
     pub joiner: Waker;                     // the task awaiting its handle (when has_joiner)
     pub has_joiner: bool;
+    pub pool: bool;                        // a task of the pool (spawn), polled by the workers
+    pub running: bool;                     // being polled now (a pool task woken meanwhile is queued again after the poll)
+    pub aborted: bool;                     // aborted during its poll: cancelled once the poll ends
 }
 
 /// A spawned task's future and, once it is done, its value.
@@ -149,7 +183,48 @@ pub class IoState {
     pub orphan: bool;      // its future was dropped while in flight: the reactor frees it when the system lets go of it
     pub bytes: u32;
     pub error: u32;
+    pub kind: u32;         // IO_FILE, or one of the socket operations (async:net)
+    pub extra: i64;        // the socket an accept made (closed with the state when nobody took it)
+    pub attempt: fn(*IoState) -> bool;   // a socket operation where the system reports readiness: tries it; true once done
+    pub reg: *SocketReg;   // the socket's registration with the reactor (readiness systems), or null
+    pub next_wait: *IoState;   // the next operation waiting on the same side of the socket
 }
+
+pub const IO_FILE: u32 = 0;
+pub const IO_RECV: u32 = 1;
+pub const IO_SEND: u32 = 2;
+pub const IO_ACCEPT: u32 = 3;
+pub const IO_CONNECT: u32 = 4;
+
+/// A socket known to the reactor on systems that report readiness (epoll, kqueue): the operation waiting to read (receive, accept)
+/// and the one waiting to write (send, connect). Made by registerSocket, freed by the reactor after unregisterSocket.
+pub class SocketReg {
+    pub fd: i64;
+    pub read: *IoState;     // the operations waiting for the socket to be readable, oldest first (linked by next_wait)
+    pub write: *IoState;    // and writable
+    pub next: *SocketReg;   // in the list of registrations to free
+    pub ops: u32;           // the operations whose state names this registration: it is freed once closed and this is 0
+    pub closed: bool;       // the socket was closed: an operation started now ends with EBADF
+}
+
+/// Registers a socket with the reactor (on Windows: with its completion port; the result is then null).
+pub fn registerSocket(fd: i64) -> *SocketReg;
+/// The socket is about to be closed: its registration is freed at the reactor's next wait, when no event can name it any more.
+pub fn unregisterSocket(reg: *SocketReg);
+/// Waits for the socket of `state` to be readable (`write` false) or writable, then calls its attempt again (under the lock).
+pub fn waitReady(state: *IoState, write: bool);
+/// Closes a socket: closesocket on Windows, close elsewhere.
+pub fn closeSocket(fd: i64);
+/// An attempt for operations that have none (files).
+pub fn noAttempt(state: *IoState) -> bool;
+/// Starts a socket operation (under the lock): its attempt runs now; when it is not done, it waits for readiness (epoll, kqueue)
+/// or for its completion (Windows: the attempt started an overlapped operation).
+pub fn startSocketOp(state: *IoState);
+/// A socket operation whose future was dropped (orphan) while it waited for readiness: out of its registration, and freed.
+pub fn cancelWait(state: *IoState);
+/// An operation's state naming `reg` was made / freed: a closed registration is freed once no operation names it.
+pub fn socketOpMade(reg: *SocketReg);
+pub fn socketOpEnded(reg: *SocketReg);
 
 /// The reactor's completion port (Windows), made on first use; null where the system has none (the POSIX fallback).
 pub fn reactorPort() -> *u8;
@@ -182,6 +257,10 @@ pub fn startJob(job: *JobHeader);
 // The system part (runtime@windows.fl, runtime@epoll.fl, runtime@kqueue.fl): wait up to `timeout_ns` (-1: until something completes) for completions
 // and wake their futures; true when one completed.
 fn reactor_wait(timeout_ns: i64) -> bool;
+// Under the lock: a closed registration no operation names any more is freed at the next wait (readiness systems).
+fn retire_reg(reg: *SocketReg);
+// Under the lock: removes `state` from a list of waiting operations; the new head.
+fn unlink_waiter(head: *IoState, state: *IoState) -> *IoState;
 // The reactor's wake-up from another thread (a finished blocking job): prepare_wake makes it, on the thread of blockOn, before
 // the first job starts; wake_reactor ends a wait from any thread. reactor_wait calls drain_jobs.
 fn prepare_wake();

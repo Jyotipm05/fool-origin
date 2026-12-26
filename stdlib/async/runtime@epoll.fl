@@ -5,7 +5,9 @@
 // The reactor on Linux: blockOn waits in epoll, and file reads and writes go through an io_uring whose fd sits in the epoll set (a
 // regular file is always "ready" to epoll, so only io_uring makes its I/O asynchronous). Operations are queued as they start and
 // handed to the kernel together, with one io_uring_enter, when blockOn next waits. Where io_uring is missing or blocked (kernels
-// before 5.6, seccomp in containers), queueIo says no and async:io does each operation at once on its first poll.
+// before 5.6, seccomp in containers), queueIo says no and async:io does each operation at once on its first poll. Sockets do not use
+// the ring: each is registered once, edge-triggered, for reading and writing, and an operation that would block waits in its
+// registration (SocketReg) until epoll reports the socket ready, then is tried again.
 
 @target(os = "posix")
 @extern("C", link_name = "syscall")
@@ -191,9 +193,16 @@ fn push_entry() {
 }
 
 fn queueIo(state: *IoState) -> bool {
-    if !setup_ring() { return false; }
+    lockRuntime();   // workers queue too; the thread of blockOn submits
+    if !setup_ring() {
+        unlockRuntime();
+        return false;
+    }
     const entry = next_entry();
-    if entry == 0 as *u64 { return false; }   // the kernel holds a full ring: done at once instead
+    if entry == 0 as *u64 {   // the kernel holds a full ring: done at once instead
+        unlockRuntime();
+        return false;
+    }
     var op = OP_READ;
     if (*state).write { op = OP_WRITE; }
     entry[0] = op | ((((*state).handle as i32) as u32 as u64) << 32);   // opcode, flags, ioprio, then the fd
@@ -203,16 +212,102 @@ fn queueIo(state: *IoState) -> bool {
     entry[4] = @reinterpret_cast<usize>(state) as u64;                 // user_data: the operation
     push_entry();
     ioStarted();
+    kick_driver();   // a wait in progress would not submit it
+    unlockRuntime();
     return true;
 }
 
 fn cancelQueuedIo(state: *IoState) {
-    if RING_FD < 0 { return; }
-    const entry = next_entry();
-    if entry == 0 as *u64 { return; }   // it completes on its own; the buffer is freed then
-    entry[0] = OP_ASYNC_CANCEL | ((-1 as i32) as u32 as u64 << 32);
-    entry[2] = @reinterpret_cast<usize>(state) as u64;   // the user_data of the operation to cancel; this entry's own is 0
-    push_entry();
+    lockRuntime();
+    if RING_FD >= 0 {
+        const entry = next_entry();
+        if entry != 0 as *u64 {   // else it completes on its own; the buffer is freed then
+            entry[0] = OP_ASYNC_CANCEL | ((-1 as i32) as u32 as u64 << 32);
+            entry[2] = @reinterpret_cast<usize>(state) as u64;   // the user_data of the operation to cancel; this entry's own is 0
+            push_entry();
+            kick_driver();
+        }
+    }
+    unlockRuntime();
+}
+
+// --- sockets ---
+
+var DEAD_REGS: *SocketReg = 0 as *SocketReg;   // unregistered, freed at the next wait (no event of a later wait can name them)
+
+fn registerSocket(fd: i64) -> *SocketReg {
+    lockRuntime();
+    setup_epoll();
+    const reg = Heap<SocketReg>::allocate(1);
+    @ptr_write(reg, SocketReg { .fd = fd, .read = 0 as *IoState, .write = 0 as *IoState, .next = 0 as *SocketReg, .ops = 0, .closed = false });
+    var event = Heap<u64>::allocate(2);
+    event[0] = 0;
+    event[1] = 0;
+    *@reinterpret_cast<*u32>(event) = 0x80002005;   // EPOLLIN | EPOLLOUT | EPOLLRDHUP | EPOLLET
+    *@reinterpret_cast<*u64>(@reinterpret_cast<*u8>(event) + EPOLL_DATA) = @reinterpret_cast<usize>(reg) as u64;
+    c_epoll_ctl(EPOLL, 1, fd as i32, @reinterpret_cast<*u8>(event));   // EPOLL_CTL_ADD
+    Heap<u64>::release(event);
+    unlockRuntime();
+    return reg;
+}
+
+fn unregisterSocket(reg: *SocketReg) {
+    if reg == 0 as *SocketReg { return; }
+    lockRuntime();
+    c_epoll_ctl(EPOLL, 2, (*reg).fd as i32, 0 as *u8);   // EPOLL_CTL_DEL
+    (*reg).closed = true;
+    var waiting = (*reg).read;   // what still waits on the socket ends with EBADF
+    (*reg).read = 0 as *IoState;
+    while waiting != 0 as *IoState {
+        const next = (*waiting).next_wait;
+        complete_io(waiting, 0, 9);
+        waiting = next;
+    }
+    waiting = (*reg).write;
+    (*reg).write = 0 as *IoState;
+    while waiting != 0 as *IoState {
+        const next = (*waiting).next_wait;
+        complete_io(waiting, 0, 9);
+        waiting = next;
+    }
+    // operations that still name it (not yet polled, or not yet freed) keep it alive: the last one retires it
+    if (*reg).ops == 0 { retire_reg(reg); }
+    unlockRuntime();
+}
+
+fn retire_reg(reg: *SocketReg) {
+    (*reg).next = DEAD_REGS;
+    DEAD_REGS = reg;
+}
+
+// Under the lock (the operation was just tried and would block).
+// Several operations may wait on one side (two reads of one socket): they queue, and are tried oldest first.
+fn waitReady(state: *IoState, write: bool) {
+    const reg = (*state).reg;
+    (*state).next_wait = 0 as *IoState;
+    var head = (*reg).read;
+    if write { head = (*reg).write; }
+    if head == 0 as *IoState {
+        if write { (*reg).write = state; } else { (*reg).read = state; }
+        return;
+    }
+    while (*head).next_wait != 0 as *IoState { head = (*head).next_wait; }
+    (*head).next_wait = state;
+}
+
+fn closeSocket(fd: i64) { c_close_fd(fd as i32); }
+
+// Under the lock: the operations waiting on one side are tried again, oldest first; each one done leaves the list and completes.
+fn retry_waiting(reg: *SocketReg, write: bool) {
+    while true {
+        var state = (*reg).read;
+        if write { state = (*reg).write; }
+        if state == 0 as *IoState { return; }
+        const attempt = (*state).attempt;
+        if !attempt(state) { return; }   // not yet after all: the next edge comes (and the ones behind it wait too)
+        if write { (*reg).write = (*state).next_wait; } else { (*reg).read = (*state).next_wait; }
+        complete_io(state, (*state).bytes, (*state).error);
+    }
 }
 
 // Takes the completions that wait and wakes their futures; the count of operations completed.
@@ -246,27 +341,44 @@ fn reactor_wait(timeout_ns: i64) -> bool {
         return false;
     }
     var any = drain_jobs();
+    lockRuntime();
+    while DEAD_REGS != 0 as *SocketReg {
+        const next = (*DEAD_REGS).next;
+        Heap<SocketReg>::release(DEAD_REGS);
+        DEAD_REGS = next;
+    }
     if RING_FD >= 0 {
         submit_queued();
         if harvest() > 0 { any = true; }   // done while they were handed over (a cached read)
     }
-    if any || timeout_ns == 0 { return any; }
-    var ms: i32 = -1;
-    if timeout_ns > 0 {
+    unlockRuntime();
+    var ms: i32 = -1;   // looked at without waiting when something is ready already
+    if any || timeout_ns == 0 {
+        ms = 0;
+    } else if timeout_ns > 0 {
         const rounded = (timeout_ns + 999999) / 1000000;
         if rounded > 0x7FFFFFFF { ms = 0x7FFFFFFF; } else { ms = rounded as i32; }
     }
     const count = c_epoll_wait(EPOLL, EVENTS, BATCH, ms);
+    lockRuntime();
     var i: i32 = 0;
     while i < count {
-        const data = *@reinterpret_cast<*u64>(EVENTS + (i as usize) * EPOLL_EVENT + EPOLL_DATA);
+        const event = EVENTS + (i as usize) * EPOLL_EVENT;
+        const data = *@reinterpret_cast<*u64>(event + EPOLL_DATA);
         if data == 1 {   // the wake-up: reset it (drain_jobs takes the jobs below)
             var sink: u64 = 0;
             c_read_fd(WAKE_FD, @reinterpret_cast<*u8>(&sink), 8);
+        } else if data > 1 {   // a socket: what waits on the side that turned ready is tried again
+            const reg = @reinterpret_cast<*SocketReg>(data as usize);
+            const mask = *@reinterpret_cast<*u32>(event);
+            if (mask & 0x2019) != 0 { retry_waiting(reg, false); }    // IN, ERR, HUP, RDHUP
+            if (mask & 0x1C) != 0 { retry_waiting(reg, true); }     // OUT, ERR, HUP
+            any = true;
         }
         i = i + 1;
     }
     if RING_FD >= 0 && harvest() > 0 { any = true; }   // the ring's event (data 0) brought completions
+    unlockRuntime();
     if drain_jobs() { any = true; }
     return any;
 }

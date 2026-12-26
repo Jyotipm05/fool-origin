@@ -1,0 +1,269 @@
+#import @std:core;
+#import future;
+#import runtime;
+#import io;
+
+// Non-blocking BSD sockets: each attempt is the system call itself; EAGAIN (or EINPROGRESS for a connect) means "wait until the
+// reactor reports the socket ready, then try again".
+
+@target(os = "posix")
+@extern("C", link_name = "socket")
+fn c_socket(family: i32, kind: i32, protocol: i32) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "bind")
+fn c_bind(fd: i32, addr: *u8, len: u32) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "listen")
+fn c_listen(fd: i32, backlog: i32) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "accept")
+fn c_accept(fd: i32, addr: *u8, len: *u32) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "connect")
+fn c_connect(fd: i32, addr: *u8, len: u32) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "recv")
+fn c_recv(fd: i32, buf: *u8, len: usize, flags: i32) -> isize;
+
+@target(os = "posix")
+@extern("C", link_name = "send")
+fn c_send(fd: i32, buf: *u8, len: usize, flags: i32) -> isize;
+
+@target(os = "posix")
+@extern("C", link_name = "getsockname")
+fn c_getsockname(fd: i32, addr: *u8, len: *u32) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "getsockopt")
+fn c_getsockopt(fd: i32, level: i32, name: i32, value: *u8, len: *u32) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "setsockopt")
+fn c_setsockopt(fd: i32, level: i32, name: i32, value: *u8, len: u32) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "fcntl")
+fn c_fcntl(fd: i32, command: i32, ...) -> i32;   // variadic in C: Apple arm64 passes the value on the stack
+
+@target(os = "posix")
+@extern("C", link_name = "close")
+fn c_close_net(fd: i32) -> i32;
+
+@target(os = "linux")
+@extern("C", link_name = "__errno_location")
+fn c_errno_at() -> *i32;
+
+@target(os = "darwin")
+@extern("C", link_name = "__error")
+fn c_errno_at() -> *i32;
+
+@target(os = "freebsd")
+@extern("C", link_name = "__error")
+fn c_errno_at() -> *i32;
+
+// What differs between the systems: errno values, socket options, how a send avoids SIGPIPE, and struct sockaddr_in (BSDs start
+// it with a length byte).
+@target(os = "linux")
+const EAGAIN: i32 = 11;
+@target(os = "linux")
+const EINPROGRESS: i32 = 115;
+@target(os = "linux")
+const EALREADY: i32 = 114;
+@target(os = "linux")
+const EISCONN: i32 = 106;
+@target(os = "linux")
+const SOL_SOCKET: i32 = 1;
+@target(os = "linux")
+const SO_REUSEADDR: i32 = 2;
+@target(os = "linux")
+const SO_ERROR: i32 = 4;
+@target(os = "linux")
+const SO_NOSIGPIPE: i32 = 0;            // none: sends pass MSG_NOSIGNAL
+@target(os = "linux")
+const MSG_NOSIGNAL: i32 = 0x4000;
+@target(os = "linux")
+const O_NONBLOCK: i32 = 0x800;
+@target(os = "linux")
+const SOCKADDR_LEN_BYTE: bool = false;
+
+@target(os = "darwin")
+const EAGAIN: i32 = 35;
+@target(os = "darwin")
+const EINPROGRESS: i32 = 36;
+@target(os = "darwin")
+const EALREADY: i32 = 37;
+@target(os = "darwin")
+const EISCONN: i32 = 56;
+@target(os = "darwin")
+const SOL_SOCKET: i32 = 0xFFFF;
+@target(os = "darwin")
+const SO_REUSEADDR: i32 = 4;
+@target(os = "darwin")
+const SO_ERROR: i32 = 0x1007;
+@target(os = "darwin")
+const SO_NOSIGPIPE: i32 = 0x1022;
+@target(os = "darwin")
+const MSG_NOSIGNAL: i32 = 0;
+@target(os = "darwin")
+const O_NONBLOCK: i32 = 4;
+@target(os = "darwin")
+const SOCKADDR_LEN_BYTE: bool = true;
+
+@target(os = "freebsd")
+const EAGAIN: i32 = 35;
+@target(os = "freebsd")
+const EINPROGRESS: i32 = 36;
+@target(os = "freebsd")
+const EALREADY: i32 = 37;
+@target(os = "freebsd")
+const EISCONN: i32 = 56;
+@target(os = "freebsd")
+const SOL_SOCKET: i32 = 0xFFFF;
+@target(os = "freebsd")
+const SO_REUSEADDR: i32 = 4;
+@target(os = "freebsd")
+const SO_ERROR: i32 = 0x1007;
+@target(os = "freebsd")
+const SO_NOSIGPIPE: i32 = 0x0800;
+@target(os = "freebsd")
+const MSG_NOSIGNAL: i32 = 0x20000;
+@target(os = "freebsd")
+const O_NONBLOCK: i32 = 4;
+@target(os = "freebsd")
+const SOCKADDR_LEN_BYTE: bool = true;
+
+const F_GETFL: i32 = 3;
+const F_SETFL: i32 = 4;
+
+fn errno() -> i32 { return *c_errno_at(); }
+
+fn int_option(fd: i32, name: i32, value: i32) {
+    var v = value;
+    c_setsockopt(fd, SOL_SOCKET, name, @reinterpret_cast<*u8>(&v), 4);
+}
+
+// An errno for IoState::error: 38 means the end of a file there (Windows' code), so 38 (ENOTSOCK on macOS and the BSDs, ENOSYS
+// on Linux) is reported as EIO instead.
+fn posix_error(e: i32) -> u32 {
+    if e == 38 { return 5; }
+    return e as u32;
+}
+
+// Non-blocking, closed in child processes (F_SETFD 2, FD_CLOEXEC 1 on every POSIX system), and no SIGPIPE when the other side
+// is gone (where the system has the option).
+fn prepare_socket(fd: i32) {
+    c_fcntl(fd, F_SETFL, c_fcntl(fd, F_GETFL) | O_NONBLOCK);
+    c_fcntl(fd, 2, 1);
+    if SO_NOSIGPIPE != 0 { int_option(fd, SO_NOSIGPIPE, 1); }
+}
+
+fn new_socket() -> i64 {
+    const fd = c_socket(2, 1, 0);   // AF_INET, SOCK_STREAM
+    if fd < 0 { return -1; }
+    prepare_socket(fd);
+    return fd as i64;
+}
+
+fn sys_sockaddr(addr: SocketAddr) -> Vec<u8> {
+    var out: Vec<u8> = {};
+    out.resize(16, 0);
+    if SOCKADDR_LEN_BYTE {
+        out[0] = 16;                         // sin_len
+        out[1] = 2;                          // sin_family: AF_INET
+    } else {
+        out[0] = 2;                          // AF_INET, little-endian u16
+    }
+    out[2] = (addr.port >> 8) as u8;         // the port, big-endian
+    out[3] = (addr.port & 0xFF) as u8;
+    out[4] = (addr.ip >> 24) as u8;          // the address, big-endian
+    out[5] = ((addr.ip >> 16) & 0xFF) as u8;
+    out[6] = ((addr.ip >> 8) & 0xFF) as u8;
+    out[7] = (addr.ip & 0xFF) as u8;
+    return out;
+}
+
+fn sys_listen(addr: SocketAddr) -> i64 {
+    const fd = new_socket();
+    if fd == -1 { return -1; }
+    int_option(fd as i32, SO_REUSEADDR, 1);   // a port in TIME_WAIT can be bound again at once
+    var sa = sys_sockaddr(addr);
+    if c_bind(fd as i32, sa.asPtr(), 16) != 0 || c_listen(fd as i32, 4096) != 0 {
+        c_close_net(fd as i32);
+        return -1;
+    }
+    return fd;
+}
+
+fn sys_stream_socket() -> i64 { return new_socket(); }
+
+fn sys_local_port(handle: i64) -> u16 {
+    var sa: Vec<u8> = {};
+    sa.resize(16, 0);
+    var len: u32 = 16;
+    if c_getsockname(handle as i32, sa.asPtr(), &len) != 0 { return 0; }
+    return ((sa[2] as u16) << 8) | sa[3] as u16;
+}
+
+fn sys_accept_buffer() -> Vec<u8> {
+    var out: Vec<u8> = {};
+    return out;
+}
+
+fn sys_finish_accept(listener: i64, accepted: i64) {}
+fn sys_finish_connect(handle: i64) {}
+
+// A system call's result: done with `value` bytes (true), would block (false), or failed (true, with errno).
+fn settle(state: *IoState, value: isize) -> bool {
+    if value >= 0 {
+        (*state).bytes = value as u32;
+        return true;
+    }
+    const e = errno();
+    if e == EAGAIN { return false; }
+    (*state).error = posix_error(e);
+    return true;
+}
+
+fn attempt_recv(state: *IoState) -> bool {
+    return settle(state, c_recv((*state).handle as i32, (*state).buf.asPtr(), (*state).buf.len(), 0));
+}
+
+fn attempt_send(state: *IoState) -> bool {
+    return settle(state, c_send((*state).handle as i32, (*state).buf.asPtr(), (*state).buf.len(), MSG_NOSIGNAL));
+}
+
+fn attempt_accept(state: *IoState) -> bool {
+    const fd = c_accept((*state).handle as i32, 0 as *u8, 0 as *u32);
+    if fd < 0 { return settle(state, -1); }
+    prepare_socket(fd);
+    (*state).extra = fd as i64;
+    return true;
+}
+
+// Each attempt asks connect: done (0, or EISCONN once it got through), still going (EINPROGRESS, EALREADY) or failed. A retry
+// (`offset` 1) first reads a failure the attempt in progress left in SO_ERROR: a readiness event alone does not mean connected (an
+// unconnected socket can report itself writable).
+fn attempt_connect(state: *IoState) -> bool {
+    const fd = (*state).handle as i32;
+    if (*state).offset == 1 {
+        var failure: i32 = 0;
+        var len: u32 = 4;
+        c_getsockopt(fd, SOL_SOCKET, SO_ERROR, @reinterpret_cast<*u8>(&failure), &len);
+        if failure != 0 {
+            (*state).error = posix_error(failure);
+            return true;
+        }
+    }
+    (*state).offset = 1;
+    if c_connect(fd, (*state).buf.asPtr(), 16) == 0 { return true; }
+    const e = errno();
+    if e == EISCONN { return true; }
+    if e == EINPROGRESS || e == EALREADY || e == EAGAIN { return false; }
+    (*state).error = posix_error(e);
+    return true;
+}

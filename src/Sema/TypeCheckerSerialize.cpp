@@ -128,14 +128,14 @@ void TypeCheckerPass2::check_serializable_declarations() {
     for (DeclNode* decl : m_pass0.active_declarations()) {
         if (find_attribute(decl, "serialize") == nullptr) continue;
         if (!decl->m_file.empty()) m_diag.set_current_file(std::string(decl->m_file));
-        if (const auto* cls = dynamic_cast<const ClassDeclNode*>(decl)) {
+        if (const auto* cls = fast_cast<const ClassDeclNode*>(decl)) {
             for (const ParameterDecl& field : cls->m_fields) {
                 if (std::string problem = serialization_problem(field.m_type); !problem.empty()) {
                     m_diag.error(field.m_span, "field '" + name_of(field.m_name) + "' of $serialize " + (cls->m_is_struct ? "struct" : "class") + " '" +
                                                name_of(cls->m_name) + "' cannot be serialized: " + problem);
                 }
             }
-        } else if (const auto* en = dynamic_cast<const EnumDeclNode*>(decl)) {
+        } else if (const auto* en = fast_cast<const EnumDeclNode*>(decl)) {
             for (const EnumVariant& variant : en->m_variants) {
                 for (const TypeNode* payload : variant.m_payload) {
                     if (std::string problem = serialization_problem(payload); !problem.empty()) {
@@ -181,7 +181,7 @@ void TypeCheckerPass2::check_serialize_call(const CallExpr* call) {
 // ---------------------------------------------------------------------------------------------
 
 StaticType TypeCheckerPass2::intrinsic_subject(const ExprNode* arg) {
-    if (const auto* id = dynamic_cast<const IdentifierExpr*>(arg)) {
+    if (const auto* id = fast_cast<const IdentifierExpr*>(arg)) {
         if (const SymbolBinding* binding = lookup(id->m_identifier)) return binding->m_static_type; // a variable: its type
         if (m_pass0.find_class(id->m_identifier) != nullptr || m_pass0.find_enum(id->m_identifier) != nullptr) {
             StaticType named;
@@ -249,7 +249,7 @@ void TypeCheckerPass2::check_reflection_intrinsic(const IntrinsicCallExpr* intri
         return;
     }
     const ExprNode* arg = intrinsic->m_args.front();
-    if (const auto* id = dynamic_cast<const IdentifierExpr*>(arg)) {
+    if (const auto* id = fast_cast<const IdentifierExpr*>(arg)) {
         const StaticType guess = intrinsic_subject(arg);
         const bool unresolved_name = guess.m_kind == StaticType::Kind::Named && lookup(id->m_identifier) == nullptr &&
                                      !is_known_name(id->m_identifier) && !is_generic_parameter(id->m_identifier);
@@ -283,14 +283,14 @@ std::string TypeCheckerPass2::reflection_report() const {
     };
     for (const DeclNode* decl : m_pass0.active_declarations()) {
         const bool serialized = find_attribute(decl, "serialize") != nullptr;
-        if (const auto* cls = dynamic_cast<const ClassDeclNode*>(decl)) {
+        if (const auto* cls = fast_cast<const ClassDeclNode*>(decl)) {
             out += std::string(cls->m_is_struct ? "struct " : "class ") + name_of(cls->m_name) + ": ";
             out += serialized ? "serialize format=" + serialize_format(decl) : std::string("not serialized");
             out += " fields=" + std::to_string(cls->m_fields.size()) + "\n";
             for (const ParameterDecl& field : cls->m_fields) {
                 out += "  " + name_of(field.m_name) + ": " + type_to_string(field.m_type) + " " + status(field.m_type) + "\n";
             }
-        } else if (const auto* en = dynamic_cast<const EnumDeclNode*>(decl)) {
+        } else if (const auto* en = fast_cast<const EnumDeclNode*>(decl)) {
             out += "enum " + name_of(en->m_name) + ": ";
             out += serialized ? "serialize format=" + serialize_format(decl) : std::string("not serialized");
             out += " variants=" + std::to_string(en->m_variants.size()) + "\n";

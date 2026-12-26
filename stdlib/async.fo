@@ -4,5 +4,8 @@ pub #import async:blocking;
 pub #import async:event_loop;
 pub #import async:future;
 pub #import async:io;
+pub #import async:net;
+pub #import async:lock;
+pub #import async:channel;
 pub #import async:runtime;
 pub #import async:task;

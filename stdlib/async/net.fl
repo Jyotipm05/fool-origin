@@ -1,0 +1,181 @@
+#import @std:core;
+#import future;
+#import runtime;
+#import io;
+
+// Reads a decimal number of at most `max`, from `text[from..to)`; -1 when it is empty, too large or not all digits.
+fn decimal(text: StringView, from: usize, to: usize, max: i64) -> i64 {
+    if from >= to { return -1; }
+    var value: i64 = 0;
+    var i = from;
+    while i < to {
+        const c = text.bytes[i] as u8;
+        if c < 48 || c > 57 { return -1; }
+        value = value * 10 + (c - 48) as i64;
+        if value > max { return -1; }
+        i = i + 1;
+    }
+    return value;
+}
+
+fn parseAddr(text: StringView) -> SocketAddr? {
+    const none: SocketAddr? = null;
+    var colon = text.len();
+    var i: usize = 0;
+    while i < text.len() {
+        if text.bytes[i] as u8 == 58 { colon = i; }   // the last ':'
+        i = i + 1;
+    }
+    if colon == text.len() { return none; }
+    const port = decimal(text, colon + 1, text.len(), 65535);
+    if port < 0 { return none; }
+    if text.subview(0, colon).equals("localhost") {
+        const local: SocketAddr? = SocketAddr { .ip = 0x7F000001, .port = port as u16 };
+        return local;
+    }
+    var ip: u32 = 0;
+    var start: usize = 0;
+    var parts = 0;
+    i = 0;
+    while i <= colon {
+        if i == colon || text.bytes[i] as u8 == 46 {   // '.' or the end of the address
+            const part = decimal(text, start, i, 255);
+            if part < 0 || parts == 4 { return none; }
+            ip = (ip << 8) | part as u32;
+            parts = parts + 1;
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    if parts != 4 { return none; }
+    const out: SocketAddr? = SocketAddr { .ip = ip, .port = port as u16 };
+    return out;
+}
+
+// The state of one socket operation; `buf` is the data (or the address a connect goes to).
+fn socket_op(handle: i64, reg: *SocketReg, kind: u32, buf: Vec<u8>, attempt: fn(*IoState) -> bool) -> *IoState {
+    const state = Heap<IoState>::allocate(1);
+    @ptr_write(state, IoState {
+        .status = 0, .moved = 0, .at = 0, .event = 0, .handle = handle, .offset = 0, .write = kind == IO_SEND, .buf = buf,
+        .waker = Waker { .data = 0 as *u8, .vtable = 0 as *WakerVTable }, .has_waker = false, .started = false, .done = false,
+        .orphan = false, .bytes = 0, .error = 0, .kind = kind, .extra = -1, .attempt = attempt, .reg = reg, .next_wait = 0 as *IoState });
+    socketOpMade(reg);
+    return state;
+}
+
+impl TcpListener {
+    ctor bind(addr: StringView) {
+        const parsed = parseAddr(addr);
+        var handle: i64 = -1;
+        if parsed != null { handle = sys_listen(parsed); }
+        var reg = 0 as *SocketReg;
+        if handle != -1 { reg = registerSocket(handle); }
+        self.handle = handle;
+        self.reg = reg;
+    }
+    fn isOpen(this &const self) -> bool { return self.handle != -1; }
+    fn localPort(this &const self) -> u16 {
+        if self.handle == -1 { return 0; }
+        return sys_local_port(self.handle);
+    }
+    fn accept(this &const self) -> AcceptOp {
+        return AcceptOp { .op = IoOp::of(socket_op(self.handle, self.reg, IO_ACCEPT, sys_accept_buffer(), attempt_accept)), .listener = self.handle };
+    }
+    dtor() {
+        if self.handle == -1 { return; }
+        unregisterSocket(self.reg);
+        closeSocket(self.handle);
+    }
+}
+
+impl AcceptOp {
+    fn poll(this &self, cx: &Context) -> Poll<TcpStream> {
+        match self.op.poll(cx) {
+            Poll::Ready(result) => {
+                if result.bytes < 0 { return Poll::Ready(TcpStream::adopt(-1, 0 as *SocketReg)); }
+                sys_finish_accept(self.listener, result.bytes);
+                return Poll::Ready(TcpStream::adopt(result.bytes, registerSocket(result.bytes)));
+            }
+            Poll::Pending => { return Poll::Pending; }
+        }
+    }
+}
+
+impl TcpStream {
+    ctor adopt(handle: i64, reg: *SocketReg) {
+        self.handle = handle;
+        self.reg = reg;
+    }
+    static fn connect(addr: StringView) -> ConnectOp {
+        const parsed = parseAddr(addr);
+        var handle: i64 = -1;
+        var target: Vec<u8> = {};
+        if parsed != null {
+            handle = sys_stream_socket();
+            target = sys_sockaddr(parsed);
+        }
+        var reg = 0 as *SocketReg;
+        if handle != -1 { reg = registerSocket(handle); }
+        return ConnectOp::of(IoOp::of(socket_op(handle, reg, IO_CONNECT, target, attempt_connect)), handle, reg);
+    }
+    fn isOpen(this &const self) -> bool { return self.handle != -1; }
+    fn read(this &const self, buf: Vec<u8>) -> IoOp { return IoOp::of(socket_op(self.handle, self.reg, IO_RECV, buf, attempt_recv)); }
+    fn write(this &const self, buf: Vec<u8>) -> IoOp { return IoOp::of(socket_op(self.handle, self.reg, IO_SEND, buf, attempt_send)); }
+    async fn writeAll(this &const self, buf: Vec<u8>) -> bool {
+        var data = buf;
+        while data.len() > 0 {
+            const sent = await self.write(data);
+            if sent.bytes <= 0 { return false; }
+            const n = sent.bytes as usize;
+            if n == sent.buf.len() { return true; }
+            // partly written: what is left goes next
+            var rest: Vec<u8> = {};
+            rest.reserve(sent.buf.len() - n);
+            var i = n;
+            while i < sent.buf.len() {
+                rest.push(sent.buf[i]);
+                i = i + 1;
+            }
+            data = rest;
+        }
+        return true;
+    }
+    dtor() {
+        if self.handle == -1 { return; }
+        unregisterSocket(self.reg);   // what still waits on it ends with an error
+        closeSocket(self.handle);
+    }
+}
+
+impl ConnectOp {
+    ctor of(op: IoOp, handle: i64, reg: *SocketReg) {
+        self.op = op;
+        self.handle = handle;
+        self.reg = reg;
+    }
+    fn poll(this &self, cx: &Context) -> Poll<TcpStream> {
+        match self.op.poll(cx) {
+            Poll::Ready(result) => {
+                const handle = self.handle;
+                const reg = self.reg;
+                self.handle = -1;   // the stream (or nobody, on a failure) owns it now
+                if result.bytes < 0 || handle == -1 {
+                    if handle != -1 {
+                        unregisterSocket(reg);
+                        closeSocket(handle);
+                    }
+                    return Poll::Ready(TcpStream::adopt(-1, 0 as *SocketReg));
+                }
+                sys_finish_connect(handle);
+                return Poll::Ready(TcpStream::adopt(handle, reg));
+            }
+            Poll::Pending => { return Poll::Pending; }
+        }
+    }
+    dtor() {
+        if self.handle == -1 { return; }
+        self.op = IoOp::of(0 as *IoState);   // the operation goes first (cancelled), then the socket
+        unregisterSocket(self.reg);
+        closeSocket(self.handle);
+    }
+}

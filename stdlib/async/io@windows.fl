@@ -59,6 +59,10 @@ fn open_file(path: StringView, mode: FileMode) -> i64 {
 fn close_file(handle: i64) { c_CloseHandle(as_handle(handle)); }
 
 fn start_io(state: *IoState) {
+    if (*state).kind != IO_FILE {   // a socket (async:net): its attempt starts the overlapped operation
+        startSocketOp(state);
+        return;
+    }
     const len = (*state).buf.len() as u32;
     var ok: i32 = 0;
     if (*state).write {

@@ -211,31 +211,31 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
     using Kind = StaticType::Kind;
     if (expr == nullptr) return {};
 
-    if (const auto* integer = dynamic_cast<const IntegerLiteralExpr*>(expr)) {
+    if (const auto* integer = fast_cast<const IntegerLiteralExpr*>(expr)) {
         StaticType type;
         type.m_kind = Kind::Int;
         type.m_literal = true;
         type.m_char = integer->m_is_char;   // `'x'` is a `char` (or a `char8` where it fits), never an integer
         return type;
     }
-    if (dynamic_cast<const FloatLiteralExpr*>(expr) != nullptr) {
+    if (fast_cast<const FloatLiteralExpr*>(expr) != nullptr) {
         StaticType type;
         type.m_kind = Kind::Float;
         type.m_literal = true;
         return type;
     }
-    if (dynamic_cast<const BooleanLiteralExpr*>(expr) != nullptr) {
+    if (fast_cast<const BooleanLiteralExpr*>(expr) != nullptr) {
         StaticType type;
         type.m_kind = Kind::Bool;
         type.m_bits = 8;
         return type;
     }
-    if (dynamic_cast<const NullLiteralExpr*>(expr) != nullptr) {
+    if (fast_cast<const NullLiteralExpr*>(expr) != nullptr) {
         StaticType type;
         type.m_kind = Kind::Null;
         return type;
     }
-    if (const auto* id = dynamic_cast<const IdentifierExpr*>(expr)) {
+    if (const auto* id = fast_cast<const IdentifierExpr*>(expr)) {
         if (const SymbolBinding* binding = lookup(id->m_identifier)) {
             // Where the flow analysis proved the optional holds a value, it is used as the plain type.
             if (binding->m_narrowed && binding->m_static_type.is_optional() && binding->m_static_type.m_pointee) {
@@ -246,14 +246,14 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
         if (const VarDeclNode* global = m_pass0.find_global_from(m_namespace, id->m_identifier)) return static_type_of(global->m_type);
         return {};
     }
-    if (const auto* path = dynamic_cast<const PathExpr*>(expr)) {
+    if (const auto* path = fast_cast<const PathExpr*>(expr)) {
         if (path->m_segments.size() >= 2) {
             if (const VarDeclNode* global = m_pass0.find_namespace_global(path_segments(path), m_namespace)) return static_type_of(global->m_type);
         }
         return {};
     }
-    if (const auto* cast = dynamic_cast<const CastExpr*>(expr)) return static_type_of(cast->m_target);
-    if (const auto* unary = dynamic_cast<const UnaryExpr*>(expr)) {
+    if (const auto* cast = fast_cast<const CastExpr*>(expr)) return static_type_of(cast->m_target);
+    if (const auto* unary = fast_cast<const UnaryExpr*>(expr)) {
         StaticType operand = infer_type(unary->m_operand);
         switch (unary->m_op) {
             case TokenKind::Ampersand:
@@ -285,10 +285,10 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
     }
     if (const CallExpr* overloaded = find_operator_call(expr)) {
         StaticType result = infer_type(overloaded);
-        if (dynamic_cast<const IndexExpr*>(expr) != nullptr) return (result.is_view() && result.m_pointee) ? *result.m_pointee : StaticType{};
+        if (fast_cast<const IndexExpr*>(expr) != nullptr) return (result.is_view() && result.m_pointee) ? *result.m_pointee : StaticType{};
         return result;
     }
-    if (const auto* binary = dynamic_cast<const BinaryExpr*>(expr)) {
+    if (const auto* binary = fast_cast<const BinaryExpr*>(expr)) {
         // `a + b` of a class with `operator+`: the type the operator returns (`var d = a + b; d.method()` then binds)
         if (const CallExpr* op = find_operator_call(binary)) return infer_type(op);
         switch (binary->m_op) {
@@ -342,7 +342,7 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
             default: return {};
         }
     }
-    if (const auto* member = dynamic_cast<const MemberExpr*>(expr)) {
+    if (const auto* member = fast_cast<const MemberExpr*>(expr)) {
         StaticType base = infer_type(member->m_object);
         while (base.is_view() && base.m_pointee) base = StaticType(*base.m_pointee);
         if (base.m_kind == Kind::Tuple) {   // `t.1`
@@ -362,8 +362,8 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
         }
         return {};
     }
-    if (const auto* literal = dynamic_cast<const StructLiteralExpr*>(expr)) return static_type_of(literal->m_type);
-    if (const auto* lambda = dynamic_cast<const LambdaExpr*>(expr)) {
+    if (const auto* literal = fast_cast<const StructLiteralExpr*>(expr)) return static_type_of(literal->m_type);
+    if (const auto* lambda = fast_cast<const LambdaExpr*>(expr)) {
         StaticType function;
         function.m_kind = Kind::Function;
         for (const ParameterDecl& param : lambda->m_function->m_params) function.m_params.push_back(static_type_of(param.m_type));
@@ -373,8 +373,8 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
         function.m_pointee = std::make_shared<StaticType>(std::move(result));
         return function;
     }
-    if (dynamic_cast<const MatchExpr*>(expr) != nullptr) return {};   // recorded by check_match_arms, which sees the arms' scopes
-    if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(expr)) {
+    if (fast_cast<const MatchExpr*>(expr) != nullptr) return {};   // recorded by check_match_arms, which sees the arms' scopes
+    if (const auto* intrinsic = fast_cast<const IntrinsicCallExpr*>(expr)) {
         if (intrinsic->m_type == nullptr && text_of(intrinsic->m_name) == "tuple") {   // `(a, b)`
             StaticType tuple;
             tuple.m_kind = Kind::Tuple;
@@ -385,7 +385,7 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
         if (text_of(intrinsic->m_name) == "try") {
             // `try f(...)` is the Ok type of the `T!E` that `f` declares to return (when `f` is a plain function).
             if (intrinsic->m_args.size() != 1) return {};
-            const auto* call = dynamic_cast<const CallExpr*>(intrinsic->m_args.front());
+            const auto* call = fast_cast<const CallExpr*>(intrinsic->m_args.front());
             const FunctionDeclNode* fn = call != nullptr ? resolve_callee(call) : nullptr;
             if (fn == nullptr || !fn->m_type_params.empty() || fn->m_return_type == nullptr) return {};
             const TypeNode* result = fn->m_return_type;
@@ -395,14 +395,14 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
         }
         return reflection_result_type(intrinsic);
     }
-    if (const auto* call = dynamic_cast<const CallExpr*>(expr)) {
-        if (const auto* callee_id = dynamic_cast<const IdentifierExpr*>(call->m_callee); callee_id != nullptr && is_builtin_serialize(callee_id->m_identifier)) {
+    if (const auto* call = fast_cast<const CallExpr*>(expr)) {
+        if (const auto* callee_id = fast_cast<const IdentifierExpr*>(call->m_callee); callee_id != nullptr && is_builtin_serialize(callee_id->m_identifier)) {
             StaticType text; // `serialize(value)` yields the text of the value, as a StringView
             text.m_kind = Kind::Named;
             text.m_name = StringInterner::get().intern("StringView");
             return text;
         }
-        if (const auto* callee_id = dynamic_cast<const IdentifierExpr*>(call->m_callee); callee_id != nullptr && lookup(callee_id->m_identifier) == nullptr) {
+        if (const auto* callee_id = fast_cast<const IdentifierExpr*>(call->m_callee); callee_id != nullptr && lookup(callee_id->m_identifier) == nullptr) {
             // not a variable: a named function (handled below)
         } else {
             const StaticType callee = infer_type(call->m_callee);
@@ -668,7 +668,7 @@ void TypeCheckerPass2::check_assignable(const StaticType& to, const ExprNode* va
     if (value == nullptr) return;
     const StaticType* c_pointer = to.m_kind == StaticType::Kind::Function && to.m_const ? &to
                                 : to.is_optional() && to.m_pointee && to.m_pointee->m_kind == StaticType::Kind::Function && to.m_pointee->m_const ? to.m_pointee.get() : nullptr;
-    if (const auto* id = dynamic_cast<const IdentifierExpr*>(value); c_pointer != nullptr && id != nullptr && lookup(id->m_identifier) == nullptr) {
+    if (const auto* id = fast_cast<const IdentifierExpr*>(value); c_pointer != nullptr && id != nullptr && lookup(id->m_identifier) == nullptr) {
         // a named function as a C function pointer: one address, so not a generic one, and its signature must be the same
         if (const FunctionDeclNode* fn = m_pass0.find_function_from(m_namespace, id->m_identifier)) {
             if (!fn->m_type_params.empty()) {

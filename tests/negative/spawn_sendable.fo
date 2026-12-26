@@ -1,0 +1,39 @@
+/* `spawn` gives a task to the thread pool, so its frame must be Sendable (design-async.md 7, the 'sendable' check); `spawnLocal`
+   keeps the task on this thread and does not ask it. Raw pointers in the arguments are already refused by spawn-borrow (6.1). */
+
+#import @std:core;
+#import @std:async;
+
+struct Raw { pub p: *u8; }
+@unsafe_sendable struct Device { pub id: i32; }
+struct Panel { pub device: *Device; pub id: i32; }
+
+async fn handle(p: *u8) -> i32 { return 0; }
+async fn hold(r: Raw) -> i32 { return 0; }
+async fn scratch(n: i32) -> i32 {
+    var byte: u8 = 1;
+    var p: *u8 = &byte;
+    return n;
+}
+async fn cast(n: i32) -> i32 {
+    var value: i32 = n;
+    var p = &value as *i32;
+    return n;
+}
+async fn drive(d: *Device, panel: Panel) -> i32 { return panel.id; }
+
+async fn app() -> i32 {
+    var byte: u8 = 1;
+    var p: *u8 = &byte;
+    var a = spawn(handle(p));                              // expect-error: the task 'handle' would borrow from its caller: 'p' is a raw pointer
+    var b = spawn(hold(Raw { .p = p }));                   // expect-error: 'r.p' is a raw pointer
+    var c = spawn(scratch(1));                             // expect-error: the task 'scratch' holds its local 'p' (*u8), a raw pointer, which another thread may not use
+    var d = spawn(cast(1));                                // expect-error: the task 'cast' holds its local 'p'
+    var device = Device { .id = 1 };
+    var dp: *Device = &device;
+    var e = spawn(drive(dp, Panel { .device = dp, .id = 2 }));
+    var f = spawnLocal(scratch(1));
+    var g = spawnLocal(cast(1));
+    return 0;
+}
+fn main() -> i32 { return blockOn(app()); }

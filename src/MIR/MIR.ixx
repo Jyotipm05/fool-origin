@@ -13,8 +13,9 @@
  *   - memory access is explicit: a place is a local (or global) plus a chain of projections (`*p`, `.field`, `[i]`)
  *
  * A function is a vector of blocks; block 0 is the entry. A block is straight-line statements followed by exactly one
- * terminator (goto, branch, return, unreachable). There are no phi nodes: locals are mutable slots, and a later SSA
- * or register-allocation stage can build on that. Calls are ordinary rvalues (there is no unwinding yet).
+ * terminator (goto, branch, return, unreachable). There are no phi nodes: locals are mutable slots. The LLVM backend
+ * builds SSA form from them (Braun et al.): a local whose address is never taken becomes SSA values with phi nodes, the
+ * others (async frame, captured, address-taken, projected, pinned) stay in memory. Calls are ordinary rvalues (there is no unwinding yet).
  *
  * MIR shares the HIR type table, so a type id means the same thing in both. Functions HIR could not lower, and generic
  * templates (only their instantiations exist), are not lowered again: MIR lists them as not lowered with the reason.

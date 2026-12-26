@@ -225,12 +225,19 @@ int run_build_mode(Options& options) {
         std::error_code ignored;
         if (fs::exists(partner, ignored)) graph.add_source_file(partner);
     }
-    graph.add_source_file(entry);
     bool graph_ok = !diag.has_errors();
-    graph_ok = graph.resolve_imports() && graph_ok;
-    graph_ok = graph.expand_macros() && graph_ok;
-    if (options.m_expand) std::cout << graph.expanded_sources();
-    graph_ok = graph.sort_topological() && graph_ok;
+    {
+        const fool::driver::PhaseTimer phase("load + parse");
+        graph.add_source_file(entry);
+        graph_ok = !diag.has_errors();
+        graph_ok = graph.resolve_imports() && graph_ok;
+    }
+    {
+        const fool::driver::PhaseTimer phase("macros + order");
+        graph_ok = graph.expand_macros() && graph_ok;
+        if (options.m_expand) std::cout << graph.expanded_sources();
+        graph_ok = graph.sort_topological() && graph_ok;
+    }
     if (options.m_verbose) print_skipped_files(graph, options.m_target);
     if (!graph_ok) {
         std::cerr << "foolc: module graph has errors; skipping semantic checks\n";
@@ -360,7 +367,9 @@ struct CommandLine {
 
 int run_compiler_on_thread(void* context) {
     const auto* command = static_cast<const CommandLine*>(context);
-    return run_compiler(command->m_argc, command->m_argv);
+    const int status = run_compiler(command->m_argc, command->m_argv);
+    fool::driver::print_phase_times();
+    return status;
 }
 
 } // namespace

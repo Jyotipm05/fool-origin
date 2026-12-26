@@ -25,6 +25,7 @@ add_executable(foolc
         src/Driver/Options.cpp
         src/Driver/Check.cpp
         src/Driver/Build.cpp
+        src/Driver/IRMerge.cpp
         src/Driver/Expect.cpp
         src/Common/Platform.cpp
         src/Common/StringInterner.cpp
@@ -99,8 +100,15 @@ target_sources(foolc
         src/Driver/Options.ixx
         src/Driver/Check.ixx
         src/Driver/Build.ixx
+        src/Driver/IRMerge.ixx
         src/Driver/Expect.ixx
 )
+
+# foolc's own small-object allocator (src/Common/Alloc.cpp) replaces the global operator new / delete of the compiler binary.
+option(FOOL_ALLOCATOR "Use foolc's own small-object allocator for operator new / delete" ON)
+if (FOOL_ALLOCATOR)
+    target_sources(foolc PRIVATE src/Common/Alloc.cpp)
+endif()
 
 if (MSVC)
     target_compile_options(foolc PRIVATE /W4 /permissive-)

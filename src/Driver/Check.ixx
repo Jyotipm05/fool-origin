@@ -10,6 +10,7 @@
 
 module;
 
+#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -24,6 +25,28 @@ import fool.modgraph;
 import fool.driver.options;
 
 export namespace fool::driver {
+
+/// `FOOL_TIME=1`: how long each phase took, summed over modules, printed to stderr when foolc ends.
+void add_phase_time(const char* phase, std::chrono::steady_clock::duration spent);
+void print_phase_times();
+[[nodiscard]] bool phase_times_on();
+
+/// Times the rest of its scope as `phase` (nothing when FOOL_TIME is not set).
+class PhaseTimer {
+    const char* m_phase;
+    std::chrono::steady_clock::time_point m_start;
+    bool m_on;
+
+public:
+    explicit PhaseTimer(const char* phase) : m_phase(phase), m_on(phase_times_on()) {
+        if (m_on) m_start = std::chrono::steady_clock::now();
+    }
+    PhaseTimer(const PhaseTimer&) = delete;
+    PhaseTimer& operator=(const PhaseTimer&) = delete;
+    ~PhaseTimer() {
+        if (m_on) add_phase_time(m_phase, std::chrono::steady_clock::now() - m_start);
+    }
+};
 
 /// A checked module: its symbol table and the checker that holds the results for its function bodies. Both stay alive while
 /// later modules are lowered, because a generic function declared here is instantiated from them by the modules that call it.

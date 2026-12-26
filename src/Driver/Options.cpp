@@ -91,10 +91,12 @@ void print_usage() {
         "  --build                compile a program to an executable through clang: foolc --build main.fl [-I root] -o prog\n"
         "                         (main.fl and every module it imports are compiled; -I adds import roots)\n"
         "  -o <path>              output of --build (default: the file's name)\n"
-        "  --release              --build: optimize (-O1); default is a debug build (-O0). Either way each module is compiled by\n"
+        "  --release              --build: optimize (-O3); default is a debug build (-O0). Either way each module is compiled by\n"
         "                         its own clang run, -j of them at once; with --cache a module whose IR is unchanged is not compiled\n"
         "                         again (debug and release objects are kept apart)\n"
         "  --lto                  --build: --release with ThinLTO: functions are inlined across modules when linking (needs lld)\n"
+        "  --system-linker        --build: link with the platform's default linker (link.exe, ld, ld64) instead of lld, which is\n"
+        "                         used when it is beside clang or on the PATH\n"
         "  --clang <path>         the clang used by --build (default: $FOOL_CLANG, else `clang` on the PATH)\n"
         "  --keep-ll              keep <output>.ll after --build\n"
         "  --no-build-steps       do not run the [build.steps] of fool.toml (and its dependencies') before --build\n"
@@ -181,6 +183,8 @@ std::optional<int> parse_options(const int argc, char** argv, Options& options) 
             options.m_output = argv[++i];
         } else if (arg == "--release") {
             options.m_release = true;
+        } else if (arg == "--system-linker") {
+            options.m_system_linker = true;
         } else if (arg == "--lto") {
             options.m_release = true;
             options.m_lto = true;

@@ -88,31 +88,31 @@ bool is_comparison(TokenKind op) {
 
 /// A place whose evaluation has no effect, so that `a[i] += 1` can read and write it as two evaluations.
 bool is_pure_place(const ExprNode* node) {
-    if (dynamic_cast<const IdentifierExpr*>(node) != nullptr || dynamic_cast<const IntegerLiteralExpr*>(node) != nullptr ||
-        dynamic_cast<const PathExpr*>(node) != nullptr) {
+    if (fast_cast<const IdentifierExpr*>(node) != nullptr || fast_cast<const IntegerLiteralExpr*>(node) != nullptr ||
+        fast_cast<const PathExpr*>(node) != nullptr) {
         return true;
     }
-    if (const auto* member = dynamic_cast<const MemberExpr*>(node)) return is_pure_place(member->m_object);
-    if (const auto* unary = dynamic_cast<const UnaryExpr*>(node)) return unary->m_op == TokenKind::Star && is_pure_place(unary->m_operand);
-    if (const auto* index = dynamic_cast<const IndexExpr*>(node)) return is_pure_place(index->m_base) && is_pure_place(index->m_index);
-    if (const auto* binary = dynamic_cast<const BinaryExpr*>(node)) {
+    if (const auto* member = fast_cast<const MemberExpr*>(node)) return is_pure_place(member->m_object);
+    if (const auto* unary = fast_cast<const UnaryExpr*>(node)) return unary->m_op == TokenKind::Star && is_pure_place(unary->m_operand);
+    if (const auto* index = fast_cast<const IndexExpr*>(node)) return is_pure_place(index->m_base) && is_pure_place(index->m_index);
+    if (const auto* binary = fast_cast<const BinaryExpr*>(node)) {
         return is_arithmetic(binary->m_op) && is_pure_place(binary->m_lhs) && is_pure_place(binary->m_rhs);
     }
-    if (const auto* cast = dynamic_cast<const CastExpr*>(node)) return is_pure_place(cast->m_operand);
+    if (const auto* cast = fast_cast<const CastExpr*>(node)) return is_pure_place(cast->m_operand);
     return false;
 }
 
 /// A literal (or arithmetic on literals, or `null`) whose type comes from the other operand or the context.
 bool is_untyped(const ExprNode* node) {
-    if (dynamic_cast<const IntegerLiteralExpr*>(node) != nullptr || dynamic_cast<const FloatLiteralExpr*>(node) != nullptr ||
-        dynamic_cast<const NullLiteralExpr*>(node) != nullptr) {
+    if (fast_cast<const IntegerLiteralExpr*>(node) != nullptr || fast_cast<const FloatLiteralExpr*>(node) != nullptr ||
+        fast_cast<const NullLiteralExpr*>(node) != nullptr) {
         return true;
     }
-    if (const auto* braces = dynamic_cast<const StructLiteralExpr*>(node); braces != nullptr && braces->m_type == nullptr) return true;   // `{ ... }` of the place's type
-    if (const auto* unary = dynamic_cast<const UnaryExpr*>(node)) {
+    if (const auto* braces = fast_cast<const StructLiteralExpr*>(node); braces != nullptr && braces->m_type == nullptr) return true;   // `{ ... }` of the place's type
+    if (const auto* unary = fast_cast<const UnaryExpr*>(node)) {
         return (unary->m_op == TokenKind::Minus || unary->m_op == TokenKind::Tilde) && is_untyped(unary->m_operand);
     }
-    if (const auto* binary = dynamic_cast<const BinaryExpr*>(node)) {
+    if (const auto* binary = fast_cast<const BinaryExpr*>(node)) {
         return is_arithmetic(binary->m_op) && is_untyped(binary->m_lhs) && is_untyped(binary->m_rhs);
     }
     return false;

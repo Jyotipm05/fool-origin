@@ -1,0 +1,79 @@
+// Async TCP over IPv4 (design-async.md 3.2). On Windows the operations are overlapped and complete on the reactor's completion
+// port (AcceptEx, ConnectEx, reads and writes); on Linux and macOS the sockets are non-blocking and an operation that would block
+// waits until epoll or the kqueue reports the socket ready. As with files, a buffer moves into a read or a write and comes back
+// with its result.
+
+#import @std:core;
+#import future;
+#import runtime;
+#import io;
+
+/// An IPv4 address and a port. `ip` holds a.b.c.d as (a << 24) | (b << 16) | (c << 8) | d.
+pub struct SocketAddr {
+    pub ip: u32;
+    pub port: u16;
+}
+
+/// "127.0.0.1:8080", "0.0.0.0:0" or "localhost:80" as an address; null when it is none of these.
+pub fn parseAddr(text: StringView) -> SocketAddr?;
+
+/// A socket that listens for connections. Closed when dropped.
+pub class TcpListener {
+    handle: i64;
+    reg: *SocketReg;
+    /// Binds to `addr` (as parseAddr reads it) and listens; check isOpen. Port 0 takes a free port (see localPort).
+    pub ctor bind(this &out self, addr: StringView);
+    pub fn isOpen(this &const self) -> bool;
+    /// The port it listens on.
+    pub fn localPort(this &const self) -> u16;
+    /// The next connection. The stream is not open when accepting failed.
+    pub fn accept(this &const self) -> AcceptOp;
+    dtor(this &self);
+}
+
+/// A connected socket. Closed when dropped; an operation still waiting on it then ends with an error.
+pub class TcpStream {
+    handle: i64;
+    reg: *SocketReg;
+    ctor adopt(this &out self, handle: i64, reg: *SocketReg);
+    /// Connects to `addr`; the stream is not open when the connection failed.
+    pub static fn connect(addr: StringView) -> ConnectOp;
+    pub fn isOpen(this &const self) -> bool;
+    /// Reads what has come, up to `buf.len()` bytes; the result's buffer is cut to it (0 bytes: the other side closed).
+    pub fn read(this &const self, buf: Vec<u8>) -> IoOp;
+    /// Writes `buf`, or its beginning: the result says how many bytes went.
+    pub fn write(this &const self, buf: Vec<u8>) -> IoOp;
+    /// Writes all of `buf`; false when the connection failed first.
+    pub async fn writeAll(this &const self, buf: Vec<u8>) -> bool;
+    dtor(this &self);
+}
+
+/// An accept in progress.
+pub class AcceptOp: Future<TcpStream> {
+    op: IoOp;
+    listener: i64;
+    pub fn poll(this &self, cx: &Context) -> Poll<TcpStream>;
+}
+
+/// A connect in progress. Dropping it closes the socket.
+pub class ConnectOp: Future<TcpStream> {
+    op: IoOp;
+    handle: i64;
+    reg: *SocketReg;
+    ctor of(this &out self, op: IoOp, handle: i64, reg: *SocketReg);
+    pub fn poll(this &self, cx: &Context) -> Poll<TcpStream>;
+    dtor(this &self);
+}
+
+// The system part (net@windows.fl, net@posix.fl).
+fn sys_listen(addr: SocketAddr) -> i64;              // bound and listening, or -1
+fn sys_stream_socket() -> i64;                       // a new socket to connect with, or -1
+fn sys_local_port(handle: i64) -> u16;
+fn sys_sockaddr(addr: SocketAddr) -> Vec<u8>;        // a struct sockaddr_in
+fn sys_accept_buffer() -> Vec<u8>;                   // what an accept needs to write into (AcceptEx's addresses)
+fn sys_finish_accept(listener: i64, accepted: i64);
+fn sys_finish_connect(handle: i64);
+fn attempt_recv(state: *IoState) -> bool;
+fn attempt_send(state: *IoState) -> bool;
+fn attempt_accept(state: *IoState) -> bool;
+fn attempt_connect(state: *IoState) -> bool;

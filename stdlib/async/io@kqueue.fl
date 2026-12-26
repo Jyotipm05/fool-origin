@@ -24,6 +24,10 @@ fn close_file(handle: i64) { ffi::c_close(handle as i32); }
 
 // macOS and the BSDs have no asynchronous file reads that suit a reactor: the operation is done here, on its first poll.
 fn start_io(state: *IoState) {
+    if (*state).kind != IO_FILE {   // a socket (async:net): tried now, else it waits for the kqueue
+        startSocketOp(state);
+        return;
+    }
     const len = (*state).buf.len();
     var moved: isize = 0;
     if (*state).write {
@@ -39,4 +43,6 @@ fn start_io(state: *IoState) {
     }
 }
 
-fn cancel_io(state: *IoState) {}
+fn cancel_io(state: *IoState) {
+    if (*state).kind != IO_FILE { cancelWait(state); }   // a file operation is done on its first poll: nothing to cancel
+}

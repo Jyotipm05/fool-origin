@@ -11,6 +11,7 @@
 
 module;
 
+#include <climits>
 #include <cstdint>
 #include <cstddef>
 #include <cstdlib>
@@ -27,6 +28,39 @@ module;
 export module fool.common;
 
 export namespace fool {
+
+/// `dynamic_cast<To>(from)` for a pointer `To`, with its answer remembered for each dynamic type: the C++ runtime of the MSVC ABI
+/// compares type names on every dynamic_cast (about 80 ns), and the compiler's passes ask "which kind of node is this?" millions
+/// of times. The answer for a pointer is the offset from it to the result (or "not one"), which is the same for every object of
+/// one dynamic type, found by the vtable pointer at the start of the object (no class of the compiler has a virtual base).
+template <class To, class From>
+[[nodiscard]] To fast_cast(From* from) {
+    static_assert(std::is_pointer_v<To>, "fast_cast casts pointers");
+    using Target = std::remove_cv_t<std::remove_pointer_t<To>>;
+    if constexpr (std::is_base_of_v<Target, std::remove_cv_t<From>>) {
+        return static_cast<To>(from);   // an upcast needs no lookup
+    } else {
+        static_assert(std::is_polymorphic_v<From>, "fast_cast casts from a polymorphic class");
+        if (from == nullptr) return nullptr;
+        struct Entry {
+            const void* m_vptr;
+            std::ptrdiff_t m_offset;
+        };
+        constexpr std::ptrdiff_t NOT_ONE = PTRDIFF_MIN;
+        constexpr size_t SLOTS = 64;   // per (To, From): more than the dynamic types one cast meets
+        thread_local Entry table[SLOTS]{};
+        const void* const vptr = *reinterpret_cast<const void* const*>(from);
+        Entry& entry = table[(reinterpret_cast<std::uintptr_t>(vptr) >> 4) % SLOTS];
+        if (entry.m_vptr != vptr) {
+            To const result = dynamic_cast<To>(from);
+            entry.m_vptr = vptr;
+            entry.m_offset = result == nullptr ? NOT_ONE
+                                               : reinterpret_cast<const volatile char*>(result) - reinterpret_cast<const volatile char*>(from);
+        }
+        if (entry.m_offset == NOT_ONE) return nullptr;
+        return reinterpret_cast<To>(const_cast<char*>(reinterpret_cast<const volatile char*>(from)) + entry.m_offset);
+    }
+}
 
 /**
  * @typedef SymbolID

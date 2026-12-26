@@ -1,0 +1,207 @@
+#import @std:core;
+#import future;
+#import runtime;
+#import io;
+
+// Winsock: overlapped sockets whose operations complete on the reactor's port. Reads and writes are ReadFile / WriteFile on the
+// socket; accepts are AcceptEx (mswsock), connects ConnectEx (asked for at run time, as Windows wants).
+
+@target(os = "windows")
+@extern("C", link_name = "WSAStartup")
+fn c_WSAStartup(version: u16, data: *u8) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "WSASocketW")
+fn c_WSASocketW(family: i32, kind: i32, protocol: i32, info: *u8, group: u32, flags: u32) -> u64;
+
+@target(os = "windows")
+@extern("C", link_name = "bind")
+fn c_bind(socket: u64, addr: *u8, len: i32) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "listen")
+fn c_listen(socket: u64, backlog: i32) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "getsockname")
+fn c_getsockname(socket: u64, addr: *u8, len: *i32) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "setsockopt")
+fn c_setsockopt(socket: u64, level: i32, name: i32, value: *u8, len: i32) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "closesocket")
+fn c_close_net(socket: u64) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "WSAGetLastError")
+fn c_WSAGetLastError() -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "WSAIoctl")
+fn c_WSAIoctl(socket: u64, code: u32, input: *u8, in_len: u32, output: *u8, out_len: u32, returned: *u32, overlapped: *u8, routine: *u8) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "AcceptEx")
+fn c_AcceptEx(listener: u64, accepted: u64, buf: *u8, data_len: u32, local_len: u32, remote_len: u32, received: *u32, overlapped: *IoState) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "ReadFile")
+fn c_ReadSocket(socket: *u8, buf: *u8, len: u32, read: *u32, overlapped: *IoState) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "WriteFile")
+fn c_WriteSocket(socket: *u8, buf: *u8, len: u32, written: *u32, overlapped: *IoState) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "GetLastError")
+fn c_NetLastError() -> u32;
+
+const INVALID_SOCKET: u64 = 0xFFFFFFFFFFFFFFFF;
+const ERROR_IO_PENDING: u32 = 997;
+
+var WSA_READY: bool = false;
+// BOOL ConnectEx(SOCKET, const sockaddr*, int, PVOID, DWORD, LPDWORD, LPOVERLAPPED)
+var CONNECT_EX: (@extern("C") fn(u64, *u8, i32, *u8, u32, *u32, *IoState) -> i32)? = null;
+
+fn start_winsock() {
+    if WSA_READY { return; }
+    const data = Heap<u8>::allocate(512);   // WSADATA
+    c_WSAStartup(0x0202, data);
+    Heap<u8>::release(data);
+    WSA_READY = true;
+}
+
+fn new_socket() -> i64 {
+    start_winsock();
+    const s = c_WSASocketW(2, 1, 6, 0 as *u8, 0, 1);   // AF_INET, SOCK_STREAM, IPPROTO_TCP, WSA_FLAG_OVERLAPPED
+    if s == INVALID_SOCKET { return -1; }
+    return s as i64;
+}
+
+fn sys_sockaddr(addr: SocketAddr) -> Vec<u8> {
+    var out: Vec<u8> = {};
+    out.resize(16, 0);
+    out[0] = 2;                              // AF_INET, little-endian u16
+    out[2] = (addr.port >> 8) as u8;         // the port, big-endian
+    out[3] = (addr.port & 0xFF) as u8;
+    out[4] = (addr.ip >> 24) as u8;          // the address, big-endian
+    out[5] = ((addr.ip >> 16) & 0xFF) as u8;
+    out[6] = ((addr.ip >> 8) & 0xFF) as u8;
+    out[7] = (addr.ip & 0xFF) as u8;
+    return out;
+}
+
+fn sys_listen(addr: SocketAddr) -> i64 {
+    const s = new_socket();
+    if s == -1 { return -1; }
+    var sa = sys_sockaddr(addr);
+    if c_bind(s as u64, sa.asPtr(), 16) != 0 || c_listen(s as u64, 0x7FFFFFFF) != 0 {   // SOMAXCONN
+        c_close_net(s as u64);
+        return -1;
+    }
+    return s;
+}
+
+// ConnectEx wants a bound socket: bound to any address, port 0.
+fn sys_stream_socket() -> i64 {
+    const s = new_socket();
+    if s == -1 { return -1; }
+    var sa = sys_sockaddr(SocketAddr { .ip = 0, .port = 0 });
+    if c_bind(s as u64, sa.asPtr(), 16) != 0 {
+        c_close_net(s as u64);
+        return -1;
+    }
+    return s;
+}
+
+fn sys_local_port(handle: i64) -> u16 {
+    var sa: Vec<u8> = {};
+    sa.resize(16, 0);
+    var len: i32 = 16;
+    if c_getsockname(handle as u64, sa.asPtr(), &len) != 0 { return 0; }
+    return ((sa[2] as u16) << 8) | sa[3] as u16;
+}
+
+// AcceptEx writes both addresses: each needs sizeof(sockaddr_in) + 16 bytes.
+fn sys_accept_buffer() -> Vec<u8> {
+    var out: Vec<u8> = {};
+    out.resize(64, 0);
+    return out;
+}
+
+fn sys_finish_accept(listener: i64, accepted: i64) {
+    var parent = listener as u64;
+    c_setsockopt(accepted as u64, 0xFFFF, 0x700B, @reinterpret_cast<*u8>(&parent), 8);   // SOL_SOCKET, SO_UPDATE_ACCEPT_CONTEXT
+}
+
+fn sys_finish_connect(handle: i64) {
+    c_setsockopt(handle as u64, 0xFFFF, 0x7010, 0 as *u8, 0);                          // SO_UPDATE_CONNECT_CONTEXT
+}
+
+// After an overlapped call that did not finish at once: pending (false), or failed now (true, with the error).
+fn pending_or_failed(state: *IoState, error: u32) -> bool {
+    if error == ERROR_IO_PENDING { return false; }
+    (*state).error = error;
+    if (*state).error == 0 { (*state).error = 1; }
+    return true;
+}
+
+fn as_socket(handle: i64) -> *u8 { return @reinterpret_cast<*u8>(handle as isize); }
+
+// The attempts start the overlapped operation: true when it finished at once (no packet comes, FILE_SKIP_COMPLETION_PORT_ON_SUCCESS).
+fn attempt_recv(state: *IoState) -> bool {
+    if c_ReadSocket(as_socket((*state).handle), (*state).buf.asPtr(), (*state).buf.len() as u32, 0 as *u32, state) != 0 {
+        (*state).bytes = (*state).moved as u32;
+        return true;
+    }
+    return pending_or_failed(state, c_NetLastError());
+}
+
+fn attempt_send(state: *IoState) -> bool {
+    if c_WriteSocket(as_socket((*state).handle), (*state).buf.asPtr(), (*state).buf.len() as u32, 0 as *u32, state) != 0 {
+        (*state).bytes = (*state).moved as u32;
+        return true;
+    }
+    return pending_or_failed(state, c_NetLastError());
+}
+
+fn attempt_accept(state: *IoState) -> bool {
+    (*state).extra = new_socket();
+    if (*state).extra == -1 {
+        (*state).error = 10024;   // WSAEMFILE
+        return true;
+    }
+    var received: u32 = 0;
+    if c_AcceptEx((*state).handle as u64, (*state).extra as u64, (*state).buf.asPtr(), 0, 32, 32, &received, state) != 0 { return true; }
+    if pending_or_failed(state, c_WSAGetLastError() as u32) {
+        c_close_net((*state).extra as u64);
+        (*state).extra = -1;
+        return true;
+    }
+    return false;
+}
+
+fn connect_ex(socket: u64) -> (@extern("C") fn(u64, *u8, i32, *u8, u32, *u32, *IoState) -> i32)? {
+    if CONNECT_EX == null {
+        // WSAID_CONNECTEX {25a207b9-ddf3-4660-8ee9-76e58c74063e}
+        var guid = Heap<u64>::allocate(2);     // its 16 bytes as two little-endian words
+        guid[0] = 0x4660ddf325a207b9;
+        guid[1] = 0x3e06748ce576e98e;
+        var returned: u32 = 0;
+        c_WSAIoctl(socket, 0xC8000006, @reinterpret_cast<*u8>(guid), 16, @reinterpret_cast<*u8>(&CONNECT_EX), 8, &returned, 0 as *u8, 0 as *u8);   // SIO_GET_EXTENSION_FUNCTION_POINTER
+        Heap<u64>::release(guid);
+    }
+    return CONNECT_EX;
+}
+
+fn attempt_connect(state: *IoState) -> bool {
+    const call = connect_ex((*state).handle as u64);
+    if call == null {
+        (*state).error = 10045;   // WSAEOPNOTSUPP
+        return true;
+    }
+    if call((*state).handle as u64, (*state).buf.asPtr(), 16, 0 as *u8, 0, 0 as *u32, state) != 0 { return true; }
+    return pending_or_failed(state, c_WSAGetLastError() as u32);
+}

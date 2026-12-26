@@ -7,26 +7,16 @@ source_filename = "structs"
 
 define %"structs.Point" @"structs.make"(i32 %p0, i32 %p1) {
 entry:
-  %l0 = alloca i32
-  %l1 = alloca i32
-  %l2 = alloca %"structs.Point"
-  store i32 %p0, ptr %l0
-  store i32 %p1, ptr %l1
   br label %bb0
 bb0:
-  %t0 = load i32, ptr %l0
-  %t1 = insertvalue %"structs.Point" undef, i32 %t0, 0
-  %t2 = load i32, ptr %l1
-  %t3 = insertvalue %"structs.Point" %t1, i32 %t2, 1
-  store %"structs.Point" %t3, ptr %l2
-  %t4 = load %"structs.Point", ptr %l2
-  ret %"structs.Point" %t4
+  %t0 = insertvalue %"structs.Point" undef, i32 %p0, 0
+  %t1 = insertvalue %"structs.Point" %t0, i32 %p1, 1
+  ret %"structs.Point" %t1
 }
 
 define i32 @"structs.sum"(%"structs.Point" %p0) {
 entry:
   %l0 = alloca %"structs.Point"
-  %l1 = alloca i32
   store %"structs.Point" %p0, ptr %l0
   br label %bb0
 bb0:
@@ -35,27 +25,22 @@ bb0:
   %t2 = getelementptr %"structs.Point", ptr %l0, i32 0, i32 1
   %t3 = load i32, ptr %t2
   %t4 = add i32 %t1, %t3
-  store i32 %t4, ptr %l1
-  %t5 = load i32, ptr %l1
-  ret i32 %t5
+  ret i32 %t4
 }
 
 define void @"structs.shift"(ptr %p0, i32 %p1) {
 entry:
   %l0 = alloca ptr
-  %l1 = alloca i32
   store ptr %p0, ptr %l0
-  store i32 %p1, ptr %l1
   br label %bb0
 bb0:
   %t0 = load ptr, ptr %l0
   %t1 = getelementptr %"structs.Point", ptr %t0, i32 0, i32 0
   %t2 = load i32, ptr %t1
-  %t3 = load i32, ptr %l1
-  %t4 = add i32 %t2, %t3
-  %t5 = load ptr, ptr %l0
-  %t6 = getelementptr %"structs.Point", ptr %t5, i32 0, i32 0
-  store i32 %t4, ptr %t6
+  %t3 = add i32 %t2, %p1
+  %t4 = load ptr, ptr %l0
+  %t5 = getelementptr %"structs.Point", ptr %t4, i32 0, i32 0
+  store i32 %t3, ptr %t5
   ret void
 }
 
@@ -73,17 +58,14 @@ bb0:
 
 define i64 @"structs.boxed"(i64 %p0) {
 entry:
-  %l0 = alloca i64
   %l1 = alloca %"structs.Box<i64>"
-  store i64 %p0, ptr %l0
   br label %bb0
 bb0:
-  %t0 = load i64, ptr %l0
-  %t1 = insertvalue %"structs.Box<i64>" undef, i64 %t0, 0
-  %t2 = insertvalue %"structs.Box<i64>" %t1, i8 1, 1
-  store %"structs.Box<i64>" %t2, ptr %l1
-  %t3 = getelementptr %"structs.Box<i64>", ptr %l1, i32 0, i32 0
-  %t4 = load i64, ptr %t3
-  ret i64 %t4
+  %t0 = insertvalue %"structs.Box<i64>" undef, i64 %p0, 0
+  %t1 = insertvalue %"structs.Box<i64>" %t0, i8 1, 1
+  store %"structs.Box<i64>" %t1, ptr %l1
+  %t2 = getelementptr %"structs.Box<i64>", ptr %l1, i32 0, i32 0
+  %t3 = load i64, ptr %t2
+  ret i64 %t3
 }
 

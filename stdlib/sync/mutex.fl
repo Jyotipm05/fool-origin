@@ -33,6 +33,24 @@ fn MutexGuard<T>::getMut(this &self) -> &T {
     return &self.lock_ref.data;
 }
 
+// The same three states as Mutex.
+fn RawLock::new() -> RawLock { return RawLock { .state = Atomic<u32>::new(0) }; }
+
+fn RawLock::lock(this &self) {
+    if self.state.compareExchange(0, 1, MemoryOrder::Acquire) { return; }
+    while self.state.exchange(2, MemoryOrder::Acquire) != 0 {
+        ffi::platform_wait(&self.state as *Atomic<u32>, 2);
+    }
+}
+
+fn RawLock::tryLock(this &self) -> bool { return self.state.compareExchange(0, 1, MemoryOrder::Acquire); }
+
+fn RawLock::unlock(this &self) {
+    if self.state.exchange(0, MemoryOrder::Release) == 2 {
+        ffi::platform_wake(&self.state as *Atomic<u32>, 1);
+    }
+}
+
 // The guard unlocks when it goes: dropped at the end of its scope, or given up early with release.
 fn MutexGuard<T>::release(this self) {}
 

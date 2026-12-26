@@ -18,7 +18,7 @@ fn new_io(handle: i64, offset: u64, write: bool, buf: Vec<u8>) -> *IoState {
     @ptr_write(state, IoState {
         .status = 0, .moved = 0, .at = offset, .event = 0, .handle = handle, .offset = offset, .write = write, .buf = buf,
         .waker = Waker { .data = 0 as *u8, .vtable = 0 as *WakerVTable }, .has_waker = false, .started = false, .done = false,
-        .orphan = false, .bytes = 0, .error = 0 });
+        .orphan = false, .bytes = 0, .error = 0, .kind = IO_FILE, .extra = -1, .attempt = noAttempt, .reg = 0 as *SocketReg, .next_wait = 0 as *IoState });
     return state;
 }
 
@@ -27,6 +27,7 @@ impl IoOp {
     fn poll(this &self, cx: &Context) -> Poll<IoResult> {
         const state = self.state;
         if state == 0 as *IoState { @unreachable(); }   // polled again after it finished
+        lockRuntime();   // the reactor's thread completes it
         if !(*state).started {
             (*state).started = true;
             if (*state).handle == -1 {
@@ -39,13 +40,19 @@ impl IoOp {
         if !(*state).done {
             (*state).waker = cx.waker.clone();
             (*state).has_waker = true;
+            unlockRuntime();
             return Poll::Pending;
         }
+        unlockRuntime();
         // done: take the buffer back and free the rest
         var bytes = (*state).bytes as i64;
         if (*state).error != 0 && (*state).error != 38 { bytes = -1; }   // 38: the end of the file, which is 0 bytes read
         var buf = @ptr_read(&(*state).buf);
         if !(*state).write && bytes >= 0 { buf.truncate(bytes as usize); }
+        if (*state).kind == IO_ACCEPT {   // the new socket, handed over
+            if bytes >= 0 { bytes = (*state).extra; } else if (*state).extra != -1 { closeSocket((*state).extra); }
+        }
+        socketOpEnded((*state).reg);
         Heap<IoState>::release(state);
         self.state = 0 as *IoState;
         return Poll::Ready(IoResult { .bytes = bytes, .buf = buf });
@@ -53,11 +60,14 @@ impl IoOp {
     dtor() {
         const state = self.state;
         if state == 0 as *IoState { return; }
+        lockRuntime();
         if (*state).started && !(*state).done {
             (*state).orphan = true;   // the reactor frees it when its completion comes
             cancel_io(state);
+            unlockRuntime();
             return;
         }
+        unlockRuntime();
         freeIo(state);
     }
 }

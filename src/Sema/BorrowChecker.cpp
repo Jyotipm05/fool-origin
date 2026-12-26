@@ -38,11 +38,11 @@ struct AddressOf {
 /// Matches `&place`, optionally wrapped in casts; a cast to `*const` / `&const` makes it a shared borrow.
 AddressOf match_address_of(const ExprNode* expr) {
     bool shared = false;
-    while (const auto* cast = dynamic_cast<const CastExpr*>(expr)) {
+    while (const auto* cast = fast_cast<const CastExpr*>(expr)) {
         if (cast->m_target != nullptr && cast->m_target->is_const_view()) shared = true;
         expr = cast->m_operand;
     }
-    const auto* unary = dynamic_cast<const UnaryExpr*>(expr);
+    const auto* unary = fast_cast<const UnaryExpr*>(expr);
     if (unary == nullptr || unary->m_op != TokenKind::Ampersand || unary->m_operand == nullptr) return {};
     return AddressOf{unary->m_operand, shared ? BorrowKind::Shared : BorrowKind::Exclusive};
 }
@@ -94,13 +94,13 @@ SymbolID BorrowCheckerPass::resolve(SymbolID name) const {
 
 /// Pure variant of walk_path: the place an lvalue expression designates, empty if it has none.
 std::vector<SymbolID> BorrowCheckerPass::place_of(const ExprNode* expr) const {
-    if (const auto* id = dynamic_cast<const IdentifierExpr*>(expr)) return {resolve(id->m_identifier)};
-    if (const auto* member = dynamic_cast<const MemberExpr*>(expr)) {
+    if (const auto* id = fast_cast<const IdentifierExpr*>(expr)) return {resolve(id->m_identifier)};
+    if (const auto* member = fast_cast<const MemberExpr*>(expr)) {
         std::vector<SymbolID> place = place_of(member->m_object);
         if (!place.empty()) place.push_back(member->m_member);
         return place;
     }
-    if (const auto* index = dynamic_cast<const IndexExpr*>(expr)) return place_of(index->m_base);
+    if (const auto* index = fast_cast<const IndexExpr*>(expr)) return place_of(index->m_base);
     return {};
 }
 
@@ -192,18 +192,18 @@ const ConditionalBranch* BorrowCheckerPass::select_branch(const ConditionalStmt*
 /// Walks an lvalue chain (`x`, `x.a`, `x[i].b`), numbering its identifier use and visiting index
 /// expressions. Returns false when the chain is not rooted at a plain identifier.
 bool BorrowCheckerPass::walk_path(const ExprNode* expr, std::vector<SymbolID>& place) {
-    if (const auto* id = dynamic_cast<const IdentifierExpr*>(expr)) {
+    if (const auto* id = fast_cast<const IdentifierExpr*>(expr)) {
         SymbolID variable = resolve(id->m_identifier);
         tick_use(variable);
         place = {variable};
         return true;
     }
-    if (const auto* member = dynamic_cast<const MemberExpr*>(expr)) {
+    if (const auto* member = fast_cast<const MemberExpr*>(expr)) {
         if (!walk_path(member->m_object, place)) return false;
         place.push_back(member->m_member);
         return true;
     }
-    if (const auto* index = dynamic_cast<const IndexExpr*>(expr)) {
+    if (const auto* index = fast_cast<const IndexExpr*>(expr)) {
         bool rooted = walk_path(index->m_base, place);
         walk_expr(index->m_index);
         return rooted;
@@ -215,20 +215,20 @@ bool BorrowCheckerPass::walk_path(const ExprNode* expr, std::vector<SymbolID>& p
 void BorrowCheckerPass::walk_expr(const ExprNode* expr) {
     if (expr == nullptr) return;
 
-    if (dynamic_cast<const IdentifierExpr*>(expr) != nullptr || dynamic_cast<const MemberExpr*>(expr) != nullptr ||
-        dynamic_cast<const IndexExpr*>(expr) != nullptr) {
+    if (fast_cast<const IdentifierExpr*>(expr) != nullptr || fast_cast<const MemberExpr*>(expr) != nullptr ||
+        fast_cast<const IndexExpr*>(expr) != nullptr) {
         std::vector<SymbolID> place;
         if (walk_path(expr, place)) report_read(place, expr->m_span);
-    } else if (const auto* call = dynamic_cast<const CallExpr*>(expr)) {
+    } else if (const auto* call = fast_cast<const CallExpr*>(expr)) {
         walk_call(call);
-    } else if (const auto* binary = dynamic_cast<const BinaryExpr*>(expr)) {
+    } else if (const auto* binary = fast_cast<const BinaryExpr*>(expr)) {
         if (is_assignment_token(binary->m_op)) {
             walk_assignment(binary);
         } else {
             walk_expr(binary->m_lhs);
             walk_expr(binary->m_rhs);
         }
-    } else if (const auto* unary = dynamic_cast<const UnaryExpr*>(expr)) {
+    } else if (const auto* unary = fast_cast<const UnaryExpr*>(expr)) {
         if (unary->m_op == TokenKind::Ampersand) {
             // A free-standing `&place` is not tracked beyond this expression, but it must still be legal.
             std::vector<SymbolID> place;
@@ -236,17 +236,17 @@ void BorrowCheckerPass::walk_expr(const ExprNode* expr) {
         } else {
             walk_expr(unary->m_operand);
         }
-    } else if (const auto* cast = dynamic_cast<const CastExpr*>(expr)) {
+    } else if (const auto* cast = fast_cast<const CastExpr*>(expr)) {
         walk_expr(cast->m_operand);
-    } else if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(expr)) {
+    } else if (const auto* intrinsic = fast_cast<const IntrinsicCallExpr*>(expr)) {
         for (const ExprNode* arg : intrinsic->m_args) walk_expr(arg);
-    } else if (const auto* literal = dynamic_cast<const StructLiteralExpr*>(expr)) {
+    } else if (const auto* literal = fast_cast<const StructLiteralExpr*>(expr)) {
         for (const FieldInit& field : literal->m_fields) walk_expr(field.m_value);
         for (const ExprNode* value : literal->m_values) walk_expr(value);
-    } else if (const auto* match = dynamic_cast<const MatchExpr*>(expr)) {
+    } else if (const auto* match = fast_cast<const MatchExpr*>(expr)) {
         walk_expr(match->m_subject);
         for (const MatchArm& arm : match->m_arms) walk_expr(arm.m_value);
-    } else if (const auto* lambda = dynamic_cast<const LambdaExpr*>(expr)) {
+    } else if (const auto* lambda = fast_cast<const LambdaExpr*>(expr)) {
         // The body is its own function (its captures are plain names to it); it is checked once this function is done.
         if (m_mode == Mode::Check && lambda->m_function != nullptr) m_lambdas.push_back(lambda->m_function);
     }
@@ -263,8 +263,8 @@ void BorrowCheckerPass::walk_call(const CallExpr* call) {
     const size_t call_id = ++m_call_counter;
 
     // Method call: a `this &self` receiver borrows the object exclusively for the duration of the call.
-    const auto* member = dynamic_cast<const MemberExpr*>(call->m_callee);
-    const auto* object = member != nullptr ? dynamic_cast<const IdentifierExpr*>(member->m_object) : nullptr;
+    const auto* member = fast_cast<const MemberExpr*>(call->m_callee);
+    const auto* object = member != nullptr ? fast_cast<const IdentifierExpr*>(member->m_object) : nullptr;
     const FunctionDeclNode* method = nullptr;
     if (object != nullptr) {
         auto cls = m_class_of.find(resolve(object->m_identifier));
@@ -322,7 +322,7 @@ void BorrowCheckerPass::walk_var_decl(const VarDeclNode* var) {
     // Class of the new binding, so later `x.method()` calls can be resolved.
     SymbolID cls = nominal_name(var->m_type);
     if (cls == INVALID_SYMBOL_ID) {
-        if (const auto* literal = dynamic_cast<const StructLiteralExpr*>(var->m_initializer)) cls = nominal_name(literal->m_type);
+        if (const auto* literal = fast_cast<const StructLiteralExpr*>(var->m_initializer)) cls = nominal_name(literal->m_type);
     }
     if (cls != INVALID_SYMBOL_ID) m_class_of[variable] = cls;
 
@@ -336,10 +336,10 @@ void BorrowCheckerPass::walk_var_decl(const VarDeclNode* var) {
 
     // Known-owned values may not be returned by reference.
     bool owned = (var->m_type != nullptr && !is_view_type(var->m_type)) ||
-                 (var->m_type == nullptr && (dynamic_cast<const StructLiteralExpr*>(var->m_initializer) != nullptr ||
-                                             dynamic_cast<const IntegerLiteralExpr*>(var->m_initializer) != nullptr ||
-                                             dynamic_cast<const FloatLiteralExpr*>(var->m_initializer) != nullptr ||
-                                             dynamic_cast<const BooleanLiteralExpr*>(var->m_initializer) != nullptr));
+                 (var->m_type == nullptr && (fast_cast<const StructLiteralExpr*>(var->m_initializer) != nullptr ||
+                                             fast_cast<const IntegerLiteralExpr*>(var->m_initializer) != nullptr ||
+                                             fast_cast<const FloatLiteralExpr*>(var->m_initializer) != nullptr ||
+                                             fast_cast<const BooleanLiteralExpr*>(var->m_initializer) != nullptr));
     if (owned) m_locals.insert(variable);
 }
 
@@ -359,7 +359,7 @@ void BorrowCheckerPass::walk_return(const ReturnStmt* ret) {
     }
     walk_expr(ret->m_value);
     if (m_mode == Mode::Check) {
-        if (const auto* id = dynamic_cast<const IdentifierExpr*>(ret->m_value)) {
+        if (const auto* id = fast_cast<const IdentifierExpr*>(ret->m_value)) {
             auto origin = m_origin_of.find(resolve(id->m_identifier));
             if (origin != m_origin_of.end() && m_locals.contains(origin->second)) {
                 m_diag.error(ret->m_span, "cannot return '" + name_of(id->m_identifier) + "': it borrows local variable '" +
@@ -395,29 +395,29 @@ void BorrowCheckerPass::walk_loop(const ExprNode* condition, const ExprNode* ste
 void BorrowCheckerPass::walk_statement(const StmtNode* stmt) {
     if (stmt == nullptr) return;
 
-    if (const auto* ret = dynamic_cast<const ReturnStmt*>(stmt)) {
+    if (const auto* ret = fast_cast<const ReturnStmt*>(stmt)) {
         walk_return(ret);
-    } else if (const auto* expr_stmt = dynamic_cast<const ExprStmt*>(stmt)) {
+    } else if (const auto* expr_stmt = fast_cast<const ExprStmt*>(stmt)) {
         walk_expr(expr_stmt->m_expr);
-    } else if (const auto* decl_stmt = dynamic_cast<const DeclStmt*>(stmt)) {
-        if (const auto* var = dynamic_cast<const VarDeclNode*>(decl_stmt->m_decl)) walk_var_decl(var);
-    } else if (const auto* block = dynamic_cast<const BlockStmt*>(stmt)) {
+    } else if (const auto* decl_stmt = fast_cast<const DeclStmt*>(stmt)) {
+        if (const auto* var = fast_cast<const VarDeclNode*>(decl_stmt->m_decl)) walk_var_decl(var);
+    } else if (const auto* block = fast_cast<const BlockStmt*>(stmt)) {
         walk_block(block);
-    } else if (const auto* if_stmt = dynamic_cast<const IfStmt*>(stmt)) {
+    } else if (const auto* if_stmt = fast_cast<const IfStmt*>(stmt)) {
         walk_expr(if_stmt->m_condition);
         walk_block(if_stmt->m_then);
         walk_statement(if_stmt->m_else);
-    } else if (const auto* match = dynamic_cast<const MatchStmt*>(stmt)) {
+    } else if (const auto* match = fast_cast<const MatchStmt*>(stmt)) {
         walk_expr(match->m_subject);
         for (const MatchArm& arm : match->m_arms) walk_block(arm.m_body);
-    } else if (const auto* while_stmt = dynamic_cast<const WhileStmt*>(stmt)) {
+    } else if (const auto* while_stmt = fast_cast<const WhileStmt*>(stmt)) {
         walk_loop(while_stmt->m_condition, nullptr, while_stmt->m_body);
-    } else if (const auto* for_stmt = dynamic_cast<const ForStmt*>(stmt)) {
+    } else if (const auto* for_stmt = fast_cast<const ForStmt*>(stmt)) {
         push_scope(); // the initializer's variable lives in a scope around the whole loop
         walk_statement(for_stmt->m_init);
         walk_loop(for_stmt->m_condition, for_stmt->m_step, for_stmt->m_body);
         pop_scope();
-    } else if (const auto* conditional = dynamic_cast<const ConditionalStmt*>(stmt)) {
+    } else if (const auto* conditional = fast_cast<const ConditionalStmt*>(stmt)) {
         if (const ConditionalBranch* branch = select_branch(conditional)) {
             push_scope();
             walk_statements(branch->m_body);
@@ -491,9 +491,9 @@ bool BorrowCheckerPass::check_module() {
 
     for (const DeclNode* decl : m_symbols.active_declarations()) {
         use_file(decl);
-        if (const auto* fn = dynamic_cast<const FunctionDeclNode*>(decl)) {
+        if (const auto* fn = fast_cast<const FunctionDeclNode*>(decl)) {
             check_function(fn, fn->m_owner);
-        } else if (const auto* cls = dynamic_cast<const ClassDeclNode*>(decl)) {
+        } else if (const auto* cls = fast_cast<const ClassDeclNode*>(decl)) {
             for (const FunctionDeclNode* method : cls->m_methods) check_function(method, cls->m_name);
         }
     }

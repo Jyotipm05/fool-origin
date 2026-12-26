@@ -53,39 +53,14 @@ Parser::Parser(std::vector<Token> tokens, Arena& arena, DiagnosticEngine& diag)
     }
 }
 
-const Token& Parser::current() const {
-    return m_tokens[m_cursor < m_tokens.size() ? m_cursor : m_tokens.size() - 1];
-}
-
-const Token& Parser::peek(size_t ahead) const {
-    size_t idx = m_cursor + ahead;
-    return m_tokens[idx < m_tokens.size() ? idx : m_tokens.size() - 1];
-}
-
 SourceLocation Parser::previous_end() const {
     if (m_cursor == 0) return current().m_span.m_start;
     return m_tokens[m_cursor - 1].m_span.m_end;
 }
 
-Token Parser::advance() {
-    Token tok = current();
-    if (!is_at_end()) ++m_cursor;
-    return tok;
-}
-
-bool Parser::check(TokenKind k) const { return current().m_kind == k; }
-
 bool Parser::check_identifier(std::string_view text) const {
     return current().m_kind == TokenKind::Identifier && current().m_raw_lexeme == text;
 }
-
-bool Parser::match(TokenKind k) {
-    if (!check(k)) return false;
-    advance();
-    return true;
-}
-
-bool Parser::is_at_end() const { return current().m_kind == TokenKind::Eof; }
 
 void Parser::error(const SourceSpan& span, std::string message) {
     if (m_too_deep) return;   // the parse was abandoned at the end of the file: what the open constructs say next is noise

@@ -75,13 +75,13 @@ private:
     }
 
     [[nodiscard]] bool is_self(const ExprNode* expr) const {
-        const auto* id = dynamic_cast<const IdentifierExpr*>(expr);
+        const auto* id = fast_cast<const IdentifierExpr*>(expr);
         return id != nullptr && id->m_identifier == m_self;
     }
 
     /// `self.name` -> the field's index (-1 when it is not a field access on `self`).
     [[nodiscard]] int self_field(const ExprNode* expr) const {
-        const auto* member = dynamic_cast<const MemberExpr*>(expr);
+        const auto* member = fast_cast<const MemberExpr*>(expr);
         if (member == nullptr || !is_self(member->m_object)) return -1;
         return field_index(member->m_member);
     }
@@ -115,7 +115,7 @@ private:
             if (!complete(state)) m_diag.error(expr->m_span, "'" + name_of(m_self) + "' is used before the field(s) " + missing(state) + " are initialized");
             return;
         }
-        if (const auto* member = dynamic_cast<const MemberExpr*>(expr)) {
+        if (const auto* member = fast_cast<const MemberExpr*>(expr)) {
             if (is_self(member->m_object)) {
                 if (const int index = field_index(member->m_member); index >= 0 && !state.m_init[static_cast<size_t>(index)]) {
                     m_diag.error(expr->m_span, "field '" + name_of(member->m_member) + "' is read before it is initialized");
@@ -125,7 +125,7 @@ private:
             expression(member->m_object, state);
             return;
         }
-        if (const auto* binary = dynamic_cast<const BinaryExpr*>(expr)) {
+        if (const auto* binary = fast_cast<const BinaryExpr*>(expr)) {
             if (binary->m_op == TokenKind::Equal) {
                 assignment(binary, state);
                 return;
@@ -139,11 +139,11 @@ private:
             }
             return;
         }
-        if (const auto* unary = dynamic_cast<const UnaryExpr*>(expr)) { expression(unary->m_operand, state); return; }
-        if (const auto* cast = dynamic_cast<const CastExpr*>(expr)) { expression(cast->m_operand, state); return; }
-        if (const auto* index = dynamic_cast<const IndexExpr*>(expr)) { expression(index->m_base, state); expression(index->m_index, state); return; }
-        if (const auto* call = dynamic_cast<const CallExpr*>(expr)) {
-            if (const auto* callee = dynamic_cast<const MemberExpr*>(call->m_callee); callee != nullptr && is_self(callee->m_object)) {
+        if (const auto* unary = fast_cast<const UnaryExpr*>(expr)) { expression(unary->m_operand, state); return; }
+        if (const auto* cast = fast_cast<const CastExpr*>(expr)) { expression(cast->m_operand, state); return; }
+        if (const auto* index = fast_cast<const IndexExpr*>(expr)) { expression(index->m_base, state); expression(index->m_index, state); return; }
+        if (const auto* call = fast_cast<const CallExpr*>(expr)) {
+            if (const auto* callee = fast_cast<const MemberExpr*>(call->m_callee); callee != nullptr && is_self(callee->m_object)) {
                 if (!complete(state)) m_diag.error(call->m_span, "a method of '" + name_of(m_self) + "' is called before the field(s) " + missing(state) + " are initialized");
             } else {
                 expression(call->m_callee, state);
@@ -151,13 +151,13 @@ private:
             for (const CallArg& arg : call->m_args) expression(arg.m_expr, state);
             return;
         }
-        if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(expr)) { for (const ExprNode* arg : intrinsic->m_args) expression(arg, state); return; }
-        if (const auto* literal = dynamic_cast<const StructLiteralExpr*>(expr)) {
+        if (const auto* intrinsic = fast_cast<const IntrinsicCallExpr*>(expr)) { for (const ExprNode* arg : intrinsic->m_args) expression(arg, state); return; }
+        if (const auto* literal = fast_cast<const StructLiteralExpr*>(expr)) {
             for (const FieldInit& field : literal->m_fields) expression(field.m_value, state);
             for (const ExprNode* value : literal->m_values) expression(value, state);
             return;
         }
-        if (const auto* match = dynamic_cast<const MatchExpr*>(expr)) {
+        if (const auto* match = fast_cast<const MatchExpr*>(expr)) {
             expression(match->m_subject, state);
             InitState merged;
             merged.m_dead = true;
@@ -169,7 +169,7 @@ private:
             if (!merged.m_dead) state = std::move(merged);
             return;
         }
-        if (const auto* lambda = dynamic_cast<const LambdaExpr*>(expr)) {
+        if (const auto* lambda = fast_cast<const LambdaExpr*>(expr)) {
             for (const CaptureName& capture : lambda->m_captures) {
                 if (capture.m_name == m_self && !complete(state)) m_diag.error(capture.m_span, "'" + name_of(m_self) + "' is captured before the field(s) " + missing(state) + " are initialized");
             }
@@ -211,35 +211,35 @@ private:
 
     void statement(const StmtNode* stmt, InitState& state) {
         if (stmt == nullptr || state.m_dead) return;
-        if (const auto* ret = dynamic_cast<const ReturnStmt*>(stmt)) {
+        if (const auto* ret = fast_cast<const ReturnStmt*>(stmt)) {
             expression(ret->m_value, state);
             require_complete(state, ret->m_span, "the constructor returns");
             state.m_dead = true;
-        } else if (const auto* expr_stmt = dynamic_cast<const ExprStmt*>(stmt)) {
+        } else if (const auto* expr_stmt = fast_cast<const ExprStmt*>(stmt)) {
             expression(expr_stmt->m_expr, state);
-            if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(expr_stmt->m_expr); intrinsic != nullptr && name_of(intrinsic->m_name) == "unreachable") state.m_dead = true;
-        } else if (const auto* decl = dynamic_cast<const DeclStmt*>(stmt)) {
-            if (const auto* var = dynamic_cast<const VarDeclNode*>(decl->m_decl)) expression(var->m_initializer, state);
-        } else if (const auto* block = dynamic_cast<const BlockStmt*>(stmt)) {
+            if (const auto* intrinsic = fast_cast<const IntrinsicCallExpr*>(expr_stmt->m_expr); intrinsic != nullptr && name_of(intrinsic->m_name) == "unreachable") state.m_dead = true;
+        } else if (const auto* decl = fast_cast<const DeclStmt*>(stmt)) {
+            if (const auto* var = fast_cast<const VarDeclNode*>(decl->m_decl)) expression(var->m_initializer, state);
+        } else if (const auto* block = fast_cast<const BlockStmt*>(stmt)) {
             statements(block->m_statements, state);
-        } else if (const auto* if_stmt = dynamic_cast<const IfStmt*>(stmt)) {
+        } else if (const auto* if_stmt = fast_cast<const IfStmt*>(stmt)) {
             expression(if_stmt->m_condition, state);
             InitState then_state = state;
             statement(if_stmt->m_then, then_state);
             InitState else_state = state;
             statement(if_stmt->m_else, else_state);
             state = join(std::move(then_state), else_state);
-        } else if (const auto* loop = dynamic_cast<const WhileStmt*>(stmt)) {
+        } else if (const auto* loop = fast_cast<const WhileStmt*>(stmt)) {
             expression(loop->m_condition, state);
             InitState body = state;   // what the body assigns does not count after the loop (it may run zero times)
             statement(loop->m_body, body);
-        } else if (const auto* loop = dynamic_cast<const ForStmt*>(stmt)) {
+        } else if (const auto* loop = fast_cast<const ForStmt*>(stmt)) {
             statement(loop->m_init, state);
             expression(loop->m_condition, state);
             InitState body = state;
             statement(loop->m_body, body);
             if (!body.m_dead) expression(loop->m_step, body);
-        } else if (const auto* match = dynamic_cast<const MatchStmt*>(stmt)) {
+        } else if (const auto* match = fast_cast<const MatchStmt*>(stmt)) {
             expression(match->m_subject, state);
             InitState merged;
             merged.m_dead = true;
@@ -249,9 +249,9 @@ private:
                 merged = join(std::move(merged), branch);
             }
             if (!merged.m_dead) state = std::move(merged);
-        } else if (dynamic_cast<const BreakStmt*>(stmt) != nullptr || dynamic_cast<const ContinueStmt*>(stmt) != nullptr) {
+        } else if (fast_cast<const BreakStmt*>(stmt) != nullptr || fast_cast<const ContinueStmt*>(stmt) != nullptr) {
             state.m_dead = true;
-        } else if (const auto* conditional = dynamic_cast<const ConditionalStmt*>(stmt)) {
+        } else if (const auto* conditional = fast_cast<const ConditionalStmt*>(stmt)) {
             InitState merged;
             merged.m_dead = true;
             for (const ConditionalBranch& branch : conditional->m_branches) {

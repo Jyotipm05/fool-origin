@@ -1,0 +1,138 @@
+/*
+   Run test: async channel. Many items go through a small buffer in order while the sender waits whenever it is full; two cloned
+   senders feed one receiver; recv gives null once every sender is gone and the buffer is drained; send gives false once the
+   receiver is gone; items left in the buffer are dropped with the channel; a send future outlives the sender that made it.
+*/
+// expect-exit: 0
+
+#import @std:core;
+#import @std:async;
+#import @std:time;
+
+var DROPS: i32 = 0;
+class Noisy {
+    pub n: i32;
+    pub ctor make(this &out self, n: i32) { self.n = n; }
+    dtor(this &self) { DROPS = DROPS + self.n; }
+}
+
+var SENT: i32 = 0;
+async fn produce(tx: Sender<i32>, from: i32, count: i32) -> bool {
+    var i = 0;
+    while i < count {
+        if !await tx.send(from + i) { return false; }
+        SENT = SENT + 1;
+        i = i + 1;
+    }
+    return true;
+}
+
+async fn inOrder() -> i32 {
+    const (tx, rx) = channel<i32>(2);
+    var p = spawnLocal(produce(tx, 0, 100));
+    await yieldNow();
+    if SENT != 2 { return 1; }                    // full after two: the sender waits
+    var expect = 0;
+    while true {
+        const got = await rx.recv();
+        if (got) {
+            const v: i32 = got;
+            if v != expect { return 2; }
+            expect = expect + 1;
+        } else { break; }                         // the producer finished and dropped its sender
+    }
+    if expect != 100 { return 3; }
+    if !await p { return 4; }
+    return 0;
+}
+
+async fn twoSenders() -> i32 {
+    const (tx, rx) = channel<i32>(1);
+    var a = spawnLocal(produce(tx.clone(), 1000, 10));
+    var b = spawnLocal(produce(tx, 2000, 10));
+    var sum = 0;
+    var n = 0;
+    var lastA = 999;
+    var lastB = 1999;
+    while true {
+        const got = await rx.recv();
+        if (got) {
+            const v: i32 = got;
+            if v < 2000 { if v != lastA + 1 { return 1; } lastA = v; }   // each sender's items in its order
+            else { if v != lastB + 1 { return 2; } lastB = v; }
+            sum = sum + v;
+            n = n + 1;
+        } else { break; }
+    }
+    if n != 20 { return 3; }
+    await a; await b;
+    return 0;
+}
+
+async fn receiverGone() -> i32 {
+    const (tx, rx) = channel<i32>(1);
+    if !await tx.send(1) { return 1; }
+    var p = spawnLocal(produce(tx.clone(), 5, 3));
+    await yieldNow();                             // waits: the buffer is full
+    { const gone = rx; }                          // the receiver goes: the waiting sender is woken
+    if await p { return 2; }
+    if await tx.send(2) { return 3; }
+    return 0;
+}
+
+async fn leftovers() -> i32 {
+    DROPS = 0;
+    {
+        const (tx, rx) = channel<Noisy>(4);
+        if !await tx.send(Noisy::make(1)) { return 1; }
+        if !await tx.send(Noisy::make(2)) { return 2; }
+        const first = await rx.recv();
+        if first == null { return 3; }
+    }
+    if DROPS != 3 { return 4; }                   // the received one and the one left in the buffer
+    return 0;
+}
+
+async fn sleepyReceiver() -> i32 {
+    const (tx, rx) = channel<i32>(1);
+    var p = spawnLocal(produce(tx, 0, 5));
+    var expect = 0;
+    while expect < 5 {
+        await sleep(Duration::ms(2));             // the producer waits for room each time
+        const got = await rx.recv();
+        if (got) { const v: i32 = got; if v != expect { return 1; } } else { return 2; }
+        expect = expect + 1;
+    }
+    if await rx.recv() != null { return 3; }
+    await p;
+    return 0;
+}
+
+async fn outlives() -> i32 {
+    const (tx, rx) = channel<i32>(1);
+    var t2 = tx.clone();
+    var h = spawnLocal(t2.send(7));
+    { const gone = t2; }                          // the sender goes before its future runs; the future keeps the state alive
+    if !await h { return 1; }
+    { const gone = tx; }
+    const got = await rx.recv();
+    if (got) { const v: i32 = got; if v != 7 { return 2; } } else { return 3; }
+    if await rx.recv() != null { return 4; }
+    return 0;
+}
+
+fn main() -> i32 {
+    const a = blockOn(inOrder());
+    if a != 0 { return 10 + a; }
+    const b = blockOn(twoSenders());
+    if b != 0 { return 20 + b; }
+    const c = blockOn(receiverGone());
+    if c != 0 { return 30 + c; }
+    const d = blockOn(leftovers());
+    if d != 0 { return 40 + d; }
+    const e = blockOn(sleepyReceiver());
+    if e != 0 { return 50 + e; }
+    const f = blockOn(outlives());
+    if f != 0 { return 60 + f; }
+    return 0;
+}

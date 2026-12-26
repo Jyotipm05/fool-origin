@@ -55,30 +55,21 @@ bb0:
 
 define double @"globals.scaled"(double %p0) {
 entry:
-  %l0 = alloca double
-  %l1 = alloca double
-  store double %p0, ptr %l0
   br label %bb0
 bb0:
-  %t0 = load double, ptr %l0
-  %t1 = load double, ptr @"globals.SCALE"
-  %t2 = fmul double %t0, %t1
-  store double %t2, ptr %l1
-  %t3 = load double, ptr %l1
-  ret double %t3
+  %t0 = load double, ptr @"globals.SCALE"
+  %t1 = fmul double %p0, %t0
+  ret double %t1
 }
 
 define i32 @"globals.limit"() {
 entry:
-  %l0 = alloca i32
   br label %bb0
 bb0:
   %t0 = load i32, ptr @"globals.MAX"
   %t1 = load i32, ptr @"globals.OFFSET"
   %t2 = add i32 %t0, %t1
-  store i32 %t2, ptr %l0
-  %t3 = load i32, ptr %l0
-  ret i32 %t3
+  ret i32 %t2
 }
 
 define i1 @"globals.ready"() {
@@ -99,27 +90,21 @@ bb0:
 
 define i64 @"globals.add_total"(i64 %p0) {
 entry:
-  %l0 = alloca i64
-  store i64 %p0, ptr %l0
   br label %bb0
 bb0:
   %t0 = load i64, ptr @"globals.total"
-  %t1 = load i64, ptr %l0
-  %t2 = add i64 %t0, %t1
-  store i64 %t2, ptr @"globals.total"
-  %t3 = load i64, ptr @"globals.total"
-  ret i64 %t3
+  %t1 = add i64 %t0, %p0
+  store i64 %t1, ptr @"globals.total"
+  %t2 = load i64, ptr @"globals.total"
+  ret i64 %t2
 }
 
 define i1 @"globals.has_cursor"() {
 entry:
-  %l0 = alloca i1
   br label %bb0
 bb0:
   %t0 = load ptr, ptr @"globals.cursor"
   %t1 = icmp ne ptr %t0, null
-  store i1 %t1, ptr %l0
-  %t2 = load i1, ptr %l0
-  ret i1 %t2
+  ret i1 %t1
 }
 

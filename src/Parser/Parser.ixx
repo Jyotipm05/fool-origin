@@ -90,14 +90,26 @@ private:
     }
 
     // --- token cursor (Parser.cpp)
-    [[nodiscard]] const Token& current() const;
-    [[nodiscard]] const Token& peek(size_t ahead = 1) const;
+    // (`inline`: the parser asks for the current token about ten times a token, from both of its source files)
+    [[nodiscard]] inline const Token& current() const { return m_tokens[m_cursor < m_tokens.size() ? m_cursor : m_tokens.size() - 1]; }
+    [[nodiscard]] inline const Token& peek(size_t ahead = 1) const {
+        const size_t idx = m_cursor + ahead;
+        return m_tokens[idx < m_tokens.size() ? idx : m_tokens.size() - 1];
+    }
     [[nodiscard]] SourceLocation previous_end() const;
-    Token advance();
-    [[nodiscard]] bool check(TokenKind k) const;
+    inline Token advance() {
+        Token tok = current();
+        if (!is_at_end()) ++m_cursor;
+        return tok;
+    }
+    [[nodiscard]] inline bool check(TokenKind k) const { return current().m_kind == k; }
     [[nodiscard]] bool check_identifier(std::string_view text) const;
-    bool match(TokenKind k);
-    [[nodiscard]] bool is_at_end() const;
+    inline bool match(TokenKind k) {
+        if (!check(k)) return false;
+        advance();
+        return true;
+    }
+    [[nodiscard]] inline bool is_at_end() const { return current().m_kind == TokenKind::Eof; }
     Token consume(TokenKind k, std::string_view err_msg);
     void error(const SourceSpan& span, std::string message);
     void error_here(std::string message);

@@ -41,7 +41,15 @@ fn read_or(p: *i32?, fallback: i32) -> i32 {
     return *p;
 }
 
+// Arithmetic and ordering on an optional narrowed by an early return use its value.
+fn narrowed_math(value: i32?) -> i32 {
+    if value == null { return -100; }
+    if value < 0 { return -1; }
+    return value * 2 - value / 3;
+}
+
 fn main() -> i32 {
+    if narrowed_math(9) != 15 || narrowed_math(-4) != -1 || narrowed_math(null) != -100 { return 99; }
     var total: i32 = 0;
     total = total + or_default(pick(true), 0);
     total = total + or_default(pick(false), 2);

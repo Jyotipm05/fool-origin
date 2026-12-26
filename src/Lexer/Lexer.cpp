@@ -8,7 +8,9 @@
 
 module;
 
+#include <array>
 #include <cctype>
+#include <cstring>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -18,6 +20,24 @@ module;
 module fool.lexer;
 
 namespace fool {
+
+namespace {
+
+// ASCII classes without the C library's locale lookup (a call per character in the MSVC runtime): bytes >= 0x80 are in none.
+constexpr unsigned char IDENT_START = 1, IDENT_CHAR = 2, DIGIT = 4;
+constexpr auto CHAR_CLASSES = [] {
+    std::array<unsigned char, 256> table{};
+    for (int c = 'a'; c <= 'z'; ++c) table[c] = IDENT_START | IDENT_CHAR;
+    for (int c = 'A'; c <= 'Z'; ++c) table[c] = IDENT_START | IDENT_CHAR;
+    for (int c = '0'; c <= '9'; ++c) table[c] = IDENT_CHAR | DIGIT;
+    table['_'] = IDENT_START | IDENT_CHAR;
+    return table;
+}();
+bool is_ident_start(char c) { return (CHAR_CLASSES[static_cast<unsigned char>(c)] & IDENT_START) != 0; }
+bool is_ident_char(char c) { return (CHAR_CLASSES[static_cast<unsigned char>(c)] & IDENT_CHAR) != 0; }
+bool is_digit(char c) { return (CHAR_CLASSES[static_cast<unsigned char>(c)] & DIGIT) != 0; }
+
+} // namespace
 
 const char* token_kind_to_str(TokenKind kind) {
     switch (kind) {
@@ -166,12 +186,20 @@ bool Lexer::match(char expected) {
 void Lexer::skip_whitespace_and_comments() {
     while (m_cursor < m_source.size()) {
         char c = peek();
-        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+        if (c == ' ' || c == '\t' || c == '\r') {
+            ++m_cursor;   // not a line break: one column on
+            ++m_loc.m_offset;
+            ++m_loc.m_column;
+        } else if (c == '\n') {
             advance();
         } else if (c == '/' && peek(1) == '/') {
-            while (peek() != '\0' && peek() != '\n') {
-                advance();
-            }
+            // to the line break (left for the loop) or the end; a comment holds no line break, so only the column moves
+            const void* line_end = std::memchr(m_source.data() + m_cursor, '\n', m_source.size() - m_cursor);
+            const size_t end = line_end == nullptr ? m_source.size() : static_cast<size_t>(static_cast<const char*>(line_end) - m_source.data());
+            const size_t length = end - m_cursor;
+            m_cursor = end;
+            m_loc.m_offset += static_cast<uint32_t>(length);
+            m_loc.m_column += static_cast<uint32_t>(length);
         } else if (c == '/' && peek(1) == '*') {
             skip_block_comment();
         } else {
@@ -215,6 +243,8 @@ Token Lexer::make_token(TokenKind kind, SourceLocation start) {
 }
 
 TokenKind Lexer::classify_keyword(std::string_view text) {
+    // every keyword is 2 to 9 lowercase letters: most identifiers are out at once
+    if (text.size() < 2 || text.size() > 9 || text[0] < 'a' || text[0] > 'w') return TokenKind::Identifier;
     if (text == "import")    return TokenKind::KwImport;
     if (text == "module")    return TokenKind::KwModule;
     if (text == "pub")       return TokenKind::KwPub;
@@ -260,9 +290,13 @@ TokenKind Lexer::classify_keyword(std::string_view text) {
 }
 
 Token Lexer::make_identifier_or_keyword(SourceLocation start) {
-    while (std::isalnum(static_cast<unsigned char>(peek())) || peek() == '_') {
-        advance();
-    }
+    // an identifier holds no line break: the cursor and the column move together
+    size_t end = m_cursor;
+    while (end < m_source.size() && is_ident_char(m_source[end])) ++end;
+    const size_t run = end - m_cursor;
+    m_cursor = end;
+    m_loc.m_offset += static_cast<uint32_t>(run);
+    m_loc.m_column += static_cast<uint32_t>(run);
     size_t length = m_loc.m_offset - start.m_offset;
     std::string_view lexeme = m_source.substr(start.m_offset, length);
     if (lexeme == "u8" && peek() == '"') {   // `u8"text"`: a string literal of valid UTF-8 (type Utf8View)
@@ -275,7 +309,7 @@ Token Lexer::make_identifier_or_keyword(SourceLocation start) {
 }
 
 Token Lexer::make_directive(SourceLocation start) {
-    while (std::isalpha(static_cast<unsigned char>(peek())) || peek() == '_') {
+    while (is_ident_start(peek())) {
         advance();
     }
     size_t length = m_loc.m_offset - start.m_offset;
@@ -312,11 +346,11 @@ Token Lexer::make_number(SourceLocation start) {
     }
 
     bool is_float = false;
-    while (std::isdigit(static_cast<unsigned char>(peek())) || peek() == '_') advance();
-    if (peek() == '.' && std::isdigit(static_cast<unsigned char>(peek(1)))) {
+    while (is_digit(peek()) || peek() == '_') advance();
+    if (peek() == '.' && is_digit(peek(1))) {
         is_float = true;
         advance(); // consume '.'
-        while (std::isdigit(static_cast<unsigned char>(peek())) || peek() == '_') advance();
+        while (is_digit(peek()) || peek() == '_') advance();
     }
     return make_token(is_float ? TokenKind::FloatLiteral : TokenKind::IntegerLiteral, start);
 }
@@ -371,8 +405,8 @@ Token Lexer::next_token() {
 
     char c = advance();
     if (c == '#') return make_directive(start);
-    if (std::isalpha(static_cast<unsigned char>(c)) || c == '_') return make_identifier_or_keyword(start);
-    if (std::isdigit(static_cast<unsigned char>(c))) return make_number(start);
+    if (is_ident_start(c)) return make_identifier_or_keyword(start);
+    if (is_digit(c)) return make_number(start);
 
     switch (c) {
         case '@': return make_token(TokenKind::At, start);
@@ -428,6 +462,7 @@ Token Lexer::next_token() {
 
 std::vector<Token> Lexer::tokenize_all() {
     std::vector<Token> tokens;
+    tokens.reserve(m_source.size() / 4 + 16);   // about a token for every 4 to 6 bytes of source
     while (true) {
         Token tok = next_token();
         tokens.push_back(tok);

@@ -192,6 +192,10 @@ public:
     void check_spawn_borrow(const CallExpr* call, bool awaited);   ///< design-async.md 6.1: a spawned task must not borrow from its caller
     /// The path to a borrow inside a value of `type` (`'.name' is a StringView`), empty when it holds none.
     [[nodiscard]] std::string borrow_in(const StaticType& type, const std::string& path, int depth) const;
+    /// Why a value of `type` may not move to another thread (`'.p' (*u8) is a raw pointer`), empty when it is Sendable (design-async.md 7).
+    [[nodiscard]] std::string unsendable_in(const StaticType& type, const std::string& path, int depth) const;
+    /// The `sendable` check of `spawn(task(...))`: the task's frame (its arguments, a by-value receiver, its annotated locals) moves to a worker thread.
+    void check_spawn_sendable(const CallExpr* inner, const FunctionDeclNode* task);
     /// Reports what the named check refuses, at its level: an error, a warning, or (when it is off) a note under --show-unchecked.
     void report_check(std::string_view check, SourceSpan span, const std::string& message) {
         switch (m_checks.level(check)) {

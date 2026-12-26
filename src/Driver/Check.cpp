@@ -10,6 +10,9 @@
 module;
 
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <map>
@@ -75,22 +78,22 @@ void dump_expression_types(const fool::TypeCheckerPass2& checker) {
         return sa.m_end.m_offset > sb.m_end.m_offset; // enclosing expression first
     });
     auto kind_of = [](const fool::ExprNode* e) -> const char* {
-        if (dynamic_cast<const fool::IntegerLiteralExpr*>(e)) return "int";
-        if (dynamic_cast<const fool::FloatLiteralExpr*>(e)) return "float";
-        if (dynamic_cast<const fool::StringLiteralExpr*>(e)) return "string";
-        if (dynamic_cast<const fool::BooleanLiteralExpr*>(e)) return "bool";
-        if (dynamic_cast<const fool::NullLiteralExpr*>(e)) return "null";
-        if (dynamic_cast<const fool::LambdaExpr*>(e)) return "lambda";
-        if (dynamic_cast<const fool::MatchExpr*>(e)) return "match";
-        if (dynamic_cast<const fool::IdentifierExpr*>(e)) return "ident";
-        if (dynamic_cast<const fool::PathExpr*>(e)) return "path";
-        if (dynamic_cast<const fool::UnaryExpr*>(e)) return "unary";
-        if (dynamic_cast<const fool::BinaryExpr*>(e)) return "binary";
-        if (dynamic_cast<const fool::CastExpr*>(e)) return "cast";
-        if (dynamic_cast<const fool::MemberExpr*>(e)) return "member";
-        if (dynamic_cast<const fool::IndexExpr*>(e)) return "index";
-        if (dynamic_cast<const fool::CallExpr*>(e)) return "call";
-        if (dynamic_cast<const fool::IntrinsicCallExpr*>(e)) return "intrinsic";
+        if (fast_cast<const fool::IntegerLiteralExpr*>(e)) return "int";
+        if (fast_cast<const fool::FloatLiteralExpr*>(e)) return "float";
+        if (fast_cast<const fool::StringLiteralExpr*>(e)) return "string";
+        if (fast_cast<const fool::BooleanLiteralExpr*>(e)) return "bool";
+        if (fast_cast<const fool::NullLiteralExpr*>(e)) return "null";
+        if (fast_cast<const fool::LambdaExpr*>(e)) return "lambda";
+        if (fast_cast<const fool::MatchExpr*>(e)) return "match";
+        if (fast_cast<const fool::IdentifierExpr*>(e)) return "ident";
+        if (fast_cast<const fool::PathExpr*>(e)) return "path";
+        if (fast_cast<const fool::UnaryExpr*>(e)) return "unary";
+        if (fast_cast<const fool::BinaryExpr*>(e)) return "binary";
+        if (fast_cast<const fool::CastExpr*>(e)) return "cast";
+        if (fast_cast<const fool::MemberExpr*>(e)) return "member";
+        if (fast_cast<const fool::IndexExpr*>(e)) return "index";
+        if (fast_cast<const fool::CallExpr*>(e)) return "call";
+        if (fast_cast<const fool::IntrinsicCallExpr*>(e)) return "intrinsic";
         return "struct";
     };
     for (const Entry& entry : entries) {
@@ -134,8 +137,8 @@ fool::llvm::EmitResult emit_llvm(const fool::TypeCheckerPass2& checker, const fo
 /// Whether a file imports anything (also inside top-level `@if` blocks).
 bool has_imports(const std::vector<fool::DeclNode*>& decls) {
     for (fool::DeclNode* decl : decls) {
-        if (dynamic_cast<fool::ImportDeclNode*>(decl) != nullptr) return true;
-        if (auto* block = dynamic_cast<fool::ConditionalDeclBlock*>(decl)) {
+        if (fast_cast<fool::ImportDeclNode*>(decl) != nullptr) return true;
+        if (auto* block = fast_cast<fool::ConditionalDeclBlock*>(decl)) {
             for (const fool::ConditionalDeclBranch& branch : block->m_branches) {
                 if (has_imports(branch.m_declarations)) return true;
             }
@@ -167,11 +170,18 @@ void check_file_with_imports(const fs::path& path, fool::DiagnosticEngine& diag,
             if (!fs::equivalent(partner, path, ignored) && fs::exists(partner, ignored)) graph.add_source_file(partner);
         }
     }
-    graph.add_source_file(path);
-    bool graph_ok = !diag.has_errors();
-    graph_ok = graph.resolve_imports() && graph_ok;
-    graph_ok = graph.expand_macros() && graph_ok;
-    graph_ok = graph.sort_topological() && graph_ok;
+    bool graph_ok = true;
+    {
+        const PhaseTimer phase("load + parse");
+        graph.add_source_file(path);
+        graph_ok = !diag.has_errors();
+        graph_ok = graph.resolve_imports() && graph_ok;
+    }
+    {
+        const PhaseTimer phase("macros + order");
+        graph_ok = graph.expand_macros() && graph_ok;
+        graph_ok = graph.sort_topological() && graph_ok;
+    }
     if (!graph_ok) return;
 
     const fool::ModuleNode* entry_module = nullptr;
@@ -210,10 +220,48 @@ void check_file_with_imports(const fs::path& path, fool::DiagnosticEngine& diag,
 
 } // namespace
 
+namespace {
+std::vector<std::pair<const char*, std::chrono::steady_clock::duration>> g_phase_times;   // in first-seen order
+}
+
+bool phase_times_on() {
+    static const bool on = [] {
+#ifdef _MSC_VER
+        char* env = nullptr;
+        size_t size = 0;
+        const bool set = _dupenv_s(&env, &size, "FOOL_TIME") == 0 && env != nullptr && *env != '\0' && *env != '0';
+        std::free(env);
+        return set;
+#else
+        const char* env = std::getenv("FOOL_TIME");
+        return env != nullptr && *env != '\0' && *env != '0';
+#endif
+    }();
+    return on;
+}
+
+void add_phase_time(const char* phase, std::chrono::steady_clock::duration spent) {
+    for (auto& [name, total] : g_phase_times) {
+        if (std::string_view(name) == phase) {
+            total += spent;
+            return;
+        }
+    }
+    g_phase_times.emplace_back(phase, spent);
+}
+
+void print_phase_times() {
+    if (!phase_times_on()) return;
+    for (const auto& [name, total] : g_phase_times) {
+        std::fprintf(stderr, "foolc time: %-22s %8.1f ms\n", name, std::chrono::duration<double, std::milli>(total).count());
+    }
+}
+
 std::unique_ptr<CheckedModule> check_module_group(const fool::ModuleGraphPass1& graph, const fool::ModuleNode& node,
                                                   const fool::ConstTable& overrides, const fool::TargetConfig& target,
                                                   fool::DiagnosticEngine& diag, const Options& options,
                                                   const std::unordered_map<fool::SymbolID, const CheckedModule*>& built) {
+    std::optional<PhaseTimer> phase(std::in_place, "symbols + imports");
     auto table = std::make_unique<fool::SymbolTablePass0>(target, diag);
     const auto package = graph.module_packages().find(node.m_name);
     table->set_packages(&graph.module_packages(), package != graph.module_packages().end() ? package->second : std::string());
@@ -249,7 +297,11 @@ std::unique_ptr<CheckedModule> check_module_group(const fool::ModuleGraphPass1& 
         checks.add(options.m_checks);
         checker.set_checks(std::move(checks));
     }
-    if (checker.check_module() && options.m_check_borrow) fool::BorrowCheckerPass(*table, diag).check_module();
+    phase.emplace("type check");
+    const bool checked_ok = checker.check_module();
+    phase.emplace("borrow check");
+    if (checked_ok && options.m_check_borrow) fool::BorrowCheckerPass(*table, diag).check_module();
+    phase.emplace("lower + emit IR");
     if (options.m_dump_calls && !diag.has_errors()) {
         std::cout << "module " << fool::StringInterner::get().resolve(node.m_name) << ":\n";
         dump_resolved_calls(checker);

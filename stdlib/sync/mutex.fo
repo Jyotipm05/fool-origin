@@ -14,6 +14,18 @@ pub class Mutex<T> {
     pub fn unlock(this &self);
 }
 
+/// A lock that guards no value of its own: lock and unlock are called by hand (runtimes, other locks). Not reentrant: a thread
+/// that locks it twice waits forever. The state is public so that a global can start as `RawLock { .state = Atomic<u32> { .value = 0 } }`.
+pub class RawLock {
+    pub state: Atomic<u32>;
+
+    pub static fn new() -> RawLock;
+    pub fn lock(this &self);
+    /// Locks it when it is free; false, without waiting, when another thread holds it.
+    pub fn tryLock(this &self) -> bool;
+    pub fn unlock(this &self);
+}
+
 pub class MutexGuard<T> {
     pub lock_ref: &Mutex<T>;
 

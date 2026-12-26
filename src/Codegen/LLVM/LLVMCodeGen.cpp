@@ -121,6 +121,27 @@ class Emitter {
     unsigned m_next_temp{0};
     unsigned m_next_env{0};
 
+    // SSA form (Braun et al., "Simple and Efficient Construction of Static Single Assignment Form"): a local whose address is
+    // never needed is an SSA value, not an `alloca` that clang would have to promote. Reads and writes go through the definitions
+    // of each block; a block with several predecessors gets a phi when a read needs one, and a phi whose operands are all the same
+    // value (or itself) is replaced by that value. Phis are named `%phN_` while the body is written and renamed at the end.
+    struct Phi {
+        mir::BlockId m_block{0};
+        mir::LocalId m_local{0};
+        std::vector<std::pair<std::string, mir::BlockId>> m_operands;
+        bool m_dead{false};
+        std::string m_replacement;
+    };
+    std::vector<bool> m_promoted;                                          ///< per local: an SSA value
+    std::vector<std::vector<mir::BlockId>> m_preds;                        ///< per block, one entry per incoming edge (the virtual entry is blocks.size())
+    std::vector<std::unordered_map<mir::LocalId, std::string>> m_defs;     ///< per block: the value each promoted local has at its end (so far)
+    std::vector<bool> m_sealed;
+    std::vector<std::vector<size_t>> m_incomplete;                         ///< per unsealed block: phis whose operands wait for its predecessors
+    std::vector<Phi> m_phis;
+    std::vector<std::string> m_end_label;                                  ///< per block: the LLVM label its terminator ends up in
+    std::string m_label;                                                   ///< the LLVM label being written
+    mir::BlockId m_block{0};                                               ///< the MIR block being written
+
 public:
     // 2. Constructors
     Emitter(const mir::Module& module, const EmitOptions& options) : m_module(module), m_options(options) {}
@@ -361,10 +382,14 @@ private:
         const hir::Type& t = m_module.m_types.get(id);
         const mir::Function* fn = frame_function(t.m_name);
         if (fn == nullptr) {
-            // here but not lowered: the reason is reported for the async fn itself
-            const bool here = std::ranges::any_of(m_module.m_functions, [&](const mir::Function& f) { return f.m_async && f.m_name == name_of(t.m_name); });
-            throw Unsupported(here ? "the future of '" + name_of(t.m_name) + "', an async fn that cannot be compiled yet (see its own error)"
-                                   : "the future of '" + name_of(t.m_name) + "', an async fn of another module (its frame layout is not in a BMI yet)");
+            // here but not lowered (a failed lowering may not have learned it is async): name its reason
+            const std::string shown = name_of(t.m_name);
+            const auto here = std::ranges::find_if(m_module.m_functions, [&](const mir::Function& f) { return !f.m_lowered && f.m_name == shown; });
+            if (here != m_module.m_functions.end()) {
+                throw Unsupported("the future of '" + shown + "', an async fn that cannot be compiled yet: " + here->m_reason + " (line " +
+                                  std::to_string(here->m_reason_span.m_start.m_line) + ")");
+            }
+            throw Unsupported("the future of '" + shown + "', an async fn of another module (its frame layout is not in a BMI yet)");
         }
         const std::string name = "%" + quoted("frame." + raw_symbol(fn->m_decl, fn->m_name));
         if (m_type_defs.contains(name)) return name;
@@ -557,6 +582,199 @@ private:
 
     void line(const std::string& text) { m_body += "  " + text + "\n"; }
 
+    void start_label(const std::string& name) {
+        m_body += name + ":\n";
+        m_label = name;
+    }
+
+    // ---- SSA form -------------------------------------------------------------------------------
+
+    [[nodiscard]] bool promoted(mir::LocalId id) const { return id != mir::NO_LOCAL && id < m_promoted.size() && m_promoted[id]; }
+    [[nodiscard]] bool whole_promoted(const mir::Place& place) const {
+        return !place.is_global() && place.m_projections.empty() && promoted(place.m_local);
+    }
+
+    /// Which locals become SSA values (none in an async fn, whose locals live in its frame), and the predecessors of each block.
+    void prepare_ssa(const mir::Function& fn) {
+        const size_t blocks = fn.m_blocks.size();
+        m_promoted.assign(fn.m_locals.size(), !fn.m_async);
+        for (size_t i = 0; i < fn.m_locals.size(); ++i) {
+            const mir::Local& local = fn.m_locals[i];
+            const hir::Type& shape = m_module.m_types.get(local.m_type);
+            if (is_void(local.m_type) || local.m_capture >= 0 || static_cast<mir::LocalId>(i) == fn.m_ctor_self || static_cast<mir::LocalId>(i) == fn.m_cx ||
+                (shape.m_kind == hir::TypeKind::Named && is_pinned(local.m_type))) {
+                m_promoted[i] = false;
+            }
+        }
+        // a local whose address is needed stays in memory: a projection on it, `&local`, a closure capture, a pinned constructor's
+        // destination, the value a `match` on an enum with payloads reads through its address
+        const auto in_memory = [&](const mir::Place& place) {
+            if (!place.is_global() && place.m_local < m_promoted.size()) m_promoted[place.m_local] = false;
+        };
+        const auto look_at = [&](const mir::Place& place) {
+            if (!place.m_projections.empty()) in_memory(place);
+        };
+        for (const mir::Block& block : fn.m_blocks) {
+            for (const mir::Statement& s : block.m_statements) {
+                look_at(s.m_place);
+                if (s.m_value.m_kind == mir::RvalueKind::AddrOf) in_memory(s.m_value.m_place);
+                for (const mir::Place& capture : s.m_value.m_captures) in_memory(capture);
+                for (const mir::Operand& operand : s.m_value.m_operands) {
+                    if (operand.m_kind == mir::OperandKind::Read) look_at(operand.m_place);
+                }
+                if (s.m_kind == mir::StatementKind::Assign && s.m_value.m_kind == mir::RvalueKind::Call && is_pinned_ctor(s.m_value.m_callee, s.m_value.m_type)) {
+                    in_memory(s.m_place);
+                }
+            }
+            const mir::Terminator& t = block.m_terminator;
+            if (t.m_value.m_kind == mir::OperandKind::Read) {
+                look_at(t.m_value.m_place);
+                if (t.m_kind == mir::TerminatorKind::Switch && m_module.m_types.get(t.m_value.m_type).m_kind != hir::TypeKind::Int) {
+                    const hir::EnumInfo* en = m_module.find_enum(m_module.m_types.get(t.m_value.m_type));
+                    if (en == nullptr || !en->is_plain()) in_memory(t.m_value.m_place);
+                }
+            }
+        }
+        m_preds.assign(blocks + 1, {});
+        m_preds[0].push_back(static_cast<mir::BlockId>(blocks));   // the `entry` block that holds the allocas jumps to bb0
+        for (size_t b = 0; b < blocks; ++b) {
+            const mir::Terminator& t = fn.m_blocks[b].m_terminator;
+            const auto edge = [&](mir::BlockId to) {
+                if (to < blocks) m_preds[to].push_back(static_cast<mir::BlockId>(b));
+            };
+            switch (t.m_kind) {
+                case mir::TerminatorKind::Goto: edge(t.m_target); break;
+                case mir::TerminatorKind::Branch: edge(t.m_target); edge(t.m_else); break;
+                case mir::TerminatorKind::Switch:
+                    edge(t.m_else);
+                    for (const mir::SwitchCase& arm : t.m_cases) edge(arm.m_target);
+                    break;
+                default: break;
+            }
+        }
+        m_defs.assign(blocks + 1, {});
+        m_sealed.assign(blocks + 1, false);
+        m_sealed[blocks] = true;
+        m_incomplete.assign(blocks + 1, {});
+        m_phis.clear();
+        m_end_label.assign(blocks + 1, {});
+        m_end_label[blocks] = "entry";
+        if (!fn.m_async) {
+            for (size_t i = 0; i < fn.m_param_count; ++i) {
+                if (m_promoted[i]) m_defs[blocks][static_cast<mir::LocalId>(i)] = "%p" + std::to_string(i);
+            }
+        }
+    }
+
+    [[nodiscard]] static std::string phi_name(size_t index) { return "%ph" + std::to_string(index) + "_"; }
+
+    /// A removed phi stands for its replacement, which may itself be a removed phi.
+    [[nodiscard]] std::string canonical(std::string value) const {
+        while (value.starts_with("%ph") && value.ends_with("_")) {
+            const size_t index = std::stoul(value.substr(3, value.size() - 4));
+            if (!m_phis[index].m_dead) break;
+            value = m_phis[index].m_replacement;
+        }
+        return value;
+    }
+
+    std::string read_local(mir::LocalId local, mir::BlockId block) {
+        if (const auto found = m_defs[block].find(local); found != m_defs[block].end()) return found->second;
+        std::string result;
+        if (!m_sealed[block]) {
+            const size_t index = new_phi(block, local);
+            m_incomplete[block].push_back(index);
+            result = phi_name(index);
+        } else if (m_preds[block].empty()) {
+            result = "undef";   // the virtual entry before a parameter, or a block nothing jumps to
+        } else if (m_preds[block].size() == 1) {
+            result = read_local(local, m_preds[block].front());
+        } else {
+            const size_t index = new_phi(block, local);
+            m_defs[block][local] = phi_name(index);   // a loop back to this block finds the phi
+            result = complete_phi(index);
+        }
+        m_defs[block][local] = result;
+        return result;
+    }
+
+    size_t new_phi(mir::BlockId block, mir::LocalId local) {
+        Phi phi;
+        phi.m_block = block;
+        phi.m_local = local;
+        m_phis.push_back(std::move(phi));
+        return m_phis.size() - 1;
+    }
+
+    /// Reads the local in each predecessor, then removes the phi if it turned out trivial; gives the value it stands for.
+    std::string complete_phi(size_t index) {
+        const mir::BlockId block = m_phis[index].m_block;
+        const mir::LocalId local = m_phis[index].m_local;
+        std::vector<std::pair<std::string, mir::BlockId>> operands;
+        for (const mir::BlockId pred : m_preds[block]) operands.emplace_back(read_local(local, pred), pred);
+        m_phis[index].m_operands = std::move(operands);
+        const std::string self = phi_name(index);
+        std::string same;
+        for (const auto& [operand, pred] : m_phis[index].m_operands) {
+            const std::string value = canonical(operand);
+            if (value == self || value == same) continue;
+            if (!same.empty()) return self;   // two different values: a real phi
+            same = value;
+        }
+        m_phis[index].m_dead = true;
+        m_phis[index].m_replacement = same.empty() ? "undef" : same;
+        return m_phis[index].m_replacement;
+    }
+
+    void seal(mir::BlockId block) {
+        m_sealed[block] = true;
+        for (size_t k = 0; k < m_incomplete[block].size(); ++k) (void)complete_phi(m_incomplete[block][k]);
+        m_incomplete[block].clear();
+    }
+
+    /// Puts each block's live phis at its start (the `;phis.N` markers), then gives every `%phN_` its final spelling.
+    std::string place_phis(std::string body) {
+        std::vector<std::vector<size_t>> by_block(m_preds.size());
+        for (size_t i = 0; i < m_phis.size(); ++i) {
+            if (!m_phis[i].m_dead) by_block[m_phis[i].m_block].push_back(i);
+        }
+        std::string placed;
+        placed.reserve(body.size() + m_phis.size() * 48);
+        size_t from = 0;
+        for (size_t b = 0; b + 1 < m_preds.size(); ++b) {
+            const std::string marker = "  ;phis." + std::to_string(b) + "\n";
+            const size_t at = body.find(marker, from);
+            if (at == std::string::npos) continue;
+            placed.append(body, from, at - from);
+            for (const size_t i : by_block[b]) {
+                const Phi& phi = m_phis[i];
+                std::string incoming;
+                for (const auto& [operand, pred] : phi.m_operands) {
+                    incoming += std::string(incoming.empty() ? "" : ", ") + "[ " + operand + ", %" + m_end_label[pred] + " ]";
+                }
+                placed += "  " + phi_name(i) + " = phi " + type(m_fn->m_locals[phi.m_local].m_type) + " " + incoming + "\n";
+            }
+            from = at + marker.size();
+        }
+        placed.append(body, from, std::string::npos);
+        // `%phN_`: a live phi keeps its name, a removed one becomes what it stands for
+        std::string out;
+        out.reserve(placed.size());
+        for (size_t i = 0; i < placed.size();) {
+            if (placed.compare(i, 3, "%ph") == 0) {
+                size_t j = i + 3;
+                while (j < placed.size() && placed[j] >= '0' && placed[j] <= '9') ++j;
+                if (j > i + 3 && j < placed.size() && placed[j] == '_') {
+                    out += canonical(placed.substr(i, j + 1 - i));
+                    i = j + 1;
+                    continue;
+                }
+            }
+            out += placed[i++];
+        }
+        return out;
+    }
+
     static std::string local_slot(mir::LocalId id) { return "%l" + std::to_string(id); }
     static std::string block_label(mir::BlockId id) { return "bb" + std::to_string(id); }
 
@@ -615,6 +833,7 @@ private:
 
     /// The address of a place: its local's slot, followed through the place's projections.
     std::string address(const mir::Place& place) {
+        if (!place.is_global() && promoted(place.m_local)) throw Unsupported("internal: the address of a local kept as an SSA value");
         std::string current = place.is_global() ? global_symbol(place.m_global) : local_slot(place.m_local);
         TypeId current_type = place.m_base_type;   // the type of what `current` points to, before the projection
         for (const mir::Projection& projection : place.m_projections) {
@@ -629,8 +848,13 @@ private:
                     const std::string base = temp();
                     line(base + " = load ptr, ptr " + current);
                     const TypeId index_type = m_fn->m_locals[projection.m_local].m_type;
-                    const std::string index = temp();
-                    line(index + " = load " + type(index_type) + ", ptr " + local_slot(projection.m_local));
+                    std::string index;
+                    if (promoted(projection.m_local)) {
+                        index = read_local(projection.m_local, m_block);
+                    } else {
+                        index = temp();
+                        line(index + " = load " + type(index_type) + ", ptr " + local_slot(projection.m_local));
+                    }
                     const std::string element = temp();
                     line(element + " = getelementptr " + type(projection.m_type) + ", ptr " + base + ", " + type(index_type) + " " + index);
                     current = element;
@@ -665,6 +889,7 @@ private:
             case mir::OperandKind::Bool: return operand.m_int != 0 ? "true" : "false";
             case mir::OperandKind::Float: return float_constant(operand.m_float, info(operand.m_type).m_bits);
             case mir::OperandKind::Read: {
+                if (whole_promoted(operand.m_place)) return read_local(operand.m_place.m_local, m_block);
                 const std::string slot = address(operand.m_place);
                 const std::string loaded = temp();
                 line(loaded + " = load " + type(operand.m_place.type()) + ", ptr " + slot);
@@ -1041,11 +1266,11 @@ private:
              ".2 i32 3, label %" + base + ".3 ]");
         std::vector<std::string> results;
         for (size_t k = 0; k < 5; ++k) {
-            m_body += base + "." + std::to_string(k) + ":\n";
+            start_label(base + "." + std::to_string(k));
             results.push_back(emit(k));
             line("br label %" + base + ".end");
         }
-        m_body += base + ".end:\n";
+        start_label(base + ".end");
         if (!returns) return {};
         const std::string result = temp();
         std::string incoming;
@@ -1250,6 +1475,11 @@ private:
         }
         // Compute the value first, then the destination's address: both only read, and this keeps loads before the store.
         const Value v = rvalue(s.m_value);
+        if (whole_promoted(s.m_place)) {
+            if (v.m_text.empty()) throw Unsupported("storing the value of a call that returns nothing");
+            m_defs[m_block][s.m_place.m_local] = v.m_text;
+            return;
+        }
         const std::string destination = address(s.m_place);
         const TypeId place_type = s.m_place.type();
         if (v.m_text.empty()) throw Unsupported("storing the value of a call that returns nothing");
@@ -1344,12 +1574,20 @@ private:
             m_frame_builders += builder;
         }
 
+        prepare_ssa(fn);
         for (size_t b = 0; b < fn.m_blocks.size(); ++b) {
-            m_body += block_label(static_cast<mir::BlockId>(b)) + ":\n";
+            m_block = static_cast<mir::BlockId>(b);
+            if (!m_sealed[b] && std::ranges::all_of(m_preds[b], [&](mir::BlockId p) { return p < b || p == fn.m_blocks.size(); })) seal(m_block);
+            start_label(block_label(m_block));
+            m_body += "  ;phis." + std::to_string(b) + "\n";
             for (const mir::Statement& s : fn.m_blocks[b].m_statements) statement(s);
             terminator(fn.m_blocks[b].m_terminator);
+            m_end_label[b] = m_label;
         }
-        const std::string blocks = std::move(m_body);
+        for (size_t b = 0; b < fn.m_blocks.size(); ++b) {
+            if (!m_sealed[b]) seal(static_cast<mir::BlockId>(b));
+        }
+        const std::string blocks = place_phis(std::move(m_body));
 
         // The entry block comes last: it holds what the blocks turned out to need (closure environments).
         m_body = "entry:\n";
@@ -1367,7 +1605,7 @@ private:
                 // a local of an async fn lives in its frame, so it keeps its value from one poll to the next
                 const auto field = std::ranges::find(in_frame, id) - in_frame.begin();
                 line(local_slot(id) + " = getelementptr inbounds " + frame + ", ptr %frame, i32 0, i32 " + std::to_string(field));
-            } else {
+            } else if (!promoted(id)) {
                 line(local_slot(id) + " = alloca " + type(fn.m_locals[i].m_type));
             }
         }
@@ -1376,6 +1614,7 @@ private:
             if (fn.m_cx != mir::NO_LOCAL) line("store ptr %cx, ptr " + local_slot(fn.m_cx));
         } else {
             for (size_t i = 0; i < fn.m_param_count; ++i) {
+                if (promoted(static_cast<mir::LocalId>(i))) continue;   // its value is %pN itself
                 line("store " + type(fn.m_locals[i].m_type) + " %p" + std::to_string(i) + ", ptr " + local_slot(static_cast<mir::LocalId>(i)));
             }
         }

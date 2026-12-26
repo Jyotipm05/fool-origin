@@ -55,9 +55,9 @@ Stmt Lowerer::make_stmt(StmtKind kind, SourceSpan span) {
 }
 
 void Lowerer::lower_statement(const StmtNode* stmt, std::vector<Stmt>& out) {
-    const bool plain = dynamic_cast<const ReturnStmt*>(stmt) != nullptr || dynamic_cast<const ExprStmt*>(stmt) != nullptr || dynamic_cast<const DeclStmt*>(stmt) != nullptr;
+    const bool plain = fast_cast<const ReturnStmt*>(stmt) != nullptr || fast_cast<const ExprStmt*>(stmt) != nullptr || fast_cast<const DeclStmt*>(stmt) != nullptr;
     const PreludeScope prelude(*this, plain ? &out : nullptr);
-    if (const auto* ret = dynamic_cast<const ReturnStmt*>(stmt)) {
+    if (const auto* ret = fast_cast<const ReturnStmt*>(stmt)) {
         if (m_ctor_self != NO_LOCAL && m_ctor_fn == m_fn) {   // `return;` in a constructor hands back the finished object
             out.push_back(return_self(stmt->m_span));
             return;
@@ -68,10 +68,10 @@ void Lowerer::lower_statement(const StmtNode* stmt, std::vector<Stmt>& out) {
             s.m_expr = coerce(lower_expr(ret->m_value, m_fn->m_return), m_fn->m_return, ret->m_value->m_span);
         }
         out.push_back(std::move(s));
-    } else if (const auto* expr_stmt = dynamic_cast<const ExprStmt*>(stmt)) {
+    } else if (const auto* expr_stmt = fast_cast<const ExprStmt*>(stmt)) {
         lower_expression_statement(expr_stmt, out);
-    } else if (const auto* decl_stmt = dynamic_cast<const DeclStmt*>(stmt)) {
-        const auto* var = dynamic_cast<const VarDeclNode*>(decl_stmt->m_decl);
+    } else if (const auto* decl_stmt = fast_cast<const DeclStmt*>(stmt)) {
+        const auto* var = fast_cast<const VarDeclNode*>(decl_stmt->m_decl);
         if (var == nullptr) fail("declarations other than variables inside a function", stmt->m_span);
         Stmt s = make_stmt(StmtKind::Let, stmt->m_span);
         TypeId type = NO_TYPE;
@@ -86,17 +86,17 @@ void Lowerer::lower_statement(const StmtNode* stmt, std::vector<Stmt>& out) {
         require_storable(type, stmt->m_span);
         s.m_local = declare(var->m_name, type, var->m_kind == BindingKind::Mutable, false);
         out.push_back(std::move(s));
-    } else if (const auto* each = dynamic_cast<const PackForStmt*>(stmt)) {
+    } else if (const auto* each = fast_cast<const PackForStmt*>(stmt)) {
         lower_pack_for(each, out);
-    } else if (const auto* block = dynamic_cast<const BlockStmt*>(stmt)) {
+    } else if (const auto* block = fast_cast<const BlockStmt*>(stmt)) {
         Stmt s = make_stmt(StmtKind::Block, stmt->m_span);
         lower_scoped(block, s.m_body);
         out.push_back(std::move(s));
-    } else if (const auto* if_stmt = dynamic_cast<const IfStmt*>(stmt)) {
+    } else if (const auto* if_stmt = fast_cast<const IfStmt*>(stmt)) {
         lower_if(if_stmt, out);
-    } else if (const auto* match_stmt = dynamic_cast<const MatchStmt*>(stmt)) {
+    } else if (const auto* match_stmt = fast_cast<const MatchStmt*>(stmt)) {
         out.push_back(lower_match(match_stmt));
-    } else if (const auto* while_stmt = dynamic_cast<const WhileStmt*>(stmt)) {
+    } else if (const auto* while_stmt = fast_cast<const WhileStmt*>(stmt)) {
         Stmt s = make_stmt(StmtKind::While, stmt->m_span);
         std::vector<Stmt> head;   // what the condition needs first (a `match` on values, `try`): run again before every test
         {
@@ -116,13 +116,13 @@ void Lowerer::lower_statement(const StmtNode* stmt, std::vector<Stmt>& out) {
         }
         lower_scoped(while_stmt->m_body, s.m_body);
         out.push_back(std::move(s));
-    } else if (const auto* for_stmt = dynamic_cast<const ForStmt*>(stmt)) {
+    } else if (const auto* for_stmt = fast_cast<const ForStmt*>(stmt)) {
         lower_for(for_stmt, out);
-    } else if (dynamic_cast<const BreakStmt*>(stmt) != nullptr) {
+    } else if (fast_cast<const BreakStmt*>(stmt) != nullptr) {
         out.push_back(make_stmt(StmtKind::Break, stmt->m_span));
-    } else if (dynamic_cast<const ContinueStmt*>(stmt) != nullptr) {
+    } else if (fast_cast<const ContinueStmt*>(stmt) != nullptr) {
         out.push_back(make_stmt(StmtKind::Continue, stmt->m_span));
-    } else if (const auto* conditional = dynamic_cast<const ConditionalStmt*>(stmt)) {
+    } else if (const auto* conditional = fast_cast<const ConditionalStmt*>(stmt)) {
         const bool on_types = std::ranges::any_of(conditional->m_branches, [](const ConditionalBranch& b) { return b.m_constraint != nullptr; });
         const ConditionalBranch* chosen = nullptr;
         if (on_types) {
@@ -162,7 +162,7 @@ void Lowerer::lower_statement(const StmtNode* stmt, std::vector<Stmt>& out) {
 Stmt Lowerer::lower_inferred_let(SymbolID name, const ExprNode* init, bool is_mutable, SourceSpan span) {
     Stmt s = make_stmt(StmtKind::Let, span);
     const auto next_id = static_cast<LocalId>(m_fn->m_locals.size());
-    const bool literal = is_untyped(init) && dynamic_cast<const NullLiteralExpr*>(init) == nullptr;
+    const bool literal = is_untyped(init) && fast_cast<const NullLiteralExpr*>(init) == nullptr;
     TypeId type = NO_TYPE;
     if (const auto retyped = m_retypes.find(next_id); literal && retyped != m_retypes.end()) {
         type = retyped->second;
@@ -211,9 +211,9 @@ void Lowerer::lower_for(const ForStmt* for_stmt, std::vector<Stmt>& out) {
     }
     if (for_stmt->m_each == ForEachForm::Range) {
         // the body starts with `var i = __from;` (Parser::parse_for_range): that local is made next, and its type is the type of the range
-        const auto* first = dynamic_cast<const DeclStmt*>(for_stmt->m_body->m_statements.front());
-        const auto* counter = first != nullptr ? dynamic_cast<const VarDeclNode*>(first->m_decl) : nullptr;
-        const auto* source = counter != nullptr ? dynamic_cast<const IdentifierExpr*>(counter->m_initializer) : nullptr;
+        const auto* first = fast_cast<const DeclStmt*>(for_stmt->m_body->m_statements.front());
+        const auto* counter = first != nullptr ? fast_cast<const VarDeclNode*>(first->m_decl) : nullptr;
+        const auto* source = counter != nullptr ? fast_cast<const IdentifierExpr*>(counter->m_initializer) : nullptr;
         const std::optional<LocalId> from = source != nullptr ? find_local(source->m_identifier) : std::nullopt;
         if (from.has_value()) {
             const TypeId type = m_fn->m_locals[*from].m_type;
@@ -608,7 +608,7 @@ LocalId Lowerer::lower_sequential_match(const ExprNode* subject_node, const std:
         ExprPtr test;
         for (const MatchAlternative& alternative : pattern.m_alternatives) {
             ExprPtr one;
-            const auto* text = dynamic_cast<const StringLiteralExpr*>(alternative.m_low);
+            const auto* text = fast_cast<const StringLiteralExpr*>(alternative.m_low);
             if (text != nullptr) {
                 // `held.equals("text")`, written as the call it is
                 auto receiver = std::make_unique<IdentifierExpr>(interner.intern(name));
@@ -1009,9 +1009,9 @@ void Lowerer::lower_if(const IfStmt* if_stmt, std::vector<Stmt>& out) {
         s.m_expr = as_condition(lower_expr(if_stmt->m_condition, bool_type()), if_stmt->m_condition->m_span);
     }
     lower_scoped(if_stmt->m_then, s.m_body);
-    if (const auto* chained = dynamic_cast<const IfStmt*>(if_stmt->m_else)) {
+    if (const auto* chained = fast_cast<const IfStmt*>(if_stmt->m_else)) {
         lower_if(chained, s.m_else);
-    } else if (const auto* block = dynamic_cast<const BlockStmt*>(if_stmt->m_else)) {
+    } else if (const auto* block = fast_cast<const BlockStmt*>(if_stmt->m_else)) {
         lower_scoped(block, s.m_else);
     }
     out.push_back(std::move(s));

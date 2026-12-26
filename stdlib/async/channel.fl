@@ -1,0 +1,305 @@
+#import @std:core;
+#import future;
+#import lock;
+
+fn channel<T>(capacity: usize) -> (Sender<T>, Receiver<T>) {
+    var cap = capacity;
+    if cap == 0 { cap = 1; }
+    const state = Heap<ChannelState<T>>::allocate(1);
+    @ptr_write(state, ChannelState<T> {
+        .guard = WaitLock::create(), .refs = Atomic<u32>::new(2), .senders = 1, .receivers = 1,
+        .buf = Heap<T>::allocate(cap), .cap = cap, .head = 0, .len = 0,
+        .send_q = WaitQueue { .head = 0 as *ChanWaiter, .tail = 0 as *ChanWaiter },
+        .recv_q = WaitQueue { .head = 0 as *ChanWaiter, .tail = 0 as *ChanWaiter } });
+    return (Sender<T>::of(state), Receiver<T>::of(state));
+}
+
+fn WaitQueue::pushBack(this &self, node: *ChanWaiter) {
+    (*node).next = 0 as *ChanWaiter;
+    (*node).prev = self.tail;
+    if self.tail == 0 as *ChanWaiter { self.head = node; } else { (*self.tail).next = node; }
+    self.tail = node;
+    (*node).queued = true;
+}
+
+fn WaitQueue::pushFront(this &self, node: *ChanWaiter) {
+    (*node).prev = 0 as *ChanWaiter;
+    (*node).next = self.head;
+    if self.head == 0 as *ChanWaiter { self.tail = node; } else { (*self.head).prev = node; }
+    self.head = node;
+    (*node).queued = true;
+}
+
+fn WaitQueue::remove(this &self, node: *ChanWaiter) {
+    if (*node).prev == 0 as *ChanWaiter { self.head = (*node).next; } else { (*(*node).prev).next = (*node).next; }
+    if (*node).next == 0 as *ChanWaiter { self.tail = (*node).prev; } else { (*(*node).next).prev = (*node).prev; }
+    (*node).next = 0 as *ChanWaiter;
+    (*node).prev = 0 as *ChanWaiter;
+    (*node).queued = false;
+}
+
+fn WaitQueue::notifyFirst(this &self) -> PendingWake {
+    const node = self.head;
+    if node == 0 as *ChanWaiter {
+        return PendingWake { .has = false, .waker = Waker { .data = 0 as *u8, .vtable = 0 as *WakerVTable } };
+    }
+    self.remove(node);
+    (*node).notified = true;
+    const out = PendingWake { .has = (*node).has_waker, .waker = (*node).waker };
+    (*node).has_waker = false;
+    return out;
+}
+
+fn PendingWake::fire(this &const self) {
+    if self.has {
+        self.waker.wake();
+        self.waker.release();
+    }
+}
+
+// The guard must be held: a notified waiter (there was room, or an item) leaves without using it, so the next one in `q` gets it.
+fn chan_pass(q: &WaitQueue, node: *ChanWaiter) -> PendingWake {
+    (*node).notified = false;
+    return q.notifyFirst();
+}
+
+// Every waiter in `q` is woken, one at a time, the guard released before each wake: the other side has gone.
+fn chan_wake_all<T>(state: *ChannelState<T>, senders: bool) {
+    while true {
+        (*state).guard.acquire();
+        var q = &(*state).recv_q;
+        if senders { q = &(*state).send_q; }
+        if q.head == 0 as *ChanWaiter {
+            (*state).guard.release();
+            return;
+        }
+        const w = q.notifyFirst();
+        (*state).guard.release();
+        w.fire();
+    }
+}
+
+fn chan_new_waiter(cx: &Context) -> *ChanWaiter {
+    const node = Heap<ChanWaiter>::allocate(1);
+    @ptr_write(node, ChanWaiter {
+        .waker = cx.waker.clone(), .has_waker = true, .notified = false, .queued = false,
+        .next = 0 as *ChanWaiter, .prev = 0 as *ChanWaiter });
+    return node;
+}
+
+// Under the guard: a waiter that must wait again. A notified one goes back to the front (it was first), a queued one only takes the
+// newer waker. Gives the waker it replaced, to be released after the guard.
+fn chan_wait_again(q: &WaitQueue, node: *ChanWaiter, cx: &Context) -> PendingWake {
+    const old = PendingWake { .has = (*node).has_waker, .waker = (*node).waker };
+    (*node).waker = cx.waker.clone();
+    (*node).has_waker = true;
+    if !(*node).queued {
+        (*node).notified = false;
+        q.pushFront(node);
+    }
+    return old;
+}
+
+fn chan_release(w: &const PendingWake) {
+    if w.has { w.waker.release(); }
+}
+
+// One handle (a Sender, the Receiver, a pending future) lets go: the last one frees the state.
+fn chan_unref<T>(state: *ChannelState<T>) {
+    if (*state).refs.fetchSub(1, MemoryOrder::AcqRel) == 1 { ChannelState<T>::free(state); }
+}
+
+impl ChannelState<T> {
+    static fn free(state: *ChannelState<T>) {
+        var i: usize = 0;
+        while i < (*state).len {
+            @drop_in_place((*state).buf + ((*state).head + i) % (*state).cap);
+            i = i + 1;
+        }
+        Heap<T>::release((*state).buf);
+        Heap<ChannelState<T>>::release(state);
+    }
+}
+
+impl Sender<T> {
+    ctor of(state: *ChannelState<T>) { self.state = state; }
+    fn send(this &const self, value: T) -> SendFuture<T> {
+        return SendFuture<T>::of(self.state, value);
+    }
+    fn clone(this &const self) -> Sender<T> {
+        const s = self.state;
+        (*s).refs.fetchAdd(1, MemoryOrder::Relaxed);
+        (*s).guard.acquire();
+        (*s).senders = (*s).senders + 1;
+        (*s).guard.release();
+        return Sender<T>::of(s);
+    }
+    dtor() {
+        const s = self.state;
+        (*s).guard.acquire();
+        (*s).senders = (*s).senders - 1;
+        const last = (*s).senders == 0;
+        (*s).guard.release();
+        if last { chan_wake_all(s, false); }
+        chan_unref(s);
+    }
+}
+
+impl Receiver<T> {
+    ctor of(state: *ChannelState<T>) { self.state = state; }
+    fn recv(this &const self) -> RecvFuture<T> {
+        return RecvFuture<T>::of(self.state);
+    }
+    dtor() {
+        const s = self.state;
+        (*s).guard.acquire();
+        (*s).receivers = (*s).receivers - 1;
+        const last = (*s).receivers == 0;
+        (*s).guard.release();
+        if last { chan_wake_all(s, true); }
+        chan_unref(s);
+    }
+}
+
+impl SendFuture<T> {
+    ctor of(state: *ChannelState<T>, value: T) {
+        (*state).refs.fetchAdd(1, MemoryOrder::Relaxed);   // a future may outlive the handle that made it
+        self.state = state;
+        self.value = Poll::Ready(value);
+        self.node = 0 as *ChanWaiter;
+    }
+
+    fn poll(this &self, cx: &Context) -> Poll<bool> {
+        const s = self.state;
+        const node = self.node;
+        (*s).guard.acquire();
+        if (*s).receivers == 0 || (*s).len < (*s).cap {
+            const sent = (*s).receivers != 0;
+            var wake = PendingWake { .has = false, .waker = Waker { .data = 0 as *u8, .vtable = 0 as *WakerVTable } };
+            if sent {
+                match @ptr_read(&self.value) {
+                    Poll::Ready(v) => {
+                        @ptr_write(&self.value, Poll::Pending);
+                        @ptr_write((*s).buf + ((*s).head + (*s).len) % (*s).cap, v);
+                        (*s).len = (*s).len + 1;
+                    }
+                    Poll::Pending => { @unreachable(); }   // polled again after it finished
+                }
+                wake = (*s).recv_q.notifyFirst();
+            }
+            var mine = PendingWake { .has = false, .waker = wake.waker };
+            if node != 0 as *ChanWaiter {
+                if (*node).queued { (*s).send_q.remove(node); }
+                mine = PendingWake { .has = (*node).has_waker, .waker = (*node).waker };
+            }
+            (*s).guard.release();
+            wake.fire();
+            chan_release(&mine);
+            if node != 0 as *ChanWaiter {
+                Heap<ChanWaiter>::release(node);
+                self.node = 0 as *ChanWaiter;
+            }
+            return Poll::Ready(sent);
+        }
+        if node == 0 as *ChanWaiter {
+            const fresh = chan_new_waiter(cx);
+            (*s).send_q.pushBack(fresh);
+            self.node = fresh;
+            (*s).guard.release();
+            return Poll::Pending;
+        }
+        const old = chan_wait_again(&(*s).send_q, node, cx);
+        (*s).guard.release();
+        chan_release(&old);
+        return Poll::Pending;
+    }
+
+    dtor() {
+        const node = self.node;
+        const s = self.state;
+        if node == 0 as *ChanWaiter {
+            chan_unref(s);
+            return;
+        }
+        (*s).guard.acquire();
+        var pass = PendingWake { .has = false, .waker = (*node).waker };
+        if (*node).queued { (*s).send_q.remove(node); }
+        else if (*node).notified { pass = chan_pass(&(*s).send_q, node); }
+        const mine = PendingWake { .has = (*node).has_waker, .waker = (*node).waker };
+        (*s).guard.release();
+        pass.fire();
+        chan_release(&mine);
+        Heap<ChanWaiter>::release(node);
+        self.node = 0 as *ChanWaiter;
+        chan_unref(s);
+    }
+}
+
+impl RecvFuture<T> {
+    ctor of(state: *ChannelState<T>) {
+        (*state).refs.fetchAdd(1, MemoryOrder::Relaxed);
+        self.state = state;
+        self.node = 0 as *ChanWaiter;
+    }
+
+    fn poll(this &self, cx: &Context) -> Poll<T?> {
+        const s = self.state;
+        const node = self.node;
+        (*s).guard.acquire();
+        if (*s).len > 0 || (*s).senders == 0 {
+            var out: T? = null;
+            var wake = PendingWake { .has = false, .waker = Waker { .data = 0 as *u8, .vtable = 0 as *WakerVTable } };
+            if (*s).len > 0 {
+                const v = @ptr_read((*s).buf + (*s).head);
+                (*s).head = ((*s).head + 1) % (*s).cap;
+                (*s).len = (*s).len - 1;
+                out = v;
+                wake = (*s).send_q.notifyFirst();
+            }
+            var mine = PendingWake { .has = false, .waker = wake.waker };
+            if node != 0 as *ChanWaiter {
+                if (*node).queued { (*s).recv_q.remove(node); }
+                mine = PendingWake { .has = (*node).has_waker, .waker = (*node).waker };
+            }
+            (*s).guard.release();
+            wake.fire();
+            chan_release(&mine);
+            if node != 0 as *ChanWaiter {
+                Heap<ChanWaiter>::release(node);
+                self.node = 0 as *ChanWaiter;
+            }
+            return Poll::Ready(out);
+        }
+        if node == 0 as *ChanWaiter {
+            const fresh = chan_new_waiter(cx);
+            (*s).recv_q.pushBack(fresh);
+            self.node = fresh;
+            (*s).guard.release();
+            return Poll::Pending;
+        }
+        const old = chan_wait_again(&(*s).recv_q, node, cx);
+        (*s).guard.release();
+        chan_release(&old);
+        return Poll::Pending;
+    }
+
+    dtor() {
+        const node = self.node;
+        const s = self.state;
+        if node == 0 as *ChanWaiter {
+            chan_unref(s);
+            return;
+        }
+        (*s).guard.acquire();
+        var pass = PendingWake { .has = false, .waker = (*node).waker };
+        if (*node).queued { (*s).recv_q.remove(node); }
+        else if (*node).notified { pass = chan_pass(&(*s).recv_q, node); }
+        const mine = PendingWake { .has = (*node).has_waker, .waker = (*node).waker };
+        (*s).guard.release();
+        pass.fire();
+        chan_release(&mine);
+        Heap<ChanWaiter>::release(node);
+        self.node = 0 as *ChanWaiter;
+        chan_unref(s);
+    }
+}

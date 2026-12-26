@@ -438,6 +438,10 @@ libs = ["ws2_32", "crypt32"]
   if missing), `{project}` (the folder of this `fool.toml`), `{clang}` (the clang that links the program), `{os}`, `{arch}`
   and `{target}` (for example `linux`, `x86_64`, `linux-x86_64`). `{{` and `}}` are literal braces; any other name is an error.
   Relative paths in `inputs`, `outputs`, `objects`, `c_sources` and `search` are relative to the `fool.toml`.
+- **The linker.** Programs link with lld (`lld-link`, `ld.lld` or `ld64.lld`, for the target) when it is beside clang or on the
+  `PATH`, and with the platform's linker otherwise. `linker = "system"` in `[link]` (or in `[link.<os>]`, which overrides
+  `[link]` for that system) or `--system-linker` picks the platform's linker; `linker = "lld"` is the default. When a project
+  and its packages disagree, `"system"` wins. `--lto` needs lld.
 - **Up to date.** A step with `outputs` is skipped when every output exists, no input is newer than the oldest output, and
   its command, folder and environment are the same as the last time it ran. This is checked when the step's turn comes,
   after the steps it waits for, so an input they rewrote counts. A step without `outputs` always runs. Stamps and captured

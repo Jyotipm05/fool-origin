@@ -13,6 +13,7 @@ module;
 #include <algorithm>
 #include <functional>
 #include <atomic>
+#include <bit>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -38,10 +39,12 @@ import fool.modgraph;
 import fool.llvm;
 import fool.bmi;
 import fool.manifest;
+import fool.driver.irmerge;
 import fool.resolve;
 import fool.buildscript;
 import fool.platform;
 import fool.driver.options;
+import fool.driver.check;
 
 namespace fool::driver {
 
@@ -129,38 +132,125 @@ std::optional<int> run_command(const std::vector<std::string>& arguments, std::s
     return run.m_status;
 }
 
-/// Whether lld, which ThinLTO links with, is beside `clang` or on the PATH.
-bool has_lld(const std::string& clang) {
-#ifdef _WIN32
-    const char* const names[] = {"lld-link.exe", "ld.lld.exe"};
-    const char separator = ';';
-#else
-    const char* const names[] = {"ld.lld", "lld"};
-    const char separator = ':';
-#endif
-    std::vector<fs::path> folders;
-    if (const fs::path given(clang); given.has_parent_path()) folders.push_back(given.parent_path());
-    std::string path;
-#ifdef _MSC_VER
-    char* env = nullptr;
-    size_t env_size = 0;
-    if (_dupenv_s(&env, &env_size, "PATH") == 0 && env != nullptr) path = env;
-    std::free(env);
-#else
-    if (const char* env = std::getenv("PATH"); env != nullptr) path = env;
-#endif
-    for (size_t start = 0; start <= path.size();) {
-        const size_t end = std::min(path.find(separator, start), path.size());
-        if (end > start) folders.emplace_back(path.substr(start, end - start));
-        start = end + 1;
-    }
+/// Whether the lld that `-fuse-ld=lld` picks for the target's object format (lld-link for COFF, ld.lld for ELF, ld64.lld for
+/// Mach-O) is there. lld is the default linker and the one ThinLTO needs. Beside `clang` is checked first, without starting a
+/// process; otherwise clang is asked (`--print-prog-name`) where it would find it, which is where `-fuse-ld=lld` looks (a clang
+/// wrapper for another system, such as WSL's, must not be handed this system's lld from the PATH).
+/// `answer`: a file to take clang's answer in (removed after).
+bool has_lld(const std::string& clang, const std::string& target_os, const fs::path& answer) {
+    const std::string flavour = target_os == "windows" ? "lld-link" : target_os == "darwin" ? "ld64.lld" : "ld.lld";
     std::error_code ignored;
-    for (const fs::path& folder : folders) {
-        for (const char* name : names) {
-            if (fs::exists(folder / name, ignored)) return true;
+    if (const fs::path given(clang); given.has_parent_path()) {
+#ifdef _WIN32
+        if (fs::exists(given.parent_path() / (flavour + ".exe"), ignored)) return true;
+#else
+        if (fs::exists(given.parent_path() / flavour, ignored)) return true;
+#endif
+    }
+    const fool::platform::ProcessResult run = fool::platform::run_process({clang, "--print-prog-name=" + flavour}, {}, {}, answer, {});
+    std::string found;
+    if (std::ifstream in(answer); in) std::getline(in, found);
+    fs::remove(answer, ignored);
+    while (!found.empty() && (found.back() == '\r' || found.back() == ' ')) found.pop_back();
+    // clang answers with the bare name when it has no such program, and with its full path when it does
+    return run.m_started && run.m_status == 0 && found != flavour && (found.find('/') != std::string::npos || found.find('\\') != std::string::npos);
+}
+
+/// The end of the parameter list that opens at `open` (one past its `)`), or npos; a quoted name (`%"m.Wrap<fn(i32)>"`) may hold parentheses.
+size_t parameters_end(std::string_view line, size_t open) {
+    int depth = 0;
+    bool quoted = false;
+    for (size_t i = open; i < line.size(); ++i) {
+        const char c = line[i];
+        if (c == '"') quoted = !quoted;
+        else if (quoted) continue;
+        else if (c == '(') ++depth;
+        else if (c == ')' && --depth == 0) return i + 1;
+    }
+    return std::string_view::npos;
+}
+
+/// The symbol (`@"m.Vec<u8>::push"`) of an instantiation's definition line, `define linkonce_odr <ret> @<symbol>(<params>) ... {`, and the end
+/// of its parameter list; an empty symbol for any other line.
+struct InstanceHead {
+    std::string_view m_symbol;
+    size_t m_params_end{0};
+};
+InstanceHead instance_head(std::string_view line) {
+    if (!line.starts_with("define linkonce_odr ") || line.find(" alwaysinline") != std::string_view::npos) return {};
+    const size_t sign = line.find('@');
+    if (sign == std::string_view::npos || sign + 1 >= line.size()) return {};
+    const size_t symbol_end = line[sign + 1] == '"' ? line.find('"', sign + 2) : line.find('(', sign);
+    if (symbol_end == std::string_view::npos) return {};
+    const size_t open = line[sign + 1] == '"' ? symbol_end + 1 : symbol_end;
+    const size_t params_end = parameters_end(line, open);
+    if (params_end == std::string_view::npos) return {};
+    return {line.substr(sign, open - sign), params_end};
+}
+
+/// Every module emits its own linkonce_odr copy of each instantiation it uses (`Vec<u8>::push`), and clang would optimize and compile
+/// every copy. Before clang runs, the first module (in build order) that defines one keeps the definition, as weak_odr so that it is not
+/// dropped and the others can link to it; the others only declare it. Left as they are: an instantiation only one module defines (it
+/// can still be inlined and dropped there), a small function (a body of at most `keep_lines` lines, so every module that uses it can
+/// still inline it without --lto; with --lto ThinLTO inlines across modules anyway) and an alwaysinline forwarder. The emitter writes a
+/// definition as its head line, its body and a line `}`; one in a COMDAT is preceded by `$<symbol> = comdat any`.
+/// A head whose body end (`\n}\n`) is not found is left as it is; a COMDAT line not right before the head stays (unused) beside the
+/// declaration. The modules must all be linked into one program, as build_program does.
+void share_instances(std::vector<ModuleIR>& modules) {
+    constexpr std::string_view define = "define linkonce_odr ";
+    constexpr size_t keep_lines = 12;
+    std::map<std::string, size_t, std::less<>> definers;   // symbol -> the number of modules that define it
+    const std::string line_start = "\n" + std::string(define);
+    for (const ModuleIR& module : modules) {
+        const std::string& ir = module.m_result.m_ir;
+        for (size_t at = ir.starts_with(define) ? 0 : ir.find(line_start); at != std::string::npos; at = ir.find(line_start, at + 1)) {
+            const size_t start = ir[at] == '\n' ? at + 1 : at;
+            const std::string_view line(ir.data() + start, std::min(ir.find('\n', start), ir.size()) - start);
+            if (const InstanceHead head = instance_head(line); !head.m_symbol.empty()) {
+                const auto found = definers.find(head.m_symbol);
+                if (found == definers.end()) definers.emplace(std::string(head.m_symbol), 1);
+                else ++found->second;
+            }
         }
     }
-    return false;
+    std::map<std::string, bool, std::less<>> owned;   // symbol shared by modules -> an earlier module defines it (else: every module keeps it)
+    for (ModuleIR& module : modules) {
+        const std::string& ir = module.m_result.m_ir;
+        if (ir.find(define) == std::string::npos) continue;
+        std::string out;
+        out.reserve(ir.size());
+        for (size_t at = 0; at < ir.size();) {
+            const size_t line_end = std::min(ir.find('\n', at), ir.size());
+            const std::string_view line(ir.data() + at, line_end - at);
+            const InstanceHead head = instance_head(line);
+            const size_t body_end = head.m_symbol.empty() ? std::string::npos : ir.find("\n}\n", line_end);
+            const auto count = head.m_symbol.empty() ? definers.end() : definers.find(head.m_symbol);
+            if (body_end == std::string::npos || count == definers.end() || count->second < 2) {
+                out.append(line);
+                out += '\n';
+                at = line_end + 1;
+                continue;
+            }
+            const auto lines = static_cast<size_t>(std::count(ir.begin() + static_cast<std::ptrdiff_t>(line_end), ir.begin() + static_cast<std::ptrdiff_t>(body_end), '\n'));
+            const size_t next = body_end + 3;   // past the closing `}` line
+            if (const auto found = owned.find(head.m_symbol); found == owned.end() || !found->second) {
+                // The first module to define it owns it (or, when small, every module keeps its copy).
+                const bool keep = found != owned.end() || lines <= keep_lines;
+                if (found == owned.end()) owned.emplace(std::string(head.m_symbol), !keep);
+                if (!keep) out += "define weak_odr ";
+                out.append(ir, at + (keep ? 0 : define.size()), next - at - (keep ? 0 : define.size()));
+            } else {
+                // Owned by an earlier module: a declaration, without the COMDAT line before it.
+                const std::string comdat = "$" + std::string(head.m_symbol.substr(1)) + " = comdat any\n";
+                if (out.ends_with(comdat)) out.resize(out.size() - comdat.size());
+                out += "declare ";
+                out.append(line.substr(define.size(), head.m_params_end - define.size()));
+                out += '\n';
+            }
+            at = next;
+        }
+        module.m_result.m_ir = std::move(out);
+    }
 }
 
 /// 64-bit FNV-1a, for the names of cached objects.
@@ -169,15 +259,49 @@ std::uint64_t fnv1a(std::string_view text, std::uint64_t hash = 1469598103934665
     return hash;
 }
 
-/// Every module's IR becomes an object file with `clang <flags> -c`, the modules at the same time (at most `jobs` of them); the
-/// objects are linked afterwards. With the disk cache on (`--cache`), an object is kept under the hash of its IR and the flags, in a
-/// folder of its mode (obj/debug, obj/release, obj/lto), so a module whose IR did not change is not compiled again. Returns the
-/// objects, or an empty list after reporting the failure.
+/// Keeps a cache folder of objects under `limit` bytes: once it is over, the least recently used objects go (a hit renews an
+/// object's time) until it is at three quarters of the limit.
+void trim_object_cache(const fs::path& directory, std::uintmax_t limit) {
+    std::error_code ec;
+    struct Entry {
+        fs::file_time_type m_time;
+        std::uintmax_t m_size;
+        fs::path m_path;
+    };
+    std::vector<Entry> entries;
+    std::uintmax_t total = 0;
+    for (fs::directory_iterator it(directory, ec), end; !ec && it != end; it.increment(ec)) {
+        if (!it->is_regular_file(ec)) continue;
+        const std::uintmax_t size = it->file_size(ec);
+        const fs::file_time_type time = it->last_write_time(ec);
+        if (ec) continue;
+        total += size;
+        entries.push_back({time, size, it->path()});
+    }
+    if (total <= limit) return;
+    std::ranges::sort(entries, {}, &Entry::m_time);
+    for (const Entry& entry : entries) {
+        if (total <= limit / 4 * 3) break;
+        if (fs::remove(entry.m_path, ec)) total -= entry.m_size;
+    }
+}
+
+/// The modules' IR becomes object files with `clang <flags> -c`. The modules go into chunks, and each chunk's modules are merged
+/// into one module (merge_ir), so a chunk is one clang run with one cc1: starting clang costs far more than compiling a small
+/// module at -O0. The chunks run at the same time, largest first; the objects are linked afterwards.
+/// Without the disk cache there is one chunk per job, balanced by the size of the IR (largest first, each into the lightest).
+/// With it (`--cache`), an object is kept under the hash of the chunk's IR and the flags, in a folder of its mode (obj/debug,
+/// obj/release, obj/lto), so a chunk must not move when other modules change: a module's chunk is picked by the hash of its
+/// name, out of a count that depends only on the number of modules (about 8 modules a chunk, not on their sizes or the job
+/// count), and a module of more than 256 KiB of IR is a chunk of its own. Fewer, larger chunks won when measured: a clang
+/// process costs more than compiling 8 modules at -O0, and at -O3 an edit still compiles only one chunk again. An edit then compiles again only the chunks of the modules whose IR changed.
+/// Returns the objects, or an empty list after reporting the failure.
 std::vector<fs::path> compile_modules(const Options& options, const std::string& clang, const std::vector<std::string>& flags,
                                       std::string_view mode, const std::vector<ModuleIR>& modules, const std::vector<fs::path>& ll_paths,
                                       std::vector<fs::path>& temporary, fool::DiagnosticEngine& diag) {
     std::string flag_text;
     for (const std::string& flag : flags) flag_text += flag + " ";
+    const std::uint64_t seed = fnv1a(flag_text, fnv1a(clang));
     fs::path object_dir;
     if (options.m_cache->uses_disk()) {
         object_dir = options.m_cache->directory() / "obj" / mode;
@@ -185,71 +309,111 @@ std::vector<fs::path> compile_modules(const Options& options, const std::string&
         fs::create_directories(object_dir, ignored);
         if (ignored) object_dir.clear();
     }
-    std::vector<fs::path> objects(modules.size());
-    std::vector<bool> cached(modules.size(), false);
-    for (size_t i = 0; i < modules.size(); ++i) {
-        if (!object_dir.empty()) {
-            const std::uint64_t key = fnv1a(modules[i].m_result.m_ir, fnv1a(flag_text, fnv1a(clang)));
-            objects[i] = object_dir / std::format("{:016x}.o", key);
-            std::error_code ignored;
-            if (fs::exists(objects[i], ignored)) {
-                cached[i] = true;
-                continue;
-            }
-        } else {
-            objects[i] = fs::path(ll_paths[i]).concat(".o");
-            temporary.push_back(objects[i]);
-        }
-    }
-    // The modules to compile go into one chunk per job, balanced by the size of their IR (largest first, each into the
-    // lightest chunk), and each chunk is one clang run over all of its files: starting clang and setting it up costs about as
-    // much as compiling a small module, and a program has many small modules.
     const unsigned jobs = options.m_jobs != 0 ? options.m_jobs : std::max(1u, std::thread::hardware_concurrency());
-    std::vector<size_t> pending;
-    for (size_t i = 0; i < modules.size(); ++i) {
-        if (!cached[i]) pending.push_back(i);
+    std::vector<size_t> order;
+    for (size_t i = 0; i < modules.size(); ++i) order.push_back(i);
+    std::vector<std::vector<size_t>> chunks;
+    std::vector<size_t> load;
+    if (object_dir.empty()) {
+        std::ranges::stable_sort(order, std::ranges::greater{}, [&](size_t i) { return modules[i].m_result.m_ir.size(); });
+        chunks.resize(std::min<size_t>(jobs, modules.size()));
+        load.assign(chunks.size(), 0);
+        for (const size_t i : order) {
+            const size_t lightest = static_cast<size_t>(std::ranges::min_element(load) - load.begin());
+            chunks[lightest].push_back(i);
+            load[lightest] += modules[i].m_result.m_ir.size();
+        }
+    } else {
+        constexpr size_t large_module = 256 * 1024;
+        const size_t buckets = std::bit_ceil(std::max<size_t>(1, modules.size() / 8));   // about 8 modules a chunk: measured best
+        std::ranges::sort(order, {}, [&](size_t i) -> std::string_view { return modules[i].m_name; });   // a chunk's IR is in name order
+        chunks.resize(buckets);
+        for (const size_t i : order) {
+            if (modules[i].m_result.m_ir.size() > large_module) chunks.push_back({i});
+            else chunks[fnv1a(modules[i].m_name) & (buckets - 1)].push_back(i);
+        }
+        std::erase_if(chunks, [](const std::vector<size_t>& chunk) { return chunk.empty(); });
+        for (const std::vector<size_t>& chunk : chunks) {
+            size_t size = 0;
+            for (const size_t i : chunk) size += modules[i].m_result.m_ir.size();
+            load.push_back(size);
+        }
+        std::vector<size_t> by_load(chunks.size());   // the largest chunks start first, so none is left running alone at the end
+        for (size_t c = 0; c < chunks.size(); ++c) by_load[c] = c;
+        std::ranges::stable_sort(by_load, std::ranges::greater{}, [&](size_t c) { return load[c]; });
+        std::vector<std::vector<size_t>> sorted;
+        for (const size_t c : by_load) sorted.push_back(std::move(chunks[c]));
+        chunks = std::move(sorted);
     }
-    std::ranges::stable_sort(pending, std::ranges::greater{}, [&](size_t i) { return modules[i].m_result.m_ir.size(); });
-    std::vector<std::vector<size_t>> chunks(std::min<size_t>(jobs, pending.size()));
-    std::vector<size_t> load(chunks.size(), 0);
-    for (const size_t i : pending) {
-        const size_t lightest = static_cast<size_t>(std::ranges::min_element(load) - load.begin());
-        chunks[lightest].push_back(i);
-        load[lightest] += modules[i].m_result.m_ir.size() + 4096;   // a small module still costs its own setup
-    }
-    std::string program = clang;
-    if (fs::path(clang).has_parent_path()) program = fs::absolute(clang).string();   // the runs start in their own folders
+    std::vector<std::vector<fs::path>> chunk_objects(chunks.size()), chunk_temporary(chunks.size());
+    std::atomic<bool> compiled{false};   // an object went into the cache: it may need trimming
+    // One clang run over `ir` (written to `ll` first when `write_ll`): its object goes into the cache, or stays beside `ll`.
+    auto compile = [&](size_t c, std::string_view ir, const fs::path& ll, bool write_ll, std::string& error) {
+        std::error_code ignored;
+        const fs::path object = fs::path(ll).concat(".o");
+        fs::path kept;
+        if (!object_dir.empty()) {
+            kept = object_dir / std::format("{:016x}.o", fnv1a(ir, seed));
+            if (fs::exists(kept, ignored)) {
+                fs::last_write_time(kept, fs::file_time_type::clock::now(), ignored);   // recently used: trimming keeps it
+                chunk_objects[c].push_back(kept);
+                return;
+            }
+            compiled = true;
+        }
+        if (write_ll) {
+            std::ofstream file(ll, std::ios::binary);
+            file << ir;
+            if (!file) {
+                error = "cannot write '" + ll.string() + "'";
+                return;
+            }
+        }
+        std::vector<std::string> arguments{clang};
+        arguments.insert(arguments.end(), flags.begin(), flags.end());
+        arguments.insert(arguments.end(), {"-Wno-override-module", "-c", "-x", "ir", ll.string(), "-o", object.string()});
+        const std::optional<int> status = run_command(arguments, error);
+        if (write_ll && !options.m_keep_ll) fs::remove(ll, ignored);
+        if (!status) return;
+        if (*status != 0) {
+            error = "'" + clang + "' failed (status " + std::to_string(*status) + ")";
+            return;
+        }
+        if (kept.empty()) {
+            chunk_temporary[c].push_back(object);
+            chunk_objects[c].push_back(object);
+            return;
+        }
+        fs::rename(object, kept, ignored);   // the object is whole before it gets its cache name: a killed build leaves none half written
+        if (ignored && !fs::exists(kept)) {
+            // the cache is on another drive (rename cannot cross volumes): copy it instead
+            std::error_code copied;
+            fs::copy_file(object, kept, fs::copy_options::overwrite_existing, copied);
+        }
+        fs::remove(object, ignored);
+        if (!fs::exists(kept, ignored)) error = "cannot write '" + kept.string() + "'";
+        chunk_objects[c].push_back(kept);
+    };
     std::atomic<size_t> next{0};
     std::atomic<bool> failed{false};
     std::mutex report_mutex;
     std::string failure;
     auto worker = [&] {
         for (size_t c = next++; c < chunks.size() && !failed; c = next++) {
-            // clang writes `<input stem>.o` for each input into the folder it runs in: a fresh folder per chunk, and every object
-            // is then renamed into place, so a build that is killed never leaves a half object in the cache.
-            std::error_code ignored;
-            const fs::path folder = fs::absolute(ll_paths[chunks[c].front()]).concat(".chunk");
-            fs::remove_all(folder, ignored);
-            fs::create_directories(folder, ignored);
-            std::vector<std::string> arguments{program};
-            arguments.insert(arguments.end(), flags.begin(), flags.end());
-            arguments.insert(arguments.end(), {"-Wno-override-module", "-c", "-x", "ir"});
-            for (const size_t i : chunks[c]) arguments.push_back(fs::absolute(ll_paths[i]).string());
             std::string error;
-            const std::optional<int> status = run_command(arguments, error, folder);
-            if (status && *status == 0) {
-                for (const size_t i : chunks[c]) {
-                    const fs::path made = folder / fs::path(ll_paths[i]).filename().replace_extension(".o");
-                    fs::rename(made, objects[i], ignored);   // fails harmlessly when a module with the same IR got there first
-                    if (!fs::exists(objects[i], ignored)) {
-                        error = "cannot write '" + objects[i].string() + "'";
-                        break;
-                    }
-                }
-            } else if (status) {
-                error = "'" + clang + "' failed (status " + std::to_string(*status) + ")";
+            std::optional<std::string> merged;
+            if (chunks[c].size() > 1) {
+                std::vector<std::string_view> texts;
+                for (const size_t i : chunks[c]) texts.push_back(modules[i].m_result.m_ir);
+                merged = merge_ir(texts);
             }
-            fs::remove_all(folder, ignored);
+            if (merged) {
+                compile(c, *merged, fs::path(ll_paths[chunks[c].front()]).replace_extension(".merged.ll"), true, error);
+            } else {
+                for (const size_t i : chunks[c]) {   // IR the merge does not understand: each module on its own
+                    if (error.empty()) compile(c, modules[i].m_result.m_ir, ll_paths[i], false, error);
+                }
+            }
             if (error.empty()) continue;
             std::lock_guard lock(report_mutex);
             failed = true;
@@ -258,13 +422,19 @@ std::vector<fs::path> compile_modules(const Options& options, const std::string&
         }
     };
     std::vector<std::thread> threads;
-    for (size_t t = 1; t < chunks.size(); ++t) threads.emplace_back(worker);
+    for (size_t t = 1; t < std::min<size_t>(jobs, chunks.size()); ++t) threads.emplace_back(worker);
     worker();
     for (std::thread& thread : threads) thread.join();
+    std::vector<fs::path> objects;
+    for (size_t c = 0; c < chunks.size(); ++c) {
+        temporary.insert(temporary.end(), chunk_temporary[c].begin(), chunk_temporary[c].end());
+        objects.insert(objects.end(), chunk_objects[c].begin(), chunk_objects[c].end());
+    }
     if (failed) {
         diag.error(fool::SourceSpan{}, "cannot build: " + failure + "; is clang installed? use --clang <path> or FOOL_CLANG");
         return {};
     }
+    if (compiled) trim_object_cache(object_dir, std::uintmax_t{512} << 20);
     return objects;
 }
 
@@ -342,6 +512,9 @@ bool build_program(const Options& options, const fs::path& source, const std::ve
     for (const std::string& problem : problems) diag.error(fool::SourceSpan{}, "cannot build: " + problem);
     if (!problems.empty()) return false;
 
+    std::vector<ModuleIR> shared(modules);   // each instantiation defined by one module only
+    share_instances(shared);
+
     fs::path output = options.m_output;
     if (output.empty()) {
         output = source.stem();
@@ -350,13 +523,13 @@ bool build_program(const Options& options, const fs::path& source, const std::ve
 #endif
     }
     std::vector<fs::path> ll_paths;
-    for (size_t i = 0; i < modules.size(); ++i) {
-        ll_paths.emplace_back(output.string() + (modules.size() == 1 ? std::string() : "." + std::to_string(i)) + ".ll");
+    for (size_t i = 0; i < shared.size(); ++i) {
+        ll_paths.emplace_back(output.string() + (shared.size() == 1 ? std::string() : "." + std::to_string(i)) + ".ll");
     }
     const std::string clang = resolve_clang(options);
-    for (size_t i = 0; i < modules.size(); ++i) {
+    for (size_t i = 0; i < shared.size(); ++i) {
         std::ofstream file(ll_paths[i], std::ios::binary);
-        file << modules[i].m_result.m_ir;
+        file << shared[i].m_result.m_ir;
         if (!file) {
             diag.error(fool::SourceSpan{}, "cannot build: cannot write '" + ll_paths[i].string() + "'");
             return false;
@@ -371,23 +544,34 @@ bool build_program(const Options& options, const fs::path& source, const std::ve
         }
     };
     // Each module on its own (a clang run of one module's IR does not inline across modules either: that is what --lto adds).
-    std::vector<std::string> flags{options.m_release ? "-O1" : "-O0"};
+    std::vector<std::string> flags{options.m_release ? "-O3" : "-O0"};   // -O3 costs about a quarter more clang time than -O1
+    // lld links by default (faster than link.exe, ld and ld64), when it is there; wasm already links with wasm-ld
+    const bool wasm = options.m_target.m_os == "wasi" || options.m_target.m_arch == "wasm32";
+    const bool lld_found = !wasm && has_lld(clang, options.m_target.m_os, fs::path(ll_paths.front()).concat(".lld"));
+    const bool system_linker = options.m_system_linker || link.m_linker == "system";   // --system-linker, or `linker = "system"` in fool.toml
     if (options.m_lto) {
-        if (!has_lld(clang)) {
-            diag.error(fool::SourceSpan{}, "cannot build: --lto needs the lld linker (ld.lld, or lld-link on Windows) beside clang or on the PATH");
+        if (system_linker) {
+            diag.error(fool::SourceSpan{}, "cannot build: --lto links with lld, so it cannot be combined with the system linker (--system-linker or linker = \"system\")");
+            clean_up();
+            return false;
+        }
+        if (!lld_found && !wasm) {   // wasm links with wasm-ld, which reads bitcode too
+            diag.error(fool::SourceSpan{}, "cannot build: --lto needs the lld linker (lld-link for Windows, ld.lld for Linux, ld64.lld for macOS) beside clang or on the PATH");
             clean_up();
             return false;
         }
         flags.push_back("-flto=thin");   // the objects are LLVM bitcode, optimized together by the linker
     }
+    std::optional<PhaseTimer> phase(std::in_place, "clang compile");
     const std::vector<fs::path> objects =
-        compile_modules(options, clang, flags, options.m_lto ? "lto" : options.m_release ? "release" : "debug", modules, ll_paths, temporary, diag);
+        compile_modules(options, clang, flags, options.m_lto ? "lto" : options.m_release ? "release" : "debug", shared, ll_paths, temporary, diag);
     if (objects.empty()) {
         clean_up();
         return false;
     }
     std::vector<std::string> arguments{clang, flags.front()};
-    if (options.m_lto) arguments.insert(arguments.end(), {"-flto=thin", "-fuse-ld=lld"});
+    if (options.m_lto) arguments.push_back("-flto=thin");
+    if (lld_found && !system_linker) arguments.push_back("-fuse-ld=lld");
     for (const fs::path& object : objects) arguments.push_back(object.string());
     if (!link.m_c_sources.empty() || !link.m_objects.empty()) arguments.insert(arguments.end(), {"-x", "none"});   // the files below are typed by their extension
     arguments.insert(arguments.end(), link.m_c_sources.begin(), link.m_c_sources.end());
@@ -395,13 +579,15 @@ bool build_program(const Options& options, const fs::path& source, const std::ve
     for (const std::string& folder : link.m_search) arguments.push_back("-L" + folder);
     for (const std::string& library : link.m_libs) arguments.push_back("-l" + library);
     // what the standard library calls on each system beyond its C library: WaitOnAddress (sync) on Windows; threads elsewhere
-    if (options.m_target.m_os == "windows") arguments.push_back("-lsynchronization");
+    if (options.m_target.m_os == "windows") arguments.insert(arguments.end(), {"-lsynchronization", "-lws2_32", "-lmswsock"});   // futexes, sockets
     else if (options.m_target.m_os != "wasi" && options.m_target.m_arch != "wasm32") arguments.push_back("-pthread");
     arguments.insert(arguments.end(), link.m_args.begin(), link.m_args.end());
     arguments.insert(arguments.end(), {"-o", output.string()});
 
     std::string run_error;
+    phase.emplace("clang link");
     const std::optional<int> run = run_command(arguments, run_error);
+    phase.reset();
     clean_up();
     if (!run) {
         diag.error(fool::SourceSpan{}, "cannot build: " + run_error + "; is clang installed? use --clang <path> or FOOL_CLANG");
@@ -412,7 +598,7 @@ bool build_program(const Options& options, const fs::path& source, const std::ve
         diag.error(fool::SourceSpan{}, "cannot build: '" + clang + "' failed (status " + std::to_string(status) + "); is clang installed? use --clang <path> or FOOL_CLANG");
         return false;
     }
-    if (!options.m_quiet) std::cout << "foolc: built '" << output.string() << "' from " << modules.size() << " module(s)\n";
+    if (!options.m_quiet) std::cout << "foolc: built '" << output.string() << "' from " << shared.size() << " module(s)\n";
     return true;
 }
 

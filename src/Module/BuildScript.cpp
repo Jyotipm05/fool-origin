@@ -536,6 +536,7 @@ private:
         const LinkConfig config = m_manifest.link_for(m_environment.m_os);
         const std::string where = "[link] of " + (m_manifest.m_name.empty() ? m_dir.filename().string() : m_manifest.m_name);
         m_link.m_libs.insert(m_link.m_libs.end(), config.m_libs.begin(), config.m_libs.end());
+        if (config.m_linker == "system" || m_link.m_linker.empty()) m_link.m_linker = config.m_linker;
         for (const std::string& text : config.m_search) {
             if (const std::optional<fs::path> path = expand_path(text, m_dir, where)) m_link.m_search.push_back(path->string());
         }

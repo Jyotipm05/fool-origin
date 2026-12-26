@@ -677,7 +677,7 @@ fn sum(data: *const f32, length: usize) -> f32 {
   test suite builds and verifies the MIR of every function of `stdlib/` and `examples/` that HIR lowers.
 
 Functions HIR could not lower stay "not lowerable yet" with the same reason, and generic templates are represented by their
-instantiations only. There is no optimization and no SSA.
+instantiations only. The MIR itself is not optimized and has no phi nodes; the LLVM backend builds SSA form from it (below).
 
 ### LLVM backend
 
@@ -686,8 +686,12 @@ writes the IR of the program's modules to `.ll` files and lets `clang` compile a
 is a `clang` (`--clang <path>`, else `$FOOL_CLANG`, else `clang` on the PATH; `--keep-ll` keeps the `.ll` files). The native emitter
 (`FastEmitter`) is not rejected, only postponed: the compiler has to run real programs first.
 
-- **Shape of the IR.** Every MIR local is an `alloca`, read with `load` and written with `store`; clang's `-O1` turns them
-  into registers. MIR blocks are labelled blocks (`bb0`, `bb1`, ...) with `br` and `ret`. A function is
+- **Shape of the IR.** The IR is in SSA form: a local whose address is never taken is an SSA value, and where control flow
+  joins it gets a `phi` node (built on the fly, after Braun et al., "Simple and Efficient Construction of SSA Form"). A local
+  that must live in memory stays an `alloca`, read with `load` and written with `store`: one saved in an async frame, captured
+  by a lambda, address-taken (`&x`), reached through a projection (`x.field`, `x[i]`) or pinned. On a 40-module benchmark this
+  made the whole program's IR 46% smaller (2.93 MB to 1.58 MB; 17.6k `alloca`s to 1.3k), which clang reads and compiles
+  faster. MIR blocks are labelled blocks (`bb0`, `bb1`, ...) with `br` and `ret`. A function is
   `@"<module>.<name>"`, so equal names in different modules never clash.
 - **Arithmetic.** Signed and unsigned types pick `sdiv`/`udiv`, `srem`/`urem`, `slt`/`ult` and `sext`/`zext`; floats use
   `fadd`, `fdiv`, `fcmp o...`. Integer arithmetic wraps; dividing by zero is undefined behaviour.
@@ -729,8 +733,8 @@ is a `clang` (`--clang <path>`, else `$FOOL_CLANG`, else `clang` on the PATH; `-
 - **Build steps and link settings.** `fool.toml` can list `[build.steps.<name>]` commands (an argument array, no shell, with
   `{out}`, `{clang}`, `{os}`... placeholders, `inputs`/`outputs` for up-to-date checks, `os`, `env`, `cwd`, `after` for the
   steps that must finish first) that run before the modules are read, several at a time (`[build] jobs`, `-j N`), and a
-  `[link]` table (`libs`, `search`, `objects`, `c_sources`, `args`, also per system) for the final
-  link. A step can print `fool:link-lib=...` style lines to feed the linker. Steps run only when the project being built
+  `[link]` table (`libs`, `search`, `objects`, `c_sources`, `args`, `linker = "lld"` (the default) or `"system"`, also per
+  system) for the final link. A step can print `fool:link-lib=...` style lines to feed the linker. Steps run only when the project being built
   allows them (`[build] allow_steps = true` for its own, `allow_package_steps = ["name"]` for a package's, or
   `--allow-build-steps[=name,...]`); a package cannot allow its own. That is enough to build a C library with its own
   `perl Configure` + `make` and link it (`docs/language.md`, "Build steps and linking"). Dynamic linking and hot reloading
@@ -869,10 +873,11 @@ foolc --dump-types file.fl              # inferred type of every expression
 foolc --dump-hir file.fl                # lowered HIR of every function (or why it is not lowerable yet)
 foolc --dump-mir file.fl                # MIR control-flow graph of every lowered function (verified before printing)
 foolc --emit-llvm file.fl               # LLVM IR text of every function the backend can emit (the others are listed as comments)
-foolc --build main.fl -o prog           # compile a program (main.fl and the modules it imports) with clang (--clang <path>, --keep-ll, -I root, -j n; the modules split into -j chunks of about equal size, one clang run each; debug by default (-O0), --release: -O1, --lto: -O1 with ThinLTO (inlining across modules, needs lld); with --cache unchanged modules are not recompiled, debug and release objects kept apart)
+foolc --build main.fl -o prog           # compile a program (main.fl and the modules it imports) with clang (--clang <path>, --keep-ll, -I root, -j n; the modules split into -j chunks of about equal size, one clang run each (with --cache: chunks of about 8 modules picked by name, so an edit compiles only its own chunk again; the object cache keeps under 512 MB); debug by default (-O0), --release: -O3, --lto: -O3 with ThinLTO (inlining across modules, needs lld); links with lld when it is beside clang or on the PATH (--system-linker: the platform's linker); with --cache unchanged modules are not recompiled, debug and release objects kept apart)
 foolc --build main.fl --no-build-steps -o prog   # skip the [build.steps] of fool.toml (see "Build steps" in docs/language.md)
 foolc --build main.fl --allow-build-steps -o prog         # run the steps of the project and every package, even if fool.toml does not allow them
 foolc --build main.fl --allow-build-steps=zlib -j 2 -o prog   # also allow package zlib's steps; run at most 2 steps at once
+FOOL_TIME=1 foolc --build main.fl -o prog   # print to stderr how long each phase took, summed over modules: load + parse, macros + order, symbols + imports, type check, borrow check, lower + emit IR, clang compile, clang link
 foolc --dump-reflection file.fl         # $serialize metadata: fields and why a field is not serializable
 foolc --cache                           # reuse parsed files from .fool_cache/bmi (see "The .flbmi cache")
 foolc --target windows-x86_64 --project # check a different target (default: linux-x86_64; --build targets the host)

@@ -236,9 +236,9 @@ namespace fool {
 
         /// The integer or character of a pattern literal (`3`, `-3`, `'a'`), or nothing.
         std::optional<int64_t> pattern_number(const ExprNode* expr) {
-            if (const auto* literal = dynamic_cast<const IntegerLiteralExpr*>(expr)) return literal->m_value;
-            if (const auto* negated = dynamic_cast<const UnaryExpr*>(expr); negated != nullptr && negated->m_op == TokenKind::Minus) {
-                if (const auto* literal = dynamic_cast<const IntegerLiteralExpr*>(negated->m_operand)) return static_cast<int64_t>(-static_cast<uint64_t>(literal->m_value));
+            if (const auto* literal = fast_cast<const IntegerLiteralExpr*>(expr)) return literal->m_value;
+            if (const auto* negated = fast_cast<const UnaryExpr*>(expr); negated != nullptr && negated->m_op == TokenKind::Minus) {
+                if (const auto* literal = fast_cast<const IntegerLiteralExpr*>(negated->m_operand)) return static_cast<int64_t>(-static_cast<uint64_t>(literal->m_value));
             }
             return std::nullopt;
         }
@@ -246,12 +246,12 @@ namespace fool {
         CoverPattern cover_value(const MatchAlternative& alternative) {
             CoverPattern out;
             if (alternative.m_high == nullptr) {
-                if (const auto* flag = dynamic_cast<const BooleanLiteralExpr*>(alternative.m_low)) {
+                if (const auto* flag = fast_cast<const BooleanLiteralExpr*>(alternative.m_low)) {
                     out.m_kind = CoverPattern::Kind::Bool;
                     out.m_bool = flag->m_value;
                     return out;
                 }
-                if (const auto* text = dynamic_cast<const StringLiteralExpr*>(alternative.m_low)) {
+                if (const auto* text = fast_cast<const StringLiteralExpr*>(alternative.m_low)) {
                     out.m_string = true;
                     out.m_text = std::string(text->m_value);
                 }
@@ -503,15 +503,15 @@ namespace fool {
     }
 
     std::optional<bool> TypeCheckerPass2::place_is_const(const ExprNode *expr) {
-        if (const auto *id = dynamic_cast<const IdentifierExpr *>(expr)) {
+        if (const auto *id = fast_cast<const IdentifierExpr *>(expr)) {
             const SymbolBinding *binding = lookup(id->m_identifier);
             if (binding == nullptr) return std::nullopt;
             return binding->m_binding_kind != BindingKind::Mutable;
         }
         const ExprNode *base = nullptr;
-        if (const auto *member = dynamic_cast<const MemberExpr *>(expr)) base = member->m_object;
-        else if (const auto *index = dynamic_cast<const IndexExpr *>(expr)) base = index->m_base;
-        else if (const auto *unary = dynamic_cast<const UnaryExpr *>(expr); unary != nullptr && unary->m_op == TokenKind::Star) {
+        if (const auto *member = fast_cast<const MemberExpr *>(expr)) base = member->m_object;
+        else if (const auto *index = fast_cast<const IndexExpr *>(expr)) base = index->m_base;
+        else if (const auto *unary = fast_cast<const UnaryExpr *>(expr); unary != nullptr && unary->m_op == TokenKind::Star) {
             const StaticType view = infer_type(unary->m_operand);
             return view.m_const;
         } else {
@@ -578,15 +578,15 @@ namespace fool {
     namespace {
         /// "class 'Shape'", "struct 'Point'", "enum 'Kind'": how a message names a type declaration.
         std::string type_words(const DeclNode *type) {
-            if (const auto *cls = dynamic_cast<const ClassDeclNode *>(type)) return std::string(cls->m_is_struct ? "struct" : "class") + " '" + name_of(cls->m_name) + "'";
-            if (const auto *en = dynamic_cast<const EnumDeclNode *>(type)) return "enum '" + name_of(en->m_name) + "'";
+            if (const auto *cls = fast_cast<const ClassDeclNode *>(type)) return std::string(cls->m_is_struct ? "struct" : "class") + " '" + name_of(cls->m_name) + "'";
+            if (const auto *en = fast_cast<const EnumDeclNode *>(type)) return "enum '" + name_of(en->m_name) + "'";
             return "type";
         }
 
         /// The bare name of a class, struct or enum declaration.
         std::string type_name(const DeclNode *type) {
-            if (const auto *cls = dynamic_cast<const ClassDeclNode *>(type)) return name_of(cls->m_name);
-            if (const auto *en = dynamic_cast<const EnumDeclNode *>(type)) return name_of(en->m_name);
+            if (const auto *cls = fast_cast<const ClassDeclNode *>(type)) return name_of(cls->m_name);
+            if (const auto *en = fast_cast<const EnumDeclNode *>(type)) return name_of(en->m_name);
             return {};
         }
     } // namespace
@@ -933,9 +933,9 @@ namespace fool {
 
         for (DeclNode *decl: m_pass0.active_declarations()) {
             use_file(m_diag, decl);
-            if (const auto *var = dynamic_cast<VarDeclNode *>(decl)) {
+            if (const auto *var = fast_cast<VarDeclNode *>(decl)) {
                 check_global_variable(var);
-            } else if (const auto *fn = dynamic_cast<FunctionDeclNode *>(decl)) {
+            } else if (const auto *fn = fast_cast<FunctionDeclNode *>(decl)) {
                 check_extern_rules(fn);
                 check_pinned_signature(fn);
                 if (fn->m_has_body) {
@@ -944,7 +944,7 @@ namespace fool {
                                                      : nullptr;
                     check_function(fn, owner);
                 }
-            } else if (const auto *cls = dynamic_cast<ClassDeclNode *>(decl)) {
+            } else if (const auto *cls = fast_cast<ClassDeclNode *>(decl)) {
                 for (const FunctionDeclNode *method: cls->m_methods) {
                     check_extern_rules(method);
                     check_pinned_signature(method);
@@ -1057,7 +1057,7 @@ namespace fool {
     void TypeCheckerPass2::check_type_declarations() const {
         for (DeclNode *decl: m_pass0.active_declarations()) {
             use_file(m_diag, decl);
-            if (const auto *cls = dynamic_cast<ClassDeclNode *>(decl)) {
+            if (const auto *cls = fast_cast<ClassDeclNode *>(decl)) {
                 std::set<SymbolID> fields;
                 if (cls->m_base != nullptr) check_base_class(cls);
                 check_class_interfaces(cls);
@@ -1090,7 +1090,7 @@ namespace fool {
                                      "' conflicts with a field of the same name");
                     }
                 }
-            } else if (const auto *en = dynamic_cast<EnumDeclNode *>(decl)) {
+            } else if (const auto *en = fast_cast<EnumDeclNode *>(decl)) {
                 std::set<SymbolID> variants;
                 for (const EnumVariant &variant: en->m_variants) {
                     if (!variants.insert(variant.m_name).second) {
@@ -1239,12 +1239,12 @@ namespace fool {
     void TypeCheckerPass2::check_condition_names() const {
         for (const DeclNode *decl: m_pass0.active_declarations()) {
             use_file(m_diag, decl);
-            if (const auto *fn = dynamic_cast<const FunctionDeclNode *>(decl)) {
+            if (const auto *fn = fast_cast<const FunctionDeclNode *>(decl)) {
                 check_condition(fn->m_where);
-            } else if (const auto *cls = dynamic_cast<const ClassDeclNode *>(decl)) {
+            } else if (const auto *cls = fast_cast<const ClassDeclNode *>(decl)) {
                 for (const ParameterDecl &field: cls->m_fields) check_condition(field.m_where);
                 for (const FunctionDeclNode *method: cls->m_methods) check_condition(method->m_where);
-            } else if (const auto *ruleset = dynamic_cast<const RulesetDeclNode *>(decl)) {
+            } else if (const auto *ruleset = fast_cast<const RulesetDeclNode *>(decl)) {
                 check_condition(ruleset->m_alias);
                 for (const ConstraintNode *condition: ruleset->m_constraints) check_condition(condition);
             }
@@ -1336,7 +1336,7 @@ namespace fool {
                     } else if (blueprint != nullptr) {
                         bool declared = false;
                         for (const DeclNode *member: blueprint->m_declarations) {
-                            const auto *member_fn = dynamic_cast<const FunctionDeclNode *>(member);
+                            const auto *member_fn = fast_cast<const FunctionDeclNode *>(member);
                             declared = declared || (member_fn != nullptr && member_fn->m_name == method_name);
                         }
                         if (!declared) {
@@ -1409,9 +1409,9 @@ namespace fool {
     void TypeCheckerPass2::check_pinned_move(const ExprNode *value, const std::string_view what) {
         if (value == nullptr) return;
         // a place: a variable, a field, an element or `*p`. A call or a literal makes a new value, which is built where it goes
-        const bool place = dynamic_cast<const IdentifierExpr *>(value) != nullptr || dynamic_cast<const MemberExpr *>(value) != nullptr ||
-                           dynamic_cast<const IndexExpr *>(value) != nullptr ||
-                           (dynamic_cast<const UnaryExpr *>(value) != nullptr && static_cast<const UnaryExpr *>(value)->m_op == TokenKind::Star);
+        const bool place = fast_cast<const IdentifierExpr *>(value) != nullptr || fast_cast<const MemberExpr *>(value) != nullptr ||
+                           fast_cast<const IndexExpr *>(value) != nullptr ||
+                           (fast_cast<const UnaryExpr *>(value) != nullptr && static_cast<const UnaryExpr *>(value)->m_op == TokenKind::Star);
         if (!place) return;
         if (const ClassDeclNode *cls = pinned_class(infer_type(value))) {
             m_diag.error(value->m_span, "'" + name_of(cls->m_name) + "' is @pinned: it stays where it was built, so it cannot be moved or copied in " +
@@ -1446,11 +1446,11 @@ namespace fool {
         if (fn->m_is_forward && !fn->m_body.empty()) {
             // A name passed by a forwarding call that is not a parameter must be a `constx` constant.
             const ExprNode *body = nullptr;
-            if (const auto *ret = dynamic_cast<const ReturnStmt *>(fn->m_body.front())) body = ret->m_value;
-            if (const auto *stmt = dynamic_cast<const ExprStmt *>(fn->m_body.front())) body = stmt->m_expr;
-            if (const auto *call = dynamic_cast<const CallExpr *>(body)) {
+            if (const auto *ret = fast_cast<const ReturnStmt *>(fn->m_body.front())) body = ret->m_value;
+            if (const auto *stmt = fast_cast<const ExprStmt *>(fn->m_body.front())) body = stmt->m_expr;
+            if (const auto *call = fast_cast<const CallExpr *>(body)) {
                 for (const CallArg &arg: call->m_args) {
-                    const auto *name = dynamic_cast<const IdentifierExpr *>(arg.m_expr);
+                    const auto *name = fast_cast<const IdentifierExpr *>(arg.m_expr);
                     if (name == nullptr || std::ranges::any_of(fn->m_params, [name](const ParameterDecl &p) { return p.m_name == name->m_identifier; })) continue;
                     const VarDeclNode *global = m_pass0.find_global(name->m_identifier);
                     if (global == nullptr || global->m_kind != BindingKind::Constx) {
@@ -1560,7 +1560,7 @@ namespace fool {
 
     void TypeCheckerPass2::check_statements(const std::vector<StmtNode *> &stmts) {
         for (const StmtNode *stmt: stmts) {
-            if (const auto *conditional = dynamic_cast<const ConditionalStmt *>(stmt)) {
+            if (const auto *conditional = fast_cast<const ConditionalStmt *>(stmt)) {
                 if (on_types(conditional)) {
                     // `@if Hashable<T> { ... } @else { ... }`: chosen for each instance of the generic, so every branch is checked
                     for (const ConditionalBranch &branch: conditional->m_branches) {
@@ -1594,7 +1594,7 @@ namespace fool {
     void TypeCheckerPass2::check_statement(const StmtNode *stmt) {
         if (stmt == nullptr) return;
 
-        if (const auto *ret = dynamic_cast<const ReturnStmt *>(stmt)) {
+        if (const auto *ret = fast_cast<const ReturnStmt *>(stmt)) {
             if (ret->m_value != nullptr) check_expression(ret->m_value);
             if (m_current_fn == nullptr) return;
             const TypeNode *rt = m_current_fn->m_return_type;
@@ -1623,16 +1623,16 @@ namespace fool {
                     check_assignable(static_type_of(rt), ret->m_value, "return value of '" + qualified_name(m_current_fn) + "'");
                 }
             }
-        } else if (const auto *expr_stmt = dynamic_cast<const ExprStmt *>(stmt)) {
+        } else if (const auto *expr_stmt = fast_cast<const ExprStmt *>(stmt)) {
             check_final_expression(expr_stmt->m_expr);
             if (const StaticType value = infer_type(expr_stmt->m_expr); value.m_kind == StaticType::Kind::Future) {
                 // the call only built the frame: nothing of the async fn runs until it is awaited or given to a runtime
                 m_diag.error(expr_stmt->m_expr->m_span, "calling the async fn '" + name_of(value.m_name) + "' only builds its future, and it is dropped here unused: write 'await " +
                                                         name_of(value.m_name) + "(...)', or keep the future in a variable");
             }
-        } else if (const auto *decl_stmt = dynamic_cast<const DeclStmt *>(stmt)) {
-            if (const auto *var = dynamic_cast<const VarDeclNode *>(decl_stmt->m_decl)) check_var_decl(var);
-        } else if (const auto *each = dynamic_cast<const PackForStmt *>(stmt)) {
+        } else if (const auto *decl_stmt = fast_cast<const DeclStmt *>(stmt)) {
+            if (const auto *var = fast_cast<const VarDeclNode *>(decl_stmt->m_decl)) check_var_decl(var);
+        } else if (const auto *each = fast_cast<const PackForStmt *>(stmt)) {
             // `@for (x in args)`: `x` is each value of the pack in turn; here it has the pack's type, whose bound says what it can do
             const SymbolBinding *pack = lookup(each->m_pack);
             if (pack == nullptr || !pack->m_is_pack) {
@@ -1648,13 +1648,13 @@ namespace fool {
             declare(std::move(value));
             check_statements(each->m_statements);
             pop_scope();
-        } else if (const auto *block = dynamic_cast<const BlockStmt *>(stmt)) {
+        } else if (const auto *block = fast_cast<const BlockStmt *>(stmt)) {
             // `for (i in a..b)` is a block with the two ends, then the loop (see Parser::parse_for_range): a literal end must fit the other one
-            const auto *loop = block->m_statements.size() == 3 ? dynamic_cast<const ForStmt *>(block->m_statements[2]) : nullptr;
+            const auto *loop = block->m_statements.size() == 3 ? fast_cast<const ForStmt *>(block->m_statements[2]) : nullptr;
             if (loop != nullptr && loop->m_each == ForEachForm::Range) {
                 const auto end = [&](const size_t i) {
-                    const auto *decl = dynamic_cast<const DeclStmt *>(block->m_statements[i]);
-                    const auto *var = decl != nullptr ? dynamic_cast<const VarDeclNode *>(decl->m_decl) : nullptr;
+                    const auto *decl = fast_cast<const DeclStmt *>(block->m_statements[i]);
+                    const auto *var = decl != nullptr ? fast_cast<const VarDeclNode *>(decl->m_decl) : nullptr;
                     return var != nullptr ? var->m_initializer : nullptr;
                 };
                 for (const auto &[literal, other] : {std::pair{end(0), end(1)}, std::pair{end(1), end(0)}}) {
@@ -1673,7 +1673,7 @@ namespace fool {
                 }
             }
             check_block_scoped(block);
-        } else if (const auto *if_stmt = dynamic_cast<const IfStmt *>(stmt)) {
+        } else if (const auto *if_stmt = fast_cast<const IfStmt *>(stmt)) {
             check_expression(if_stmt->m_condition);
             check_condition(if_stmt->m_condition, "if");
             std::vector<SymbolID> holds_value_then;
@@ -1695,9 +1695,9 @@ namespace fool {
             const bool else_exits = if_stmt->m_else != nullptr && stmt_always_exits(if_stmt->m_else);
             if (then_exits && !else_exits) narrow(holds_value_else);
             else if (else_exits && !then_exits) narrow(holds_value_then);
-        } else if (const auto *match_stmt = dynamic_cast<const MatchStmt *>(stmt)) {
+        } else if (const auto *match_stmt = fast_cast<const MatchStmt *>(stmt)) {
             check_match(match_stmt);
-        } else if (const auto *while_stmt = dynamic_cast<const WhileStmt *>(stmt)) {
+        } else if (const auto *while_stmt = fast_cast<const WhileStmt *>(stmt)) {
             kill_assigned_in(while_stmt->m_body); // later iterations see what the earlier ones assigned
             kill_assigned_in(while_stmt->m_condition);
             check_expression(while_stmt->m_condition);
@@ -1710,7 +1710,7 @@ namespace fool {
             check_block_scoped(while_stmt->m_body);
             --m_loop_depth;
             unnarrow_to(mark);
-        } else if (const auto *for_stmt = dynamic_cast<const ForStmt *>(stmt)) {
+        } else if (const auto *for_stmt = fast_cast<const ForStmt *>(stmt)) {
             if (for_stmt->m_each == ForEachForm::Range && !check_range_loop(for_stmt)) return;   // the rest would repeat the error
             kill_assigned_in(for_stmt->m_body); // later iterations see what the earlier ones assigned
             kill_assigned_in(for_stmt->m_step);
@@ -1732,11 +1732,11 @@ namespace fool {
             unnarrow_to(mark);
             if (for_stmt->m_step != nullptr) check_expression(for_stmt->m_step);
             pop_scope();
-        } else if (dynamic_cast<const BreakStmt *>(stmt) != nullptr) {
+        } else if (fast_cast<const BreakStmt *>(stmt) != nullptr) {
             if (m_loop_depth == 0) m_diag.error(stmt->m_span, "'break' outside of a loop");
-        } else if (dynamic_cast<const ContinueStmt *>(stmt) != nullptr) {
+        } else if (fast_cast<const ContinueStmt *>(stmt) != nullptr) {
             if (m_loop_depth == 0) m_diag.error(stmt->m_span, "'continue' outside of a loop");
-        } else if (const auto *conditional = dynamic_cast<const ConditionalStmt *>(stmt)) {
+        } else if (const auto *conditional = fast_cast<const ConditionalStmt *>(stmt)) {
             if (on_types(conditional)) {
                 for (const ConditionalBranch &branch: conditional->m_branches) {
                     push_scope();
@@ -1772,7 +1772,7 @@ namespace fool {
             }
         } else if (var->m_type != nullptr && var->m_initializer != nullptr) {
             // `55296 as char` is the programmer's own explicit choice; only a literal is checked against the character range.
-            const bool explicit_cast = dynamic_cast<const CastExpr *>(var->m_initializer) != nullptr;
+            const bool explicit_cast = fast_cast<const CastExpr *>(var->m_initializer) != nullptr;
             if (const auto value = evaluator.evaluate(var->m_initializer, /*report=*/false); value && !explicit_cast) {
                 check_const_fits_type(var->m_type, *value, var->m_span, "variable");
             }
@@ -1793,21 +1793,21 @@ namespace fool {
         }
         SymbolBinding binding = make_binding(var->m_name, var->m_type, var->m_kind, var->m_span);
         if (var->m_type == nullptr && var->m_initializer != nullptr) {
-            if (const auto *lit = dynamic_cast<const StructLiteralExpr *>(var->m_initializer)) {
+            if (const auto *lit = fast_cast<const StructLiteralExpr *>(var->m_initializer)) {
                 binding.m_type_name = nominal_name(lit->m_type);
-            } else if (const auto *slice = dynamic_cast<const IntrinsicCallExpr *>(var->m_initializer);
+            } else if (const auto *slice = fast_cast<const IntrinsicCallExpr *>(var->m_initializer);
                        slice != nullptr && slice->m_type != nullptr && text_of(slice->m_name) == "slice") {
                 binding.m_type_name = nominal_name(slice->m_type);   // `var a = @slice<Animal>(dog);` is an Animal
-            } else if (const auto *cast = dynamic_cast<const CastExpr *>(var->m_initializer)) {
+            } else if (const auto *cast = fast_cast<const CastExpr *>(var->m_initializer)) {
                 binding.m_type_name = nominal_name(cast->m_target);
                 binding.m_is_const_view = cast->m_target != nullptr && cast->m_target->is_const_view();
                 binding.m_is_pointer = cast->m_target != nullptr && cast->m_target->m_kind == TypeNodeKind::Pointer;
                 binding.m_is_view = cast->m_target != nullptr && cast->m_target->is_view();
-            } else if (const auto *attempt = dynamic_cast<const IntrinsicCallExpr *>(var->m_initializer);
+            } else if (const auto *attempt = fast_cast<const IntrinsicCallExpr *>(var->m_initializer);
                        attempt != nullptr && text_of(attempt->m_name) == "try") {
                 // `var s = try make(...)`: the Ok type of the `T!E` that `make` returns
                 if (const StaticType ok = infer_type(attempt); ok.m_kind == StaticType::Kind::Named && m_pass0.find_class(ok.m_name, ok.m_module) != nullptr) binding.m_type_name = ok.m_name;
-            } else if (const auto *call = dynamic_cast<const CallExpr *>(var->m_initializer)) {
+            } else if (const auto *call = fast_cast<const CallExpr *>(var->m_initializer)) {
                 // `var buffer = Buffer::with_capacity(8);`: a call of a named function that returns a class builds a value of that class
                 if (const FunctionDeclNode *callee = resolve_callee(call); callee != nullptr && callee->m_return_type != nullptr &&
                                                                          callee->m_return_type->m_kind == TypeNodeKind::Path) {
@@ -1826,7 +1826,7 @@ namespace fool {
             }
         }
         binding.m_constant = constant;
-        binding.m_lambda = dynamic_cast<const LambdaExpr*>(var->m_initializer);
+        binding.m_lambda = fast_cast<const LambdaExpr*>(var->m_initializer);
         if (var->m_type == nullptr && var->m_initializer != nullptr) binding.m_static_type = settle_tuple(infer_type(var->m_initializer));
         // Any other initializer whose inferred type is a class (`const r = await read();`): the binding names that class, so a
         // method of one of its fields (`r.buf.len()`) resolves as it does for a declared type.
@@ -1847,7 +1847,7 @@ namespace fool {
         }
         // A method of a generic class (`var r = walk.next();` on a `ConstIter<T>`) has no inferred type here, but its declared
         // result still says whether it is a reference and whether that is `&const` (`&auto T` depends on the receiver: left out).
-        if (const auto *call = dynamic_cast<const CallExpr *>(var->m_initializer); var->m_type == nullptr && call != nullptr && !binding.m_is_view) {
+        if (const auto *call = fast_cast<const CallExpr *>(var->m_initializer); var->m_type == nullptr && call != nullptr && !binding.m_is_view) {
             if (const ResolvedCall *resolved = find_resolved_call(call); resolved != nullptr && resolved->m_callee->m_return_type != nullptr) {
                 const TypeNode *result = resolved->m_callee->m_return_type;
                 if (result->is_view() && !result->m_is_auto) {
@@ -1872,11 +1872,11 @@ namespace fool {
 
     bool TypeCheckerPass2::check_range_loop(const ForStmt *loop) {
         // `__from < __to` is the condition of `a..b`, `__from <= __to` starts `a..=b` (see Parser::parse_for_range)
-        const auto *test = dynamic_cast<const BinaryExpr *>(loop->m_condition);
+        const auto *test = fast_cast<const BinaryExpr *>(loop->m_condition);
         if (test == nullptr) {
-            const auto *decl = dynamic_cast<const DeclStmt *>(loop->m_init);
-            const auto *more = decl != nullptr ? dynamic_cast<const VarDeclNode *>(decl->m_decl) : nullptr;
-            test = more != nullptr ? dynamic_cast<const BinaryExpr *>(more->m_initializer) : nullptr;
+            const auto *decl = fast_cast<const DeclStmt *>(loop->m_init);
+            const auto *more = decl != nullptr ? fast_cast<const VarDeclNode *>(decl->m_decl) : nullptr;
+            test = more != nullptr ? fast_cast<const BinaryExpr *>(more->m_initializer) : nullptr;
         }
         if (test == nullptr) return true;
         const StaticType from = infer_type(test->m_lhs);
@@ -1899,10 +1899,10 @@ namespace fool {
 
     void TypeCheckerPass2::choose_for_each_iterator(const ForStmt *loop) {
         // The loop is `for (var it = v.iter(); it.hasNext(); ) { var x = it.next(); ... }` (see Parser::parse_for_in).
-        const auto *cursor_decl = dynamic_cast<const DeclStmt *>(loop->m_init);
-        const auto *cursor = cursor_decl != nullptr ? dynamic_cast<const VarDeclNode *>(cursor_decl->m_decl) : nullptr;
-        const auto *start = cursor != nullptr ? dynamic_cast<const CallExpr *>(cursor->m_initializer) : nullptr;
-        const auto *member = start != nullptr ? dynamic_cast<const MemberExpr *>(start->m_callee) : nullptr;
+        const auto *cursor_decl = fast_cast<const DeclStmt *>(loop->m_init);
+        const auto *cursor = cursor_decl != nullptr ? fast_cast<const VarDeclNode *>(cursor_decl->m_decl) : nullptr;
+        const auto *start = cursor != nullptr ? fast_cast<const CallExpr *>(cursor->m_initializer) : nullptr;
+        const auto *member = start != nullptr ? fast_cast<const MemberExpr *>(start->m_callee) : nullptr;
         if (member == nullptr) return;
         const ClassDeclNode *cls = receiver_class(member->m_object);
         if (cls == nullptr) return;   // not a class known here: `iter()` is looked up as written and its errors say what is missing
@@ -1937,8 +1937,8 @@ namespace fool {
         // `&x` changes the elements: it needs the mutable `iter()`, on a collection that may be changed, giving `&T`.
         std::string element = "x";
         if (loop->m_body != nullptr && !loop->m_body->m_statements.empty()) {
-            if (const auto *decl = dynamic_cast<const DeclStmt *>(loop->m_body->m_statements.front())) {
-                if (const auto *var = dynamic_cast<const VarDeclNode *>(decl->m_decl)) element = name_of(var->m_name);
+            if (const auto *decl = fast_cast<const DeclStmt *>(loop->m_body->m_statements.front())) {
+                if (const auto *var = fast_cast<const VarDeclNode *>(decl->m_decl)) element = name_of(var->m_name);
             }
         }
         const std::string head = "cannot loop with '&" + element + "' over '" + name_of(cls->m_name) + "'";
@@ -2031,9 +2031,9 @@ namespace fool {
                 for (const ExprNode *bound: {alternative.m_low, alternative.m_high}) {
                     if (bound == nullptr) continue;
                     const ExprNode *shape = bound;
-                    if (const auto *negated = dynamic_cast<const UnaryExpr *>(bound); negated != nullptr && negated->m_op == TokenKind::Minus) shape = negated->m_operand;
-                    if (dynamic_cast<const IntegerLiteralExpr *>(shape) == nullptr && dynamic_cast<const FloatLiteralExpr *>(shape) == nullptr &&
-                        dynamic_cast<const BooleanLiteralExpr *>(shape) == nullptr && dynamic_cast<const StringLiteralExpr *>(shape) == nullptr) {
+                    if (const auto *negated = fast_cast<const UnaryExpr *>(bound); negated != nullptr && negated->m_op == TokenKind::Minus) shape = negated->m_operand;
+                    if (fast_cast<const IntegerLiteralExpr *>(shape) == nullptr && fast_cast<const FloatLiteralExpr *>(shape) == nullptr &&
+                        fast_cast<const BooleanLiteralExpr *>(shape) == nullptr && fast_cast<const StringLiteralExpr *>(shape) == nullptr) {
                         m_diag.error(bound->m_span, "a match pattern is a literal value (a number, character, string or 'true' / 'false'), a name, or 'Enum::Variant'");
                         continue;
                     }
@@ -2095,15 +2095,15 @@ namespace fool {
                     for (const ExprNode *bound: {alternative.m_low, alternative.m_high}) {
                         if (bound == nullptr) continue;
                         const ExprNode *shape = bound;
-                        if (const auto *negated = dynamic_cast<const UnaryExpr *>(bound); negated != nullptr && negated->m_op == TokenKind::Minus) shape = negated->m_operand;
-                        const bool literal = dynamic_cast<const IntegerLiteralExpr *>(shape) != nullptr || dynamic_cast<const FloatLiteralExpr *>(shape) != nullptr ||
-                                             dynamic_cast<const BooleanLiteralExpr *>(shape) != nullptr || dynamic_cast<const StringLiteralExpr *>(shape) != nullptr;
+                        if (const auto *negated = fast_cast<const UnaryExpr *>(bound); negated != nullptr && negated->m_op == TokenKind::Minus) shape = negated->m_operand;
+                        const bool literal = fast_cast<const IntegerLiteralExpr *>(shape) != nullptr || fast_cast<const FloatLiteralExpr *>(shape) != nullptr ||
+                                             fast_cast<const BooleanLiteralExpr *>(shape) != nullptr || fast_cast<const StringLiteralExpr *>(shape) != nullptr;
                         if (!literal) {
                             m_diag.error(bound->m_span, "a match pattern is a literal value (a number, character, string or 'true' / 'false'), a name, or 'Enum::Variant'");
                             continue;
                         }
                         check_expression(bound);
-                        if (const auto *flag = dynamic_cast<const BooleanLiteralExpr *>(shape); flag != nullptr && arm.m_guard == nullptr) {
+                        if (const auto *flag = fast_cast<const BooleanLiteralExpr *>(shape); flag != nullptr && arm.m_guard == nullptr) {
                             (flag->m_value ? true_seen : false_seen) = true;
                         }
                     }
@@ -2308,14 +2308,14 @@ namespace fool {
     }
 
     bool TypeCheckerPass2::never_returns(const ExprNode *expr) const {
-        if (const auto *intrinsic = dynamic_cast<const IntrinsicCallExpr *>(expr)) return intrinsic->m_type == nullptr && text_of(intrinsic->m_name) == "unreachable";
-        const auto *call = dynamic_cast<const CallExpr *>(expr);
+        if (const auto *intrinsic = fast_cast<const IntrinsicCallExpr *>(expr)) return intrinsic->m_type == nullptr && text_of(intrinsic->m_name) == "unreachable";
+        const auto *call = fast_cast<const CallExpr *>(expr);
         const FunctionDeclNode *callee = call != nullptr ? resolve_callee(call) : nullptr;
         return callee != nullptr && callee->m_return_type != nullptr && callee->m_return_type->m_kind == TypeNodeKind::Never;
     }
 
     void TypeCheckerPass2::check_final_expression(const ExprNode *expr) {
-        if (const auto *intrinsic = dynamic_cast<const IntrinsicCallExpr *>(expr); intrinsic != nullptr && never_returns(expr)) {
+        if (const auto *intrinsic = fast_cast<const IntrinsicCallExpr *>(expr); intrinsic != nullptr && never_returns(expr)) {
             if (!intrinsic->m_args.empty()) m_diag.error(intrinsic->m_span, "'@unreachable()' takes no arguments (to stop with a message, call 'Panic::abort(\"...\")')");
             return;
         }
@@ -2331,14 +2331,14 @@ namespace fool {
 
     bool TypeCheckerPass2::stmt_always_returns(const StmtNode *stmt) const {
         if (stmt == nullptr) return false;
-        if (dynamic_cast<const ReturnStmt *>(stmt) != nullptr) return true;
-        if (dynamic_cast<const PackForStmt *>(stmt) != nullptr) return false;   // the pack may be empty
-        if (const auto *block = dynamic_cast<const BlockStmt *>(stmt)) return always_returns(block->m_statements);
-        if (const auto *if_stmt = dynamic_cast<const IfStmt *>(stmt)) {
+        if (fast_cast<const ReturnStmt *>(stmt) != nullptr) return true;
+        if (fast_cast<const PackForStmt *>(stmt) != nullptr) return false;   // the pack may be empty
+        if (const auto *block = fast_cast<const BlockStmt *>(stmt)) return always_returns(block->m_statements);
+        if (const auto *if_stmt = fast_cast<const IfStmt *>(stmt)) {
             return if_stmt->m_else != nullptr && stmt_always_returns(if_stmt->m_then) && stmt_always_returns(
                        if_stmt->m_else);
         }
-        if (const auto *match = dynamic_cast<const MatchStmt *>(stmt)) {
+        if (const auto *match = fast_cast<const MatchStmt *>(stmt)) {
             // Exhaustiveness is checked where the match is checked, so every arm returning is enough here.
             if (match->m_arms.empty()) return false;
             for (const MatchArm &arm: match->m_arms) {
@@ -2346,7 +2346,7 @@ namespace fool {
             }
             return true;
         }
-        if (const auto *conditional = dynamic_cast<const ConditionalStmt *>(stmt)) {
+        if (const auto *conditional = fast_cast<const ConditionalStmt *>(stmt)) {
             if (on_types(conditional)) {
                 // whichever branch an instance takes must return; without an `@else`, none may be taken
                 if (conditional->m_branches.empty() || conditional->m_branches.back().m_condition != nullptr ||
@@ -2358,7 +2358,7 @@ namespace fool {
             const ConditionalBranch *branch = select_branch(conditional, /*report=*/false);
             return branch != nullptr && always_returns(branch->m_body);
         }
-        if (const auto *expr_stmt = dynamic_cast<const ExprStmt *>(stmt)) {
+        if (const auto *expr_stmt = fast_cast<const ExprStmt *>(stmt)) {
             return never_returns(expr_stmt->m_expr);
         }
         return false;

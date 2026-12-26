@@ -129,7 +129,7 @@ class ModuleGraphPass1 {
     std::vector<SymbolID> m_topological_order;
     std::vector<ModuleFile> m_files;                       ///< every parsed file, in the order it was added
     std::unordered_map<std::string, std::vector<size_t>> m_files_by_unit;   ///< `unit_key` -> indices in `m_files` (an import looks up its unit)
-    std::unordered_map<std::string, std::vector<std::filesystem::path>> m_source_listings;   ///< folder -> its source files, listed once
+    mutable std::unordered_map<std::string, std::vector<std::filesystem::path>> m_source_listings;   ///< folder -> its source files, listed once
     mutable std::unordered_map<std::string, std::filesystem::path> m_manifest_dirs;          ///< start folder as written -> find_manifest_dir's answer
     mutable std::unordered_map<std::string, ModulePackage> m_folder_packages;                ///< a file's folder -> package_of's answer
     std::set<std::string> m_loaded;                        ///< normalized paths of those files
@@ -233,6 +233,8 @@ private:
     [[nodiscard]] std::string file_module_name(const std::filesystem::path& file) const;
     /// Is there a unit `stem` (no part) beside `part_file`, the module a part file belongs to?
     [[nodiscard]] bool has_main_unit(const std::filesystem::path& part_file, const std::string& stem) const;
+    /// The source files (`.fo`, `.fl`, `.fex`) in `dir`, listed on first use and kept.
+    [[nodiscard]] const std::vector<std::filesystem::path>& source_listing(const std::filesystem::path& dir) const;
     /// The nearest folder holding `fool.toml` at or above `dir`, written the way `dir` is (empty when there is none).
     [[nodiscard]] std::filesystem::path find_manifest_dir(const std::filesystem::path& dir) const;
     [[nodiscard]] std::filesystem::path find_manifest_dir_uncached(const std::filesystem::path& dir) const;

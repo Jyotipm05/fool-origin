@@ -17,6 +17,14 @@ fn c_GetQueuedCompletionStatusEx(port: *u8, entries: *u64, count: u32, removed: 
 @extern("C", link_name = "PostQueuedCompletionStatus")
 fn c_PostQueuedCompletionStatus(port: *u8, bytes: u32, key: usize, overlapped: *u8) -> i32;
 
+@target(os = "windows")
+@extern("C", link_name = "SetFileCompletionNotificationModes")
+fn c_SetCompletionModes(file: *u8, flags: u8) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "closesocket")
+fn c_closesocket(socket: u64) -> i32;
+
 const BATCH: u32 = 64;   // completions taken by one call
 const WAKE_KEY: u64 = 1;  // the completion key of a wake-up packet (file operations use 0)
 
@@ -34,7 +42,12 @@ fn reactorPort() -> *u8 {
 fn reactor_wait(timeout_ns: i64) -> bool {
     if PORT == 0 as *u8 { return false; }
     var ms: u32 = 0xFFFFFFFF;   // INFINITE
-    if timeout_ns >= 0 { ms = ((timeout_ns + 999999) / 1000000) as u32; }
+    if timeout_ns >= 0 {
+        // whole milliseconds, below INFINITE: a wait of 49.7 days or more would otherwise wrap (to a busy loop or to INFINITE)
+        var rounded = (timeout_ns + 999999) / 1000000;
+        if rounded > 0xFFFFFFFE { rounded = 0xFFFFFFFE; }
+        ms = rounded as u32;
+    }
     var removed: u32 = 0;
     if c_GetQueuedCompletionStatusEx(PORT, ENTRIES, BATCH, &removed, ms, 0) == 0 { return drain_jobs(); }   // timed out
     var i: u32 = 0;
@@ -61,3 +74,15 @@ fn wake_reactor() { c_PostQueuedCompletionStatus(PORT, 0, WAKE_KEY as usize, 0 a
 // Windows starts its operations itself (io@windows.fl).
 fn queueIo(state: *IoState) -> bool { return false; }
 fn cancelQueuedIo(state: *IoState) {}
+
+// A socket's overlapped operations complete on the port like a file's; there is no readiness to wait for.
+fn registerSocket(fd: i64) -> *SocketReg {
+    const socket = @reinterpret_cast<*u8>(fd as isize);
+    c_CreateIoCompletionPort(socket, reactorPort(), 0, 0);
+    c_SetCompletionModes(socket, 3);   // FILE_SKIP_COMPLETION_PORT_ON_SUCCESS | FILE_SKIP_SET_EVENT_ON_HANDLE
+    return 0 as *SocketReg;
+}
+fn unregisterSocket(reg: *SocketReg) {}
+fn waitReady(state: *IoState, write: bool) {}
+fn retire_reg(reg: *SocketReg) {}   // sockets have no registration here
+fn closeSocket(fd: i64) { c_closesocket(fd as u64); }

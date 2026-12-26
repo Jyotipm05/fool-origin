@@ -124,22 +124,22 @@ std::optional<ConstValue> ConstEvaluator::fail(const ExprNode* expr, bool report
 std::optional<ConstValue> ConstEvaluator::evaluate(const ExprNode* expr, bool report) const {
     if (expr == nullptr) return std::nullopt;
 
-    if (const auto* lit = dynamic_cast<const IntegerLiteralExpr*>(expr)) {
+    if (const auto* lit = fast_cast<const IntegerLiteralExpr*>(expr)) {
         ConstValue value = ConstValue::from_int(lit->m_value);
         value.m_unsigned = lit->m_value < 0;   // a literal is never negative: these are the bits of one above INT64_MAX
         return value;
     }
-    if (const auto* lit = dynamic_cast<const FloatLiteralExpr*>(expr)) return ConstValue::from_float(lit->m_value);
-    if (const auto* lit = dynamic_cast<const BooleanLiteralExpr*>(expr)) return ConstValue::from_bool(lit->m_value);
+    if (const auto* lit = fast_cast<const FloatLiteralExpr*>(expr)) return ConstValue::from_float(lit->m_value);
+    if (const auto* lit = fast_cast<const BooleanLiteralExpr*>(expr)) return ConstValue::from_bool(lit->m_value);
 
-    if (const auto* path = dynamic_cast<const PathExpr*>(expr)) {
+    if (const auto* path = fast_cast<const PathExpr*>(expr)) {
         // `ns::NAME`: a constant of a namespace, stored under its qualified name.
         const std::string joined = join(path->m_segments, "::", [](SymbolID segment) { return std::string(StringInterner::get().resolve(segment)); });
         auto it = m_table.find(StringInterner::get().intern(joined));
         if (it != m_table.end()) return it->second;
         return fail(expr, report, "'" + joined + "' is not a known compile-time constant");
     }
-    if (const auto* id = dynamic_cast<const IdentifierExpr*>(expr)) {
+    if (const auto* id = fast_cast<const IdentifierExpr*>(expr)) {
         if (m_frame != nullptr) {
             if (const ConstSlot* slot = m_frame->find(id->m_identifier)) return slot->m_value;
         }
@@ -157,17 +157,17 @@ std::optional<ConstValue> ConstEvaluator::evaluate(const ExprNode* expr, bool re
         return fail(expr, report, "'" + std::string(StringInterner::get().resolve(id->m_identifier)) +
                                   "' is not a known compile-time constant");
     }
-    if (const auto* cast = dynamic_cast<const CastExpr*>(expr)) return eval_cast(cast, report);
-    if (const auto* un = dynamic_cast<const UnaryExpr*>(expr)) return eval_unary(un, report);
-    if (const auto* bin = dynamic_cast<const BinaryExpr*>(expr)) return eval_binary(bin, report);
+    if (const auto* cast = fast_cast<const CastExpr*>(expr)) return eval_cast(cast, report);
+    if (const auto* un = fast_cast<const UnaryExpr*>(expr)) return eval_unary(un, report);
+    if (const auto* bin = fast_cast<const BinaryExpr*>(expr)) return eval_binary(bin, report);
 
-    if (const auto* call = dynamic_cast<const CallExpr*>(expr)) {
-        const auto* callee = dynamic_cast<const IdentifierExpr*>(call->m_callee);
+    if (const auto* call = fast_cast<const CallExpr*>(expr)) {
+        const auto* callee = fast_cast<const IdentifierExpr*>(call->m_callee);
         if (callee != nullptr && StringInterner::get().resolve(callee->m_identifier) == "def") {
             if (call->m_args.size() != 1 || call->m_args[0].m_label != INVALID_SYMBOL_ID) {
                 return fail(expr, report, "def(...) takes exactly one name");
             }
-            const auto* name = dynamic_cast<const IdentifierExpr*>(call->m_args[0].m_expr);
+            const auto* name = fast_cast<const IdentifierExpr*>(call->m_args[0].m_expr);
             if (name == nullptr) return fail(expr, report, "def(...) expects an identifier");
             return ConstValue::from_bool(m_table.contains(name->m_identifier));
         }
@@ -597,7 +597,7 @@ private:
 
     /// `x = v` and `x += v` and friends, as a statement.
     bool assign(const BinaryExpr* bin, ConstFrame& frame, ConstEvaluator& eval) {
-        const auto* target = dynamic_cast<const IdentifierExpr*>(bin->m_lhs);
+        const auto* target = fast_cast<const IdentifierExpr*>(bin->m_lhs);
         ConstSlot* slot = target != nullptr ? frame.find(target->m_identifier) : nullptr;
         if (slot == nullptr) {
             error(bin, "a constant evaluation can only assign to its own local variables");
@@ -635,14 +635,14 @@ private:
 
     Flow exec(const StmtNode* stmt, ConstFrame& frame, ConstEvaluator& eval, std::optional<ConstValue>& result) {
         if (!tick(stmt)) return Flow::Fail;
-        if (const auto* block = dynamic_cast<const BlockStmt*>(stmt)) return exec_block(block->m_statements, frame, eval, result);
-        if (const auto* ret = dynamic_cast<const ReturnStmt*>(stmt)) {
+        if (const auto* block = fast_cast<const BlockStmt*>(stmt)) return exec_block(block->m_statements, frame, eval, result);
+        if (const auto* ret = fast_cast<const ReturnStmt*>(stmt)) {
             if (ret->m_value == nullptr) return Flow::Return;
             result = eval.evaluate(ret->m_value, m_report);
             return result ? Flow::Return : Flow::Fail;
         }
-        if (const auto* declaration = dynamic_cast<const DeclStmt*>(stmt)) {
-            const auto* var = dynamic_cast<const VarDeclNode*>(declaration->m_decl);
+        if (const auto* declaration = fast_cast<const DeclStmt*>(stmt)) {
+            const auto* var = fast_cast<const VarDeclNode*>(declaration->m_decl);
             if (var == nullptr) {
                 error(stmt, "only variables can be declared in a constant evaluation");
                 return Flow::Fail;
@@ -664,21 +664,21 @@ private:
             frame.m_scopes.back()[var->m_name] = slot;
             return Flow::Next;
         }
-        if (const auto* expression = dynamic_cast<const ExprStmt*>(stmt)) {
-            if (const auto* bin = dynamic_cast<const BinaryExpr*>(expression->m_expr);
+        if (const auto* expression = fast_cast<const ExprStmt*>(stmt)) {
+            if (const auto* bin = fast_cast<const BinaryExpr*>(expression->m_expr);
                 bin != nullptr && (bin->m_op == TokenKind::Equal || bin->m_op == TokenKind::PlusEqual || bin->m_op == TokenKind::MinusEqual ||
                                    bin->m_op == TokenKind::StarEqual || bin->m_op == TokenKind::SlashEqual || bin->m_op == TokenKind::PercentEqual ||
                                    bin->m_op == TokenKind::AmpEqual || bin->m_op == TokenKind::PipeEqual || bin->m_op == TokenKind::CaretEqual ||
                                    bin->m_op == TokenKind::LessLessEqual || bin->m_op == TokenKind::GreaterGreaterEqual)) {
                 return assign(bin, frame, eval) ? Flow::Next : Flow::Fail;
             }
-            if (const auto* call = dynamic_cast<const CallExpr*>(expression->m_expr)) {
+            if (const auto* call = fast_cast<const CallExpr*>(expression->m_expr)) {
                 return eval_call_statement(call, eval) ? Flow::Next : Flow::Fail;
             }
             error(stmt, "this statement does nothing in a constant evaluation: assignments and calls are what it can run");
             return Flow::Fail;
         }
-        if (const auto* branch = dynamic_cast<const IfStmt*>(stmt)) {
+        if (const auto* branch = fast_cast<const IfStmt*>(stmt)) {
             const auto condition = eval.evaluate(branch->m_condition, m_report);
             if (!condition) return Flow::Fail;
             if (condition->m_kind != ConstValue::Kind::Bool) {
@@ -689,7 +689,7 @@ private:
             if (branch->m_else != nullptr) return exec(branch->m_else, frame, eval, result);
             return Flow::Next;
         }
-        if (const auto* loop = dynamic_cast<const WhileStmt*>(stmt)) {
+        if (const auto* loop = fast_cast<const WhileStmt*>(stmt)) {
             for (;;) {
                 if (!tick(loop)) return Flow::Fail;
                 const auto condition = eval.evaluate(loop->m_condition, m_report);
@@ -704,7 +704,7 @@ private:
                 if (flow == Flow::Return || flow == Flow::Fail) return flow;
             }
         }
-        if (const auto* loop = dynamic_cast<const ForStmt*>(stmt)) {
+        if (const auto* loop = fast_cast<const ForStmt*>(stmt)) {
             frame.m_scopes.emplace_back();
             Flow outcome = Flow::Next;
             if (loop->m_init != nullptr) outcome = exec(loop->m_init, frame, eval, result);
@@ -724,15 +724,15 @@ private:
                 if (flow == Flow::Break) break;
                 if (flow == Flow::Return || flow == Flow::Fail) { outcome = flow; break; }
                 if (loop->m_step != nullptr) {
-                    const auto* bin = dynamic_cast<const BinaryExpr*>(loop->m_step);
+                    const auto* bin = fast_cast<const BinaryExpr*>(loop->m_step);
                     if (bin != nullptr ? !assign(bin, frame, eval) : !eval.evaluate(loop->m_step, m_report)) { outcome = Flow::Fail; break; }
                 }
             }
             frame.m_scopes.pop_back();
             return outcome;
         }
-        if (dynamic_cast<const BreakStmt*>(stmt) != nullptr) return Flow::Break;
-        if (dynamic_cast<const ContinueStmt*>(stmt) != nullptr) return Flow::Continue;
+        if (fast_cast<const BreakStmt*>(stmt) != nullptr) return Flow::Break;
+        if (fast_cast<const ContinueStmt*>(stmt) != nullptr) return Flow::Continue;
         error(stmt, "this statement is not allowed in a constant evaluation (it can declare variables, assign, use if, while and for, return, break, continue and call constx functions)");
         return Flow::Fail;
     }
@@ -754,7 +754,7 @@ public:
             return false;
         }
         std::vector<SymbolID> candidates;   // the names to try, innermost namespace first
-        if (const auto* id = dynamic_cast<const IdentifierExpr*>(call->m_callee)) {
+        if (const auto* id = fast_cast<const IdentifierExpr*>(call->m_callee)) {
             for (SymbolID ns = eval.m_namespace; ns != INVALID_SYMBOL_ID;) {
                 const std::string_view ns_text = StringInterner::get().resolve(ns);
                 candidates.push_back(StringInterner::get().intern(std::string(ns_text) + "::" + std::string(StringInterner::get().resolve(id->m_identifier))));
@@ -762,7 +762,7 @@ public:
                 ns = cut == std::string_view::npos ? INVALID_SYMBOL_ID : StringInterner::get().intern(std::string(ns_text.substr(0, cut)));
             }
             candidates.push_back(id->m_identifier);
-        } else if (const auto* path = dynamic_cast<const PathExpr*>(call->m_callee)) {
+        } else if (const auto* path = fast_cast<const PathExpr*>(call->m_callee)) {
             const std::string joined = join(path->m_segments, "::", [](SymbolID segment) { return std::string(StringInterner::get().resolve(segment)); });
             candidates.push_back(StringInterner::get().intern(joined));
         } else {
@@ -853,16 +853,16 @@ void gather_constants(const std::vector<DeclNode*>& declarations, ConstTable& ta
                        ? name
                        : StringInterner::get().intern(std::string(StringInterner::get().resolve(decl->m_namespace)) + "::" + std::string(StringInterner::get().resolve(name)));
         };
-        if (const auto* fn = dynamic_cast<const FunctionDeclNode*>(decl)) {
+        if (const auto* fn = fast_cast<const FunctionDeclNode*>(decl)) {
             if (fn->m_is_constx && fn->m_owner == INVALID_SYMBOL_ID) functions.emplace(qualified(fn->m_name), fn);
-        } else if (const auto* var = dynamic_cast<const VarDeclNode*>(decl)) {
+        } else if (const auto* var = fast_cast<const VarDeclNode*>(decl)) {
             if (evaluate_variables && var->m_kind == BindingKind::Constx && var->m_initializer != nullptr) {
                 DiagnosticEngine scratch;
                 scratch.set_echo(false);
                 const ConstEvaluator evaluator(table, scratch, pointer_width, var->m_namespace, &functions);
                 if (const auto value = evaluator.evaluate(var->m_initializer, /*report=*/false)) table[qualified(var->m_name)] = with_declared_type(*value, var->m_type, pointer_width);
             }
-        } else if (const auto* ns = dynamic_cast<const NamespaceDeclNode*>(decl)) {
+        } else if (const auto* ns = fast_cast<const NamespaceDeclNode*>(decl)) {
             gather_constants(ns->m_declarations, table, functions, pointer_width, evaluate_variables);
         }
     }

@@ -12,6 +12,22 @@ fn c_WaitForSingleObject(handle: *u8, ms: u32) -> u32;
 @extern("C", link_name = "CloseHandle")
 fn c_CloseThreadHandle(handle: *u8) -> i32;
 
+@target(os = "windows")
+@extern("C", link_name = "GetCurrentThreadId")
+fn c_GetCurrentThreadId() -> u32;
+
+@target(os = "windows")
+@extern("C", link_name = "GetActiveProcessorCount")
+fn c_GetActiveProcessorCount(group: u16) -> u32;
+
+fn currentThreadId() -> u64 { return c_GetCurrentThreadId() as u64; }
+
+fn availableParallelism() -> u32 {
+    const count = c_GetActiveProcessorCount(0xFFFF);   // ALL_PROCESSOR_GROUPS
+    if count == 0 { return 1; }
+    return count;
+}
+
 // LPTHREAD_START_ROUTINE: DWORD (LPVOID)
 fn thread_main(start: *u8) -> u32 {
     run_start(@reinterpret_cast<*ThreadStart>(start));

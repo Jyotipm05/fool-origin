@@ -241,48 +241,48 @@ private:
         if (e == nullptr) { u8(ExprNull); return; }
         DepthGuard guard(*this);
         if (guard.too_deep()) return;
-        if (auto* n = dynamic_cast<const IntegerLiteralExpr*>(e)) {
+        if (auto* n = fast_cast<const IntegerLiteralExpr*>(e)) {
             u8(n->m_is_char ? ExprChar : ExprInt); span(n->m_span); u64(static_cast<uint64_t>(n->m_value));
-        } else if (auto* n = dynamic_cast<const FloatLiteralExpr*>(e)) {
+        } else if (auto* n = fast_cast<const FloatLiteralExpr*>(e)) {
             u8(ExprFloat); span(n->m_span); u64(std::bit_cast<uint64_t>(n->m_value));
-        } else if (auto* n = dynamic_cast<const StringLiteralExpr*>(e)) {
+        } else if (auto* n = fast_cast<const StringLiteralExpr*>(e)) {
             u8(ExprString); span(n->m_span); raw(n->m_value);
-        } else if (auto* n = dynamic_cast<const BooleanLiteralExpr*>(e)) {
+        } else if (auto* n = fast_cast<const BooleanLiteralExpr*>(e)) {
             u8(ExprBool); span(n->m_span); boolean(n->m_value);
-        } else if (auto* n = dynamic_cast<const NullLiteralExpr*>(e)) {
+        } else if (auto* n = fast_cast<const NullLiteralExpr*>(e)) {
             u8(ExprNullLiteral); span(n->m_span);
-        } else if (auto* n = dynamic_cast<const IdentifierExpr*>(e)) {
+        } else if (auto* n = fast_cast<const IdentifierExpr*>(e)) {
             u8(ExprIdent); span(n->m_span); sym(n->m_identifier);
-        } else if (auto* n = dynamic_cast<const PathExpr*>(e)) {
+        } else if (auto* n = fast_cast<const PathExpr*>(e)) {
             u8(ExprPath); span(n->m_span); syms(n->m_segments); generic_args(n->m_generic_args); u32(n->m_generic_at); sym(n->m_decl_module);
-        } else if (auto* n = dynamic_cast<const UnaryExpr*>(e)) {
+        } else if (auto* n = fast_cast<const UnaryExpr*>(e)) {
             u8(ExprUnary); span(n->m_span); u16(static_cast<uint16_t>(n->m_op)); expr(n->m_operand); boolean(n->m_postfix);
-        } else if (auto* n = dynamic_cast<const BinaryExpr*>(e)) {
+        } else if (auto* n = fast_cast<const BinaryExpr*>(e)) {
             u8(ExprBinary); span(n->m_span); u16(static_cast<uint16_t>(n->m_op)); expr(n->m_lhs); expr(n->m_rhs);
-        } else if (auto* n = dynamic_cast<const CastExpr*>(e)) {
+        } else if (auto* n = fast_cast<const CastExpr*>(e)) {
             u8(ExprCast); span(n->m_span); expr(n->m_operand); type(n->m_target);
             u8(static_cast<uint8_t>(n->m_cast_kind));
-        } else if (auto* n = dynamic_cast<const MemberExpr*>(e)) {
+        } else if (auto* n = fast_cast<const MemberExpr*>(e)) {
             u8(ExprMember); span(n->m_span); expr(n->m_object); sym(n->m_member);
-        } else if (auto* n = dynamic_cast<const SpreadExpr*>(e)) {
+        } else if (auto* n = fast_cast<const SpreadExpr*>(e)) {
             u8(ExprSpread); span(n->m_span); expr(n->m_operand);
-        } else if (auto* n = dynamic_cast<const IndexExpr*>(e)) {
+        } else if (auto* n = fast_cast<const IndexExpr*>(e)) {
             u8(ExprIndex); span(n->m_span); expr(n->m_base); expr(n->m_index);
-        } else if (auto* n = dynamic_cast<const CallExpr*>(e)) {
+        } else if (auto* n = fast_cast<const CallExpr*>(e)) {
             u8(ExprCall); span(n->m_span); expr(n->m_callee);
             count(n->m_args.size());
             for (const CallArg& a : n->m_args) { sym(a.m_label); expr(a.m_expr); span(a.m_span); }
-        } else if (auto* n = dynamic_cast<const IntrinsicCallExpr*>(e)) {
+        } else if (auto* n = fast_cast<const IntrinsicCallExpr*>(e)) {
             u8(ExprIntrinsic); span(n->m_span); sym(n->m_name); type(n->m_type); exprs(n->m_args);
-        } else if (auto* n = dynamic_cast<const StructLiteralExpr*>(e)) {
+        } else if (auto* n = fast_cast<const StructLiteralExpr*>(e)) {
             u8(ExprStruct); span(n->m_span); type(n->m_type);
             count(n->m_fields.size());
             for (const FieldInit& f : n->m_fields) { sym(f.m_name); expr(f.m_value); span(f.m_span); }
             expr(n->m_list);   // `{ 1, 2 }`: its values are the arguments of the list call (read back from there)
-        } else if (auto* n = dynamic_cast<const MatchExpr*>(e)) {
+        } else if (auto* n = fast_cast<const MatchExpr*>(e)) {
             u8(ExprMatch); span(n->m_span); expr(n->m_subject);
             match_arms(n->m_arms);
-        } else if (auto* n = dynamic_cast<const LambdaExpr*>(e)) {
+        } else if (auto* n = fast_cast<const LambdaExpr*>(e)) {
             u8(ExprLambda); span(n->m_span); decl(n->m_function);
             count(n->m_captures.size());
             for (const CaptureName& c : n->m_captures) { sym(c.m_name); span(c.m_span); }
@@ -301,31 +301,31 @@ private:
         if (s == nullptr) { u8(0); return; }
         DepthGuard guard(*this);
         if (guard.too_deep()) return;
-        if (auto* n = dynamic_cast<const ReturnStmt*>(s)) {
+        if (auto* n = fast_cast<const ReturnStmt*>(s)) {
             u8(StmtReturn); span(n->m_span); expr(n->m_value);
-        } else if (auto* n = dynamic_cast<const ExprStmt*>(s)) {
+        } else if (auto* n = fast_cast<const ExprStmt*>(s)) {
             u8(StmtExpr); span(n->m_span); expr(n->m_expr);
-        } else if (auto* n = dynamic_cast<const DeclStmt*>(s)) {
+        } else if (auto* n = fast_cast<const DeclStmt*>(s)) {
             u8(StmtDecl); span(n->m_span); decl(n->m_decl);
-        } else if (auto* n = dynamic_cast<const PackForStmt*>(s)) {
+        } else if (auto* n = fast_cast<const PackForStmt*>(s)) {
             u8(StmtPackFor); span(n->m_span); sym(n->m_var); sym(n->m_pack); span(n->m_pack_span); stmts(n->m_statements);
-        } else if (auto* n = dynamic_cast<const BlockStmt*>(s)) {
+        } else if (auto* n = fast_cast<const BlockStmt*>(s)) {
             u8(StmtBlock); span(n->m_span); stmts(n->m_statements);
-        } else if (auto* n = dynamic_cast<const IfStmt*>(s)) {
+        } else if (auto* n = fast_cast<const IfStmt*>(s)) {
             u8(StmtIf); span(n->m_span); expr(n->m_condition); stmt(n->m_then); stmt(n->m_else);
-        } else if (auto* n = dynamic_cast<const WhileStmt*>(s)) {
+        } else if (auto* n = fast_cast<const WhileStmt*>(s)) {
             u8(StmtWhile); span(n->m_span); expr(n->m_condition); stmt(n->m_body);
-        } else if (auto* n = dynamic_cast<const ForStmt*>(s)) {
+        } else if (auto* n = fast_cast<const ForStmt*>(s)) {
             u8(StmtFor); span(n->m_span); stmt(n->m_init); expr(n->m_condition); expr(n->m_step); stmt(n->m_body);
             u8(static_cast<uint8_t>(n->m_each));
-        } else if (auto* n = dynamic_cast<const MatchStmt*>(s)) {
+        } else if (auto* n = fast_cast<const MatchStmt*>(s)) {
             u8(StmtMatch); span(n->m_span); expr(n->m_subject);
             match_arms(n->m_arms);
-        } else if (dynamic_cast<const BreakStmt*>(s) != nullptr) {
+        } else if (fast_cast<const BreakStmt*>(s) != nullptr) {
             u8(StmtBreak); span(s->m_span);
-        } else if (dynamic_cast<const ContinueStmt*>(s) != nullptr) {
+        } else if (fast_cast<const ContinueStmt*>(s) != nullptr) {
             u8(StmtContinue); span(s->m_span);
-        } else if (auto* n = dynamic_cast<const ConditionalStmt*>(s)) {
+        } else if (auto* n = fast_cast<const ConditionalStmt*>(s)) {
             u8(StmtConditional); span(n->m_span);
             count(n->m_branches.size());
             for (const ConditionalBranch& b : n->m_branches) { expr(b.m_condition); constraint(b.m_constraint); stmts(b.m_body); }
@@ -355,18 +355,18 @@ private:
         if (guard.too_deep()) return;
 
         uint8_t tag = 0;
-        if (dynamic_cast<const ConditionalDeclBlock*>(d)) tag = DeclCondBlock;
-        else if (dynamic_cast<const ImportDeclNode*>(d)) tag = DeclImport;
-        else if (dynamic_cast<const VarDeclNode*>(d)) tag = DeclVar;
-        else if (dynamic_cast<const FunctionDeclNode*>(d)) tag = DeclFunction;
-        else if (dynamic_cast<const InterfaceDeclNode*>(d)) tag = DeclInterface;
-        else if (dynamic_cast<const RulesetDeclNode*>(d)) tag = DeclRuleset;
-        else if (dynamic_cast<const ClassDeclNode*>(d)) tag = DeclClass;
-        else if (dynamic_cast<const BlueprintDeclNode*>(d)) tag = DeclBlueprint;
-        else if (dynamic_cast<const EnumDeclNode*>(d)) tag = DeclEnum;
-        else if (dynamic_cast<const NamespaceDeclNode*>(d)) tag = DeclNamespace;
-        else if (dynamic_cast<const UseDeclNode*>(d)) tag = DeclUse;
-        else if (dynamic_cast<const TypeAliasDeclNode*>(d)) tag = DeclTypeAlias;
+        if (fast_cast<const ConditionalDeclBlock*>(d)) tag = DeclCondBlock;
+        else if (fast_cast<const ImportDeclNode*>(d)) tag = DeclImport;
+        else if (fast_cast<const VarDeclNode*>(d)) tag = DeclVar;
+        else if (fast_cast<const FunctionDeclNode*>(d)) tag = DeclFunction;
+        else if (fast_cast<const InterfaceDeclNode*>(d)) tag = DeclInterface;
+        else if (fast_cast<const RulesetDeclNode*>(d)) tag = DeclRuleset;
+        else if (fast_cast<const ClassDeclNode*>(d)) tag = DeclClass;
+        else if (fast_cast<const BlueprintDeclNode*>(d)) tag = DeclBlueprint;
+        else if (fast_cast<const EnumDeclNode*>(d)) tag = DeclEnum;
+        else if (fast_cast<const NamespaceDeclNode*>(d)) tag = DeclNamespace;
+        else if (fast_cast<const UseDeclNode*>(d)) tag = DeclUse;
+        else if (fast_cast<const TypeAliasDeclNode*>(d)) tag = DeclTypeAlias;
         if (tag == 0) { fail(); return; }
 
         u8(tag);
@@ -832,7 +832,7 @@ private:
         case ExprLambda: {
             sp = span();
             auto* n = m_arena.create<LambdaExpr>();
-            n->m_function = dynamic_cast<FunctionDeclNode*>(decl());
+            n->m_function = fast_cast<FunctionDeclNode*>(decl());
             if (n->m_function == nullptr) { fail(); break; }
             uint32_t captures = count(13);
             for (uint32_t i = 0; i < captures && m_ok; ++i) {
@@ -876,8 +876,8 @@ private:
                 n->m_fields.push_back(f);
             }
             n->m_list = expr();
-            if (const auto* call = dynamic_cast<const CallExpr*>(n->m_list); call != nullptr && call->m_args.size() == 1) {
-                if (const auto* items = dynamic_cast<const IntrinsicCallExpr*>(call->m_args.front().m_expr)) n->m_values = items->m_args;
+            if (const auto* call = fast_cast<const CallExpr*>(n->m_list); call != nullptr && call->m_args.size() == 1) {
+                if (const auto* items = fast_cast<const IntrinsicCallExpr*>(call->m_args.front().m_expr)) n->m_values = items->m_args;
             }
             result = n;
             break;
@@ -949,7 +949,7 @@ private:
     BlockStmt* block() {
         StmtNode* s = stmt();
         if (s == nullptr) return nullptr;
-        auto* b = dynamic_cast<BlockStmt*>(s);
+        auto* b = fast_cast<BlockStmt*>(s);
         if (b == nullptr) fail();
         return b;
     }
@@ -1046,7 +1046,7 @@ private:
         std::vector<VarDeclNode*> out;
         uint32_t n = count(1);
         for (uint32_t i = 0; i < n && m_ok; ++i) {
-            auto* var = dynamic_cast<VarDeclNode*>(decl());
+            auto* var = fast_cast<VarDeclNode*>(decl());
             if (var == nullptr) { fail(); break; }
             out.push_back(var);
         }
@@ -1058,7 +1058,7 @@ private:
         uint32_t n = count(1);
         for (uint32_t i = 0; i < n && m_ok; ++i) {
             DeclNode* d = decl();
-            auto* f = dynamic_cast<FunctionDeclNode*>(d);
+            auto* f = fast_cast<FunctionDeclNode*>(d);
             if (f == nullptr) { fail(); break; }
             out.push_back(f);
         }

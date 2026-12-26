@@ -319,9 +319,14 @@ private:
 } // namespace
 
 TypeId TypeTable::intern(Type type) {
-    if (const auto found = std::ranges::find(m_types, type); found != m_types.end()) return static_cast<TypeId>(found - m_types.begin());
+    const size_t hash = type.hash();
+    for (auto [it, end] = m_index.equal_range(hash); it != end; ++it) {
+        if (m_types[it->second] == type) return it->second;
+    }
+    const auto id = static_cast<TypeId>(m_types.size());
     m_types.push_back(std::move(type));
-    return static_cast<TypeId>(m_types.size() - 1);
+    m_index.emplace(hash, id);
+    return id;
 }
 
 std::string TypeTable::text(TypeId id) const {

@@ -30,6 +30,7 @@ module;
 #include <memory>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 export module fool.hir:core;
@@ -63,11 +64,19 @@ struct Type {
 
     // 2. Member functions
     [[nodiscard]] bool operator==(const Type&) const = default;
+    [[nodiscard]] size_t hash() const {
+        size_t h = static_cast<size_t>(m_kind) * 0x9E3779B97F4A7C15ull;
+        const auto mix = [&h](size_t v) { h = (h ^ v) * 0x100000001B3ull; };
+        mix(m_bits); mix(m_signed); mix(m_const); mix(m_name); mix(m_module); mix(m_inner);
+        for (const TypeId param : m_params) mix(param);
+        return h;
+    }
 };
 
 class TypeTable {
     // 1. Member variables
     std::vector<Type> m_types;
+    std::unordered_multimap<size_t, TypeId> m_index;   ///< hash -> the types with it: interning looks up, never scans
 
 public:
     // 2. Member functions

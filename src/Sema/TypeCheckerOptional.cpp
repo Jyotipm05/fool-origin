@@ -34,8 +34,8 @@ namespace {
 
 std::string name_of(SymbolID id) { return std::string(StringInterner::get().resolve(id)); }
 
-const IdentifierExpr* as_identifier(const ExprNode* expr) { return dynamic_cast<const IdentifierExpr*>(expr); }
-bool is_null_literal(const ExprNode* expr) { return dynamic_cast<const NullLiteralExpr*>(expr) != nullptr; }
+const IdentifierExpr* as_identifier(const ExprNode* expr) { return fast_cast<const IdentifierExpr*>(expr); }
+bool is_null_literal(const ExprNode* expr) { return fast_cast<const NullLiteralExpr*>(expr) != nullptr; }
 
 } // namespace
 
@@ -51,11 +51,11 @@ void TypeCheckerPass2::collect_narrowing(const ExprNode* condition, bool when_tr
         if (when_true && binding != nullptr && binding->m_static_type.is_optional()) out.push_back(id->m_identifier);
         return;
     }
-    if (const auto* unary = dynamic_cast<const UnaryExpr*>(condition)) {
+    if (const auto* unary = fast_cast<const UnaryExpr*>(condition)) {
         if (unary->m_op == TokenKind::Bang) collect_narrowing(unary->m_operand, !when_true, out);
         return;
     }
-    const auto* binary = dynamic_cast<const BinaryExpr*>(condition);
+    const auto* binary = fast_cast<const BinaryExpr*>(condition);
     if (binary == nullptr) return;
     switch (binary->m_op) {
         case TokenKind::AmpAmp:
@@ -108,33 +108,33 @@ void TypeCheckerPass2::kill_narrowing(SymbolID name) {
 // hold a value at the top of the body even if it did before the loop. Walk the body and forget those.
 void TypeCheckerPass2::kill_assigned_in(const ExprNode* expr) {
     if (expr == nullptr) return;
-    if (const auto* binary = dynamic_cast<const BinaryExpr*>(expr)) {
+    if (const auto* binary = fast_cast<const BinaryExpr*>(expr)) {
         if (is_assignment_token(binary->m_op)) {
             if (const auto* id = as_identifier(binary->m_lhs)) kill_narrowing(id->m_identifier);
         }
         kill_assigned_in(binary->m_lhs);
         kill_assigned_in(binary->m_rhs);
-    } else if (const auto* unary = dynamic_cast<const UnaryExpr*>(expr)) {
+    } else if (const auto* unary = fast_cast<const UnaryExpr*>(expr)) {
         if (unary->m_op == TokenKind::Ampersand) {
             if (const auto* id = as_identifier(unary->m_operand)) kill_narrowing(id->m_identifier);
         }
         kill_assigned_in(unary->m_operand);
-    } else if (const auto* cast = dynamic_cast<const CastExpr*>(expr)) {
+    } else if (const auto* cast = fast_cast<const CastExpr*>(expr)) {
         kill_assigned_in(cast->m_operand);
-    } else if (const auto* member = dynamic_cast<const MemberExpr*>(expr)) {
+    } else if (const auto* member = fast_cast<const MemberExpr*>(expr)) {
         kill_assigned_in(member->m_object);
-    } else if (const auto* index = dynamic_cast<const IndexExpr*>(expr)) {
+    } else if (const auto* index = fast_cast<const IndexExpr*>(expr)) {
         kill_assigned_in(index->m_base);
         kill_assigned_in(index->m_index);
-    } else if (const auto* call = dynamic_cast<const CallExpr*>(expr)) {
+    } else if (const auto* call = fast_cast<const CallExpr*>(expr)) {
         kill_assigned_in(call->m_callee);
         for (const CallArg& arg : call->m_args) kill_assigned_in(arg.m_expr);
-    } else if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(expr)) {
+    } else if (const auto* intrinsic = fast_cast<const IntrinsicCallExpr*>(expr)) {
         for (const ExprNode* arg : intrinsic->m_args) kill_assigned_in(arg);
-    } else if (const auto* literal = dynamic_cast<const StructLiteralExpr*>(expr)) {
+    } else if (const auto* literal = fast_cast<const StructLiteralExpr*>(expr)) {
         for (const FieldInit& field : literal->m_fields) kill_assigned_in(field.m_value);
         for (const ExprNode* value : literal->m_values) kill_assigned_in(value);
-    } else if (const auto* match = dynamic_cast<const MatchExpr*>(expr)) {
+    } else if (const auto* match = fast_cast<const MatchExpr*>(expr)) {
         kill_assigned_in(match->m_subject);
         for (const MatchArm& arm : match->m_arms) kill_assigned_in(arm.m_value);
     }
@@ -142,30 +142,30 @@ void TypeCheckerPass2::kill_assigned_in(const ExprNode* expr) {
 
 void TypeCheckerPass2::kill_assigned_in(const StmtNode* stmt) {
     if (stmt == nullptr) return;
-    if (const auto* ret = dynamic_cast<const ReturnStmt*>(stmt)) {
+    if (const auto* ret = fast_cast<const ReturnStmt*>(stmt)) {
         kill_assigned_in(ret->m_value);
-    } else if (const auto* expr_stmt = dynamic_cast<const ExprStmt*>(stmt)) {
+    } else if (const auto* expr_stmt = fast_cast<const ExprStmt*>(stmt)) {
         kill_assigned_in(expr_stmt->m_expr);
-    } else if (const auto* decl_stmt = dynamic_cast<const DeclStmt*>(stmt)) {
-        if (const auto* var = dynamic_cast<const VarDeclNode*>(decl_stmt->m_decl)) kill_assigned_in(var->m_initializer);
-    } else if (const auto* block = dynamic_cast<const BlockStmt*>(stmt)) {
+    } else if (const auto* decl_stmt = fast_cast<const DeclStmt*>(stmt)) {
+        if (const auto* var = fast_cast<const VarDeclNode*>(decl_stmt->m_decl)) kill_assigned_in(var->m_initializer);
+    } else if (const auto* block = fast_cast<const BlockStmt*>(stmt)) {
         for (const StmtNode* inner : block->m_statements) kill_assigned_in(inner);
-    } else if (const auto* if_stmt = dynamic_cast<const IfStmt*>(stmt)) {
+    } else if (const auto* if_stmt = fast_cast<const IfStmt*>(stmt)) {
         kill_assigned_in(if_stmt->m_condition);
         kill_assigned_in(if_stmt->m_then);
         kill_assigned_in(if_stmt->m_else);
-    } else if (const auto* match = dynamic_cast<const MatchStmt*>(stmt)) {
+    } else if (const auto* match = fast_cast<const MatchStmt*>(stmt)) {
         kill_assigned_in(match->m_subject);
         for (const MatchArm& arm : match->m_arms) kill_assigned_in(arm.m_body);
-    } else if (const auto* while_stmt = dynamic_cast<const WhileStmt*>(stmt)) {
+    } else if (const auto* while_stmt = fast_cast<const WhileStmt*>(stmt)) {
         kill_assigned_in(while_stmt->m_condition);
         kill_assigned_in(while_stmt->m_body);
-    } else if (const auto* for_stmt = dynamic_cast<const ForStmt*>(stmt)) {
+    } else if (const auto* for_stmt = fast_cast<const ForStmt*>(stmt)) {
         kill_assigned_in(for_stmt->m_init);
         kill_assigned_in(for_stmt->m_condition);
         kill_assigned_in(for_stmt->m_step);
         kill_assigned_in(for_stmt->m_body);
-    } else if (const auto* conditional = dynamic_cast<const ConditionalStmt*>(stmt)) {
+    } else if (const auto* conditional = fast_cast<const ConditionalStmt*>(stmt)) {
         for (const ConditionalBranch& branch : conditional->m_branches) {
             for (const StmtNode* inner : branch.m_body) kill_assigned_in(inner);
         }
@@ -174,18 +174,18 @@ void TypeCheckerPass2::kill_assigned_in(const StmtNode* stmt) {
 
 bool TypeCheckerPass2::stmt_always_exits(const StmtNode* stmt) const {
     if (stmt == nullptr) return false;
-    if (dynamic_cast<const BreakStmt*>(stmt) != nullptr || dynamic_cast<const ContinueStmt*>(stmt) != nullptr) return true;
+    if (fast_cast<const BreakStmt*>(stmt) != nullptr || fast_cast<const ContinueStmt*>(stmt) != nullptr) return true;
     if (stmt_always_returns(stmt)) return true;
-    if (const auto* block = dynamic_cast<const BlockStmt*>(stmt)) {
+    if (const auto* block = fast_cast<const BlockStmt*>(stmt)) {
         for (const StmtNode* inner : block->m_statements) {
             if (stmt_always_exits(inner)) return true;
         }
         return false;
     }
-    if (const auto* if_stmt = dynamic_cast<const IfStmt*>(stmt)) {
+    if (const auto* if_stmt = fast_cast<const IfStmt*>(stmt)) {
         return if_stmt->m_else != nullptr && stmt_always_exits(if_stmt->m_then) && stmt_always_exits(if_stmt->m_else);
     }
-    if (const auto* match = dynamic_cast<const MatchStmt*>(stmt)) {
+    if (const auto* match = fast_cast<const MatchStmt*>(stmt)) {
         if (match->m_arms.empty()) return false;
         for (const MatchArm& arm : match->m_arms) {
             if (!stmt_always_exits(arm.m_body)) return false;

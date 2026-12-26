@@ -994,7 +994,7 @@ DeclNode* Parser::parse_declaration() {
                 advance();
                 advance();
                 decl = parse_function(false);
-                if (auto* fn = dynamic_cast<FunctionDeclNode*>(decl)) fn->m_is_constx = true;
+                if (auto* fn = fast_cast<FunctionDeclNode*>(decl)) fn->m_is_constx = true;
                 break;
             }
             decl = parse_var_decl();
@@ -1115,8 +1115,8 @@ NamespaceDeclNode* Parser::parse_namespace(bool is_pub, bool is_pkg, bool is_mod
     while (!check(TokenKind::CloseBrace) && !is_at_end()) {
         size_t before = m_cursor;
         if (DeclNode* inner = parse_declaration()) {
-            const bool allowed = dynamic_cast<FunctionDeclNode*>(inner) != nullptr || dynamic_cast<VarDeclNode*>(inner) != nullptr ||
-                                 dynamic_cast<NamespaceDeclNode*>(inner) != nullptr || dynamic_cast<ConditionalDeclBlock*>(inner) != nullptr;
+            const bool allowed = fast_cast<FunctionDeclNode*>(inner) != nullptr || fast_cast<VarDeclNode*>(inner) != nullptr ||
+                                 fast_cast<NamespaceDeclNode*>(inner) != nullptr || fast_cast<ConditionalDeclBlock*>(inner) != nullptr;
             if (!allowed) {
                 error(inner->m_span, "only functions, constants and nested namespaces can be declared inside a namespace (types cannot yet)");
             } else {
@@ -1451,23 +1451,23 @@ void Parser::parse_forwarding_body(FunctionDeclNode* fn) {
     const Token at = current();
     ExprNode* body = parse_expression();
     consume(TokenKind::Semicolon, "Expected ';' after a forwarding call");
-    auto* call = dynamic_cast<CallExpr*>(body);
-    if (call == nullptr || (dynamic_cast<IdentifierExpr*>(call->m_callee) == nullptr && dynamic_cast<PathExpr*>(call->m_callee) == nullptr)) {
+    auto* call = fast_cast<CallExpr*>(body);
+    if (call == nullptr || (fast_cast<IdentifierExpr*>(call->m_callee) == nullptr && fast_cast<PathExpr*>(call->m_callee) == nullptr)) {
         error(at.m_span, "a forwarding function's body is one call of a named function: 'fn area_hw(h: i32, w: i32) -> i32 = area(w, h);'");
         return;
     }
     for (const CallArg& arg : call->m_args) {
         const ExprNode* value = arg.m_expr;
-        if (const auto* spread = dynamic_cast<const SpreadExpr*>(value)) value = spread->m_operand;   // `rest...`: the pack, passed on whole
+        if (const auto* spread = fast_cast<const SpreadExpr*>(value)) value = spread->m_operand;   // `rest...`: the pack, passed on whole
         // `-5` and `-1.5` are literals; `-s` is an expression
-        if (const auto* negated = dynamic_cast<const UnaryExpr*>(value); negated != nullptr && negated->m_op == TokenKind::Minus &&
-                                                                         (dynamic_cast<const IntegerLiteralExpr*>(negated->m_operand) != nullptr ||
-                                                                          dynamic_cast<const FloatLiteralExpr*>(negated->m_operand) != nullptr)) {
+        if (const auto* negated = fast_cast<const UnaryExpr*>(value); negated != nullptr && negated->m_op == TokenKind::Minus &&
+                                                                         (fast_cast<const IntegerLiteralExpr*>(negated->m_operand) != nullptr ||
+                                                                          fast_cast<const FloatLiteralExpr*>(negated->m_operand) != nullptr)) {
             value = negated->m_operand;
         }
-        const bool plain = dynamic_cast<const IdentifierExpr*>(value) != nullptr || dynamic_cast<const IntegerLiteralExpr*>(value) != nullptr ||
-                           dynamic_cast<const FloatLiteralExpr*>(value) != nullptr || dynamic_cast<const StringLiteralExpr*>(value) != nullptr ||
-                           dynamic_cast<const BooleanLiteralExpr*>(value) != nullptr || dynamic_cast<const NullLiteralExpr*>(value) != nullptr;
+        const bool plain = fast_cast<const IdentifierExpr*>(value) != nullptr || fast_cast<const IntegerLiteralExpr*>(value) != nullptr ||
+                           fast_cast<const FloatLiteralExpr*>(value) != nullptr || fast_cast<const StringLiteralExpr*>(value) != nullptr ||
+                           fast_cast<const BooleanLiteralExpr*>(value) != nullptr || fast_cast<const NullLiteralExpr*>(value) != nullptr;
         if (!plain || arg.m_label != INVALID_SYMBOL_ID) {
             error(arg.m_span, "an argument of a forwarding call is a parameter, a literal or a 'constx' constant");
             return;
@@ -2818,9 +2818,9 @@ StmtNode* Parser::parse_for() {
 
 /// Whether the expression asks for the size of a pack (`@len(args)`), somewhere in its operators.
 bool Parser::mentions_pack_length(const ExprNode* expr) {
-    if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(expr)) return intrinsic->m_type == nullptr && StringInterner::get().resolve(intrinsic->m_name) == "len";
-    if (const auto* binary = dynamic_cast<const BinaryExpr*>(expr)) return mentions_pack_length(binary->m_lhs) || mentions_pack_length(binary->m_rhs);
-    if (const auto* unary = dynamic_cast<const UnaryExpr*>(expr)) return mentions_pack_length(unary->m_operand);
+    if (const auto* intrinsic = fast_cast<const IntrinsicCallExpr*>(expr)) return intrinsic->m_type == nullptr && StringInterner::get().resolve(intrinsic->m_name) == "len";
+    if (const auto* binary = fast_cast<const BinaryExpr*>(expr)) return mentions_pack_length(binary->m_lhs) || mentions_pack_length(binary->m_rhs);
+    if (const auto* unary = fast_cast<const UnaryExpr*>(expr)) return mentions_pack_length(unary->m_operand);
     return false;
 }
 
@@ -3073,9 +3073,9 @@ StmtNode* Parser::parse_statement() {
         return nullptr;
     }
     // A call that ends in a block (`task(capture=[a]) { ... }`) needs no ';'.
-    const auto* block_call = dynamic_cast<const CallExpr*>(expr);
+    const auto* block_call = fast_cast<const CallExpr*>(expr);
     const auto* last_arg = block_call != nullptr && !block_call->m_args.empty()
-                               ? dynamic_cast<const LambdaExpr*>(block_call->m_args.back().m_expr) : nullptr;
+                               ? fast_cast<const LambdaExpr*>(block_call->m_args.back().m_expr) : nullptr;
     if (last_arg != nullptr && last_arg->m_is_trailing) {
         match(TokenKind::Semicolon);
     } else {

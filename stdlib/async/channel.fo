@@ -1,0 +1,92 @@
+// An async bounded channel (design-async.md 7): `channel<T>(capacity)` gives a Sender and a Receiver. `await tx.send(v)` waits
+// while the buffer is full; `await rx.recv()` waits while it is empty and gives null once every sender is gone and nothing is left.
+// Senders clone; the state is shared behind a heap pointer, freed by the last handle. Safe across threads: the state is guarded by
+// a WaitLock, never held while a waker runs.
+
+#import @std:core;
+#import future;
+#import lock;
+
+/// A bounded channel of `capacity` (at least 1) items.
+pub fn channel<T>(capacity: usize) -> (Sender<T>, Receiver<T>);
+
+/// A task waiting on a channel: owned by its future (on the heap), linked into the senders' or the receivers' queue.
+pub struct ChanWaiter {
+    pub waker: Waker;
+    pub has_waker: bool;
+    pub notified: bool;        // taken out of the queue and woken: there may be room (or an item), or the other side closed
+    pub queued: bool;
+    pub next: *ChanWaiter;
+    pub prev: *ChanWaiter;
+}
+
+/// A FIFO of waiters (under the channel's guard).
+pub struct WaitQueue {
+    pub head: *ChanWaiter;
+    pub tail: *ChanWaiter;
+
+    pub fn pushBack(this &self, node: *ChanWaiter);
+    pub fn pushFront(this &self, node: *ChanWaiter);
+    pub fn remove(this &self, node: *ChanWaiter);
+    /// Takes the first waiter out, marks it notified and takes its waker (to be woken once the guard is released).
+    pub fn notifyFirst(this &self) -> PendingWake;
+}
+
+/// A waker taken out under the guard, woken after it.
+pub struct PendingWake {
+    pub has: bool;
+    pub waker: Waker;
+
+    pub fn fire(this &const self);
+}
+
+/// The shared state: a ring buffer, the two queues of waiters and the handle counts.
+pub class ChannelState<T> {
+    pub guard: WaitLock;
+    pub refs: Atomic<u32>;     // every Sender, Receiver and live future: the last one frees the state
+    pub senders: u32;          // under guard
+    pub receivers: u32;        // under guard
+    pub buf: *T;
+    pub cap: usize;
+    pub head: usize;
+    pub len: usize;
+    pub send_q: WaitQueue;     // senders waiting for room
+    pub recv_q: WaitQueue;     // receivers waiting for an item
+    pub static fn free(state: *ChannelState<T>);
+}
+
+/// The sending side; clone it for more senders. When the last one goes, waiting receivers are woken (and get null once empty).
+pub class Sender<T> {
+    state: *ChannelState<T>;
+    ctor of(this &out self, state: *ChannelState<T>);
+    /// Awaiting it gives true once `value` is in the buffer, or false when every receiver is gone (the value is dropped).
+    pub fn send(this &const self, value: T) -> SendFuture<T>;
+    pub fn clone(this &const self) -> Sender<T>;
+    dtor(this &self);
+}
+
+/// The receiving side. When it goes, waiting senders are woken and get false.
+pub class Receiver<T> {
+    state: *ChannelState<T>;
+    ctor of(this &out self, state: *ChannelState<T>);
+    /// Awaiting it gives the next item, or null once every sender is gone and the buffer is empty.
+    pub fn recv(this &const self) -> RecvFuture<T>;
+    dtor(this &self);
+}
+
+pub class SendFuture<T>: Future<bool> {
+    state: *ChannelState<T>;
+    value: Poll<T>;            // Ready until it is sent
+    node: *ChanWaiter;
+    ctor of(this &out self, state: *ChannelState<T>, value: T);   // each pending future holds a reference to the state
+    pub fn poll(this &self, cx: &Context) -> Poll<bool>;
+    dtor(this &self);
+}
+
+pub class RecvFuture<T>: Future<T?> {
+    state: *ChannelState<T>;
+    node: *ChanWaiter;
+    ctor of(this &out self, state: *ChannelState<T>);
+    pub fn poll(this &self, cx: &Context) -> Poll<T?>;
+    dtor(this &self);
+}

@@ -1,0 +1,106 @@
+/*
+   Run test: TCP sockets (async:net). A listener on 127.0.0.1, port 0 (the system picks one, localPort tells it); three clients
+   connect at once, each writes a line and reads the echo back; the server serves each connection in a task of its own until the
+   client closes. A connect to a closed port fails (the stream is not open), and parseAddr refuses malformed addresses. The same
+   exchange runs again on the thread pool (PoolRuntime, spawn), where the reactor's completions reach tasks on worker threads.
+*/
+// expect-exit: 0
+
+#import @std:core;
+#import @std:async;
+#import @std:time;
+
+fn bytes(text: StringView) -> Vec<u8> {
+    var out: Vec<u8> = {};
+    var i: usize = 0;
+    while i < text.len() { out.push(text.bytes[i] as u8); i = i + 1; }
+    return out;
+}
+
+// echoes what comes until the client closes
+async fn serve_one(conn: TcpStream) -> i64 {
+    var total: i64 = 0;
+    while true {
+        var { bytes, buf } = await conn.read(zeroBytes(64));
+        if bytes <= 0 { return total; }
+        total = total + bytes;
+        if !await conn.writeAll(buf) { return -1; }
+    }
+    return total;
+}
+
+async fn server(listener: TcpListener, clients: i32) -> i64 {
+    var handled: Vec<JoinHandle<i64>> = {};
+    var i = 0;
+    while i < clients {
+        const conn = await listener.accept();
+        if !conn.isOpen() { return -100; }
+        handled.push(spawn(serve_one(conn)));
+        i = i + 1;
+    }
+    var total: i64 = 0;
+    while handled.len() > 0 { total = total + await handled.pop(); }
+    return total;
+}
+
+async fn client(port: u16, n: i32) -> i32 {
+    var addr = String::fromView("127.0.0.1:");
+    addr.appendU64(port as u64);
+    const conn = await TcpStream::connect(addr.asView());
+    if !conn.isOpen() { return 1; }
+    if !await conn.writeAll(bytes("hello, echo")) { return 2; }
+    const back = await conn.read(zeroBytes(64));
+    if back.bytes != 11 { return 3; }
+    if back.buf[0] != 104 || back.buf[10] != 111 { return 4; }
+    return 0;
+}
+
+async fn app() -> i32 {
+    if parseAddr("1.2.3") != null || parseAddr("300.0.0.1:1") != null || parseAddr("1.2.3.4:70000") != null { return 10; }
+    const a = parseAddr("10.0.0.7:8080");
+    if a == null { return 11; }
+    if a.ip != 0x0A000007 || a.port != 8080 { return 12; }
+    var listener = TcpListener::bind("127.0.0.1:0");
+    if !listener.isOpen() { return 13; }
+    const port = listener.localPort();
+    if port == 0 { return 14; }
+    var srv = spawnLocal(server(listener, 3));
+    var c1 = spawnLocal(client(port, 1));
+    var c2 = spawnLocal(client(port, 2));
+    var c3 = spawnLocal(client(port, 3));
+    const r1 = await c1;
+    const r2 = await c2;
+    const r3 = await c3;
+    if r1 != 0 || r2 != 0 || r3 != 0 { return 15; }
+    const total = await srv;
+    if total != 33 { return 16; }
+    const refused = await TcpStream::connect("127.0.0.1:1");
+    if refused.isOpen() { return 17; }
+    return 0;
+}
+
+
+async fn pooled(port: u16) -> i32 {
+    var a = spawn(client(port, 1));
+    var b = spawn(client(port, 2));
+    const ra = await a;
+    const rb = await b;
+    return ra + rb;
+}
+
+async fn pool_app() -> i32 {
+    var listener = TcpListener::bind("127.0.0.1:0");
+    if !listener.isOpen() { return 20; }
+    const port = listener.localPort();
+    var srv = spawn(server(listener, 2));
+    const r = await pooled(port);
+    if r != 0 { return 21; }
+    if await srv != 22 { return 22; }
+    return 0;
+}
+
+fn main() -> i32 {
+    const r = blockOn(app());
+    if r != 0 { return r; }
+    return PoolRuntime::create(PoolConfig { .workers = 3 }).blockOn(pool_app());
+}

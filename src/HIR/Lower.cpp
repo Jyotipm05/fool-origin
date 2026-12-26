@@ -52,9 +52,9 @@ namespace fool::hir::lower_detail {
 void Lowerer::run() {
     std::vector<const VarDeclNode*> own_globals;   // this module's globals, in declaration order: their run-time initial values
     for (const DeclNode* decl : m_pass0->active_declarations()) {
-        if (const auto* fn = dynamic_cast<const FunctionDeclNode*>(decl)) {
+        if (const auto* fn = fast_cast<const FunctionDeclNode*>(decl)) {
             if (fn->m_has_body) add_function(fn, fn->m_owner != INVALID_SYMBOL_ID ? m_pass0->find_class(fn->m_owner) : nullptr);
-        } else if (const auto* cls = dynamic_cast<const ClassDeclNode*>(decl)) {
+        } else if (const auto* cls = fast_cast<const ClassDeclNode*>(decl)) {
             for (const FunctionDeclNode* method : cls->m_methods) {
                 if (method->m_has_body) add_function(method, cls);
             }
@@ -66,7 +66,7 @@ void Lowerer::run() {
                 } catch (const NotLowerable&) {
                 }
             }
-        } else if (const auto* var = dynamic_cast<const VarDeclNode*>(decl)) {
+        } else if (const auto* var = fast_cast<const VarDeclNode*>(decl)) {
             // Every module-level variable of this module is recorded, used here or not: other modules may use it.
             if (var->m_type != nullptr) {
                 try {
@@ -135,7 +135,7 @@ ExprPtr Lowerer::destructor_call(TypeId class_type, ExprPtr address, SourceSpan 
 void Lowerer::index_declarations(const ModuleContext& context) {
     for (const DeclNode* decl : context.m_pass0->active_declarations()) {
         m_home[decl] = context;
-        if (const auto* cls = dynamic_cast<const ClassDeclNode*>(decl)) {
+        if (const auto* cls = fast_cast<const ClassDeclNode*>(decl)) {
             for (const FunctionDeclNode* method : cls->m_methods) {
                 m_method_owner[method] = cls;
                 m_home[method] = context;

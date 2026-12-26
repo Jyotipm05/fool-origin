@@ -38,11 +38,14 @@ impl BlockingOp<A, T> {
     fn poll(this &self, cx: &Context) -> Poll<T> {
         const job = self.job;
         if job == 0 as *BlockingJob<A, T> { @unreachable(); }   // polled again after it finished
+        lockRuntime();   // drain_jobs, on the reactor's thread, marks it done
         if !(*job).header.done {
             (*job).header.waker = cx.waker.clone();
             (*job).header.has_waker = true;
+            unlockRuntime();
             return Poll::Pending;
         }
+        unlockRuntime();
         const out = @ptr_read(&(*job).result);
         @ptr_write(&(*job).result, Poll::Pending);
         BlockingJob<A, T>::free(@reinterpret_cast<*u8>(job));
@@ -52,10 +55,13 @@ impl BlockingOp<A, T> {
     dtor() {
         const job = self.job;
         if job == 0 as *BlockingJob<A, T> { return; }
+        lockRuntime();
         if !(*job).header.done {
             (*job).header.orphan = true;   // the runtime frees it when its thread is done
+            unlockRuntime();
             return;
         }
+        unlockRuntime();
         BlockingJob<A, T>::free(@reinterpret_cast<*u8>(job));
     }
 }

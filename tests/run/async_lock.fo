@@ -1,0 +1,72 @@
+/*
+   Run test: AsyncMutex. Tasks that contend for the lock get it in the order they asked (FIFO), each holding it across a sleep;
+   a LockFuture dropped while it waits (a timeout) leaves the queue; one dropped after it was granted (its task aborted before it
+   ran) passes the lock on; the guard's release and dtor unlock.
+*/
+// expect-exit: 0
+
+#import @std:core;
+#import @std:async;
+#import @std:time;
+
+async fn worker(m: &AsyncMutex<i32>, tag: i32, hold: i64) -> i32 {
+    var g = await m.lock();
+    *g.getMut() = *g.get() * 10 + tag;
+    await sleep(Duration::ms(hold));
+    return tag;
+}
+
+async fn fifo() -> i32 {
+    var m = AsyncMutex<i32>::create(0);
+    var a = spawnLocal(worker(&m, 1, 20));
+    await yieldNow();                             // a holds the lock
+    var b = spawnLocal(worker(&m, 2, 1));
+    await yieldNow();
+    var c = spawnLocal(worker(&m, 3, 1));
+    await yieldNow();
+    var d = spawnLocal(worker(&m, 4, 1));
+    await yieldNow();
+    await a; await b; await c; await d;
+    var g = await m.lock();                       // free again: no wait
+    if *g.get() != 1234 { return 1; }
+    return 0;
+}
+
+async fn dropped() -> i32 {
+    var m = AsyncMutex<i32>::create(0);
+    var g = await m.lock();
+    const late = await timeout(Duration::ms(5), m.lock());   // waits, then is dropped while queued
+    if late != null { return 1; }
+    var e = spawnLocal(worker(&m, 5, 0));
+    await yieldNow();                             // e waits behind the guard
+    g.release();                                  // handed to e
+    if await e != 5 { return 2; }
+    var g2 = await m.lock();
+    if *g2.get() != 5 { return 3; }
+    return 0;
+}
+
+async fn grantedThenDropped() -> i32 {
+    var m = AsyncMutex<i32>::create(0);
+    var g = await m.lock();
+    var x = spawnLocal(worker(&m, 6, 0));
+    await yieldNow();
+    var y = spawnLocal(worker(&m, 7, 0));
+    await yieldNow();                             // queue: x, y
+    g.release();                                  // granted to x, which has not run yet
+    x.abort();                                    // x's LockFuture goes while granted: the lock passes to y
+    if await y != 7 { return 1; }
+    var g2 = await m.lock();
+    if *g2.get() != 7 { return 2; }              // x never ran its body
+    return 0;
+}
+
+fn main() -> i32 {
+    const f = blockOn(fifo());
+    if f != 0 { return 10 + f; }
+    const d = blockOn(dropped());
+    if d != 0 { return 20 + d; }
+    const t = blockOn(grantedThenDropped());
+    if t != 0 { return 30 + t; }
+    return 0;
+}

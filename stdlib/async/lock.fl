@@ -1,0 +1,125 @@
+#import @std:core;
+#import @std:sync:sys:ffi;
+#import future;
+
+fn WaitLock::create() -> WaitLock {
+    return WaitLock { .state = Atomic<u32>::new(0) };
+}
+
+fn WaitLock::acquire(this &self) {
+    if self.state.compareExchange(0, 1, MemoryOrder::Acquire) { return; }
+    while self.state.exchange(2, MemoryOrder::Acquire) != 0 {
+        ffi::platform_wait(&self.state as *Atomic<u32>, 2);
+    }
+}
+
+fn WaitLock::release(this &self) {
+    if self.state.exchange(0, MemoryOrder::Release) == 2 {
+        ffi::platform_wake(&self.state as *Atomic<u32>, 1);
+    }
+}
+
+fn AsyncMutex<T>::create(value: T) -> AsyncMutex<T> {
+    return AsyncMutex<T> {
+        .guard = WaitLock::create(), .locked = false,
+        .head = 0 as *LockWaiter, .tail = 0 as *LockWaiter, .data = value,
+    };
+}
+
+fn AsyncMutex<T>::lock(this &self) -> LockFuture<T> {
+    return LockFuture<T>::of(self as *AsyncMutex<T>);
+}
+
+// Hands the lock to the first waiter (it stays locked), or frees it. The waiter's waker is taken out under the guard and woken
+// after it: once the guard is released the waiter's future may run (on another thread) and free its node.
+fn AsyncMutex<T>::unlock(this &self) {
+    self.guard.acquire();
+    const first = self.head;
+    if first == 0 as *LockWaiter {
+        self.locked = false;
+        self.guard.release();
+        return;
+    }
+    self.head = (*first).next;
+    if self.head == 0 as *LockWaiter { self.tail = 0 as *LockWaiter; } else { (*self.head).prev = 0 as *LockWaiter; }
+    (*first).next = 0 as *LockWaiter;
+    (*first).granted = true;
+    const has = (*first).has_waker;
+    const waker = (*first).waker;
+    (*first).has_waker = false;
+    self.guard.release();
+    if has {
+        waker.wake();
+        waker.release();
+    }
+}
+
+impl LockFuture<T> {
+    ctor of(mutex: *AsyncMutex<T>) {
+        self.mutex = mutex;
+        self.node = 0 as *LockWaiter;
+    }
+
+    fn poll(this &self, cx: &Context) -> Poll<AsyncGuard<T>> {
+        const m = self.mutex;
+        (*m).guard.acquire();
+        const node = self.node;
+        if node == 0 as *LockWaiter {
+            if !(*m).locked {
+                (*m).locked = true;
+                (*m).guard.release();
+                return Poll::Ready(AsyncGuard<T>::of(m));
+            }
+            const fresh = Heap<LockWaiter>::allocate(1);
+            @ptr_write(fresh, LockWaiter {
+                .waker = cx.waker.clone(), .has_waker = true, .granted = false,
+                .next = 0 as *LockWaiter, .prev = (*m).tail });
+            if (*m).tail == 0 as *LockWaiter { (*m).head = fresh; } else { (*(*m).tail).next = fresh; }
+            (*m).tail = fresh;
+            self.node = fresh;
+            (*m).guard.release();
+            return Poll::Pending;
+        }
+        if (*node).granted {
+            (*m).guard.release();
+            Heap<LockWaiter>::release(node);   // the unlocker took its waker
+            self.node = 0 as *LockWaiter;
+            return Poll::Ready(AsyncGuard<T>::of(m));
+        }
+        // polled again while it waits: the latest poller is the one to wake
+        const had = (*node).has_waker;
+        const old = (*node).waker;
+        (*node).waker = cx.waker.clone();
+        (*node).has_waker = true;
+        (*m).guard.release();
+        if had { old.release(); }
+        return Poll::Pending;
+    }
+
+    dtor() {
+        const node = self.node;
+        if node == 0 as *LockWaiter { return; }
+        const m = self.mutex;
+        (*m).guard.acquire();
+        const granted = (*node).granted;
+        if !granted {
+            if (*node).prev == 0 as *LockWaiter { (*m).head = (*node).next; } else { (*(*node).prev).next = (*node).next; }
+            if (*node).next == 0 as *LockWaiter { (*m).tail = (*node).prev; } else { (*(*node).next).prev = (*node).prev; }
+        }
+        const had = (*node).has_waker;
+        const old = (*node).waker;
+        (*m).guard.release();
+        if had { old.release(); }
+        Heap<LockWaiter>::release(node);
+        self.node = 0 as *LockWaiter;
+        if granted { (*m).unlock(); }          // it was handed the lock but never took it: pass it on
+    }
+}
+
+impl AsyncGuard<T> {
+    ctor of(lock: *AsyncMutex<T>) { self.lock_ref = lock; }
+    fn get(this &const self) -> &const T { return &(*self.lock_ref).data; }
+    fn getMut(this &self) -> &T { return &(*self.lock_ref).data; }
+    fn release(this self) {}
+    dtor() { (*self.lock_ref).unlock(); }
+}

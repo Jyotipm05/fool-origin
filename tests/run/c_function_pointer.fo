@@ -33,6 +33,7 @@ fn main() -> i32 {
     if maybe != null { return 3; }
     maybe = twice;
     if maybe == null { return 4; }
+    if maybe(4) != 8 { return 6; }                               // called once narrowed
     if @size_of<@extern("C") fn(i64) -> i64>() != 8 { return 5; }
     return 0;
 }

@@ -50,10 +50,10 @@ SymbolID nominal_name(const TypeNode* type) {
 // ---------------------------------------------------------------------------------------------
 
 const FunctionDeclNode* TypeCheckerPass2::resolve_callee(const CallExpr* call) const {
-    if (const auto* id = dynamic_cast<const IdentifierExpr*>(call->m_callee)) {
+    if (const auto* id = fast_cast<const IdentifierExpr*>(call->m_callee)) {
         return m_pass0.find_function_from(m_namespace, id->m_identifier);
     }
-    if (const auto* path = dynamic_cast<const PathExpr*>(call->m_callee)) {
+    if (const auto* path = fast_cast<const PathExpr*>(call->m_callee)) {
         if (path->m_segments.size() == 1 && !path->m_generic_args.empty()) return m_pass0.find_function_from(m_namespace, path->m_segments[0]);
         if (path->m_segments.size() == 2) {
             if (const FunctionDeclNode* method = m_pass0.find_method(path->m_segments[0], path->m_segments[1], path->m_decl_module)) {
@@ -69,14 +69,14 @@ const FunctionDeclNode* TypeCheckerPass2::resolve_callee(const CallExpr* call) c
 
 const SymbolBinding* TypeCheckerPass2::root_binding(const ExprNode* expr) {
     while (expr != nullptr) {
-        if (const auto* member = dynamic_cast<const MemberExpr*>(expr)) {
+        if (const auto* member = fast_cast<const MemberExpr*>(expr)) {
             expr = member->m_object;
-        } else if (const auto* index = dynamic_cast<const IndexExpr*>(expr)) {
+        } else if (const auto* index = fast_cast<const IndexExpr*>(expr)) {
             expr = index->m_base;
-        } else if (const auto* unary = dynamic_cast<const UnaryExpr*>(expr)) {
+        } else if (const auto* unary = fast_cast<const UnaryExpr*>(expr)) {
             if (unary->m_op != TokenKind::Star) return nullptr;
             expr = unary->m_operand;
-        } else if (const auto* id = dynamic_cast<const IdentifierExpr*>(expr)) {
+        } else if (const auto* id = fast_cast<const IdentifierExpr*>(expr)) {
             return lookup(id->m_identifier);
         } else {
             return nullptr;
@@ -98,14 +98,14 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
         TypeCheckerPass2& m_self;
         const ExprNode* m_expr;
         ~RecordType() {
-            if (const auto* assign = dynamic_cast<const BinaryExpr*>(m_expr); assign != nullptr && is_assignment_token(assign->m_op)) {
+            if (const auto* assign = fast_cast<const BinaryExpr*>(m_expr); assign != nullptr && is_assignment_token(assign->m_op)) {
                 (void)m_self.infer_type(assign->m_lhs);
             }
             (void)m_self.infer_type(m_expr);
         }
     } record_type{*this, expr};
 
-    if (const auto* id = dynamic_cast<const IdentifierExpr*>(expr)) {
+    if (const auto* id = fast_cast<const IdentifierExpr*>(expr)) {
         if (const SymbolBinding* binding = lookup(id->m_identifier)) {
             if (binding->m_is_pack) {
                 const std::string name = name_of(id->m_identifier);
@@ -126,18 +126,18 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
             if (!m_unresolved.empty()) m_unresolved.back().push_back({id->m_identifier, expr->m_span});
             if (m_strict_names) m_diag.error(expr->m_span, "use of undeclared identifier '" + name_of(id->m_identifier) + "'");
         }
-    } else if (const auto* spread = dynamic_cast<const SpreadExpr*>(expr)) {
-        const auto* id = dynamic_cast<const IdentifierExpr*>(spread->m_operand);
+    } else if (const auto* spread = fast_cast<const SpreadExpr*>(expr)) {
+        const auto* id = fast_cast<const IdentifierExpr*>(spread->m_operand);
         const SymbolBinding* pack = id != nullptr ? lookup(id->m_identifier) : nullptr;
         if (pack == nullptr || !pack->m_is_pack) {
             m_diag.error(spread->m_span, "only a pack parameter ('args: Ts...') is passed on with '...'");
             if (pack == nullptr) check_expression(spread->m_operand);
         }
-    } else if (const auto* match = dynamic_cast<const MatchExpr*>(expr)) {
+    } else if (const auto* match = fast_cast<const MatchExpr*>(expr)) {
         check_match_expression(match);
-    } else if (const auto* lambda = dynamic_cast<const LambdaExpr*>(expr)) {
+    } else if (const auto* lambda = fast_cast<const LambdaExpr*>(expr)) {
         check_lambda(lambda);
-    } else if (const auto* path = dynamic_cast<const PathExpr*>(expr)) {
+    } else if (const auto* path = fast_cast<const PathExpr*>(expr)) {
         SymbolID first = path->m_segments.front();
         const SymbolID module = path->m_decl_module;   // set when an import prefix was removed (`kit::Color::Red`)
         bool known_type = m_pass0.find_class(first, module) != nullptr || m_pass0.find_enum(first, module) != nullptr ||
@@ -179,9 +179,9 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
             lookup(first) == nullptr && !is_known_name(first)) {
             m_diag.error(expr->m_span, "unknown name '" + name_of(first) + "' in qualified path");
         }
-    } else if (const auto* lit = dynamic_cast<const StructLiteralExpr*>(expr)) {
+    } else if (const auto* lit = fast_cast<const StructLiteralExpr*>(expr)) {
         check_struct_literal(lit);
-    } else if (const auto* unary = dynamic_cast<const UnaryExpr*>(expr)) {
+    } else if (const auto* unary = fast_cast<const UnaryExpr*>(expr)) {
         if (unary->m_op == TokenKind::KwAwait) m_awaited = unary->m_operand;   // `await scope(...)`: the scope call is awaited in place
         check_expression(unary->m_operand);
         if (unary->m_op == TokenKind::KwAwait) {
@@ -197,7 +197,7 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
             // `*it` of a class (an iterator) is `*it.operator*()`: its prefix `operator*` returns a reference to the current element
             if (const CallExpr* call = make_operator_call(unary, unary->m_operand, nullptr, "prefix operator*")) {
                 check_call(call);
-                const auto* callee = dynamic_cast<const MemberExpr*>(call->m_callee);
+                const auto* callee = fast_cast<const MemberExpr*>(call->m_callee);
                 const ClassDeclNode* cls = receiver_class(unary->m_operand);
                 const FunctionDeclNode* method = cls != nullptr && callee != nullptr ? m_pass0.find_method(cls, callee->m_member) : nullptr;
                 if (method != nullptr && (method->m_return_type == nullptr || (method->m_return_type->m_kind != TypeNodeKind::Reference &&
@@ -226,7 +226,7 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
                                                (operand.m_kind == StaticType::Kind::Bool ? ": write '!' for logical not" : ""));
             }
         }
-    } else if (const auto* binary = dynamic_cast<const BinaryExpr*>(expr)) {
+    } else if (const auto* binary = fast_cast<const BinaryExpr*>(expr)) {
         const bool overloadable = binary->m_op != TokenKind::Equal && binary->m_op != TokenKind::AmpAmp && binary->m_op != TokenKind::PipePipe;
         bool lhs_checked = false;
         if (overloadable) {
@@ -262,15 +262,15 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
             check_expression(binary->m_rhs);
             check_operands(binary);
         }
-    } else if (const auto* cast = dynamic_cast<const CastExpr*>(expr)) {
+    } else if (const auto* cast = fast_cast<const CastExpr*>(expr)) {
         check_expression(cast->m_operand);
         check_type_access(cast->m_target, cast->m_span);
         check_type_expressions(cast->m_target);
         if (!check_enum_cast(cast) && cast->m_cast_kind != CastKind::Unchecked) check_named_cast(cast);
-    } else if (const auto* member = dynamic_cast<const MemberExpr*>(expr)) {
+    } else if (const auto* member = fast_cast<const MemberExpr*>(expr)) {
         check_pointer_member(member);
         check_member_access(member);
-    } else if (const auto* index = dynamic_cast<const IndexExpr*>(expr)) {
+    } else if (const auto* index = fast_cast<const IndexExpr*>(expr)) {
         const size_t errors_before = m_diag.error_count();
         check_expression(index->m_base);
         if (m_diag.error_count() == errors_before) {
@@ -281,11 +281,11 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
         }
         check_expression(index->m_index);
         require_non_null(index->m_base, index->m_span);
-    } else if (const auto* call = dynamic_cast<const CallExpr*>(expr)) {
+    } else if (const auto* call = fast_cast<const CallExpr*>(expr)) {
         const bool awaited = m_awaited == call;   // read first: the arguments may hold awaits of their own
         check_call(call);
         check_spawn_borrow(call, awaited);        // after the call: its arguments are bound (a method call among them)
-    } else if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(expr)) {
+    } else if (const auto* intrinsic = fast_cast<const IntrinsicCallExpr*>(expr)) {
         if (intrinsic->m_type != nullptr) {   // @size_of<T>(), @declval<T>()
             check_type_access(intrinsic->m_type, intrinsic->m_span);
             check_type_expressions(intrinsic->m_type);
@@ -297,7 +297,7 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
         for (const ExprNode* arg : intrinsic->m_args) {
             // Reflection such as &field_count(T) takes type names, which are not value expressions.
             const bool list = intrinsic->m_type == nullptr && (text_of(intrinsic->m_name) == "{}" || text_of(intrinsic->m_name) == "tuple");
-            if (!list && (dynamic_cast<const IdentifierExpr*>(arg) != nullptr || dynamic_cast<const PathExpr*>(arg) != nullptr)) continue;
+            if (!list && (fast_cast<const IdentifierExpr*>(arg) != nullptr || fast_cast<const PathExpr*>(arg) != nullptr)) continue;
             check_expression(arg);
         }
         if (intrinsic->m_type == nullptr && text_of(intrinsic->m_name) == "len") check_pack_length(intrinsic);
@@ -311,8 +311,8 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
 
 void TypeCheckerPass2::check_c_variadic_argument(const ExprNode* value, std::string_view display_name) {
     // C passes only scalars through `...`: an integer, a float, a bool or a pointer (a string literal is a `*const u8` there)
-    if (dynamic_cast<const StringLiteralExpr*>(value) != nullptr || dynamic_cast<const IntegerLiteralExpr*>(value) != nullptr ||
-        dynamic_cast<const FloatLiteralExpr*>(value) != nullptr || dynamic_cast<const BooleanLiteralExpr*>(value) != nullptr) {
+    if (fast_cast<const StringLiteralExpr*>(value) != nullptr || fast_cast<const IntegerLiteralExpr*>(value) != nullptr ||
+        fast_cast<const FloatLiteralExpr*>(value) != nullptr || fast_cast<const BooleanLiteralExpr*>(value) != nullptr) {
         return;
     }
     const StaticType type = infer_type(value);
@@ -324,7 +324,7 @@ void TypeCheckerPass2::check_c_variadic_argument(const ExprNode* value, std::str
 
 void TypeCheckerPass2::check_pack_length(const IntrinsicCallExpr* intrinsic) {
     // `@len(args)` or `@len(Ts)`: how many values the pack holds, a constant of each instance
-    const auto* id = intrinsic->m_args.size() == 1 ? dynamic_cast<const IdentifierExpr*>(intrinsic->m_args[0]) : nullptr;
+    const auto* id = intrinsic->m_args.size() == 1 ? fast_cast<const IdentifierExpr*>(intrinsic->m_args[0]) : nullptr;
     bool pack = false;
     if (id != nullptr) {
         if (const SymbolBinding* binding = lookup(id->m_identifier)) {
@@ -368,7 +368,7 @@ void TypeCheckerPass2::check_member_access(const MemberExpr* member) {
         // `t.1`: an element by position, within the tuple's size
         const StaticType& tuple = object_type.m_kind == StaticType::Kind::Tuple ? object_type : *object_type.m_pointee;
         const std::string name = name_of(member->m_member);
-        if (const auto* hidden = dynamic_cast<const IdentifierExpr*>(member->m_object); hidden != nullptr && name_of(hidden->m_identifier).starts_with("<take ")) {
+        if (const auto* hidden = fast_cast<const IdentifierExpr*>(member->m_object); hidden != nullptr && name_of(hidden->m_identifier).starts_with("<take ")) {
             return;   // a structured binding's own read: check_binding reported a wrong count or shape
         }
         if (name.empty() || name.find_first_not_of("0123456789") != std::string::npos) {
@@ -380,8 +380,8 @@ void TypeCheckerPass2::check_member_access(const MemberExpr* member) {
         return;
     }
     const ExprNode* named = member->m_object;   // a variable, or the pointer variable of `(*p).x`
-    if (const auto* deref = dynamic_cast<const UnaryExpr*>(named); deref != nullptr && deref->m_op == TokenKind::Star) named = deref->m_operand;
-    const auto* object = dynamic_cast<const IdentifierExpr*>(named);
+    if (const auto* deref = fast_cast<const UnaryExpr*>(named); deref != nullptr && deref->m_op == TokenKind::Star) named = deref->m_operand;
+    const auto* object = fast_cast<const IdentifierExpr*>(named);
     const SymbolBinding* binding = object != nullptr ? lookup(object->m_identifier) : nullptr;
     // A plain variable names its class; any other object (`a.b.id`, `make().id`, `(*p).id`, a global) takes it from the types it is
     // made of, so a private field cannot be reached through a longer path. Only a variable's class is sure enough to say "no field".
@@ -455,7 +455,7 @@ bool TypeCheckerPass2::check_list(const PathExpr* path, const IntrinsicCallExpr*
     for (size_t i = 0; i < items->m_args.size(); ++i) {
         const ExprNode* item = items->m_args[i];
         const auto errors = m_diag.error_count();
-        if (dynamic_cast<const CastExpr*>(item) == nullptr) {   // as for a variable: an explicit cast may wrap
+        if (fast_cast<const CastExpr*>(item) == nullptr) {   // as for a variable: an explicit cast may wrap
             if (const auto value = evaluator.evaluate(item, /*report=*/false)) check_const_fits_type(element, *value, item->m_span, "list element");
         }
         if (m_diag.error_count() == errors) check_assignable(type, item, "value " + std::to_string(i + 1) + " of the list");
@@ -574,11 +574,11 @@ void TypeCheckerPass2::check_mutation_target(const ExprNode* target, SourceSpan 
     // `self.hits = n`, `self.cache[k] = v`, `self.stats.count = n` inside a `mut` field: changeable through a const object. The walk
     // stops at a reference or pointer on the way: past it, that view's `const` decides.
     for (const ExprNode* part = target;;) {
-        if (const auto* member = dynamic_cast<const MemberExpr*>(part)) {
+        if (const auto* member = fast_cast<const MemberExpr*>(part)) {
             if (is_mut_field(member)) return;
             if (infer_type(member->m_object).is_view()) break;
             part = member->m_object;
-        } else if (const auto* index = dynamic_cast<const IndexExpr*>(part); index != nullptr && receiver_class(index->m_base) != nullptr &&
+        } else if (const auto* index = fast_cast<const IndexExpr*>(part); index != nullptr && receiver_class(index->m_base) != nullptr &&
                                                                                 !infer_type(index->m_base).is_view() && infer_type(index->m_base).m_kind != StaticType::Kind::Pointer) {
             part = index->m_base;   // an element of a class value (`operator[]`): it is as changeable as the value
         } else {
@@ -588,13 +588,13 @@ void TypeCheckerPass2::check_mutation_target(const ExprNode* target, SourceSpan 
     // `*it = x`, `it[n] = x`, `(*it).f = x` of an iterator whose operator takes `this &const self`: like a `const` pointer, the
     // binding's `const` does not matter; the operator's result decides (`&T` writes, `&const T` does not)
     const ExprNode* place = target;
-    while (const auto* member = dynamic_cast<const MemberExpr*>(place)) place = member->m_object;
+    while (const auto* member = fast_cast<const MemberExpr*>(place)) place = member->m_object;
     const ExprNode* holder = nullptr;
     std::string_view operator_name;
-    if (const auto* unary = dynamic_cast<const UnaryExpr*>(place); unary != nullptr && unary->m_op == TokenKind::Star) {
+    if (const auto* unary = fast_cast<const UnaryExpr*>(place); unary != nullptr && unary->m_op == TokenKind::Star) {
         holder = unary->m_operand;
         operator_name = "prefix operator*";
-    } else if (const auto* index = dynamic_cast<const IndexExpr*>(place)) {
+    } else if (const auto* index = fast_cast<const IndexExpr*>(place)) {
         holder = index->m_base;
         operator_name = "operator[]";
     }
@@ -612,7 +612,7 @@ void TypeCheckerPass2::check_mutation_target(const ExprNode* target, SourceSpan 
     const SymbolBinding* root = root_binding(target);
     if (root == nullptr) {
         // `*call() = x`: the reference or pointer the call returns decides (`&auto T` of a const object is `&const T`)
-        if (const auto* unary = dynamic_cast<const UnaryExpr*>(target); unary != nullptr && unary->m_op == TokenKind::Star) {
+        if (const auto* unary = fast_cast<const UnaryExpr*>(target); unary != nullptr && unary->m_op == TokenKind::Star) {
             if (const StaticType view = infer_type(unary->m_operand); view.is_view() && view.m_const) {
                 m_diag.error(span, "cannot assign through a const reference or pointer returned by a call");
             }
@@ -625,8 +625,8 @@ void TypeCheckerPass2::check_mutation_target(const ExprNode* target, SourceSpan 
         if (root->m_is_const_view) {
             m_diag.error(span, "cannot assign through '" + root_name + "': it is a const reference or pointer");
         }
-    } else if (root->m_binding_kind != BindingKind::Mutable && !(dynamic_cast<const UnaryExpr*>(place) != nullptr &&
-                                                                   dynamic_cast<const UnaryExpr*>(place)->m_op == TokenKind::Star)) {
+    } else if (root->m_binding_kind != BindingKind::Mutable && !(fast_cast<const UnaryExpr*>(place) != nullptr &&
+                                                                   fast_cast<const UnaryExpr*>(place)->m_op == TokenKind::Star)) {
         // (`(*p).f = x` writes where `p` points, not to `p`: a `const p` whose pointer type was not inferred, in generic code, is
         // still a pointer; the operand of `*` cannot be a plain value)
         m_diag.error(span, "cannot assign through '" + root_name + "': it is an immutable binding" +
@@ -643,7 +643,7 @@ void TypeCheckerPass2::check_assignment(const BinaryExpr* assign) {
         // `p += n` / `p -= n` on a pointer: `p = p + n`, moved by n elements
         if (const StaticType target = infer_type(lhs); target.m_kind == StaticType::Kind::Pointer) {
             check_expression(lhs);
-            const auto* id = dynamic_cast<const IdentifierExpr*>(lhs);
+            const auto* id = fast_cast<const IdentifierExpr*>(lhs);
             if (const SymbolBinding* binding = id != nullptr ? lookup(id->m_identifier) : nullptr) {
                 if (binding->m_binding_kind == BindingKind::Constx) {
                     m_diag.error(lhs->m_span, "cannot assign to constant '" + name_of(id->m_identifier) + "'");
@@ -658,7 +658,7 @@ void TypeCheckerPass2::check_assignment(const BinaryExpr* assign) {
         }
     }
 
-    if (const auto* id = dynamic_cast<const IdentifierExpr*>(lhs)) {
+    if (const auto* id = fast_cast<const IdentifierExpr*>(lhs)) {
         SymbolID name = id->m_identifier;
         if (SymbolBinding* binding = lookup(name)) {
             if (binding->m_binding_kind == BindingKind::Constx) {
@@ -668,7 +668,7 @@ void TypeCheckerPass2::check_assignment(const BinaryExpr* assign) {
                                           "' (declared with 'const')");
             } else {
                 binding->m_is_moved = false; // assignment re-initializes a moved-from variable
-                binding->m_lambda = dynamic_cast<const LambdaExpr*>(assign->m_rhs); // parameter names are known only for the latest lambda
+                binding->m_lambda = fast_cast<const LambdaExpr*>(assign->m_rhs); // parameter names are known only for the latest lambda
                 check_assignable(binding->m_static_type, assign->m_rhs, "assignment to '" + name_of(name) + "'");
                 if (binding->m_static_type.is_optional()) {
                     // What was just stored decides whether the variable holds a value from here on.
@@ -701,7 +701,7 @@ void TypeCheckerPass2::check_assignment(const BinaryExpr* assign) {
         return;
     }
 
-    if (const auto* path = dynamic_cast<const PathExpr*>(lhs)) {
+    if (const auto* path = fast_cast<const PathExpr*>(lhs)) {
         // `Counter::count = 3;` or `limits::depth = 3;`: a static variable or a variable of a namespace.
         if (const VarDeclNode* global = m_pass0.find_namespace_global(path_segments(path), m_namespace)) {
             check_expression(lhs);
@@ -715,8 +715,8 @@ void TypeCheckerPass2::check_assignment(const BinaryExpr* assign) {
             return;
         }
     }
-    bool is_place = dynamic_cast<const MemberExpr*>(lhs) != nullptr || dynamic_cast<const IndexExpr*>(lhs) != nullptr;
-    if (const auto* unary = dynamic_cast<const UnaryExpr*>(lhs)) is_place = unary->m_op == TokenKind::Star;
+    bool is_place = fast_cast<const MemberExpr*>(lhs) != nullptr || fast_cast<const IndexExpr*>(lhs) != nullptr;
+    if (const auto* unary = fast_cast<const UnaryExpr*>(lhs)) is_place = unary->m_op == TokenKind::Star;
     if (!is_place) {
         m_diag.error(lhs->m_span, "left-hand side of assignment is not assignable");
         return;
@@ -749,7 +749,7 @@ void TypeCheckerPass2::bind_arguments(const FunctionDeclNode* fn, const CallExpr
     const size_t fixed = has_pack ? params.size() - 1 : params.size();
     std::vector<size_t> pack_sources;   // the values of the pack, or the arguments after the parameters of a C variadic function
 
-    if (!call->m_args.empty() && dynamic_cast<const SpreadExpr*>(call->m_args.back().m_expr) != nullptr) {
+    if (!call->m_args.empty() && fast_cast<const SpreadExpr*>(call->m_args.back().m_expr) != nullptr) {
         // `f(a, rest...)`: how many values `rest` holds is known per instance, so the arguments are bound there, by position
         for (const CallArg& arg : call->m_args) {
             if (arg.m_label != INVALID_SYMBOL_ID) m_diag.error(arg.m_span, "a call that passes a pack on ('args...') takes its arguments by position, without labels");
@@ -910,12 +910,12 @@ const ClassDeclNode* TypeCheckerPass2::class_named(const TypeNode* node) const {
 }
 
 const ClassDeclNode* TypeCheckerPass2::receiver_class(const ExprNode* expr) {
-    if (const auto* id = dynamic_cast<const IdentifierExpr*>(expr)) {
+    if (const auto* id = fast_cast<const IdentifierExpr*>(expr)) {
         if (const SymbolBinding* binding = lookup(id->m_identifier)) return class_of_binding(*binding);
         const VarDeclNode* global = m_pass0.find_global_from(m_namespace, id->m_identifier);
         return global != nullptr ? class_named(global->m_type) : nullptr;
     }
-    if (const auto* member = dynamic_cast<const MemberExpr*>(expr)) {
+    if (const auto* member = fast_cast<const MemberExpr*>(expr)) {
         if (const ClassDeclNode* holder = receiver_class(member->m_object)) {
             for (const ParameterDecl& field : holder->m_fields) {
                 if (field.m_name == member->m_member) return class_named(field.m_type);
@@ -924,17 +924,17 @@ const ClassDeclNode* TypeCheckerPass2::receiver_class(const ExprNode* expr) {
         }
         // not a class: `t.0` of a tuple takes its class from the element type (below)
     }
-    if (const auto* call = dynamic_cast<const CallExpr*>(expr)) {
+    if (const auto* call = fast_cast<const CallExpr*>(expr)) {
         const ResolvedCall* resolved = find_resolved_call(call);
         return resolved != nullptr ? class_named(resolved->m_callee->m_return_type) : nullptr;
     }
-    if (const auto* unary = dynamic_cast<const UnaryExpr*>(expr); unary != nullptr && unary->m_op == TokenKind::Star && find_operator_call(expr) == nullptr) {
+    if (const auto* unary = fast_cast<const UnaryExpr*>(expr); unary != nullptr && unary->m_op == TokenKind::Star && find_operator_call(expr) == nullptr) {
         // `*p`: the class of what `p` points to. `*it` of an iterator (a class with a prefix `operator*`) is its element: below.
         const ClassDeclNode* operand = receiver_class(unary->m_operand);
         static const SymbolID prefix_star = StringInterner::get().intern("prefix operator*");
         if (operand == nullptr || m_pass0.find_method(operand, prefix_star) == nullptr) return operand;
     }
-    if (const CallExpr* call = find_operator_call(expr); call != nullptr && dynamic_cast<const UnaryExpr*>(expr) == nullptr) return receiver_class(call);   // `(v << 1) << 2`: the class `operator<<` returns
+    if (const CallExpr* call = find_operator_call(expr); call != nullptr && fast_cast<const UnaryExpr*>(expr) == nullptr) return receiver_class(call);   // `(v << 1) << 2`: the class `operator<<` returns
     StaticType type = infer_type(expr);
     while (type.is_view() && type.m_pointee) type = StaticType(*type.m_pointee);
     return type.m_kind == StaticType::Kind::Named ? m_pass0.find_class(type.m_name, type.m_module) : nullptr;
@@ -963,8 +963,8 @@ bool TypeCheckerPass2::is_mut_field(const MemberExpr* member) {
 }
 
 bool TypeCheckerPass2::receiver_is_mutable(const ExprNode* expr) {
-    if (const auto* member = dynamic_cast<const MemberExpr*>(expr); member != nullptr && is_mut_field(member)) return true;   // `self.lock` of `mut lock`
-    if (const auto* id = dynamic_cast<const IdentifierExpr*>(expr)) {
+    if (const auto* member = fast_cast<const MemberExpr*>(expr); member != nullptr && is_mut_field(member)) return true;   // `self.lock` of `mut lock`
+    if (const auto* id = fast_cast<const IdentifierExpr*>(expr)) {
         if (const SymbolBinding* binding = lookup(id->m_identifier)) {
             return binding->m_is_view ? !binding->m_is_const_view : binding->m_binding_kind == BindingKind::Mutable;
         }
@@ -973,9 +973,9 @@ bool TypeCheckerPass2::receiver_is_mutable(const ExprNode* expr) {
     }
     const StaticType type = infer_type(expr);
     if (type.is_view()) return !type.m_const;   // reached through a pointer or reference: that view decides
-    if (const auto* member = dynamic_cast<const MemberExpr*>(expr)) return receiver_is_mutable(member->m_object);
-    if (const auto* index = dynamic_cast<const IndexExpr*>(expr)) return receiver_is_mutable(index->m_base);
-    if (const auto* unary = dynamic_cast<const UnaryExpr*>(expr); unary != nullptr && unary->m_op == TokenKind::Star) return receiver_is_mutable(unary->m_operand);
+    if (const auto* member = fast_cast<const MemberExpr*>(expr)) return receiver_is_mutable(member->m_object);
+    if (const auto* index = fast_cast<const IndexExpr*>(expr)) return receiver_is_mutable(index->m_base);
+    if (const auto* unary = fast_cast<const UnaryExpr*>(expr); unary != nullptr && unary->m_op == TokenKind::Star) return receiver_is_mutable(unary->m_operand);
     return false;
 }
 
@@ -983,7 +983,7 @@ bool TypeCheckerPass2::receiver_is_mutable(const ExprNode* expr) {
 /// lie on the way (the pointee decides there, which is not tracked).
 void TypeCheckerPass2::check_mutable_receiver_chain(const MemberExpr* call_member, const std::string& display) {
     const ExprNode* current = call_member->m_object;
-    while (const auto* field = dynamic_cast<const MemberExpr*>(current)) {
+    while (const auto* field = fast_cast<const MemberExpr*>(current)) {
         if (is_mut_field(field)) return;   // `self.lock.lock()` of `mut lock`: changeable through a const object
         const StaticType holder = infer_type(field->m_object);
         if (holder.is_view()) {
@@ -996,13 +996,13 @@ void TypeCheckerPass2::check_mutable_receiver_chain(const MemberExpr* call_membe
         current = field->m_object;
     }
     // `(*v).push(x)`, `(*p).items.push(x)`: reached through a reference or pointer, whose `const` decides
-    if (const auto* deref = dynamic_cast<const UnaryExpr*>(current); deref != nullptr && deref->m_op == TokenKind::Star) {
+    if (const auto* deref = fast_cast<const UnaryExpr*>(current); deref != nullptr && deref->m_op == TokenKind::Star) {
         if (const StaticType view = infer_type(deref->m_operand); view.is_view() && view.m_const) {
             m_diag.error(call_member->m_span, "cannot call '" + display + "' (takes 'this &self') through a read-only reference or pointer ('&const' / '*const')");
         }
         return;
     }
-    const auto* root = dynamic_cast<const IdentifierExpr*>(current);
+    const auto* root = fast_cast<const IdentifierExpr*>(current);
     const SymbolBinding* binding = root != nullptr ? lookup(root->m_identifier) : nullptr;
     if (binding == nullptr || current == call_member->m_object) return;
     if (binding->m_is_view ? binding->m_is_const_view : binding->m_binding_kind != BindingKind::Mutable) {
@@ -1040,7 +1040,7 @@ void TypeCheckerPass2::check_pointer_member(const MemberExpr* member) {
 }
 
 void TypeCheckerPass2::check_call(const CallExpr* call) {
-    if (const auto* member = dynamic_cast<const MemberExpr*>(call->m_callee)) check_pointer_member(member);
+    if (const auto* member = fast_cast<const MemberExpr*>(call->m_callee)) check_pointer_member(member);
     const FunctionDeclNode* target = nullptr;
     std::string display;
     const FunctionDeclNode* consuming_method = nullptr;
@@ -1049,7 +1049,7 @@ void TypeCheckerPass2::check_call(const CallExpr* call) {
     const LambdaExpr* callee_lambda = nullptr;
     bool builtin_serialize = false;
 
-    if (const auto* id = dynamic_cast<const IdentifierExpr*>(call->m_callee)) {
+    if (const auto* id = fast_cast<const IdentifierExpr*>(call->m_callee)) {
         display = name_of(id->m_identifier);
         // `250ms` is a call of `literal ms` (`1.5s` of `literal s f64`): say which suffix is missing, and whether only the other form exists
         if (display.starts_with("literal pre ") && resolve_callee(call) == nullptr) {
@@ -1085,7 +1085,7 @@ void TypeCheckerPass2::check_call(const CallExpr* call) {
                    !is_generic_parameter(id->m_identifier)) {
             m_diag.error(call->m_callee->m_span, "call to undeclared function '" + display + "'");
         }
-    } else if (const auto* path = dynamic_cast<const PathExpr*>(call->m_callee); path != nullptr && path->m_segments.size() == 1 && !path->m_generic_args.empty()) {
+    } else if (const auto* path = fast_cast<const PathExpr*>(call->m_callee); path != nullptr && path->m_segments.size() == 1 && !path->m_generic_args.empty()) {
         // `zero<i32>()`: a function called with its type arguments written out
         display = name_of(path->m_segments[0]);
         if (const FunctionDeclNode* fn = m_pass0.find_function_from(m_namespace, path->m_segments[0])) {
@@ -1101,8 +1101,8 @@ void TypeCheckerPass2::check_call(const CallExpr* call) {
         } else if (m_strict_names) {
             m_diag.error(call->m_callee->m_span, "call to undeclared function '" + display + "'");
         }
-    } else if (const auto* path = dynamic_cast<const PathExpr*>(call->m_callee)) {
-        const auto* items = call->m_args.size() == 1 ? dynamic_cast<const IntrinsicCallExpr*>(call->m_args[0].m_expr) : nullptr;
+    } else if (const auto* path = fast_cast<const PathExpr*>(call->m_callee)) {
+        const auto* items = call->m_args.size() == 1 ? fast_cast<const IntrinsicCallExpr*>(call->m_args[0].m_expr) : nullptr;
         if (items != nullptr && text_of(items->m_name) == "{}" && !check_list(path, items)) return;
         check_expression(call->m_callee);
         for (SymbolID segment : path->m_segments) display += (display.empty() ? "" : "::") + name_of(segment);
@@ -1145,14 +1145,14 @@ void TypeCheckerPass2::check_call(const CallExpr* call) {
             !m_pass0.is_namespace_from(m_namespace, path->m_segments[0]) && lookup(path->m_segments[0]) == nullptr) {
             m_diag.error(call->m_callee->m_span, "call to undeclared function '" + display + "'");
         }
-    } else if (const auto* member = dynamic_cast<const MemberExpr*>(call->m_callee)) {
+    } else if (const auto* member = fast_cast<const MemberExpr*>(call->m_callee)) {
         check_expression(member->m_object);
         require_non_null(member->m_object, member->m_span);
         display = name_of(member->m_member);
         if (const SymbolID param = generic_parameter_of(member->m_object); param != INVALID_SYMBOL_ID) {
             check_bound_use(param, member->m_member, BoundUse::Method, member->m_span);   // `x.score()` with `x: T`: a method its bounds provide
         }
-        const auto* object = dynamic_cast<const IdentifierExpr*>(member->m_object);
+        const auto* object = fast_cast<const IdentifierExpr*>(member->m_object);
         const SymbolBinding* binding = object != nullptr ? lookup(object->m_identifier) : nullptr;
         const ClassDeclNode* cls = binding != nullptr ? class_of_binding(*binding) : nullptr;
         if (cls != nullptr) {
@@ -1309,8 +1309,8 @@ void TypeCheckerPass2::check_binding(const VarDeclNode* hidden) {
 namespace fool {
 
 std::optional<StaticType> TypeCheckerPass2::generic_future_output(const ExprNode* awaited) {
-    const auto* call = dynamic_cast<const CallExpr*>(awaited);
-    const auto* id = call != nullptr ? dynamic_cast<const IdentifierExpr*>(call->m_callee) : nullptr;
+    const auto* call = fast_cast<const CallExpr*>(awaited);
+    const auto* id = call != nullptr ? fast_cast<const IdentifierExpr*>(call->m_callee) : nullptr;
     const FunctionDeclNode* fn = id != nullptr && lookup(id->m_identifier) == nullptr ? m_pass0.find_function_from(m_namespace, id->m_identifier) : nullptr;
     if (fn == nullptr || fn->m_type_params.empty() || fn->m_return_type == nullptr || fn->m_return_type->m_kind != TypeNodeKind::Path) return std::nullopt;
     using Map = std::unordered_map<SymbolID, StaticType>;
@@ -1378,11 +1378,125 @@ std::optional<StaticType> TypeCheckerPass2::future_output(const StaticType& type
 
 namespace fool {
 
+namespace {
+
+/// `@unsafe_sendable class C { ... }`: the programmer vouches that a C (and a `*C`) may move to another thread.
+bool marked_unsafe_sendable(const ClassDeclNode* cls) {
+    return cls != nullptr && std::ranges::any_of(cls->m_attributes, [](const AttributeNode& attr) { return name_of(attr.m_name) == "unsafe_sendable"; });
+}
+
+/// A class of the standard library (`std`, `std:async`, ...).
+bool from_standard_library(const DeclNode* decl) {
+    if (decl->m_module == INVALID_SYMBOL_ID) return false;
+    const std::string module = name_of(decl->m_module);
+    return module == "std" || module.starts_with("std:") || module.starts_with("std.") || module.starts_with("@std");
+}
+
+/// The local variables of a function body, in nested blocks too (not in `@if` branches, which may be for another target).
+void collect_locals(const StmtNode* stmt, std::vector<const VarDeclNode*>& out) {
+    if (stmt == nullptr) return;
+    if (const auto* decl = fast_cast<const DeclStmt*>(stmt)) {
+        if (const auto* var = fast_cast<const VarDeclNode*>(decl->m_decl)) out.push_back(var);
+    } else if (const auto* block = fast_cast<const BlockStmt*>(stmt)) {
+        for (const StmtNode* inner : block->m_statements) collect_locals(inner, out);
+    } else if (const auto* branch = fast_cast<const IfStmt*>(stmt)) {
+        collect_locals(branch->m_then, out);
+        collect_locals(branch->m_else, out);
+    } else if (const auto* loop = fast_cast<const WhileStmt*>(stmt)) {
+        collect_locals(loop->m_body, out);
+    } else if (const auto* for_loop = fast_cast<const ForStmt*>(stmt)) {
+        collect_locals(for_loop->m_init, out);
+        collect_locals(for_loop->m_body, out);
+    } else if (const auto* match = fast_cast<const MatchStmt*>(stmt)) {
+        for (const MatchArm& arm : match->m_arms) collect_locals(arm.m_body, out);
+    }
+}
+
+} // namespace
+
+std::string TypeCheckerPass2::unsendable_in(const StaticType& type, const std::string& path, int depth) const {
+    if (depth > 8) return {};
+    const std::string why = ", which another thread may not use; spawn runs the task on any worker thread (use spawnLocal";
+    switch (type.m_kind) {
+        case StaticType::Kind::Pointer:
+            if (type.m_pointee && type.m_pointee->m_kind == StaticType::Kind::Named && marked_unsafe_sendable(m_pass0.find_class(type.m_pointee->m_name))) return {};
+            return "'" + path + "' (" + describe(type) + "), a raw pointer" + why + ", or mark the pointee class @unsafe_sendable)";
+        case StaticType::Kind::Optional: return type.m_pointee ? unsendable_in(*type.m_pointee, path, depth + 1) : std::string();
+        case StaticType::Kind::Tuple:
+            for (size_t i = 0; i < type.m_params.size(); ++i) {
+                if (std::string found = unsendable_in(type.m_params[i], path + "." + std::to_string(i), depth + 1); !found.empty()) return found;
+            }
+            return {};
+        case StaticType::Kind::Named: {
+            const ClassDeclNode* cls = m_pass0.find_class(type.m_name);
+            if (cls == nullptr || marked_unsafe_sendable(cls)) return {};
+            const std::string name = name_of(type.m_name);
+            if (from_standard_library(cls)) {
+                // trusted, but for the types that only their own thread may use; a generic one (`Vec<T>`) is trusted whatever its
+                // arguments, which a StaticType does not carry
+                if (name == "Rc" || name == "Weak") return "'" + path + "' (" + describe(type) + "), a " + name + " with a count that is not atomic" + why + ", or Arc)";
+                if (name == "MutexGuard" || name == "Scope") return "'" + path + "' (" + describe(type) + "), a " + name + " tied to the thread that made it" + why + ")";
+                return {};
+            }
+            if (!cls->m_type_params.empty()) return {};   // a generic class: checked once instantiated (not yet)
+            for (const ParameterDecl& field : cls->m_fields) {
+                if (field.m_type == nullptr) continue;
+                if (std::string found = unsendable_in(static_type_of(field.m_type), path + "." + name_of(field.m_name), depth + 1); !found.empty()) return found;
+            }
+            return {};
+        }
+        default: return {};   // references and views: the spawn-borrow check refuses them
+    }
+}
+
+void TypeCheckerPass2::check_spawn_sendable(const CallExpr* inner, const FunctionDeclNode* task) {
+    const std::string lead = "the task '" + name_of(task->m_name) + "' holds ";
+    // `spawn(job.run())` with `this self`: the receiver moves into the frame
+    if (task->m_receiver.m_kind == ReceiverKind::ByValue) {
+        if (const auto* member = fast_cast<const MemberExpr*>(inner->m_callee)) {
+            if (const std::string found = unsendable_in(infer_type(member->m_object), "self", 0); !found.empty()) {
+                report_check("sendable", member->m_object->m_span, lead + found);
+                return;
+            }
+        }
+    }
+    for (size_t i = 0; i < inner->m_args.size(); ++i) {
+        const ExprNode* arg = inner->m_args[i].m_expr;
+        const std::string shown = i < task->m_params.size() ? name_of(task->m_params[i].m_name) : std::to_string(i);
+        if (const std::string found = unsendable_in(infer_type(arg), shown, 0); !found.empty()) {
+            report_check("sendable", arg->m_span, lead + found);
+            return;
+        }
+    }
+    // the frame also keeps the task's locals: those written with a type, and pointers made by a cast (`x as *T`)
+    std::vector<const VarDeclNode*> locals;
+    for (const StmtNode* stmt : task->m_body) collect_locals(stmt, locals);
+    for (const VarDeclNode* var : locals) {
+        StaticType type;
+        if (var->m_type != nullptr) {
+            type = static_type_of(var->m_type);
+        } else if (const auto* cast = fast_cast<const CastExpr*>(var->m_initializer); cast != nullptr && cast->m_target != nullptr) {
+            type = static_type_of(cast->m_target);
+        } else if (const auto* intrinsic = fast_cast<const IntrinsicCallExpr*>(var->m_initializer);
+                   intrinsic != nullptr && intrinsic->m_type != nullptr && name_of(intrinsic->m_name) == "reinterpret_cast") {
+            type = static_type_of(intrinsic->m_type);
+        }
+        if (var->m_type == nullptr && type.m_kind != StaticType::Kind::Pointer) continue;   // only a cast to a raw pointer counts
+        if (const std::string found = unsendable_in(type, name_of(var->m_name), 0); !found.empty()) {
+            report_check("sendable", inner->m_span, lead + "its local " + found);
+            return;
+        }
+    }
+}
+
 std::string TypeCheckerPass2::borrow_in(const StaticType& type, const std::string& path, int depth) const {
     if (depth > 8) return {};
     switch (type.m_kind) {
         case StaticType::Kind::Reference: return "'" + path + "' is a reference";
-        case StaticType::Kind::Pointer: return "'" + path + "' is a raw pointer, which says nothing about how long its target lives";
+        case StaticType::Kind::Pointer:
+            // design-async.md 6.1: a pointer to a class marked @unsafe_sendable is the programmer's promise
+            if (type.m_pointee && type.m_pointee->m_kind == StaticType::Kind::Named && marked_unsafe_sendable(m_pass0.find_class(type.m_pointee->m_name))) return {};
+            return "'" + path + "' is a raw pointer, which says nothing about how long its target lives";
         case StaticType::Kind::Optional: return type.m_pointee ? borrow_in(*type.m_pointee, path, depth + 1) : std::string();
         case StaticType::Kind::Tuple:
             for (size_t i = 0; i < type.m_params.size(); ++i) {
@@ -1394,6 +1508,9 @@ std::string TypeCheckerPass2::borrow_in(const StaticType& type, const std::strin
             if (name == "StringView" || name == "Slice" || name == "ConstSlice") return "'" + path + "' is a " + name + " into data the task does not own";
             const ClassDeclNode* cls = m_pass0.find_class(type.m_name);
             if (cls == nullptr || !cls->m_type_params.empty()) return {};   // a generic class: checked once instantiated (not yet)
+            // a standard-library class owns what its pointer fields point at (a TcpStream's registration, a Vec's buffer); its views
+            // are named above
+            if (from_standard_library(cls)) return {};
             for (const ParameterDecl& field : cls->m_fields) {
                 if (field.m_type == nullptr) continue;
                 if (std::string found = borrow_in(static_type_of(field.m_type), path + "." + name_of(field.m_name), depth + 1); !found.empty()) return found;
@@ -1418,11 +1535,11 @@ void TypeCheckerPass2::check_spawn_borrow(const CallExpr* call, bool awaited) {
         // the job runs on another thread: what it reads must be its own (the input moves in) and its function must bring nothing along
         const std::string why = ": a blocking job runs on another thread, which must not hold references into this function; move what it needs in as the input";
         const ExprNode* work = call->m_args[1].m_expr;
-        if (const auto* lambda = dynamic_cast<const LambdaExpr*>(work)) {
+        if (const auto* lambda = fast_cast<const LambdaExpr*>(work)) {
             if (!lambda->m_captures.empty()) {
                 report_check("sendable", lambda->m_captures.front().m_span, "the job's lambda captures '" + name_of(lambda->m_captures.front().m_name) + "'" + why);
             }
-        } else if (const auto* id = dynamic_cast<const IdentifierExpr*>(work); id == nullptr || lookup(id->m_identifier) != nullptr) {
+        } else if (const auto* id = fast_cast<const IdentifierExpr*>(work); id == nullptr || lookup(id->m_identifier) != nullptr) {
             report_check("sendable", work->m_span, "pass a named function or a lambda written here (a function value may carry captures)" + why);
         }
         if (const std::string found = borrow_in(infer_type(call->m_args[0].m_expr), "input", 0); !found.empty()) {
@@ -1435,35 +1552,39 @@ void TypeCheckerPass2::check_spawn_borrow(const CallExpr* call, bool awaited) {
     const ExprNode* future = call->m_args[0].m_expr;
     const std::string hint = ": the task may outlive what it points at; pass an owned value (a String, a Vec) or use 'scope' (see docs/workarounds.md)";
     // `spawnLocal(work(a, b))`: the arguments become the frame's parameters
-    if (const auto* inner = dynamic_cast<const CallExpr*>(future)) {
+    if (const auto* inner = fast_cast<const CallExpr*>(future)) {
         const FunctionDeclNode* task = resolve_callee(inner);
         if (task == nullptr) {
             if (const ResolvedCall* resolved = find_resolved_call(inner)) task = resolved->m_callee;   // a method call
         }
         if (task != nullptr && task->m_is_async) {
+            // with spawn-borrow off, the pool's `sendable` check still looks at what the frame holds
+            const bool sendable_after = spawner_name == "spawn" && m_checks.level("spawn-borrow") == CheckLevel::Off;
             // `spawnLocal(c.bump(1))` with `this &self` / `&const self`: the task keeps a reference to `c`
             if (task->m_receiver.m_kind != ReceiverKind::None && task->m_receiver.m_kind != ReceiverKind::ByValue) {
-                const auto* member = dynamic_cast<const MemberExpr*>(inner->m_callee);
-                const auto* object = member != nullptr ? dynamic_cast<const IdentifierExpr*>(member->m_object) : nullptr;
+                const auto* member = fast_cast<const MemberExpr*>(inner->m_callee);
+                const auto* object = member != nullptr ? fast_cast<const IdentifierExpr*>(member->m_object) : nullptr;
                 if (object == nullptr || lookup(object->m_identifier) != nullptr) {   // a global object lives as long as the program
                     report_check("spawn-borrow", inner->m_span, "the task '" + name_of(task->m_name) + "' would borrow from its caller: its receiver 'self' is a reference" + hint);
-                    return;
+                    if (!sendable_after) return;
                 }
             }
             for (size_t i = 0; i < inner->m_args.size(); ++i) {
                 const ExprNode* arg = inner->m_args[i].m_expr;
-                if (dynamic_cast<const StringLiteralExpr*>(arg) != nullptr) continue;   // a literal's view points at static data
-                if (const auto* unary = dynamic_cast<const UnaryExpr*>(arg); unary != nullptr && unary->m_op == TokenKind::Ampersand) {
+                if (fast_cast<const StringLiteralExpr*>(arg) != nullptr) continue;   // a literal's view points at static data
+                if (const auto* unary = fast_cast<const UnaryExpr*>(arg); unary != nullptr && unary->m_op == TokenKind::Ampersand) {
                     // `&GLOBAL` lives as long as the program
-                    if (const auto* id = dynamic_cast<const IdentifierExpr*>(unary->m_operand); id != nullptr && lookup(id->m_identifier) == nullptr) continue;
+                    if (const auto* id = fast_cast<const IdentifierExpr*>(unary->m_operand); id != nullptr && lookup(id->m_identifier) == nullptr) continue;
                 }
                 const std::string shown = i < task->m_params.size() ? name_of(task->m_params[i].m_name) : std::to_string(i);
                 const std::string found = borrow_in(infer_type(arg), shown, 0);
                 if (!found.empty()) {
                     report_check("spawn-borrow", arg->m_span, "the task '" + name_of(task->m_name) + "' would borrow from its caller: " + found + hint);
-                    return;
+                    if (!sendable_after) return;
+                    break;
                 }
             }
+            if (spawner_name == "spawn") check_spawn_sendable(inner, task);   // the pool's worker threads take the frame (design-async.md 7)
             return;
         }
     }

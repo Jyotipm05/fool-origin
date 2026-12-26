@@ -13,5 +13,7 @@ pub fn platform_wait(state: *Atomic<u32>, expected: u32) {
 }
 
 pub fn platform_wake(state: *Atomic<u32>, count: i32) {
-    ulock_wake(1 /* UL_COMPARE_AND_WAIT */, state as*void, 0);
+    var op: u32 = 1;                     // UL_COMPARE_AND_WAIT
+    if count != 1 { op = 0x101; }        // | ULF_WAKE_ALL
+    ulock_wake(op, state as*void, 0);
 }

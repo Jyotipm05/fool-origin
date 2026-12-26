@@ -22,6 +22,8 @@ namespace fool {
     }
 
     StringInterner::StringInterner() {
+        m_storage.reserve(16384);   // the standard library alone interns several thousand names
+        m_string_to_id.reserve(16384);
         m_storage.emplace_back(""); // Slot 0 is reserved for INVALID_SYMBOL_ID
     }
 

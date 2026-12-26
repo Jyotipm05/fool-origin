@@ -204,37 +204,37 @@ void TypeCheckerPass2::add_bound(SymbolID name, BoundUses& out, int depth) const
 void TypeCheckerPass2::collect_requirement_uses(const ExprNode* expr, SymbolID subject, const std::set<SymbolID>& values, BoundUses& out) const {
     if (expr == nullptr) return;
     auto is_value = [&](const ExprNode* object) {
-        const auto* id = dynamic_cast<const IdentifierExpr*>(object);
+        const auto* id = fast_cast<const IdentifierExpr*>(object);
         return id != nullptr && values.contains(id->m_identifier);
     };
-    if (const auto* call = dynamic_cast<const CallExpr*>(expr)) {
-        if (const auto* member = dynamic_cast<const MemberExpr*>(call->m_callee); member != nullptr && is_value(member->m_object)) {
+    if (const auto* call = fast_cast<const CallExpr*>(expr)) {
+        if (const auto* member = fast_cast<const MemberExpr*>(call->m_callee); member != nullptr && is_value(member->m_object)) {
             out.m_methods.insert(member->m_member);
-        } else if (const auto* path = dynamic_cast<const PathExpr*>(call->m_callee); path != nullptr && path->m_segments.size() == 2 && path->m_segments[0] == subject) {
+        } else if (const auto* path = fast_cast<const PathExpr*>(call->m_callee); path != nullptr && path->m_segments.size() == 2 && path->m_segments[0] == subject) {
             out.m_statics.insert(path->m_segments[1]);
         } else {
             collect_requirement_uses(call->m_callee, subject, values, out);
         }
         for (const CallArg& arg : call->m_args) collect_requirement_uses(arg.m_expr, subject, values, out);
-    } else if (const auto* member = dynamic_cast<const MemberExpr*>(expr)) {
+    } else if (const auto* member = fast_cast<const MemberExpr*>(expr)) {
         if (is_value(member->m_object)) out.m_fields.insert(member->m_member);
         else collect_requirement_uses(member->m_object, subject, values, out);
-    } else if (const auto* binary = dynamic_cast<const BinaryExpr*>(expr)) {
+    } else if (const auto* binary = fast_cast<const BinaryExpr*>(expr)) {
         collect_requirement_uses(binary->m_lhs, subject, values, out);
         collect_requirement_uses(binary->m_rhs, subject, values, out);
-    } else if (const auto* unary = dynamic_cast<const UnaryExpr*>(expr)) {
+    } else if (const auto* unary = fast_cast<const UnaryExpr*>(expr)) {
         collect_requirement_uses(unary->m_operand, subject, values, out);
     }
 }
 
 SymbolID TypeCheckerPass2::generic_parameter_of(const ExprNode* expr) {
     if (m_unevaluated > 0) return INVALID_SYMBOL_ID;   // a ruleset requirement or `@type_of`: judged when instantiated
-    if (const auto* id = dynamic_cast<const IdentifierExpr*>(expr)) {
+    if (const auto* id = fast_cast<const IdentifierExpr*>(expr)) {
         const SymbolBinding* binding = lookup(id->m_identifier);
         if (binding == nullptr || binding->m_type_name == INVALID_SYMBOL_ID || !is_generic_parameter(binding->m_type_name)) return INVALID_SYMBOL_ID;
         return binding->m_type_name;
     }
-    if (const auto* member = dynamic_cast<const MemberExpr*>(expr)) {
+    if (const auto* member = fast_cast<const MemberExpr*>(expr)) {
         // `self.item` in a method of the generic class: a field whose type is one of the class's parameters
         const ClassDeclNode* cls = receiver_class(member->m_object);
         if (cls == nullptr || cls != m_current_owner) return INVALID_SYMBOL_ID;

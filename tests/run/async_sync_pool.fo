@@ -1,0 +1,83 @@
+/*
+   Run test: the async lock and channel across worker threads (PoolRuntime). Eight spawned tasks add to one AsyncMutex-guarded
+   counter, yielding while they hold the lock, and the total comes out exact; four spawned producers push 1000 items each through
+   a channel of 8 to a consumer on another worker, and each producer's items arrive in its own order.
+*/
+// expect-exit: 0
+
+#import @std:core;
+#import @std:async;
+
+var COUNTER: *AsyncMutex<i64> = 0 as *AsyncMutex<i64>;
+
+async fn adder(n: i64) -> i64 {
+    var i: i64 = 0;
+    while i < 500 {
+        var guard = await (*COUNTER).lock();
+        const before = *guard.get();
+        await yieldNow();                       // others queue up meanwhile
+        *guard.getMut() = before + 1;
+        guard.release();
+        i = i + 1;
+    }
+    return n;
+}
+
+async fn producer(tx: Sender<i64>, id: i64) -> bool {
+    var i: i64 = 0;
+    while i < 1000 {
+        if !await tx.send(id * 100000 + i) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+async fn consumer(rx: Receiver<i64>) -> i64 {
+    var last: Vec<i64> = {};
+    last.resize(4, -1);
+    var count: i64 = 0;
+    while true {
+        const item = await rx.recv();
+        if item == null { return count; }
+        const id = (item / 100000) as usize;
+        const seq = item % 100000;
+        if seq != last[id] + 1 { return -1; }   // out of order for its producer
+        last[id] = seq;
+        count = count + 1;
+    }
+    return count;
+}
+
+async fn app() -> i32 {
+    var hs: Vec<JoinHandle<i64>> = {};
+    var k: i64 = 0;
+    while k < 8 { hs.push(spawn(adder(k))); k = k + 1; }
+    while hs.len() > 0 { const done = await hs.pop(); }
+    var guard = await (*COUNTER).lock();
+    if *guard.get() != 4000 { return 1; }
+    guard.release();
+
+    var (tx, rx) = channel<i64>(8);
+    var eater = spawn(consumer(rx));
+    var ps: Vec<JoinHandle<bool>> = {};
+    var id: i64 = 0;
+    while id < 3 { ps.push(spawn(producer(tx.clone(), id))); id = id + 1; }
+    ps.push(spawn(producer(tx, 3)));            // the last sender: the channel closes when the producers end
+    while ps.len() > 0 { if !await ps.pop() { return 2; } }
+    if await eater != 4000 { return 3; }
+    return 0;
+}
+
+fn main() -> i32 {
+    COUNTER = Heap<AsyncMutex<i64>>::allocate(1);
+    var r = 0;
+    var round = 0;
+    while round < 3 && r == 0 {
+        @ptr_write(COUNTER, AsyncMutex<i64>::create(0));
+        r = PoolRuntime::create(PoolConfig { .workers = 4 }).blockOn(app());
+        @drop_in_place(COUNTER);
+        round = round + 1;
+    }
+    Heap<AsyncMutex<i64>>::release(COUNTER);
+    return r;
+}

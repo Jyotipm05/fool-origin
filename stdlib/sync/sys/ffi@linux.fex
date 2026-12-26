@@ -17,5 +17,7 @@ pub fn platform_wait(state: *Atomic<u32>, expected: u32) {
 }
 
 pub fn platform_wake(state: *Atomic<u32>, count: i32) {
-    c_syscall(SYS_FUTEX, state as *void, 129 /* FUTEX_WAKE_PRIVATE*/, count as u32, 0);
+    var n = count as u32;
+    if count < 0 { n = 0x7FFFFFFF; }     // INT_MAX: all of them
+    c_syscall(SYS_FUTEX, state as *void, 129 /* FUTEX_WAKE_PRIVATE*/, n, 0);
 }

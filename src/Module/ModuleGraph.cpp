@@ -70,9 +70,9 @@ bool role_for_extension(const std::filesystem::path& path, FileRole& role) {
 /// Imports may sit inside top-level `@if` blocks; the graph conservatively follows all branches.
 void collect_imports(const std::vector<DeclNode*>& decls, std::vector<ImportDeclNode*>& out) {
     for (DeclNode* decl : decls) {
-        if (auto* imp = dynamic_cast<ImportDeclNode*>(decl)) {
+        if (auto* imp = fast_cast<ImportDeclNode*>(decl)) {
             out.push_back(imp);
-        } else if (auto* block = dynamic_cast<ConditionalDeclBlock*>(decl)) {
+        } else if (auto* block = fast_cast<ConditionalDeclBlock*>(decl)) {
             for (const ConditionalDeclBranch& branch : block->m_branches) collect_imports(branch.m_declarations, out);
         }
     }
@@ -276,13 +276,30 @@ void ModuleGraphPass1::add_source_file(const std::filesystem::path& path) {
     }
 }
 
+const std::vector<std::filesystem::path>& ModuleGraphPass1::source_listing(const std::filesystem::path& dir) const {
+    namespace fs = std::filesystem;
+    // A folder is listed once (the standard library's folders are asked for again and again); its source files are kept.
+    auto listing = m_source_listings.find(dir.generic_string());
+    if (listing == m_source_listings.end()) {
+        std::vector<fs::path> sources;
+        std::error_code ec;
+        if (fs::is_directory(dir, ec)) {
+            for (const auto& entry : fs::directory_iterator(dir, ec)) {
+                FileRole role;
+                if (entry.is_regular_file(ec) && role_for_extension(entry.path(), role)) sources.push_back(entry.path());
+            }
+        }
+        listing = m_source_listings.emplace(dir.generic_string(), std::move(sources)).first;
+    }
+    return listing->second;
+}
+
 bool ModuleGraphPass1::has_main_unit(const std::filesystem::path& part_file, const std::string& stem) const {
-    std::error_code ec;
     const std::filesystem::path dir = part_file.parent_path().empty() ? std::filesystem::path(".") : part_file.parent_path();
-    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+    for (const std::filesystem::path& file : source_listing(dir)) {
         FileRole role;
-        if (!entry.is_regular_file(ec) || !role_for_extension(entry.path(), role)) continue;
-        const SourceFileName name = parse_source_file_name(entry.path());
+        if (!role_for_extension(file, role)) continue;
+        const SourceFileName name = parse_source_file_name(file);
         if (name.m_error.empty() && name.m_part.empty() && role == FileRole::Interface && name.m_stem == stem) return true;
     }
     return false;
@@ -649,20 +666,7 @@ bool ModuleGraphPass1::load_from_disk(const std::filesystem::path& base) {
     std::vector<fs::path> found;
     // The files of the unit `base` names: one folder is listed, nothing else is searched.
     const fs::path dir = base.parent_path().empty() ? fs::path(".") : base.parent_path();
-    // A folder is listed once (the standard library's folders are asked for again and again); its source files are kept.
-    auto listing = m_source_listings.find(dir.generic_string());
-    if (listing == m_source_listings.end()) {
-        std::vector<fs::path> sources;
-        std::error_code ec;
-        if (fs::is_directory(dir, ec)) {
-            for (const auto& entry : fs::directory_iterator(dir, ec)) {
-                FileRole role;
-                if (entry.is_regular_file(ec) && role_for_extension(entry.path(), role)) sources.push_back(entry.path());
-            }
-        }
-        listing = m_source_listings.emplace(dir.generic_string(), std::move(sources)).first;
-    }
-    for (const fs::path& file : listing->second) {
+    for (const fs::path& file : source_listing(dir)) {
         if (unit_key(file.string()) != key) continue;
         if (!m_target.file_applies(file)) {
             m_skipped_files.insert(file.generic_string());

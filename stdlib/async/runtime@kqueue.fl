@@ -3,14 +3,19 @@
 #import @std:time;
 
 // The reactor on macOS and the BSDs: a kqueue, made by the first source that registers with it (the wake-up of blocking jobs,
-// later sockets). File operations do not go through it (io@kqueue.fl does them at once); until something registers, a wait is a
-// plain sleep.
+// sockets). File operations do not go through it (io@kqueue.fl does them at once); until something registers, a wait is a plain
+// sleep. Each socket is registered once for reading and writing (EV_CLEAR: an event per change of readiness), and an operation
+// that would block waits in its registration (SocketReg) until the kqueue reports the socket ready, then is tried again.
 
 @target(os = "posix")
 @extern("C", link_name = "kqueue")
 fn c_kqueue() -> i32;
 
 // struct kevent: ident, filter (i16), flags (u16), fflags (u32), data, udata: 32 bytes on 64-bit systems.
+@target(os = "posix")
+@extern("C", link_name = "close")
+fn c_close_socket(fd: i32) -> i32;
+
 @target(os = "posix")
 @extern("C", link_name = "kevent")
 fn c_kevent(kq: i32, changes: *u8, change_count: i32, events: *u8, event_count: i32, timeout: *i64) -> i32;
@@ -62,19 +67,128 @@ var WAKE_READY: bool = false;
 
 fn wake_reactor() { change(WAKE_IDENT, EVFILT_USER | 0x0100000000000000); }   // fflags NOTE_TRIGGER (0x01000000)
 
+const EVFILT_READ: u64 = 0xFFFF;    // -1 as a u16
+const EVFILT_WRITE: u64 = 0xFFFE;   // -2
+
+var DEAD_REGS: *SocketReg = 0 as *SocketReg;   // unregistered, freed at the next wait (no event of a later wait can name them)
+
+fn registerSocket(fd: i64) -> *SocketReg {
+    lockRuntime();
+    reactor_queue();
+    const reg = Heap<SocketReg>::allocate(1);
+    @ptr_write(reg, SocketReg { .fd = fd, .read = 0 as *IoState, .write = 0 as *IoState, .next = 0 as *SocketReg, .ops = 0, .closed = false });
+    var events = Heap<u64>::allocate(8);
+    events[0] = fd as u64;
+    events[1] = EVFILT_READ | 0x210000;    // EV_ADD | EV_CLEAR
+    events[2] = 0;
+    events[3] = @reinterpret_cast<usize>(reg) as u64;
+    events[4] = fd as u64;
+    events[5] = EVFILT_WRITE | 0x210000;
+    events[6] = 0;
+    events[7] = @reinterpret_cast<usize>(reg) as u64;
+    c_kevent(KQ, @reinterpret_cast<*u8>(events), 2, 0 as *u8, 0, 0 as *i64);
+    Heap<u64>::release(events);
+    unlockRuntime();
+    return reg;
+}
+
+// Closing the socket removes its events from the kqueue; the registration waits for the next wait to be freed.
+fn unregisterSocket(reg: *SocketReg) {
+    if reg == 0 as *SocketReg { return; }
+    lockRuntime();
+    (*reg).closed = true;
+    var waiting = (*reg).read;   // what still waits on the socket ends with EBADF
+    (*reg).read = 0 as *IoState;
+    while waiting != 0 as *IoState {
+        const next = (*waiting).next_wait;
+        complete_io(waiting, 0, 9);
+        waiting = next;
+    }
+    waiting = (*reg).write;
+    (*reg).write = 0 as *IoState;
+    while waiting != 0 as *IoState {
+        const next = (*waiting).next_wait;
+        complete_io(waiting, 0, 9);
+        waiting = next;
+    }
+    // operations that still name it (not yet polled, or not yet freed) keep it alive: the last one retires it
+    if (*reg).ops == 0 { retire_reg(reg); }
+    unlockRuntime();
+}
+
+fn retire_reg(reg: *SocketReg) {
+    (*reg).next = DEAD_REGS;
+    DEAD_REGS = reg;
+}
+
+// Under the lock (the operation was just tried and would block).
+// Several operations may wait on one side (two reads of one socket): they queue, and are tried oldest first.
+fn waitReady(state: *IoState, write: bool) {
+    const reg = (*state).reg;
+    (*state).next_wait = 0 as *IoState;
+    var head = (*reg).read;
+    if write { head = (*reg).write; }
+    if head == 0 as *IoState {
+        if write { (*reg).write = state; } else { (*reg).read = state; }
+        return;
+    }
+    while (*head).next_wait != 0 as *IoState { head = (*head).next_wait; }
+    (*head).next_wait = state;
+}
+
+fn closeSocket(fd: i64) { c_close_socket(fd as i32); }
+
+// Under the lock: the operation waiting on one side of a socket is tried again; done, it leaves and completes.
+fn retry_waiting(reg: *SocketReg, write: bool) {
+    while true {
+        var state = (*reg).read;
+        if write { state = (*reg).write; }
+        if state == 0 as *IoState { return; }
+        const attempt = (*state).attempt;
+        if !attempt(state) { return; }   // not yet after all: the next edge comes (and the ones behind it wait too)
+        if write { (*reg).write = (*state).next_wait; } else { (*reg).read = (*state).next_wait; }
+        complete_io(state, (*state).bytes, (*state).error);
+    }
+}
+
 fn reactor_wait(timeout_ns: i64) -> bool {
     if KQ < 0 {
         if timeout_ns > 0 { sleepThread(Duration::ns(timeout_ns)); }
         return false;
     }
-    if drain_jobs() { return true; }
+    var any = drain_jobs();
+    lockRuntime();
+    while DEAD_REGS != 0 as *SocketReg {
+        const next = (*DEAD_REGS).next;
+        Heap<SocketReg>::release(DEAD_REGS);
+        DEAD_REGS = next;
+    }
+    unlockRuntime();
     var timeout = 0 as *i64;   // null: until an event comes
-    if timeout_ns >= 0 {
+    if any || timeout_ns == 0 {
+        TIMEOUT[0] = 0;
+        TIMEOUT[1] = 0;
+        timeout = TIMEOUT;
+    } else if timeout_ns > 0 {
         TIMEOUT[0] = timeout_ns / 1000000000;
         TIMEOUT[1] = timeout_ns % 1000000000;
         timeout = TIMEOUT;
     }
-    // each event's udata (word 3) names what registered it; the only source so far is the wake-up, which drain_jobs answers
     const count = c_kevent(KQ, 0 as *u8, 0, EVENTS, BATCH, timeout);
-    return drain_jobs() || count > 0;
+    lockRuntime();
+    var i: i32 = 0;
+    while i < count {
+        // each event's udata (word 3) names what registered it: a socket's registration, or 0 for the wake-up
+        const event = @reinterpret_cast<*u64>(EVENTS + (i as usize) * 32);
+        const filter = event[1] & 0xFFFF;
+        if event[3] != 0 && (filter == EVFILT_READ || filter == EVFILT_WRITE) {
+            const reg = @reinterpret_cast<*SocketReg>(event[3] as usize);
+            if filter == EVFILT_READ { retry_waiting(reg, false); }
+            if filter == EVFILT_WRITE { retry_waiting(reg, true); }
+        }
+        i = i + 1;
+    }
+    unlockRuntime();
+    if drain_jobs() { any = true; }
+    return any || count > 0;
 }

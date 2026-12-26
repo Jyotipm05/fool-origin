@@ -32,7 +32,7 @@ import fool.common;
 import fool.lexer;
 import fool.ast;
 import fool.sema;
-import :lowerer;   // the Lowerer is not exported: import its partition rather than rely on the primary interface
+import :lowerer;
 
 namespace fool::hir::lower_detail {
 
@@ -651,7 +651,7 @@ const FunctionDeclNode* Lowerer::find_definition(const FunctionDeclNode* declara
     const auto home = m_home.find(declaration);
     const SymbolTablePass0& table = home != m_home.end() ? *home->second.m_pass0 : *m_pass0;   // the definition is in the declaring module
     for (const DeclNode* decl : table.active_declarations()) {
-        const auto* fn = dynamic_cast<const FunctionDeclNode*>(decl);
+        const auto* fn = fast_cast<const FunctionDeclNode*>(decl);
         if (fn != nullptr && fn->m_has_body && fn->m_name == declaration->m_name && fn->m_params.size() == declaration->m_params.size() &&
             fn->m_owner == owner_name && fn->m_namespace == declaration->m_namespace) {
             return fn;
@@ -748,12 +748,12 @@ const ResolvedCall* Lowerer::bind_expanded(const CallExpr* call, const FunctionD
     std::vector<Argument> arguments;
     for (size_t k = 0; k < call->m_args.size(); ++k) {
         const CallArg& arg = call->m_args[k];
-        const auto* spread = dynamic_cast<const SpreadExpr*>(arg.m_expr);
+        const auto* spread = fast_cast<const SpreadExpr*>(arg.m_expr);
         if (spread == nullptr) {
             arguments.push_back({arg.m_expr, arg.m_label, k});
             continue;
         }
-        const auto* id = dynamic_cast<const IdentifierExpr*>(spread->m_operand);
+        const auto* id = fast_cast<const IdentifierExpr*>(spread->m_operand);
         if (id == nullptr || !m_pack.has_value() || id->m_identifier != m_pack->m_values) fail("'...' passes on the pack parameter of the function it is written in", spread->m_span);
         for (size_t e = 0; e < m_pack->m_size; ++e) {
             auto value = std::make_unique<IdentifierExpr>(pack_element(m_pack->m_values, e));

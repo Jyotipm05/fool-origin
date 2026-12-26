@@ -64,7 +64,7 @@ ExprPtr Lowerer::lower_expr(const ExprNode* e, TypeId expected) {
         m_prelowered.erase(held);
         return out;
     }
-    if (const auto* literal = dynamic_cast<const IntegerLiteralExpr*>(e)) {
+    if (const auto* literal = fast_cast<const IntegerLiteralExpr*>(e)) {
         if (const TypeId real = literal_type(expected, TypeKind::Float, NO_TYPE); real != NO_TYPE && !literal->m_is_char) {
             // An integer literal adapts to a floating-point context (`scale: f32 = 1`).
             ExprPtr out = node(ExprKind::FloatLit, real, e->m_span);
@@ -76,17 +76,17 @@ ExprPtr Lowerer::lower_expr(const ExprNode* e, TypeId expected) {
         out->m_int = literal->m_value;
         return out;
     }
-    if (const auto* literal = dynamic_cast<const FloatLiteralExpr*>(e)) {
+    if (const auto* literal = fast_cast<const FloatLiteralExpr*>(e)) {
         ExprPtr out = node(ExprKind::FloatLit, literal_type(expected, TypeKind::Float, prim("f64")), e->m_span);
         out->m_float = literal->m_value;
         return out;
     }
-    if (const auto* literal = dynamic_cast<const BooleanLiteralExpr*>(e)) {
+    if (const auto* literal = fast_cast<const BooleanLiteralExpr*>(e)) {
         ExprPtr out = node(ExprKind::BoolLit, bool_type(), e->m_span);
         out->m_int = literal->m_value ? 1 : 0;
         return out;
     }
-    if (const auto* literal = dynamic_cast<const StringLiteralExpr*>(e)) {
+    if (const auto* literal = fast_cast<const StringLiteralExpr*>(e)) {
         // `u8"..."` (valid UTF-8, checked by the lexer) is a Utf8View, a plain literal a StringView or, in a `*const u8` context, a pointer.
         const bool utf8 = literal->m_value.starts_with("u8");
         TypeId text_type = named_in_scope(StringInterner::get().intern(utf8 ? "Utf8View" : "StringView"));
@@ -98,14 +98,14 @@ ExprPtr Lowerer::lower_expr(const ExprNode* e, TypeId expected) {
         out->m_text = std::string(utf8 ? literal->m_value.substr(2) : literal->m_value);
         return out;
     }
-    if (dynamic_cast<const NullLiteralExpr*>(e) != nullptr) {
+    if (fast_cast<const NullLiteralExpr*>(e) != nullptr) {
         if (expected == NO_TYPE || ty(expected).m_kind != TypeKind::Optional) fail("'null' needs an optional type from its context", e->m_span);
         return node(ExprKind::NullLit, expected, e->m_span);
     }
-    if (const auto* id = dynamic_cast<const IdentifierExpr*>(e)) return lower_identifier(id);
-    if (const auto* unary = dynamic_cast<const UnaryExpr*>(e)) return lower_unary(unary, expected);
-    if (const auto* binary = dynamic_cast<const BinaryExpr*>(e)) return lower_binary(binary, expected);
-    if (const auto* cast = dynamic_cast<const CastExpr*>(e)) {
+    if (const auto* id = fast_cast<const IdentifierExpr*>(e)) return lower_identifier(id);
+    if (const auto* unary = fast_cast<const UnaryExpr*>(e)) return lower_unary(unary, expected);
+    if (const auto* binary = fast_cast<const BinaryExpr*>(e)) return lower_binary(binary, expected);
+    if (const auto* cast = fast_cast<const CastExpr*>(e)) {
         ExprPtr operand = lower_expr(cast->m_operand, NO_TYPE);
         const TypeId target = lower_type(cast->m_target);
         // An enum value can be turned into its number, never the other way round (the checker rejects that).
@@ -119,13 +119,13 @@ ExprPtr Lowerer::lower_expr(const ExprNode* e, TypeId expected) {
         out->m_operands.push_back(std::move(operand));
         return out;
     }
-    if (const auto* member = dynamic_cast<const MemberExpr*>(e)) return lower_member(member);
-    if (const auto* index = dynamic_cast<const IndexExpr*>(e)) return lower_index(index);
-    if (const auto* call = dynamic_cast<const CallExpr*>(e)) return lower_call(call, expected);
-    if (const auto* literal = dynamic_cast<const StructLiteralExpr*>(e)) return lower_struct_literal(literal, expected);
-    if (const auto* match = dynamic_cast<const MatchExpr*>(e)) return lower_match_expr(match, expected);
-    if (const auto* lambda = dynamic_cast<const LambdaExpr*>(e)) return lower_lambda(lambda);
-    if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(e); intrinsic != nullptr && intrinsic->m_type != nullptr && name_of(intrinsic->m_name) == "declval") {
+    if (const auto* member = fast_cast<const MemberExpr*>(e)) return lower_member(member);
+    if (const auto* index = fast_cast<const IndexExpr*>(e)) return lower_index(index);
+    if (const auto* call = fast_cast<const CallExpr*>(e)) return lower_call(call, expected);
+    if (const auto* literal = fast_cast<const StructLiteralExpr*>(e)) return lower_struct_literal(literal, expected);
+    if (const auto* match = fast_cast<const MatchExpr*>(e)) return lower_match_expr(match, expected);
+    if (const auto* lambda = fast_cast<const LambdaExpr*>(e)) return lower_lambda(lambda);
+    if (const auto* intrinsic = fast_cast<const IntrinsicCallExpr*>(e); intrinsic != nullptr && intrinsic->m_type != nullptr && name_of(intrinsic->m_name) == "declval") {
         // A made-up value of a type, for `@type_of`: a local nobody initializes, dropped with the rest of the expression.
         if (m_type_of_depth == 0) fail("'@declval<T>()' outside '@type_of(...)' (it is never evaluated)", e->m_span);
         const LocalId local = declare(INVALID_SYMBOL_ID, lower_type(intrinsic->m_type), true, false);
@@ -133,16 +133,16 @@ ExprPtr Lowerer::lower_expr(const ExprNode* e, TypeId expected) {
         out->m_local = local;
         return out;
     }
-    if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(e); intrinsic != nullptr && intrinsic->m_type == nullptr && name_of(intrinsic->m_name) == "try") {
+    if (const auto* intrinsic = fast_cast<const IntrinsicCallExpr*>(e); intrinsic != nullptr && intrinsic->m_type == nullptr && name_of(intrinsic->m_name) == "try") {
         return lower_try(intrinsic);
     }
-    if (const auto* tuple = dynamic_cast<const IntrinsicCallExpr*>(e); tuple != nullptr && tuple->m_type == nullptr && name_of(tuple->m_name) == "tuple") {
+    if (const auto* tuple = fast_cast<const IntrinsicCallExpr*>(e); tuple != nullptr && tuple->m_type == nullptr && name_of(tuple->m_name) == "tuple") {
         return lower_tuple(tuple, expected);
     }
-    if (const auto* items = dynamic_cast<const IntrinsicCallExpr*>(e); items != nullptr && items->m_type == nullptr && name_of(items->m_name) == "{}") {
+    if (const auto* items = fast_cast<const IntrinsicCallExpr*>(e); items != nullptr && items->m_type == nullptr && name_of(items->m_name) == "{}") {
         return lower_list_items(items, expected);
     }
-    if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(e); intrinsic != nullptr && intrinsic->m_type != nullptr && name_of(intrinsic->m_name) == "slice") {
+    if (const auto* intrinsic = fast_cast<const IntrinsicCallExpr*>(e); intrinsic != nullptr && intrinsic->m_type != nullptr && name_of(intrinsic->m_name) == "slice") {
         // `@slice<Animal>(dog)`: the base part of a derived value, by value (what is left of the derived part is not copied)
         if (intrinsic->m_args.size() != 1) fail("'@slice' takes one argument", e->m_span);
         const TypeId target = lower_type(intrinsic->m_type);
@@ -160,15 +160,15 @@ ExprPtr Lowerer::lower_expr(const ExprNode* e, TypeId expected) {
         }
         return value;
     }
-    if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(e); intrinsic != nullptr && intrinsic->m_type != nullptr && name_of(intrinsic->m_name) == "needs_drop") {
+    if (const auto* intrinsic = fast_cast<const IntrinsicCallExpr*>(e); intrinsic != nullptr && intrinsic->m_type != nullptr && name_of(intrinsic->m_name) == "needs_drop") {
         ExprPtr out = node(ExprKind::BoolLit, bool_type(), e->m_span);
         out->m_int = m_drops.kind_of(lower_type(intrinsic->m_type)) != DropKind::None ? 1 : 0;
         return out;
     }
-    if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(e); intrinsic != nullptr && intrinsic->m_type == nullptr) {
+    if (const auto* intrinsic = fast_cast<const IntrinsicCallExpr*>(e); intrinsic != nullptr && intrinsic->m_type == nullptr) {
         if (name_of(intrinsic->m_name) == "len") {
             // `@len(args)` / `@len(Ts)`: the number of values of the pack in this instance
-            const auto* id = intrinsic->m_args.size() == 1 ? dynamic_cast<const IdentifierExpr*>(intrinsic->m_args[0]) : nullptr;
+            const auto* id = intrinsic->m_args.size() == 1 ? fast_cast<const IdentifierExpr*>(intrinsic->m_args[0]) : nullptr;
             if (id == nullptr) fail("'@len' takes a pack", e->m_span);
             size_t count = 0;
             if (m_pack.has_value() && (id->m_identifier == m_pack->m_values || id->m_identifier == m_pack->m_types)) count = m_pack->m_size;
@@ -186,14 +186,14 @@ ExprPtr Lowerer::lower_expr(const ExprNode* e, TypeId expected) {
         }
         if (ExprPtr out = lower_pointer_intrinsic(intrinsic)) return out;
     }
-    if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(e); intrinsic != nullptr && intrinsic->m_type != nullptr) {
+    if (const auto* intrinsic = fast_cast<const IntrinsicCallExpr*>(e); intrinsic != nullptr && intrinsic->m_type != nullptr) {
         ExprPtr out = node(ExprKind::SizeOf, prim("usize"), e->m_span);
         out->m_subject = lower_type(intrinsic->m_type);
         out->m_index = name_of(intrinsic->m_name) == "align_of" ? 1 : 0;
         return out;
     }
-    if (dynamic_cast<const IntrinsicCallExpr*>(e) != nullptr) fail("reflection (not evaluated yet)", e->m_span);
-    if (const auto* path = dynamic_cast<const PathExpr*>(e)) {
+    if (fast_cast<const IntrinsicCallExpr*>(e) != nullptr) fail("reflection (not evaluated yet)", e->m_span);
+    if (const auto* path = fast_cast<const PathExpr*>(e)) {
         size_t index = 0;
         if (const EnumDeclNode* en = variant_path(path, index)) return lower_enum_value(en, index, {}, e->m_span, path, expected);
         if (const VarDeclNode* global = m_pass0->find_namespace_global({path->m_segments.begin(), path->m_segments.end()}, current_namespace())) {
@@ -338,14 +338,14 @@ ExprPtr Lowerer::lower_global(const VarDeclNode* global, SourceSpan span) {
 }
 
 bool Lowerer::is_literal_text(const ExprNode* node) {
-    if (dynamic_cast<const IntegerLiteralExpr*>(node) != nullptr || dynamic_cast<const FloatLiteralExpr*>(node) != nullptr ||
-        dynamic_cast<const BooleanLiteralExpr*>(node) != nullptr || dynamic_cast<const StringLiteralExpr*>(node) != nullptr ||
-        dynamic_cast<const NullLiteralExpr*>(node) != nullptr) {
+    if (fast_cast<const IntegerLiteralExpr*>(node) != nullptr || fast_cast<const FloatLiteralExpr*>(node) != nullptr ||
+        fast_cast<const BooleanLiteralExpr*>(node) != nullptr || fast_cast<const StringLiteralExpr*>(node) != nullptr ||
+        fast_cast<const NullLiteralExpr*>(node) != nullptr) {
         return true;
     }
-    const auto* unary = dynamic_cast<const UnaryExpr*>(node);
+    const auto* unary = fast_cast<const UnaryExpr*>(node);
     return unary != nullptr && unary->m_op == TokenKind::Minus && unary->m_operand != nullptr &&
-           (dynamic_cast<const IntegerLiteralExpr*>(unary->m_operand) != nullptr || dynamic_cast<const FloatLiteralExpr*>(unary->m_operand) != nullptr);
+           (fast_cast<const IntegerLiteralExpr*>(unary->m_operand) != nullptr || fast_cast<const FloatLiteralExpr*>(unary->m_operand) != nullptr);
 }
 
 bool Lowerer::set_evaluated_value(GlobalInfo& info, const ConstValue& value, TypeId type) {
@@ -528,6 +528,10 @@ ExprPtr Lowerer::lower_lambda(const LambdaExpr* lambda) {
 ExprPtr Lowerer::lower_value_call(const CallExpr* call, const ResolvedCall* resolved) {
     std::vector<Steps> steps(call->m_args.size() + 1 + (resolved != nullptr ? resolved->m_slots.size() : 0));
     ExprPtr callee = lower_operand(call->m_callee, NO_TYPE, steps[0]);
+    if (ty(callee->m_type).m_kind == TypeKind::Optional) {   // a nullable function pointer the checker narrowed (`if f != null { f(x); }`)
+        const TypeId inner = ty(callee->m_type).m_inner;
+        callee = wrap_one(ExprKind::Unwrap, inner, std::move(callee));
+    }
     if (ty(callee->m_type).m_kind != TypeKind::Function) {
         fail("call that is not bound to a function (built-ins and calls into unseen modules are not lowerable yet)", call->m_span);
     }
@@ -660,7 +664,7 @@ ExprPtr Lowerer::lower_unary(const UnaryExpr* unary, TypeId expected) {
 ExprPtr Lowerer::late_operator(const ExprNode* lhs_node, ExprNode* rhs, const std::string& operator_name, SourceSpan span) {
     // `it + 3`, `it += 1` where `it` is a variable whose class the checker could not name (`var it = v.begin() + 1;`): the class's
     // operator, found now that the type is known. Only for a variable: lowering it twice has no effect.
-    if (dynamic_cast<const IdentifierExpr*>(lhs_node) == nullptr) return nullptr;
+    if (fast_cast<const IdentifierExpr*>(lhs_node) == nullptr) return nullptr;
     ExprPtr lhs = lower_expr(lhs_node, NO_TYPE);
     if (ty(lhs->m_type).m_kind == TypeKind::Pointer) return nullptr;   // `p[i]` of a pointer indexes memory; `p + n` moves it
     const TypeId type = value_type(lhs->m_type);
@@ -669,7 +673,7 @@ ExprPtr Lowerer::late_operator(const ExprNode* lhs_node, ExprNode* rhs, const st
     const FunctionDeclNode* method = bound_function(type, name);
     if (method == nullptr || method->m_receiver.m_kind == ReceiverKind::None || method->m_params.size() != 1) return nullptr;
     ExprNode* argument = rhs;
-    const auto* given = dynamic_cast<const UnaryExpr*>(rhs);
+    const auto* given = fast_cast<const UnaryExpr*>(rhs);
     if (method->m_params[0].m_type != nullptr && method->m_params[0].m_type->m_kind == TypeNodeKind::Reference && (given == nullptr || given->m_op != TokenKind::Ampersand)) {
         auto reference = std::make_unique<UnaryExpr>(TokenKind::Ampersand, rhs);   // a `&const T` parameter takes the operand by reference
         reference->m_span = rhs->m_span;
@@ -827,19 +831,25 @@ ExprPtr Lowerer::lower_binary(const BinaryExpr* binary, TypeId expected) {
     const bool lhs_untyped = is_untyped(binary->m_lhs);
     const bool rhs_untyped = is_untyped(binary->m_rhs);
     const TypeId hint = comparison ? NO_TYPE : expected;
+    const bool equality = binary->m_op == TokenKind::EqualEqual || binary->m_op == TokenKind::ExclaimEqual;
+    // arithmetic or ordering on an optional the checker narrowed (`if x == null { return; } x + 1`): its value
+    const auto narrowed = [&](ExprPtr operand) {
+        if (equality || ty(operand->m_type).m_kind != TypeKind::Optional) return operand;
+        const TypeId inner = ty(operand->m_type).m_inner;
+        return wrap_one(ExprKind::Unwrap, inner, std::move(operand));
+    };
     ExprPtr lhs;
     ExprPtr rhs;
     if (lhs_untyped && !rhs_untyped) {
-        rhs = lower_operand(binary->m_rhs, NO_TYPE, steps[1]);
+        rhs = narrowed(lower_operand(binary->m_rhs, NO_TYPE, steps[1]));
         lhs = lower_operand(binary->m_lhs, rhs->m_type, steps[0]);
     } else {
-        lhs = lower_operand(binary->m_lhs, lhs_untyped ? hint : NO_TYPE, steps[0]);
+        lhs = narrowed(lower_operand(binary->m_lhs, lhs_untyped ? hint : NO_TYPE, steps[0]));
         if (!comparison && ty(lhs->m_type).m_kind == TypeKind::Pointer && (binary->m_op == TokenKind::Plus || binary->m_op == TokenKind::Minus)) {
             return lower_pointer_arithmetic(binary->m_op, std::move(lhs), binary->m_rhs, steps, span);
         }
-        rhs = lower_operand(binary->m_rhs, lhs->m_type, steps[1]);
+        rhs = narrowed(lower_operand(binary->m_rhs, lhs->m_type, steps[1]));
     }
-    const bool equality = binary->m_op == TokenKind::EqualEqual || binary->m_op == TokenKind::ExclaimEqual;
     unify(lhs, rhs, equality, span);
     const EnumInfo* enum_info = ty(lhs->m_type).m_kind == TypeKind::Named ? m_module.find_enum(ty(lhs->m_type).m_name) : nullptr;
     if (const EnumInfo* info = enum_info) {
@@ -856,11 +866,11 @@ ExprPtr Lowerer::lower_binary(const BinaryExpr* binary, TypeId expected) {
 }
 
 ExprPtr Lowerer::lower_place(const ExprNode* target) {
-    if (dynamic_cast<const IdentifierExpr*>(target) != nullptr || dynamic_cast<const MemberExpr*>(target) != nullptr ||
-        dynamic_cast<const IndexExpr*>(target) != nullptr || dynamic_cast<const PathExpr*>(target) != nullptr) {
+    if (fast_cast<const IdentifierExpr*>(target) != nullptr || fast_cast<const MemberExpr*>(target) != nullptr ||
+        fast_cast<const IndexExpr*>(target) != nullptr || fast_cast<const PathExpr*>(target) != nullptr) {
         return lower_expr(target, NO_TYPE);
     }
-    if (const auto* unary = dynamic_cast<const UnaryExpr*>(target); unary != nullptr && unary->m_op == TokenKind::Star) {
+    if (const auto* unary = fast_cast<const UnaryExpr*>(target); unary != nullptr && unary->m_op == TokenKind::Star) {
         return lower_expr(target, NO_TYPE);
     }
     fail("assignment to something that is not a place", target->m_span);
@@ -880,7 +890,7 @@ bool Lowerer::writes_through_const(const Expr& place) {
 }
 
 ExprPtr Lowerer::lower_assignment(const BinaryExpr* assign) {
-    if (const auto* id = dynamic_cast<const IdentifierExpr*>(assign->m_lhs);
+    if (const auto* id = fast_cast<const IdentifierExpr*>(assign->m_lhs);
         id != nullptr && !find_local(id->m_identifier) && m_pass0->find_global_from(current_namespace(), id->m_identifier) == nullptr) {
         fail("declaration '" + name_of(id->m_identifier) + " = ...' used as a value", assign->m_span);
     }
@@ -1127,7 +1137,7 @@ const FunctionDeclNode* Lowerer::bound_function(TypeId type, SymbolID name) {
 
 const ResolvedCall* Lowerer::bind_late(const CallExpr* call, const FunctionDeclNode* method, const ExprNode* receiver) {
     const auto& params = method->m_params;
-    const bool spread = !call->m_args.empty() && dynamic_cast<const SpreadExpr*>(call->m_args.back().m_expr) != nullptr;
+    const bool spread = !call->m_args.empty() && fast_cast<const SpreadExpr*>(call->m_args.back().m_expr) != nullptr;
     if (spread || (!params.empty() && params.back().m_pack)) return bind_expanded(call, method, receiver, name_of(method->m_name));
     std::vector<size_t> source_of(params.size(), ResolvedArgument::NO_SOURCE);
     size_t next_positional = 0;
@@ -1171,7 +1181,7 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
     // a constructor call the lowering made itself (a conversion, a list in braces without a type): its owner type is known
     const auto forced = m_call_owner.find(call);
     const bool forced_owner = forced != m_call_owner.end();
-    if (const auto* path = dynamic_cast<const PathExpr*>(call->m_callee); path != nullptr && !forced_owner) {
+    if (const auto* path = fast_cast<const PathExpr*>(call->m_callee); path != nullptr && !forced_owner) {
         size_t index = 0;
         if (const EnumDeclNode* en = variant_path(path, index)) return lower_enum_value(en, index, call->m_args, call->m_span, path, expected);
     }
@@ -1180,7 +1190,7 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
     Steps early_steps;
     if (resolved == nullptr) {
         // `A::default()` where `A` is a type parameter here: a function of the type argument without a receiver.
-        if (const auto* path = dynamic_cast<const PathExpr*>(call->m_callee); path != nullptr && path->m_segments.size() == 2 && path->m_generic_args.empty()) {
+        if (const auto* path = fast_cast<const PathExpr*>(call->m_callee); path != nullptr && path->m_segments.size() == 2 && path->m_generic_args.empty()) {
             if (const auto bound = m_subst.find(path->m_segments[0]); bound != m_subst.end()) {
                 const FunctionDeclNode* function = bound_function(bound->second, path->m_segments[1]);
                 if (function == nullptr) fail("type '" + m_module.m_types.text(bound->second) + "' has no function '" + name_of(path->m_segments[1]) + "' (required through '" + name_of(path->m_segments[0]) + "')", call->m_span);
@@ -1191,9 +1201,9 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
     }
     if (resolved == nullptr) {
         // `value.method(...)` on a value whose type is a type parameter here: bound now that the type argument is known.
-        if (const auto* member = dynamic_cast<const MemberExpr*>(call->m_callee); member != nullptr &&
-            (!m_subst.empty() || dynamic_cast<const IdentifierExpr*>(member->m_object) != nullptr || dynamic_cast<const CallExpr*>(member->m_object) != nullptr ||
-             dynamic_cast<const IndexExpr*>(member->m_object) != nullptr || dynamic_cast<const UnaryExpr*>(member->m_object) != nullptr ||
+        if (const auto* member = fast_cast<const MemberExpr*>(call->m_callee); member != nullptr &&
+            (!m_subst.empty() || fast_cast<const IdentifierExpr*>(member->m_object) != nullptr || fast_cast<const CallExpr*>(member->m_object) != nullptr ||
+             fast_cast<const IndexExpr*>(member->m_object) != nullptr || fast_cast<const UnaryExpr*>(member->m_object) != nullptr ||
              m_prelowered.contains(member->m_object))) {   /* `(*it).key()` too */
             /* also a variable, a call or an index whose type the checker could not name (`s` bound by `var s = it.next()`, `e.key().len()`, `map[k].len()`) */
             ExprPtr object = lower_operand(member->m_object, NO_TYPE, early_steps);
@@ -1258,7 +1268,7 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
         if (kind == ReceiverKind::None) fail("method call of '" + resolved->m_display + "', which has no receiver", call->m_span);
         if (early_receiver != nullptr) steps[0] = std::move(early_steps);
         receiver = early_receiver != nullptr ? std::move(early_receiver) : lower_operand(resolved->m_receiver, NO_TYPE, steps[0]);
-        if (const auto* member = dynamic_cast<const MemberExpr*>(call->m_callee); member != nullptr && member->m_object == resolved->m_receiver) {
+        if (const auto* member = fast_cast<const MemberExpr*>(call->m_callee); member != nullptr && member->m_object == resolved->m_receiver) {
             require_no_pointer(receiver->m_type, member);
         }
         if (ty(receiver->m_type).m_kind == TypeKind::Optional) {
@@ -1318,7 +1328,7 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
         }
         if (owner_params.size() != owner->m_type_params.size()) fail("owner arguments of '" + resolved->m_display + "' do not match the type's parameters", call->m_span);
         for (const SymbolID name : owner_params) generics.insert(name);
-        const auto* path = dynamic_cast<const PathExpr*>(call->m_callee);
+        const auto* path = fast_cast<const PathExpr*>(call->m_callee);
         if (receiver_class.has_value() && receiver_class->m_decl == owner && receiver_class->m_args.size() == owner_params.size()) {
             for (const auto& [name, arg] : std::views::zip(owner_params, receiver_class->m_args)) bindings[name] = arg;
         } else if (const std::optional<ClassView> made = forced_owner ? lookup_class(forced->second.m_type) : std::nullopt;
@@ -1330,7 +1340,7 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
         }
     } else if (generic_fn) {
         // `zero<i32>()`, `kit::twice<i32>()`: the type arguments of the function itself, written at the call
-        if (const auto* path = dynamic_cast<const PathExpr*>(call->m_callee); path != nullptr && !path->m_generic_args.empty() &&
+        if (const auto* path = fast_cast<const PathExpr*>(call->m_callee); path != nullptr && !path->m_generic_args.empty() &&
                                                                               path->m_generic_at + 1 == path->m_segments.size()) {
             if (type_pack_of(callee) != nullptr) fail("the types of '" + resolved->m_display + "' come from its arguments: a function with a type pack takes no type arguments", call->m_span);
             if (path->m_generic_args.size() > callee->m_type_params.size()) {
@@ -1355,7 +1365,7 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
     for (const GenericParam& param : type_params) generics.insert(param.m_name);
     if (generic_intrinsic) {
         // `atomic_load<u32>(p, order)`: the written type arguments bind as they do for a generic function; the rest come from the arguments
-        if (const auto* path = dynamic_cast<const PathExpr*>(call->m_callee); path != nullptr && !path->m_generic_args.empty()) {
+        if (const auto* path = fast_cast<const PathExpr*>(call->m_callee); path != nullptr && !path->m_generic_args.empty()) {
             for (const auto& [param, arg] : std::views::zip(callee->m_type_params, path->m_generic_args)) {
                 if (arg.m_type != nullptr) bindings[param.m_name] = lower_type(arg.m_type);
             }
@@ -1381,7 +1391,7 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
             TypeId expected = NO_TYPE;
             if (c_extra(i)) {
                 // a string literal is passed as its `*const u8`; anything else keeps its own type (promoted below)
-                if (dynamic_cast<const StringLiteralExpr*>(slot.m_value) != nullptr) expected = view(TypeKind::Pointer, true, prim("u8"));
+                if (fast_cast<const StringLiteralExpr*>(slot.m_value) != nullptr) expected = view(TypeKind::Pointer, true, prim("u8"));
             } else if (!unbound) {
                 const ContextScope context(*this, callee);   // the callee's spelling of its types, in the callee's module
                 SubstScope scope(*this, bindings);
@@ -1626,7 +1636,7 @@ ExprPtr Lowerer::lower_struct_literal(const StructLiteralExpr* literal, TypeId e
     const ClassView cls = class_view(type, literal->m_span);
     if (literal->m_type == nullptr && name_of(cls.m_decl->m_name) == "InitList") {
         // a parameter `items: InitList<T>` (`map.update({ ... })`): the braces are the list itself
-        const auto* call = dynamic_cast<const CallExpr*>(literal->m_list);
+        const auto* call = fast_cast<const CallExpr*>(literal->m_list);
         if (call == nullptr || call->m_args.size() != 1) fail("an 'InitList' is a list of values in braces: '{ a, b }', not named fields", literal->m_span);
         return lower_list_items(static_cast<const IntrinsicCallExpr*>(call->m_args.front().m_expr), type);
     }

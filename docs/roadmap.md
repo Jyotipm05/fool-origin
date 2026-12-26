@@ -505,7 +505,13 @@ follow later, since the self-hosted compiler is built on enums and `match`, not 
   (`tests/run/threads`), `spawnBlocking(input, work)` with the `sendable` check (`tests/run/async_blocking`,
   `tests/negative/spawn_blocking`), the Linux reactor (epoll, file I/O through an io_uring, submissions sent once per wait) and
   the kqueue one, each with a wake-up for finished jobs, and `await join(...)` destructured into typed names
-  (`tests/run/async_join_bindings`). Linux is tested under WSL; macOS is checked in CI. Next: sockets and the thread pool.
+  (`tests/run/async_join_bindings`). Linux is tested under WSL; macOS is checked in CI. Then the thread pool (`spawn`,
+  `PoolRuntime`, one reentrant runtime lock, recycled task headers, futex-parked workers; `tests/run/async_pool`), a pool of
+  parked threads for `spawnBlocking`, and TCP sockets (`async:net`, IOCP overlapped calls on Windows, edge-triggered readiness
+  on epoll and kqueue; `tests/run/async_net`), `AsyncMutex` and bounded channels (`tests/run/async_lock`,
+  `tests/run/async_channel`, `tests/run/async_sync_pool`), and the Sendable check for `spawn` with `@unsafe_sendable`
+  (`tests/negative/spawn_sendable`). The lowering now unwraps a narrowed optional in a call through a function pointer and in
+  arithmetic or ordering.
 - **Build speed** (2026-12-26, after an outside benchmark on a generated 40-module program): `--release` compiles each module in
   its own clang run, `-j` at a time, like a debug build (it used to run one clang over all modules in turn, which never inlined
   across them either); the object cache works for release builds too, in `obj/debug`, `obj/release` and `obj/lto` with the flags
@@ -559,8 +565,9 @@ follow later, since the self-hosted compiler is built on enums and `match`, not 
 - **P3** Keep the modules-only rule: `.ixx` interfaces, `.cpp` implementation units, no headers.
 
 ### Performance
-- **P2** Optimization: run LLVM passes (`-O1`/`-O2` exist only at the clang step), then Fool-level passes on MIR (inlining,
-  constant propagation, dead code).
+- **P2** Optimization: run LLVM passes in foolc (today they run only at the clang step: `-O3` for `--release`, plus ThinLTO
+  for `--lto`; the backend already emits SSA form, so clang starts from small IR), then Fool-level passes on MIR (inlining, constant
+  propagation, dead code).
 - **P2** Parallel compilation of modules; the build steps already run in parallel.
 - **P3** Incremental builds beyond the `.flbmi` parse cache: cache type-checked interfaces and generated objects.
 

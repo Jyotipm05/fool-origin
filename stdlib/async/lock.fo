@@ -1,0 +1,61 @@
+// An async-aware mutex (design-async.md 7): `await mutex.lock()` waits without blocking the worker. Waiting tasks queue in FIFO
+// order; unlocking with waiters hands the lock straight to the first one. Safe across threads: the mutex's own state is guarded by
+// a small futex lock (WaitLock), never held while a waker runs.
+
+#import @std:core;
+#import future;
+
+/// A short lock for the state of an async primitive: a 3-state futex (0 free, 1 locked, 2 locked with sleepers). Held only for a
+/// few loads and stores, never across a wake or a poll.
+pub struct WaitLock {
+    pub state: Atomic<u32>;
+
+    pub static fn create() -> WaitLock;
+    pub fn acquire(this &self);
+    pub fn release(this &self);
+}
+
+/// A task waiting for an AsyncMutex: owned by its LockFuture (on the heap, so the future may move), linked into the mutex's queue.
+pub struct LockWaiter {
+    pub waker: Waker;
+    pub has_waker: bool;
+    pub granted: bool;         // the lock was handed to this waiter (it is out of the queue)
+    pub next: *LockWaiter;
+    pub prev: *LockWaiter;
+}
+
+/// A value that tasks take turns with: `await m.lock()` gives a guard; the next waiter gets the lock when the guard goes.
+pub class AsyncMutex<T> {
+    guard: WaitLock;
+    locked: bool;
+    head: *LockWaiter;
+    tail: *LockWaiter;
+    pub data: T;
+
+    pub static fn create(value: T) -> AsyncMutex<T>;
+    /// A future of the lock: awaiting it gives an AsyncGuard. Dropping it while it waits leaves the queue.
+    pub fn lock(this &self) -> LockFuture<T>;
+    /// Lets the lock go: to the first waiter when there is one (it stays locked), otherwise free. The guard calls it.
+    pub fn unlock(this &self);
+}
+
+/// Waits for an AsyncMutex. Dropped after it was granted the lock (but before it gave the guard), it passes the lock on.
+pub class LockFuture<T>: Future<AsyncGuard<T>> {
+    mutex: *AsyncMutex<T>;
+    node: *LockWaiter;         // its place in the queue while it waits; null otherwise
+    ctor of(this &out self, mutex: *AsyncMutex<T>);
+    pub fn poll(this &self, cx: &Context) -> Poll<AsyncGuard<T>>;
+    dtor(this &self);
+}
+
+/// The lock, held: reach the value through it. Unlocks when it goes (or with release).
+pub class AsyncGuard<T> {
+    lock_ref: *AsyncMutex<T>;
+    ctor of(this &out self, lock: *AsyncMutex<T>);
+
+    pub fn get(this &const self) -> &const T;
+    pub fn getMut(this &self) -> &T;
+    /// Unlocks now rather than at the end of the guard's scope.
+    pub fn release(this self);
+    dtor(this &self);
+}

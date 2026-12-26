@@ -112,9 +112,12 @@ struct LinkConfig {
     std::vector<std::string> m_objects;      ///< passed as they are
     std::vector<std::string> m_c_sources;    ///< compiled by clang
     std::vector<std::string> m_args;         ///< passed as they are, last
+    std::string m_linker;                    ///< `linker = "lld"` (the default: used when found) or `"system"` (the platform's linker); "": not set
 
     // 2. Member functions
-    [[nodiscard]] bool empty() const { return m_libs.empty() && m_search.empty() && m_objects.empty() && m_c_sources.empty() && m_args.empty(); }
+    [[nodiscard]] bool empty() const {
+        return m_libs.empty() && m_search.empty() && m_objects.empty() && m_c_sources.empty() && m_args.empty() && m_linker.empty();
+    }
     void append(const LinkConfig& other);
 };
 

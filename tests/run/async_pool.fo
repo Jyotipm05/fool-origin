@@ -1,0 +1,76 @@
+/*
+   Run test: the thread pool (PoolRuntime, spawn). 200 tasks spread over 4 workers, each computing, sleeping and yielding; their
+   results add up exactly; a task spawns from a worker and awaits its children; an endless task is aborted; a detached one is left
+   to the end of blockOn; spawnLocal still runs on the blockOn thread. Five pool rounds, then the same app on the plain runtime
+   (where spawn queues on the one thread).
+*/
+// expect-exit: 0
+
+#import @std:core;
+#import @std:async;
+#import @std:time;
+#import @std:sync;
+
+var HITS: Atomic<i64> = Atomic<i64> { .value = 0 };
+
+async fn work(n: i64) -> i64 {
+    var total: i64 = 0;
+    var i: i64 = 0;
+    while i < 2000 { total = total + (i * n) % 7; i = i + 1; }
+    await sleep(Duration::ms(n % 5));
+    await yieldNow();
+    HITS.fetchAdd(1);
+    return total;
+}
+
+async fn fanout(n: i64) -> i64 {
+    var a = spawn(work(n));        // spawned from a worker
+    var b = spawn(work(n + 1));
+    const x = await a;
+    const y = await b;
+    return x + y;
+}
+
+async fn forever() -> i64 {
+    while true { await sleep(Duration::ms(1)); }
+    return 0;
+}
+
+async fn app() -> i32 {
+    var handles: Vec<JoinHandle<i64>> = {};
+    var i: i64 = 0;
+    while i < 200 { handles.push(spawn(work(i))); i = i + 1; }
+    var sum: i64 = 0;
+    while handles.len() > 0 {
+        sum = sum + await handles.pop();
+    }
+    var expect: i64 = 0;
+    i = 0;
+    while i < 200 {
+        var j: i64 = 0;
+        while j < 2000 { expect = expect + (j * i) % 7; j = j + 1; }
+        i = i + 1;
+    }
+    if sum != expect { return 1; }
+    const f = await spawn(fanout(3));
+    if f <= 0 { return 2; }
+    var stuck = spawn(forever());
+    await sleep(Duration::ms(5));
+    stuck.abort();
+    spawn(work(9));                // detached: still runs (or is cancelled at the end)
+    var local = spawnLocal(work(4));
+    if await local < 0 { return 3; }
+    if HITS.load() < 203 { return 4; }
+    return 0;
+}
+
+fn main() -> i32 {
+    var r = 0;
+    var round = 0;
+    while round < 5 {
+        r = PoolRuntime::create(PoolConfig { .workers = 4 }).blockOn(app());
+        if r != 0 { return r; }
+        round = round + 1;
+    }
+    return blockOn(app());
+}

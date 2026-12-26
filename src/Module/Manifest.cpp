@@ -50,12 +50,16 @@ void LinkConfig::append(const LinkConfig& other) {
     m_objects.insert(m_objects.end(), other.m_objects.begin(), other.m_objects.end());
     m_c_sources.insert(m_c_sources.end(), other.m_c_sources.begin(), other.m_c_sources.end());
     m_args.insert(m_args.end(), other.m_args.begin(), other.m_args.end());
+    if (other.m_linker == "system" || m_linker.empty()) m_linker = other.m_linker;   // across projects: one that needs the system linker gets it
 }
 
 LinkConfig Manifest::link_for(std::string_view os) const {
     LinkConfig config = m_link;
     for (const auto& [name, extra] : m_link_by_os) {
-        if (name == os) config.append(extra);
+        if (name == os) {
+            config.append(extra);
+            if (!extra.m_linker.empty()) config.m_linker = extra.m_linker;   // [link.<os>] overrides [link]
+        }
     }
     return config;
 }
@@ -455,8 +459,14 @@ void read_link_table(Reporter& reporter, const toml::Value& table, const std::st
     string_list(reporter, table, "objects", where, link.m_objects);
     string_list(reporter, table, "c_sources", where, link.m_c_sources);
     string_list(reporter, table, "args", where, link.m_args);
+    const std::string linker_where = where.substr(1, where.size() - 2) + ".linker";
+    if (string_field(reporter, table, "linker", linker_where.c_str(), link.m_linker) && !link.m_linker.empty() && link.m_linker != "lld" &&
+        link.m_linker != "system") {
+        reporter.error(*table.find("linker"), "'" + linker_where + "' must be \"lld\" (the default, used when it is found) or \"system\" (the platform's linker)");
+        link.m_linker.clear();
+    }
     if (!allow_systems) {
-        warn_unknown_keys(reporter, table, {"libs", "search", "objects", "c_sources", "args"}, where);
+        warn_unknown_keys(reporter, table, {"libs", "search", "objects", "c_sources", "args", "linker"}, where);
     }
 }
 
@@ -469,7 +479,7 @@ void read_link(Reporter& reporter, const toml::Value& root, Manifest& manifest) 
     }
     read_link_table(reporter, *link, "[link]", manifest.m_link, true);
     for (const auto& [key, item] : std::views::zip(link->m_keys, link->m_items)) {
-        if (key == "libs" || key == "search" || key == "objects" || key == "c_sources" || key == "args") continue;
+        if (key == "libs" || key == "search" || key == "objects" || key == "c_sources" || key == "args" || key == "linker") continue;
         if (!item.is_table() || !std::ranges::any_of(kOperatingSystems, [&](const char* name) { return key == name; })) {
             reporter.warning(item, "unknown key '" + key + "' in [link] (ignored; a system table is [link.linux], [link.macos], [link.windows] or [link.freebsd])");
             continue;

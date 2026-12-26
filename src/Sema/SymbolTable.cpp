@@ -165,28 +165,28 @@ size_t builtin_ruleset_arity(std::string_view name) {
 
 std::string expression_to_string(const ExprNode* expr) {
     if (expr == nullptr) return "";
-    if (const auto* id = dynamic_cast<const IdentifierExpr*>(expr)) return std::string(text_of(id->m_identifier));
-    if (const auto* path = dynamic_cast<const PathExpr*>(expr)) {
+    if (const auto* id = fast_cast<const IdentifierExpr*>(expr)) return std::string(text_of(id->m_identifier));
+    if (const auto* path = fast_cast<const PathExpr*>(expr)) {
         return join(path->m_segments, "::", [](SymbolID segment) { return std::string(text_of(segment)); });
     }
-    if (const auto* integer = dynamic_cast<const IntegerLiteralExpr*>(expr)) return std::to_string(integer->m_value);
-    if (const auto* real = dynamic_cast<const FloatLiteralExpr*>(expr)) return std::to_string(real->m_value);
-    if (const auto* boolean = dynamic_cast<const BooleanLiteralExpr*>(expr)) return boolean->m_value ? "true" : "false";
-    if (const auto* text = dynamic_cast<const StringLiteralExpr*>(expr)) return std::string(text->m_value);
-    if (dynamic_cast<const NullLiteralExpr*>(expr) != nullptr) return "null";
-    if (const auto* unary = dynamic_cast<const UnaryExpr*>(expr)) return std::string(token_kind_to_str(unary->m_op)) + expression_to_string(unary->m_operand);
-    if (const auto* binary = dynamic_cast<const BinaryExpr*>(expr)) {
+    if (const auto* integer = fast_cast<const IntegerLiteralExpr*>(expr)) return std::to_string(integer->m_value);
+    if (const auto* real = fast_cast<const FloatLiteralExpr*>(expr)) return std::to_string(real->m_value);
+    if (const auto* boolean = fast_cast<const BooleanLiteralExpr*>(expr)) return boolean->m_value ? "true" : "false";
+    if (const auto* text = fast_cast<const StringLiteralExpr*>(expr)) return std::string(text->m_value);
+    if (fast_cast<const NullLiteralExpr*>(expr) != nullptr) return "null";
+    if (const auto* unary = fast_cast<const UnaryExpr*>(expr)) return std::string(token_kind_to_str(unary->m_op)) + expression_to_string(unary->m_operand);
+    if (const auto* binary = fast_cast<const BinaryExpr*>(expr)) {
         return "(" + expression_to_string(binary->m_lhs) + " " + token_kind_to_str(binary->m_op) + " " + expression_to_string(binary->m_rhs) + ")";
     }
-    if (const auto* member = dynamic_cast<const MemberExpr*>(expr)) return expression_to_string(member->m_object) + "." + std::string(text_of(member->m_member));
-    if (const auto* index = dynamic_cast<const IndexExpr*>(expr)) return expression_to_string(index->m_base) + "[" + expression_to_string(index->m_index) + "]";
-    if (const auto* call = dynamic_cast<const CallExpr*>(expr)) {
+    if (const auto* member = fast_cast<const MemberExpr*>(expr)) return expression_to_string(member->m_object) + "." + std::string(text_of(member->m_member));
+    if (const auto* index = fast_cast<const IndexExpr*>(expr)) return expression_to_string(index->m_base) + "[" + expression_to_string(index->m_index) + "]";
+    if (const auto* call = fast_cast<const CallExpr*>(expr)) {
         return expression_to_string(call->m_callee) + "(" + join(call->m_args, ", ", [](const CallArg& arg) {
             return (arg.m_label != INVALID_SYMBOL_ID ? std::string(text_of(arg.m_label)) + ": " : std::string()) + expression_to_string(arg.m_expr);
         }) + ")";
     }
-    if (const auto* cast = dynamic_cast<const CastExpr*>(expr)) return expression_to_string(cast->m_operand) + " as " + type_to_string(cast->m_target);
-    if (const auto* intrinsic = dynamic_cast<const IntrinsicCallExpr*>(expr)) {
+    if (const auto* cast = fast_cast<const CastExpr*>(expr)) return expression_to_string(cast->m_operand) + " as " + type_to_string(cast->m_target);
+    if (const auto* intrinsic = fast_cast<const IntrinsicCallExpr*>(expr)) {
         std::string out = "@" + std::string(text_of(intrinsic->m_name));
         if (intrinsic->m_type != nullptr) out += "<" + type_to_string(intrinsic->m_type) + ">";
         return out + "(" + join(intrinsic->m_args, ", ", [](const ExprNode* arg) { return expression_to_string(arg); }) + ")";
@@ -271,11 +271,11 @@ void assign_file_recursive(const std::vector<DeclNode*>& decls, std::string_view
     for (DeclNode* decl : decls) {
         if (decl == nullptr) continue;
         decl->m_file = file;
-        if (auto* ns = dynamic_cast<NamespaceDeclNode*>(decl)) assign_file_recursive(ns->m_declarations, file);
-        if (auto* cls = dynamic_cast<ClassDeclNode*>(decl)) {
+        if (auto* ns = fast_cast<NamespaceDeclNode*>(decl)) assign_file_recursive(ns->m_declarations, file);
+        if (auto* cls = fast_cast<ClassDeclNode*>(decl)) {
             for (FunctionDeclNode* method : cls->m_methods) method->m_file = file;
         }
-        if (auto* block = dynamic_cast<ConditionalDeclBlock*>(decl)) {
+        if (auto* block = fast_cast<ConditionalDeclBlock*>(decl)) {
             for (const ConditionalDeclBranch& branch : block->m_branches) {
                 assign_file_recursive(branch.m_declarations, file);
             }
@@ -287,15 +287,15 @@ void assign_module_recursive(const std::vector<DeclNode*>& decls, SymbolID modul
     for (DeclNode* decl : decls) {
         if (decl == nullptr) continue;
         decl->m_module = module;
-        if (auto* ns = dynamic_cast<NamespaceDeclNode*>(decl)) assign_module_recursive(ns->m_declarations, module);
-        if (auto* blueprint = dynamic_cast<BlueprintDeclNode*>(decl)) assign_module_recursive(blueprint->m_declarations, module);
-        if (auto* cls = dynamic_cast<ClassDeclNode*>(decl)) {
+        if (auto* ns = fast_cast<NamespaceDeclNode*>(decl)) assign_module_recursive(ns->m_declarations, module);
+        if (auto* blueprint = fast_cast<BlueprintDeclNode*>(decl)) assign_module_recursive(blueprint->m_declarations, module);
+        if (auto* cls = fast_cast<ClassDeclNode*>(decl)) {
             for (FunctionDeclNode* method : cls->m_methods) method->m_module = module;
         }
-        if (auto* iface = dynamic_cast<InterfaceDeclNode*>(decl)) {
+        if (auto* iface = fast_cast<InterfaceDeclNode*>(decl)) {
             for (FunctionDeclNode* method : iface->m_methods) method->m_module = module;
         }
-        if (auto* block = dynamic_cast<ConditionalDeclBlock*>(decl)) {
+        if (auto* block = fast_cast<ConditionalDeclBlock*>(decl)) {
             for (const ConditionalDeclBranch& branch : block->m_branches) assign_module_recursive(branch.m_declarations, module);
         }
     }
@@ -358,7 +358,7 @@ void SymbolTablePass0::validate_attributes(const DeclNode* decl) {
                 m_diag.error(attr.m_span, "@extern requires an ABI name, e.g. @extern(\"C\")");
             }
         } else if (name == "serialize") {
-            if (dynamic_cast<const ClassDeclNode*>(decl) == nullptr && dynamic_cast<const EnumDeclNode*>(decl) == nullptr) {
+            if (fast_cast<const ClassDeclNode*>(decl) == nullptr && fast_cast<const EnumDeclNode*>(decl) == nullptr) {
                 m_diag.error(attr.m_span, "$serialize applies to classes, structs and enums");
             }
             for (const AttributeArg& arg : attr.m_args) {
@@ -370,15 +370,19 @@ void SymbolTablePass0::validate_attributes(const DeclNode* decl) {
             }
         } else if (name == "pinned") {
             // `@pinned class S { ... }`: a value of S stays where it was built (it points into itself)
-            if (dynamic_cast<const ClassDeclNode*>(decl) == nullptr) m_diag.error(attr.m_span, "'@pinned' applies to classes and structs");
+            if (fast_cast<const ClassDeclNode*>(decl) == nullptr) m_diag.error(attr.m_span, "'@pinned' applies to classes and structs");
             if (!attr.m_args.empty()) m_diag.error(attr.m_span, "'@pinned' takes no arguments");
         } else if (name == "no_copy") {
             // `@no_copy struct Handle { ... }`: a value of Handle is moved, never copied, though it has no destructor
-            if (dynamic_cast<const ClassDeclNode*>(decl) == nullptr) m_diag.error(attr.m_span, "'@no_copy' applies to classes and structs");
+            if (fast_cast<const ClassDeclNode*>(decl) == nullptr) m_diag.error(attr.m_span, "'@no_copy' applies to classes and structs");
             if (!attr.m_args.empty()) m_diag.error(attr.m_span, "'@no_copy' takes no arguments");
+        } else if (name == "unsafe_sendable") {
+            // `@unsafe_sendable class Handle { ... }`: the programmer vouches that a Handle (and a `*Handle`) may move to another thread
+            if (fast_cast<const ClassDeclNode*>(decl) == nullptr) m_diag.error(attr.m_span, "'@unsafe_sendable' applies to classes and structs");
+            if (!attr.m_args.empty()) m_diag.error(attr.m_span, "'@unsafe_sendable' takes no arguments");
         } else if (name != "inline" && name != "align_as") {
             m_diag.error(attr.m_span, "unknown attribute '@" + std::string(name) +
-                                      "' (expected target, extern, inline, align_as, pinned or no_copy)");
+                                      "' (expected target, extern, inline, align_as, pinned, no_copy or unsafe_sendable)");
         }
     }
 }
@@ -457,7 +461,7 @@ void SymbolTablePass0::resolve_inherited_receivers() {
                 }
             } else if (blueprint != nullptr) {
                 for (const DeclNode* member : blueprint->m_declarations) {
-                    const auto* member_fn = dynamic_cast<const FunctionDeclNode*>(member);
+                    const auto* member_fn = fast_cast<const FunctionDeclNode*>(member);
                     if (member_fn != nullptr && member_fn->m_name == fn->m_name) { declared = member_fn; break; }
                 }
             }
@@ -474,7 +478,7 @@ void SymbolTablePass0::collect_one(DeclNode* decl, SymbolID section) {
 
     validate_attributes(decl);
 
-    if (auto* block = dynamic_cast<ConditionalDeclBlock*>(decl)) {
+    if (auto* block = fast_cast<ConditionalDeclBlock*>(decl)) {
         if (!evaluate_target_attributes(block)) {
             ++m_pruned_count;
             return;
@@ -497,7 +501,7 @@ void SymbolTablePass0::collect_one(DeclNode* decl, SymbolID section) {
         ++m_pruned_count;
         return;
     }
-    if (auto* ns = dynamic_cast<NamespaceDeclNode*>(decl)) {
+    if (auto* ns = fast_cast<NamespaceDeclNode*>(decl)) {
         // A namespace is only a scope: its functions and constants join the module under `ns::name`.
         m_namespaces.insert(qualify(ns->m_namespace, ns->m_name));
         for (DeclNode* child : ns->m_declarations) collect_one(child, INVALID_SYMBOL_ID);
@@ -508,11 +512,12 @@ void SymbolTablePass0::collect_one(DeclNode* decl, SymbolID section) {
 }
 
 void SymbolTablePass0::register_declaration(DeclNode* decl) {
+    ++s_generation;   // the lookups through views may answer differently now
     auto redefinition = [&](const char* what, SymbolID name) {
         m_diag.error(decl->m_span, std::string("redefinition of ") + what + " '" + std::string(text_of(name)) + "'");
     };
 
-    if (auto* fn = dynamic_cast<FunctionDeclNode*>(decl)) {
+    if (auto* fn = fast_cast<FunctionDeclNode*>(decl)) {
         const SymbolID key = fn->m_owner != INVALID_SYMBOL_ID ? fn->m_name : qualify(fn->m_namespace, fn->m_name);
         if (fn->m_is_pub) m_pub_functions.emplace(fn->m_owner, key);
         if (fn->m_is_pkg) m_pkg_functions.emplace(fn->m_owner, key);
@@ -520,32 +525,32 @@ void SymbolTablePass0::register_declaration(DeclNode* decl) {
         if (fn->m_owner != INVALID_SYMBOL_ID) m_methods[fn->m_owner].push_back(fn);
         else m_functions[key].push_back(fn);
         if (fn->m_is_constx && fn->m_owner == INVALID_SYMBOL_ID) m_const_functions.emplace(key, fn);   // calls in the constant expressions that follow may run it
-    } else if (auto* cls = dynamic_cast<ClassDeclNode*>(decl)) {
+    } else if (auto* cls = fast_cast<ClassDeclNode*>(decl)) {
         if (!m_classes.emplace(cls->m_name, cls).second) redefinition(cls->m_is_struct ? "struct" : "class", cls->m_name);
         for (VarDeclNode* member : cls->m_statics) register_declaration(member);   // `Class::name`, like a variable of a namespace `Class`
-    } else if (auto* interface = dynamic_cast<InterfaceDeclNode*>(decl)) {
+    } else if (auto* interface = fast_cast<InterfaceDeclNode*>(decl)) {
         if (!m_interfaces.emplace(interface->m_name, interface).second) redefinition("interface", interface->m_name);
-    } else if (auto* ruleset = dynamic_cast<RulesetDeclNode*>(decl)) {
+    } else if (auto* ruleset = fast_cast<RulesetDeclNode*>(decl)) {
         if (!m_rulesets.emplace(ruleset->m_name, ruleset).second) redefinition("ruleset", ruleset->m_name);
-    } else if (auto* blueprint = dynamic_cast<BlueprintDeclNode*>(decl)) {
+    } else if (auto* blueprint = fast_cast<BlueprintDeclNode*>(decl)) {
         if (!m_blueprints.emplace(blueprint->m_name, blueprint).second) redefinition("blueprint", blueprint->m_name);
-    } else if (auto* en = dynamic_cast<EnumDeclNode*>(decl)) {
+    } else if (auto* en = fast_cast<EnumDeclNode*>(decl)) {
         if (!m_enums.emplace(en->m_name, en).second) redefinition("enum", en->m_name);
-    } else if (auto* alias = dynamic_cast<TypeAliasDeclNode*>(decl)) {
+    } else if (auto* alias = fast_cast<TypeAliasDeclNode*>(decl)) {
         if (alias->m_namespace != INVALID_SYMBOL_ID) {
             m_diag.error(alias->m_span, "'type' is written at the top level of a file for now, not inside a namespace");
         } else if (!m_type_aliases.try_emplace(alias->m_name, alias).second) {
             m_diag.error(alias->m_span, "the type alias '" + std::string(text_of(alias->m_name)) + "' is declared twice");
         }
-    } else if (auto* use_decl = dynamic_cast<UseDeclNode*>(decl)) {
+    } else if (auto* use_decl = fast_cast<UseDeclNode*>(decl)) {
         if (use_decl->m_namespace != INVALID_SYMBOL_ID) {
             m_diag.error(use_decl->m_span, "'use' is written at the top level of a file for now, not inside a namespace");
         } else {
             m_use_decls.push_back(use_decl);
         }
-    } else if (auto* import_decl = dynamic_cast<ImportDeclNode*>(decl)) {
+    } else if (auto* import_decl = fast_cast<ImportDeclNode*>(decl)) {
         m_import_decls.push_back(import_decl);
-    } else if (auto* var = dynamic_cast<VarDeclNode*>(decl)) {
+    } else if (auto* var = fast_cast<VarDeclNode*>(decl)) {
         const SymbolID key = qualify(var->m_namespace, var->m_name);
         if (var->m_is_pub) m_pub_globals.insert(key);
         if (var->m_is_pkg) m_pkg_globals.insert(key);
@@ -668,6 +673,7 @@ void SymbolTablePass0::add_import(const ImportDeclNode* decl, SymbolID module, c
         }
     }
     imp.m_is_pub = decl->m_is_pub;
+    ++s_generation;
     m_imports.push_back(imp);
     m_views.push_back(imp);
     if (imp.m_is_pub) m_exports.push_back(imp);
@@ -960,15 +966,49 @@ FunctionDeclNode* SymbolTablePass0::find_method(SymbolID owner, SymbolID name) c
     return nullptr;
 }
 
-#define FOOL_FIND_IN_VIEWS(MAP, NAME)                                                  \
-    for (const ImportedModule& imp : m_views) {                                         \
-        if (imp.m_table == nullptr) continue;                                           \
-        auto imp_it = imp.m_table->MAP.find(imp.original_of(NAME));                    \
-        if (imp_it != imp.m_table->MAP.end() && imp.admits(imp.original_of(NAME), imp_it->second)) return imp_it->second; \
+const void* const* SymbolTablePass0::view_cache_find(std::uint32_t kind, SymbolID name) const {
+    if (m_view_cache_views != m_views.size() || m_view_cache_generation != s_generation) {
+        m_view_cache.clear();
+        m_view_cache_views = m_views.size();
+        m_view_cache_generation = s_generation;
+        return nullptr;
     }
+    const auto found = m_view_cache.find((static_cast<std::uint64_t>(kind) << 32) | name);
+    return found == m_view_cache.end() ? nullptr : &found->second;
+}
+
+void SymbolTablePass0::view_cache_store(std::uint32_t kind, SymbolID name, const void* answer) const {
+    m_view_cache.emplace((static_cast<std::uint64_t>(kind) << 32) | name, answer);
+}
+
+template <class Map>
+typename Map::mapped_type SymbolTablePass0::find_in_views(Map SymbolTablePass0::* map, std::uint32_t kind, SymbolID name) const {
+    using Decl = typename Map::mapped_type;
+    if (const void* const* cached = view_cache_find(kind, name)) return static_cast<Decl>(const_cast<void*>(*cached));
+    Decl answer = nullptr;
+    for (const ImportedModule& imp : m_views) {
+        if (imp.m_table == nullptr) continue;
+        const SymbolID original = imp.original_of(name);
+        const Map& found_in = imp.m_table->*map;
+        const auto imp_it = found_in.find(original);
+        if (imp_it != found_in.end() && imp.admits(original, imp_it->second)) {
+            answer = imp_it->second;
+            break;
+        }
+    }
+    view_cache_store(kind, name, answer);
+    return answer;
+}
 
 const SymbolTablePass0* SymbolTablePass0::table_of(SymbolID module) const {
     if (module == INVALID_SYMBOL_ID || module == m_own_module) return this;
+    if (const void* const* cached = view_cache_find(7, module)) return static_cast<const SymbolTablePass0*>(*cached);
+    const SymbolTablePass0* const found = table_of_uncached(module);
+    view_cache_store(7, module, found);
+    return found;
+}
+
+const SymbolTablePass0* SymbolTablePass0::table_of_uncached(SymbolID module) const {
     std::vector<const SymbolTablePass0*> pending{this};
     std::set<const SymbolTablePass0*> seen{this};
     while (!pending.empty()) {
@@ -1007,8 +1047,7 @@ EnumDeclNode* SymbolTablePass0::find_enum(SymbolID name, SymbolID module) const 
 TypeAliasDeclNode* SymbolTablePass0::find_type_alias(SymbolID name) const {
     auto it = m_type_aliases.find(name);
     if (it != m_type_aliases.end()) return it->second;
-    FOOL_FIND_IN_VIEWS(m_type_aliases, name)
-    return nullptr;
+    return find_in_views(&SymbolTablePass0::m_type_aliases, 1, name);
 }
 
 const TypeAliasDeclNode* SymbolTablePass0::alias_named_by(const TypeNode* type) const {
@@ -1145,7 +1184,7 @@ void SymbolTablePass0::resolve_type_paths() const {
         for (PathExpr* expr : file->m_expr_paths) resolve_expr_path(expr);
     }
     for (DeclNode* decl : m_active_decls) {
-        if (auto* cls = dynamic_cast<ClassDeclNode*>(decl)) sort_class_header(cls);
+        if (auto* cls = fast_cast<ClassDeclNode*>(decl)) sort_class_header(cls);
     }
 }
 
@@ -1177,22 +1216,19 @@ void SymbolTablePass0::sort_class_header(ClassDeclNode* cls) const {
 ClassDeclNode* SymbolTablePass0::find_class(SymbolID name) const {
     auto it = m_classes.find(name);
     if (it != m_classes.end()) return it->second;
-    FOOL_FIND_IN_VIEWS(m_classes, name)
-    return nullptr;
+    return find_in_views(&SymbolTablePass0::m_classes, 2, name);
 }
 
 InterfaceDeclNode* SymbolTablePass0::find_interface(SymbolID name) const {
     auto it = m_interfaces.find(name);
     if (it != m_interfaces.end()) return it->second;
-    FOOL_FIND_IN_VIEWS(m_interfaces, name)
-    return nullptr;
+    return find_in_views(&SymbolTablePass0::m_interfaces, 3, name);
 }
 
 RulesetDeclNode* SymbolTablePass0::find_ruleset(SymbolID name) const {
     auto it = m_rulesets.find(name);
     if (it != m_rulesets.end()) return it->second;
-    FOOL_FIND_IN_VIEWS(m_rulesets, name)
-    return nullptr;
+    return find_in_views(&SymbolTablePass0::m_rulesets, 4, name);
 }
 
 VarDeclNode* SymbolTablePass0::find_global(SymbolID name) const {
@@ -1211,18 +1247,15 @@ VarDeclNode* SymbolTablePass0::find_global(SymbolID name) const {
 BlueprintDeclNode* SymbolTablePass0::find_blueprint(SymbolID name) const {
     auto it = m_blueprints.find(name);
     if (it != m_blueprints.end()) return it->second;
-    FOOL_FIND_IN_VIEWS(m_blueprints, name)
-    return nullptr;
+    return find_in_views(&SymbolTablePass0::m_blueprints, 5, name);
 }
 
 EnumDeclNode* SymbolTablePass0::find_enum(SymbolID name) const {
     auto it = m_enums.find(name);
     if (it != m_enums.end()) return it->second;
-    FOOL_FIND_IN_VIEWS(m_enums, name)
-    return nullptr;
+    return find_in_views(&SymbolTablePass0::m_enums, 6, name);
 }
 
-#undef FOOL_FIND_IN_VIEWS
 
 bool SymbolTablePass0::is_known_global(SymbolID name) const {
     auto known_locally = [](const SymbolTablePass0& t, SymbolID key) {
@@ -1352,7 +1385,7 @@ bool SymbolTablePass0::marked_by_twin(const DeclNode* decl, const Marks marks) c
     auto twin = [&](const SymbolTablePass0& table) {
         const auto& functions = marks == Marks::Pub ? table.m_pub_functions : marks == Marks::Pkg ? table.m_pkg_functions : table.m_mod_functions;
         const auto& globals = marks == Marks::Pub ? table.m_pub_globals : marks == Marks::Pkg ? table.m_pkg_globals : table.m_mod_globals;
-        if (const auto* fn = dynamic_cast<const FunctionDeclNode*>(decl)) {
+        if (const auto* fn = fast_cast<const FunctionDeclNode*>(decl)) {
             // Only functions registered in the table have twins: a method written inside a class body stands alone.
             const SymbolID key = fn->m_owner != INVALID_SYMBOL_ID ? fn->m_name : qualify(fn->m_namespace, fn->m_name);
             const auto& group = fn->m_owner != INVALID_SYMBOL_ID ? table.m_methods : table.m_functions;
@@ -1360,7 +1393,7 @@ bool SymbolTablePass0::marked_by_twin(const DeclNode* decl, const Marks marks) c
             if (found == group.end() || !std::ranges::contains(found->second, fn)) return false;
             return functions.contains({fn->m_owner, key});
         }
-        if (const auto* var = dynamic_cast<const VarDeclNode*>(decl)) return globals.contains(qualify(var->m_namespace, var->m_name));
+        if (const auto* var = fast_cast<const VarDeclNode*>(decl)) return globals.contains(qualify(var->m_namespace, var->m_name));
         return false;
     };
     if (twin(*this)) return true;

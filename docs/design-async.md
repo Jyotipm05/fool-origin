@@ -13,7 +13,23 @@ eventfd, an `EVFILT_USER` event); the input moves in and the function captures n
 `Sendable` ruleset exists).
 The local runtime keeps a queue of woken tasks, so a round polls only those (a waker adds its task once), and its timers sorted by
 deadline, so the nearest is the first and the expired ones are a prefix.
-Not yet: sockets, the thread pool (`spawn`), and the `Sendable` / `Shareable` rulesets.
+The thread pool followed: `spawn(f)` queues a task for worker threads (`PoolRuntime::create(PoolConfig { .workers = n })
+.blockOn(f)` sizes them; a plain `blockOn` starts one worker per logical processor at the first `spawn`). Pool and local tasks
+share one reentrant runtime lock, which costs nothing while no pool runs; a task woken while a worker polls it is queued again
+when that poll ends, never twice, and task headers are recycled rather than freed while the pool runs, so a late waker never
+reaches freed memory. Idle workers sleep on a futex word; the thread of `blockOn` keeps the timers and the reactor, and is woken
+there when a pool task finishes or a timer is added. `spawnBlocking` jobs now run on a pool of parked threads (up to 64).
+TCP sockets (`async:net`: `TcpListener::bind`, `accept`, `TcpStream::connect`, `read`, `write`, `writeAll`, `parseAddr`) are
+overlapped operations on the completion port on Windows (`AcceptEx`, `ConnectEx`, completions skipped when a call finishes at
+once) and readiness-driven on Linux and macOS: each socket is registered once, edge-triggered, and an operation that would
+block waits in its socket's read or write slot until the reactor retries it.
+`AsyncMutex<T>` (`await m.lock()` gives a guard; waiters are served in order, the lock handed straight to the next) and bounded
+channels (`channel<T>(n)` gives a `Sender<T>` that can be cloned and a `Receiver<T>`; `send` waits while full and gives false once
+the receiver is gone, `recv` gives null once every sender is gone) work across workers; neither wakes a task while it holds its
+own lock. `spawn` checks that the task's frame is Sendable (the `sendable` check): no raw pointer in its arguments or in a local
+it declares, directly or in a field of a class, unless the class pointed at is marked `@unsafe_sendable`; standard-library
+classes are trusted except `Rc`, `Weak`, `MutexGuard` and `Scope`.
+Not yet: work stealing, UDP and name lookup, and the `Shareable` ruleset.
 Workarounds for the checks described here are collected in [workarounds.md](workarounds.md).
 
 ## 1. Goals

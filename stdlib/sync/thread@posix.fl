@@ -13,6 +13,30 @@ fn c_pthread_join(thread: u64, result: *u8) -> i32;
 @extern("C", link_name = "pthread_detach")
 fn c_pthread_detach(thread: u64) -> i32;
 
+@target(os = "posix")
+@extern("C", link_name = "pthread_self")
+fn c_pthread_self() -> u64;
+
+@target(os = "posix")
+@extern("C", link_name = "sysconf")
+fn c_sysconf(name: i32) -> i64;
+
+// _SC_NPROCESSORS_ONLN
+@target(os = "linux")
+const SC_NPROCESSORS_ONLN: i32 = 84;
+@target(os = "darwin")
+const SC_NPROCESSORS_ONLN: i32 = 58;
+@target(os = "freebsd")
+const SC_NPROCESSORS_ONLN: i32 = 58;
+
+fn currentThreadId() -> u64 { return c_pthread_self(); }
+
+fn availableParallelism() -> u32 {
+    const count = c_sysconf(SC_NPROCESSORS_ONLN);
+    if count < 1 { return 1; }
+    return count as u32;
+}
+
 // void *(*)(void *)
 fn thread_main(start: *u8) -> *u8 {
     run_start(@reinterpret_cast<*ThreadStart>(start));

@@ -5,17 +5,11 @@ source_filename = "optionals"
 
 define { i1, i32 } @"optionals.some"(i32 %p0) {
 entry:
-  %l0 = alloca i32
-  %l1 = alloca { i1, i32 }
-  store i32 %p0, ptr %l0
   br label %bb0
 bb0:
-  %t0 = load i32, ptr %l0
-  %t1 = insertvalue { i1, i32 } undef, i1 true, 0
-  %t2 = insertvalue { i1, i32 } %t1, i32 %t0, 1
-  store { i1, i32 } %t2, ptr %l1
-  %t3 = load { i1, i32 }, ptr %l1
-  ret { i1, i32 } %t3
+  %t0 = insertvalue { i1, i32 } undef, i1 true, 0
+  %t1 = insertvalue { i1, i32 } %t0, i32 %p0, 1
+  ret { i1, i32 } %t1
 }
 
 define { i1, i32 } @"optionals.none"() {
@@ -27,83 +21,51 @@ bb0:
 
 define i32 @"optionals.or_default"({ i1, i32 } %p0, i32 %p1) {
 entry:
-  %l0 = alloca { i1, i32 }
-  %l1 = alloca i32
-  %l2 = alloca i1
-  %l3 = alloca i32
-  store { i1, i32 } %p0, ptr %l0
-  store i32 %p1, ptr %l1
   br label %bb0
 bb0:
-  %t0 = load { i1, i32 }, ptr %l0
-  %t1 = extractvalue { i1, i32 } %t0, 0
-  store i1 %t1, ptr %l2
-  %t2 = load i1, ptr %l2
-  br i1 %t2, label %bb1, label %bb2
+  %t0 = extractvalue { i1, i32 } %p0, 0
+  br i1 %t0, label %bb1, label %bb2
 bb1:
-  %t3 = load { i1, i32 }, ptr %l0
-  %t4 = extractvalue { i1, i32 } %t3, 1
-  store i32 %t4, ptr %l3
-  %t5 = load i32, ptr %l3
-  ret i32 %t5
+  %t1 = extractvalue { i1, i32 } %p0, 1
+  ret i32 %t1
 bb2:
-  %t6 = load i32, ptr %l1
-  ret i32 %t6
+  ret i32 %p1
 }
 
 define i1 @"optionals.is_empty"({ i1, double } %p0) {
 entry:
-  %l0 = alloca { i1, double }
-  %l1 = alloca i1
-  store { i1, double } %p0, ptr %l0
   br label %bb0
 bb0:
-  %t0 = load { i1, double }, ptr %l0
-  %t1 = extractvalue { i1, double } %t0, 0
-  %t2 = xor i1 %t1, true
-  store i1 %t2, ptr %l1
-  %t3 = load i1, ptr %l1
-  ret i1 %t3
+  %t0 = extractvalue { i1, double } %p0, 0
+  %t1 = xor i1 %t0, true
+  ret i1 %t1
 }
 
 define i32 @"optionals.read_or"(ptr %p0, i32 %p1) {
 entry:
-  %l0 = alloca ptr
-  %l1 = alloca i32
-  %l2 = alloca i1
   %l3 = alloca ptr
-  store ptr %p0, ptr %l0
-  store i32 %p1, ptr %l1
   br label %bb0
 bb0:
-  %t0 = load ptr, ptr %l0
-  %t1 = icmp eq ptr %t0, null
-  store i1 %t1, ptr %l2
-  %t2 = load i1, ptr %l2
-  br i1 %t2, label %bb1, label %bb2
+  %t0 = icmp eq ptr %p0, null
+  br i1 %t0, label %bb1, label %bb2
 bb1:
-  %t3 = load i32, ptr %l1
-  ret i32 %t3
+  ret i32 %p1
 bb2:
-  %t4 = load ptr, ptr %l0
-  store ptr %t4, ptr %l3
-  %t5 = load ptr, ptr %l3
-  %t6 = load i32, ptr %t5
-  ret i32 %t6
+  store ptr %p0, ptr %l3
+  %t1 = load ptr, ptr %l3
+  %t2 = load i32, ptr %t1
+  ret i32 %t2
 }
 
 define i1 @"optionals.height"(%"optionals.Settings" %p0) {
 entry:
   %l0 = alloca %"optionals.Settings"
-  %l1 = alloca i1
   store %"optionals.Settings" %p0, ptr %l0
   br label %bb0
 bb0:
   %t0 = getelementptr %"optionals.Settings", ptr %l0, i32 0, i32 1
   %t1 = load { i1, i32 }, ptr %t0
   %t2 = extractvalue { i1, i32 } %t1, 0
-  store i1 %t2, ptr %l1
-  %t3 = load i1, ptr %l1
-  ret i1 %t3
+  ret i1 %t2
 }
 
