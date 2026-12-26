@@ -38,8 +38,11 @@ impl IoOp {
             }
         }
         if !(*state).done {
+            const had = (*state).has_waker;
+            const old = (*state).waker;
             (*state).waker = cx.waker.clone();
             (*state).has_waker = true;
+            if had { old.release(); }
             unlockRuntime();
             return Poll::Pending;
         }

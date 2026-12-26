@@ -4,6 +4,8 @@
 #import interfaces;
 #import iter;
 #import panic;
+#import sort;
+#import span;
 
 impl Vec<T, A> {
     ctor create() {
@@ -177,6 +179,82 @@ impl Vec<T, A> {
         self.truncate(0);
         if (self.capacity != 0 && @size_of<T>() != 0) {
             self.alloc.deallocate(@reinterpret_cast<*u8>(self.data), self.capacity * @size_of<T>(), @align_of<T>());
+        }
+    }
+}
+
+impl Vec<T, A> {
+    fn asSpan() -> Span<T> {
+        return Span<T>::fromParts(self.data, self.length);
+    }
+
+    fn sort() {
+        var order = NaturalOrder<T> {};
+        sortWith(self.data, self.length, &order);
+    }
+
+    fn sortBy(before: fn(&const T, &const T) -> bool) {
+        var order = FnOrder<T> { .before = before };
+        sortWith(self.data, self.length, &order);
+    }
+
+    fn stableSort() {
+        var order = NaturalOrder<T> {};
+        stableSortWith(self.data, self.length, &order, &self.alloc);
+    }
+
+    fn stableSortBy(before: fn(&const T, &const T) -> bool) {
+        var order = FnOrder<T> { .before = before };
+        stableSortWith(self.data, self.length, &order, &self.alloc);
+    }
+
+    fn isSorted() -> bool {
+        var order = NaturalOrder<T> {};
+        return isSortedWith(self.data, self.length, &order);
+    }
+
+    fn binarySearch(key: &const T) -> usize? {
+        var order = NaturalOrder<T> {};
+        var at: usize = lowerBoundWith(self.data, self.length, key, &order);
+        if (at < self.length && !order.less(key, &self.data[at])) {
+            return at;
+        }
+        return null;
+    }
+
+    fn lowerBound(key: &const T) -> usize {
+        var order = NaturalOrder<T> {};
+        return lowerBoundWith(self.data, self.length, key, &order);
+    }
+
+    fn upperBound(key: &const T) -> usize {
+        var order = NaturalOrder<T> {};
+        return upperBoundWith(self.data, self.length, key, &order);
+    }
+
+    fn swap(a: usize, b: usize) {
+        if (a >= self.length || b >= self.length) {
+            Panic::abort("Vec::swap: index out of bounds");
+        }
+        if (a != b) {
+            var held = @ptr_read(&self.data[a]);
+            @ptr_write(&self.data[a], @ptr_read(&self.data[b]));
+            @ptr_write(&self.data[b], held);
+        }
+    }
+
+    fn reverse() {
+        if (self.length < 2) {
+            return;
+        }
+        var i: usize = 0;
+        var j: usize = self.length - 1;
+        while (i < j) {
+            var held = @ptr_read(&self.data[i]);
+            @ptr_write(&self.data[i], @ptr_read(&self.data[j]));
+            @ptr_write(&self.data[j], held);
+            i = i + 1;
+            j = j - 1;
         }
     }
 }

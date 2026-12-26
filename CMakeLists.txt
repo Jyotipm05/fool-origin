@@ -118,6 +118,15 @@ endif()
 
 # The compiler runs on a thread of its own with a large stack (fool::platform::run_with_stack in src/Common/Platform.cpp), not on
 # the main thread, whose stack is 1 MiB on Windows and set by `ulimit -s` elsewhere.
+if (WIN32)
+    # UTF-8 as the process code page (src/foolc.manifest): paths and arguments with non-ASCII characters
+    if (MSVC)
+        target_sources(foolc PRIVATE src/foolc.manifest)
+    else()
+        target_link_options(foolc PRIVATE "LINKER:/MANIFEST:EMBED" "LINKER:/MANIFESTINPUT:${CMAKE_SOURCE_DIR}/src/foolc.manifest")
+    endif()
+    set_property(TARGET foolc APPEND PROPERTY LINK_DEPENDS "${CMAKE_SOURCE_DIR}/src/foolc.manifest")
+endif()
 if (NOT WIN32)
     find_package(Threads REQUIRED)
     target_link_libraries(foolc PRIVATE Threads::Threads)

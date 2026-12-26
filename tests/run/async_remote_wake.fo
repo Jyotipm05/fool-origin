@@ -1,0 +1,114 @@
+/*
+   Run test: wakes from a plain thread while no pool runs. The future of blockOn, and a local task, wait for a thread that wakes
+   them 30 ms later while a 5 s timer is pending: each wake ends the runtime's wait at once (it is not lost until the timer fires).
+   Then 300 short tasks each hand a clone of their waker to the thread and finish; the thread wakes and drops each clone a little
+   later, after the task (and its handle) is gone: the header must outlive the clone.
+*/
+// expect-exit: 0
+
+#import @std:core;
+#import @std:async;
+#import @std:time;
+#import @std:sync:thread;
+
+var HANDOFF: Atomic<u32> = Atomic<u32> { .value = 0 };   // 1: a waker waits in SLOT for the thread
+var FIRED: Atomic<u32> = Atomic<u32> { .value = 0 };     // the thread has woken the latest one
+var SLOT: Waker = Waker { .data = 0 as *u8, .vtable = 0 as *WakerVTable };
+var LATE_WAKES: Atomic<u32> = Atomic<u32> { .value = 0 };
+
+// Ready once the thread fired; the first poll hands a clone of its waker to the thread.
+class Remote: Future<bool> {
+    pub given: bool;
+    pub ctor make(this &out self) { self.given = false; }
+    pub fn poll(this &self, cx: &Context) -> Poll<bool> {
+        if FIRED.load(MemoryOrder::Acquire) == 1 { return Poll::Ready(true); }
+        if !self.given {
+            SLOT = cx.waker.clone();
+            HANDOFF.store(1, MemoryOrder::Release);
+            self.given = true;
+        }
+        return Poll::Pending;
+    }
+}
+
+// Hands a clone to the thread, then finishes on its next poll (it wakes itself): the clone outlives the task.
+class Hand: Future<bool> {
+    pub given: bool;
+    pub ctor make(this &out self) { self.given = false; }
+    pub fn poll(this &self, cx: &Context) -> Poll<bool> {
+        if self.given { return Poll::Ready(true); }
+        if HANDOFF.load(MemoryOrder::Acquire) != 0 {   // the thread has not taken the last one yet
+            cx.waker.wake();
+            return Poll::Pending;
+        }
+        SLOT = cx.waker.clone();
+        HANDOFF.store(1, MemoryOrder::Release);
+        self.given = true;
+        cx.waker.wake();
+        return Poll::Pending;
+    }
+}
+
+// The thread: two timed wakes (30 ms after the hand-off), then 300 late ones.
+fn waker_thread(arg: *u8) {
+    var round = 0;
+    while round < 2 {
+        while HANDOFF.load(MemoryOrder::Acquire) == 0 { sleepThread(Duration::us(200)); }
+        const w = SLOT;
+        sleepThread(Duration::ms(30));
+        FIRED.store(1, MemoryOrder::Release);
+        HANDOFF.store(0, MemoryOrder::Release);
+        w.wake();
+        w.release();
+        round = round + 1;
+    }
+    var n = 0;
+    while n < 300 {
+        while HANDOFF.load(MemoryOrder::Acquire) == 0 { sleepThread(Duration::us(50)); }
+        const w = SLOT;
+        HANDOFF.store(0, MemoryOrder::Release);
+        var spin = 0;
+        while spin < (n % 7) * 2000 { spin = spin + 1; }   // a little later, often after the task is gone
+        w.wake();
+        w.release();
+        LATE_WAKES.fetchAdd(1, MemoryOrder::Relaxed);
+        n = n + 1;
+    }
+}
+
+async fn far() -> i32 {
+    await sleep(Duration::secs(5));
+    return 1;
+}
+
+async fn remote_task() -> bool { return await Remote::make(); }
+
+async fn hand_task() -> bool { return await Hand::make(); }
+
+async fn app() -> i32 {
+    var keep = spawnLocal(far());   // a pending timer: the runtime waits up to 5 s unless a wake ends the wait
+    var start = Instant::now();
+    if !await Remote::make() { return 1; }                       // the future of blockOn, woken by the thread
+    if (Instant::now() - start).asMillis() > 2000 { return 2; }
+    FIRED.store(0, MemoryOrder::Release);
+    start = Instant::now();
+    if !await spawnLocal(remote_task()) { return 3; }            // a local task, woken by the thread
+    if (Instant::now() - start).asMillis() > 2000 { return 4; }
+    keep.abort();
+    var i = 0;
+    while i < 300 {
+        if !await spawnLocal(hand_task()) { return 5; }          // the handle goes at the end of the round: the task is released
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn main() -> i32 {
+    var t = Thread::start(waker_thread, 0 as *u8);
+    if !t.isStarted() { return 10; }
+    const r = blockOn(app());
+    t.join();
+    if r != 0 { return r; }
+    if LATE_WAKES.load(MemoryOrder::Relaxed) != 300 { return 6; }
+    return 0;
+}

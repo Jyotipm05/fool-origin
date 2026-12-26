@@ -1,21 +1,79 @@
 #import @std:core;
 #import @std:io:sys:ffi;
+#import @std:io:sys:wide;
+#import error;
+
+@target(os = "windows")
+@extern("C", link_name = "CreateFileW")
+fn c_CreateFileW(name: *const u16, access: u32, share: u32, security: *void, disposition: u32, flags: u32, template: *void) -> *void;
+
+@target(os = "windows")
+@extern("C", link_name = "DeleteFileW")
+fn c_DeleteFileW(name: *const u16) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "GetFileSizeEx")
+fn c_GetFileSizeEx(handle: *void, size: *i64) -> i32;
+
+const GENERIC_READ: u32 = 0x80000000;
+const GENERIC_WRITE: u32 = 0x40000000;
+const FILE_APPEND_DATA: u32 = 0x4;           // every write goes to the end
+const SHARE_ALL: u32 = 7;                     // FILE_SHARE_READ | WRITE | DELETE: others may read, write, rename and remove it, as on POSIX
+const CREATE_NEW: u32 = 1;
+const CREATE_ALWAYS: u32 = 2;
+const OPEN_EXISTING: u32 = 3;
+const OPEN_ALWAYS: u32 = 4;
+const TRUNCATE_EXISTING: u32 = 5;
+const FILE_ATTRIBUTE_NORMAL: u32 = 128;
+
+/* The handle, or -1 with the system's error left in GetLastError. */
+fn open_native(path: StringView, access: u32, creation: u32) -> i64 {
+    var native: Vec<u16> = Vec<u16>::create();
+    wide::to_wide(path, &native);
+    const h = c_CreateFileW(native.asPtr(), access, SHARE_ALL, 0 as *void, creation, FILE_ATTRIBUTE_NORMAL, 0 as *void);
+    return @reinterpret_cast<usize>(h) as i64;
+}
 
 impl File {
     fn open(path: StringView, mode: FileMode) -> File {
-        var access = 0x80000000; // GENERIC_READ
-        var creation = 3;        // OPEN_EXISTING
+        var access = GENERIC_READ;
+        var creation = OPEN_EXISTING;
         if mode == FileMode::Write {
-            access = 0x40000000; // GENERIC_WRITE
-            creation = 2;        // CREATE_ALWAYS
+            access = GENERIC_WRITE;
+            creation = CREATE_ALWAYS;
         }
         if mode == FileMode::Append {
-            access = 0x4;        // FILE_APPEND_DATA: every write goes to the end
-            creation = 4;        // OPEN_ALWAYS
+            access = FILE_APPEND_DATA;
+            creation = OPEN_ALWAYS;
         }
-        var native: String = String::fromView(path);
-        var h = ffi::CreateFileA(native.asCStr(), access, 0, 0 as *void, creation, 128, 0 as*void);
-        return File { .handle = h as i64, .opened = (h as i64 != -1) };
+        const h = open_native(path, access, creation);
+        return File { .handle = h, .opened = (h != -1) };
+    }
+
+    fn openWith(path: StringView, options: OpenOptions) -> File!IoError {
+        if !options.isValid() { return Result::Err(IoError::of(IoErrorKind::InvalidInput)); }
+        var access: u32 = 0;
+        if options.reading { access = access | GENERIC_READ; }
+        if options.appending {
+            access = access | FILE_APPEND_DATA;
+        } else {
+            if options.writing { access = access | GENERIC_WRITE; }
+        }
+        var creation = OPEN_EXISTING;
+        if options.creating_new {
+            creation = CREATE_NEW;
+        } else {
+            if options.creating && options.truncating { creation = CREATE_ALWAYS; }
+            else {
+                if options.creating { creation = OPEN_ALWAYS; }
+                else {
+                    if options.truncating { creation = TRUNCATE_EXISTING; }
+                }
+            }
+        }
+        const h = open_native(path, access, creation);
+        if h == -1 { return Result::Err(IoError::last()); }
+        return Result::Ok(File { .handle = h, .opened = true });
     }
 
     fn read(buffer: &Span<u8>) -> isize {
@@ -34,6 +92,13 @@ impl File {
         return written as isize;
     }
 
+    fn size() -> u64!IoError {
+        if !self.opened { return Result::Err(IoError::of(IoErrorKind::InvalidInput)); }
+        var bytes: i64 = 0;
+        if c_GetFileSizeEx(self.handle as *void, &bytes) == 0 { return Result::Err(IoError::last()); }
+        return Result::Ok(bytes as u64);
+    }
+
     fn close() {
         if self.opened {
             ffi::CloseHandle(self.handle as *void);
@@ -42,8 +107,8 @@ impl File {
     }
 
     fn remove(path: StringView) -> bool {
-        var native: String = String::fromView(path);
-        var ok = ffi::DeleteFileA(native.asCStr());
-        return ok != 0;
+        var native: Vec<u16> = Vec<u16>::create();
+        wide::to_wide(path, &native);
+        return c_DeleteFileW(native.asPtr()) != 0;
     }
 }

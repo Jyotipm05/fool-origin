@@ -184,7 +184,18 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
     } else if (const auto* unary = fast_cast<const UnaryExpr*>(expr)) {
         if (unary->m_op == TokenKind::KwAwait) m_awaited = unary->m_operand;   // `await scope(...)`: the scope call is awaited in place
         check_expression(unary->m_operand);
+        if (unary->m_op == TokenKind::Ampersand) {
+            // `&x` of an optional: code that gets the address may set it to null. While x is narrowed, `&x` is a reference to its
+            // value (`&T`), through which no one can empty it.
+            if (const auto* id = fast_cast<const IdentifierExpr*>(unary->m_operand)) {
+                if (SymbolBinding* binding = lookup(id->m_identifier); binding != nullptr && !binding->m_narrowed) {
+                    binding->m_escaped = true;
+                    m_any_escaped = true;
+                }
+            }
+        }
         if (unary->m_op == TokenKind::KwAwait) {
+            forget_escaped_narrowing();   // other tasks run meanwhile
             if (m_current_fn == nullptr || !m_current_fn->m_is_async) {
                 m_diag.error(unary->m_span, "'await' is only allowed inside an 'async fn' (from ordinary code, run a future with 'block_on(...)')");
             }
@@ -286,6 +297,12 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
         check_call(call);
         check_spawn_borrow(call, awaited);        // after the call: its arguments are bound (a method call among them)
     } else if (const auto* intrinsic = fast_cast<const IntrinsicCallExpr*>(expr)) {
+        // a write through a pointer, once its arguments are checked
+        struct WriteThrough {
+            TypeCheckerPass2& m_self;
+            bool m_on;
+            ~WriteThrough() { if (m_on) m_self.forget_escaped_narrowing(); }
+        } write_through{*this, text_of(intrinsic->m_name) == "ptr_write" || text_of(intrinsic->m_name) == "drop_in_place"};
         if (intrinsic->m_type != nullptr) {   // @size_of<T>(), @declval<T>()
             check_type_access(intrinsic->m_type, intrinsic->m_span);
             check_type_expressions(intrinsic->m_type);
@@ -638,6 +655,23 @@ void TypeCheckerPass2::check_assignment(const BinaryExpr* assign) {
     const ExprNode* lhs = assign->m_lhs;
     // The right-hand side is evaluated first, so `x = x + 1` never sees the new `x`.
     check_expression(assign->m_rhs);
+    if (fast_cast<const IdentifierExpr*>(lhs) == nullptr) {
+        // `*p = v`, `p.x = v` through a pointer or reference, a place a call returned: it may be an escaped variable
+        bool through = false;
+        const ExprNode* place = lhs;
+        while (place != nullptr && !through) {
+            if (const auto* member = fast_cast<const MemberExpr*>(place)) place = member->m_object;
+            else if (const auto* index = fast_cast<const IndexExpr*>(place)) place = index->m_base;
+            else if (const auto* unary = fast_cast<const UnaryExpr*>(place); unary != nullptr && unary->m_op == TokenKind::Star) through = true;
+            else break;
+        }
+        if (!through) {
+            const auto* root = fast_cast<const IdentifierExpr*>(place);
+            const SymbolBinding* binding = root != nullptr ? lookup(root->m_identifier) : nullptr;
+            through = binding == nullptr || binding->m_is_view;
+        }
+        if (through) forget_escaped_narrowing();
+    }
 
     if (assign->m_op == TokenKind::PlusEqual || assign->m_op == TokenKind::MinusEqual) {
         // `p += n` / `p -= n` on a pointer: `p = p + n`, moved by n elements
@@ -830,6 +864,9 @@ void TypeCheckerPass2::bind_arguments(const FunctionDeclNode* fn, const CallExpr
     // generic callee mean something different once instantiated.
     if (m_diag.error_count() == errors_before && fn->m_type_params.empty() && fn->m_owner_args.empty()) {
         const ClassDeclNode* owner = fn->m_owner != INVALID_SYMBOL_ID ? m_pass0.find_class(fn->m_owner) : nullptr;
+        // A method declared in the class body has no `Owner::`: the class of its receiver tells whether it is generic
+        // (`v.sortBy(f)` with a `fn(&const T, &const T) -> bool` parameter is compared once `T` is known).
+        if (owner == nullptr && receiver != nullptr) owner = receiver_class(receiver);
         if (owner == nullptr || owner->m_type_params.empty()) {
             for (size_t i = 0; i < params.size(); ++i) {
                 if (!filled[i]) continue;
@@ -874,6 +911,8 @@ const CallExpr* TypeCheckerPass2::find_operator_call(const ExprNode* expr) const
 
 const CallExpr* TypeCheckerPass2::make_operator_call(const ExprNode* expr, ExprNode* lhs, ExprNode* rhs, std::string_view operator_name) {
     if (const CallExpr* made = find_operator_call(expr)) return made;
+    // `s == null` / `s != null` with `s: String?` asks whether the optional holds a value, not the class's operator
+    if (fast_cast<const NullLiteralExpr*>(rhs) != nullptr || fast_cast<const NullLiteralExpr*>(lhs) != nullptr) return nullptr;
     const ClassDeclNode* cls = receiver_class(lhs);
     if (cls == nullptr) return nullptr;
     const SymbolID name = StringInterner::get().intern(std::string(operator_name));
@@ -1040,6 +1079,11 @@ void TypeCheckerPass2::check_pointer_member(const MemberExpr* member) {
 }
 
 void TypeCheckerPass2::check_call(const CallExpr* call) {
+    // the callee runs once the arguments are checked: it may change any escaped variable
+    struct AfterCall {
+        TypeCheckerPass2& m_self;
+        ~AfterCall() { m_self.forget_escaped_narrowing(); }
+    } after_call{*this};
     if (const auto* member = fast_cast<const MemberExpr*>(call->m_callee)) check_pointer_member(member);
     const FunctionDeclNode* target = nullptr;
     std::string display;
@@ -1438,15 +1482,80 @@ std::string TypeCheckerPass2::unsendable_in(const StaticType& type, const std::s
                 if (name == "MutexGuard" || name == "Scope") return "'" + path + "' (" + describe(type) + "), a " + name + " tied to the thread that made it" + why + ")";
                 return {};
             }
-            if (!cls->m_type_params.empty()) return {};   // a generic class: checked once instantiated (not yet)
+            if (!cls->m_type_params.empty()) return {};   // a generic class without its arguments: the written type is checked instead
             for (const ParameterDecl& field : cls->m_fields) {
-                if (field.m_type == nullptr) continue;
-                if (std::string found = unsendable_in(static_type_of(field.m_type), path + "." + name_of(field.m_name), depth + 1); !found.empty()) return found;
+                if (std::string found = unsendable_in_type(field.m_type, path + "." + name_of(field.m_name), depth + 1, nullptr); !found.empty()) return found;
             }
             return {};
         }
         default: return {};   // references and views: the spawn-borrow check refuses them
     }
+}
+
+std::string TypeCheckerPass2::unsendable_in_type(const TypeNode* node, const std::string& path, int depth, const SendableArgs* args) const {
+    if (node == nullptr || depth > 8) return {};
+    const std::string why = ", which another thread may not use; spawn runs the task on any worker thread (use spawnLocal";
+    // a parameter of the generic class looked into: the type written for it, where it was written
+    if (node->m_kind == TypeNodeKind::Path && node->m_path.size() == 1 && node->m_generic_args.empty() && args != nullptr) {
+        for (const auto& [name, written] : args->m_args) {
+            if (name == node->m_path.front()) return unsendable_in_type(written, path, depth + 1, args->m_written_in);
+        }
+    }
+    switch (node->m_kind) {
+        case TypeNodeKind::Pointer: {
+            const TypeNode* pointee = node->m_inner;
+            const SendableArgs* pointee_args = args;
+            while (pointee != nullptr && pointee->m_kind == TypeNodeKind::Path && pointee->m_path.size() == 1 && pointee->m_generic_args.empty() &&
+                   pointee_args != nullptr) {   // `*T` with T a parameter: what T stands for
+                const TypeNode* found = nullptr;
+                for (const auto& [name, written] : pointee_args->m_args) {
+                    if (name == pointee->m_path.front()) found = written;
+                }
+                if (found == nullptr) break;
+                pointee = found;
+                pointee_args = pointee_args->m_written_in;
+            }
+            if (pointee != nullptr && pointee->m_kind == TypeNodeKind::Path && !pointee->m_path.empty() &&
+                marked_unsafe_sendable(m_pass0.find_class(pointee->m_path.back()))) return {};
+            const StaticType shown = static_type_of(node);
+            return "'" + path + "' (" + (shown.known() ? describe(shown) : std::string("a pointer")) + "), a raw pointer" + why +
+                   ", or mark the pointee class @unsafe_sendable)";
+        }
+        case TypeNodeKind::Optional: return unsendable_in_type(node->m_inner, path, depth + 1, args);
+        case TypeNodeKind::Tuple:
+            for (size_t i = 0; i < node->m_param_types.size(); ++i) {
+                if (std::string found = unsendable_in_type(node->m_param_types[i], path + "." + std::to_string(i), depth + 1, args); !found.empty()) return found;
+            }
+            return {};
+        case TypeNodeKind::Path: break;
+        default: return {};   // references (the spawn-borrow check), function values, types computed later
+    }
+    if (node->m_path.empty()) return {};
+    const ClassDeclNode* cls = m_pass0.find_class(node->m_path.back());
+    if (cls == nullptr) return {};   // primitives, enums, a parameter of the function (known once instantiated)
+    if (marked_unsafe_sendable(cls)) return {};
+    if (node->m_generic_args.empty()) return unsendable_in(static_type_of(node), path, depth);
+    if (from_standard_library(cls)) {
+        const std::string name = name_of(cls->m_name);
+        if (name == "Rc" || name == "Weak") return "'" + path + "', a " + name + " with a count that is not atomic" + why + ", or Arc)";
+        if (name == "MutexGuard" || name == "Scope") return "'" + path + "', a " + name + " tied to the thread that made it" + why + ")";
+        // a container owns what it holds (Vec<T>, HashMap<K, V>, Box<T>): Sendable when its arguments are
+        for (size_t i = 0; i < node->m_generic_args.size(); ++i) {
+            const std::string inner = path + "<" + std::to_string(i) + ">";
+            if (std::string found = unsendable_in_type(node->m_generic_args[i].m_type, inner, depth + 1, args); !found.empty()) return found;
+        }
+        return {};
+    }
+    // a generic class of the program: its fields, with the arguments put in for its parameters
+    SendableArgs inner;
+    inner.m_written_in = args;
+    for (size_t i = 0; i < cls->m_type_params.size() && i < node->m_generic_args.size(); ++i) {
+        if (node->m_generic_args[i].m_type != nullptr) inner.m_args.emplace_back(cls->m_type_params[i].m_name, node->m_generic_args[i].m_type);
+    }
+    for (const ParameterDecl& field : cls->m_fields) {
+        if (std::string found = unsendable_in_type(field.m_type, path + "." + name_of(field.m_name), depth + 1, &inner); !found.empty()) return found;
+    }
+    return {};
 }
 
 void TypeCheckerPass2::check_spawn_sendable(const CallExpr* inner, const FunctionDeclNode* task) {
@@ -1463,26 +1572,49 @@ void TypeCheckerPass2::check_spawn_sendable(const CallExpr* inner, const Functio
     for (size_t i = 0; i < inner->m_args.size(); ++i) {
         const ExprNode* arg = inner->m_args[i].m_expr;
         const std::string shown = i < task->m_params.size() ? name_of(task->m_params[i].m_name) : std::to_string(i);
-        if (const std::string found = unsendable_in(infer_type(arg), shown, 0); !found.empty()) {
+        // the parameter's written type keeps its generic arguments (`Vec<*u8>`); the argument's inferred type may have lost them
+        std::string found = i < task->m_params.size() ? unsendable_in_type(task->m_params[i].m_type, shown, 0, nullptr) : std::string();
+        if (found.empty()) found = unsendable_in(infer_type(arg), shown, 0);
+        if (!found.empty()) {
             report_check("sendable", arg->m_span, lead + found);
             return;
         }
     }
-    // the frame also keeps the task's locals: those written with a type, and pointers made by a cast (`x as *T`)
+    // the frame also keeps the task's locals (it may move to another worker at each await): by their written type, else by the
+    // written type of what makes them (a cast, a call's result type), else by the type inferred for their initializer
     std::vector<const VarDeclNode*> locals;
     for (const StmtNode* stmt : task->m_body) collect_locals(stmt, locals);
     for (const VarDeclNode* var : locals) {
-        StaticType type;
+        const std::string name = name_of(var->m_name);
+        std::string found;
         if (var->m_type != nullptr) {
-            type = static_type_of(var->m_type);
+            found = unsendable_in_type(var->m_type, name, 0, nullptr);
         } else if (const auto* cast = fast_cast<const CastExpr*>(var->m_initializer); cast != nullptr && cast->m_target != nullptr) {
-            type = static_type_of(cast->m_target);
+            found = unsendable_in_type(cast->m_target, name, 0, nullptr);
         } else if (const auto* intrinsic = fast_cast<const IntrinsicCallExpr*>(var->m_initializer);
                    intrinsic != nullptr && intrinsic->m_type != nullptr && name_of(intrinsic->m_name) == "reinterpret_cast") {
-            type = static_type_of(intrinsic->m_type);
+            found = unsendable_in_type(intrinsic->m_type, name, 0, nullptr);
+        } else if (var->m_initializer != nullptr) {
+            const FunctionDeclNode* callee = nullptr;
+            const ClassDeclNode* owner = nullptr;
+            if (const auto* call = fast_cast<const CallExpr*>(var->m_initializer)) {
+                callee = resolve_callee(call);
+                if (callee == nullptr) {
+                    if (const ResolvedCall* resolved = find_resolved_call(call)) callee = resolved->m_callee;
+                }
+                if (callee != nullptr) {
+                    if (callee->m_owner != INVALID_SYMBOL_ID) owner = m_pass0.find_class(callee->m_owner);
+                    else if (const auto* member = fast_cast<const MemberExpr*>(call->m_callee)) owner = receiver_class(member->m_object);
+                }
+            }
+            // a generic function's result (`-> T`), or a generic class's method's (`v.asPtr()` is `*T`), names a parameter: only
+            // the inferred type can tell
+            if (callee != nullptr && callee->m_type_params.empty() && (owner == nullptr || owner->m_type_params.empty())) {
+                found = unsendable_in_type(callee->m_return_type, name, 0, nullptr);
+            }
+            if (found.empty()) found = unsendable_in(infer_type(var->m_initializer), name, 0);
         }
-        if (var->m_type == nullptr && type.m_kind != StaticType::Kind::Pointer) continue;   // only a cast to a raw pointer counts
-        if (const std::string found = unsendable_in(type, name_of(var->m_name), 0); !found.empty()) {
+        if (!found.empty()) {
             report_check("sendable", inner->m_span, lead + "its local " + found);
             return;
         }

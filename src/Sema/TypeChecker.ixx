@@ -90,6 +90,8 @@ struct SymbolBinding {
     std::optional<ConstValue> m_constant; ///< Value of a local `constx`; scoped (and shadowed) with the binding
     StaticType m_static_type;     ///< Inferred or declared type, for cast validation
     bool m_narrowed{false};       ///< An optional that is known to hold a value at the current point of the flow
+    bool m_escaped{false};        ///< Its address was taken or a lambda captures it: a call or a write through a pointer may change it
+    bool m_unsafe_narrowed{false};   ///< `@unsafe_narrowed var x: T? = ...`: its narrowing survives escapes (the programmer vouches)
     const LambdaExpr* m_lambda{nullptr}; ///< The lambda this variable was initialized with (calls may use its parameter names)
     bool m_is_pack{false};        ///< A pack parameter (`args: Ts...`): only `@for`, `@len` and `args...` use it
     SourceSpan m_span;
@@ -159,6 +161,7 @@ class TypeCheckerPass2 {
     int m_loop_depth{0};
     int m_unevaluated{0};   ///< inside `@type_of(...)` / a ruleset requirement: nothing runs, `@declval` is allowed
     std::vector<SymbolID> m_narrow_log;   ///< names narrowed so far, undone in LIFO order when their scope ends
+    bool m_any_escaped{false};            ///< a variable of this function escaped: calls must look for narrowings to forget
     std::vector<size_t> m_narrow_marks;   ///< m_narrow_log size at the start of each open scope
     bool m_strict_names{false};
     bool m_strict_types{false};
@@ -194,6 +197,15 @@ public:
     [[nodiscard]] std::string borrow_in(const StaticType& type, const std::string& path, int depth) const;
     /// Why a value of `type` may not move to another thread (`'.p' (*u8) is a raw pointer`), empty when it is Sendable (design-async.md 7).
     [[nodiscard]] std::string unsendable_in(const StaticType& type, const std::string& path, int depth) const;
+    /// The type arguments of the generic class being looked into: each parameter's name and the type written for it, and the
+    /// arguments in force where those types were written (null: written outside any generic class).
+    struct SendableArgs {
+        std::vector<std::pair<SymbolID, const TypeNode*>> m_args;
+        const SendableArgs* m_written_in{nullptr};
+    };
+    /// unsendable_in for a written type, which still has its generic arguments (`Vec<*u8>`, `Wrapper<Rc<T>>`): a standard container
+    /// is checked through its arguments, a generic class of the program through its fields with the arguments put in.
+    [[nodiscard]] std::string unsendable_in_type(const TypeNode* node, const std::string& path, int depth, const SendableArgs* args) const;
     /// The `sendable` check of `spawn(task(...))`: the task's frame (its arguments, a by-value receiver, its annotated locals) moves to a worker thread.
     void check_spawn_sendable(const CallExpr* inner, const FunctionDeclNode* task);
     /// Reports what the named check refuses, at its level: an error, a warning, or (when it is off) a note under --show-unchecked.
@@ -322,6 +334,11 @@ private:
     void narrow(const std::vector<SymbolID>& names);
     void unnarrow_to(size_t log_size);
     void kill_narrowing(SymbolID name);
+    /// A call, an await or a write through a pointer happened: what other code may reach (an escaped variable) is no longer known
+    /// to hold a value, unless it is `@unsafe_narrowed`.
+    void forget_escaped_narrowing();
+    /// Why `expr`, a checked optional variable, no longer counts as checked (it escaped), or empty.
+    [[nodiscard]] std::string escape_hint(const ExprNode* expr);
     /// Forgets the narrowing of every optional variable the statement may assign or take the address of.
     void kill_assigned_in(const StmtNode* stmt);
     void kill_assigned_in(const ExprNode* expr);

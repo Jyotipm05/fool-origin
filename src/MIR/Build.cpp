@@ -252,6 +252,15 @@ private:
                 place.m_projections.push_back(projection);
                 return place;
             }
+            case hir::ExprKind::Unwrap: {
+                // the value where the optional keeps it, not a copy: `opt.method()` and `opt.field = x` reach the optional itself
+                Place place = place_of(*e.m_operands[0]);
+                Projection projection;
+                projection.m_kind = ProjectionKind::Unwrap;
+                projection.m_type = e.m_type;
+                place.m_projections.push_back(projection);
+                return place;
+            }
             case hir::ExprKind::Index: {
                 Operand pointer = lower_value(*e.m_operands[0]);
                 if (has_call(*e.m_operands[1]) && needs_copy(pointer)) pointer = spill(std::move(pointer), e.m_span);

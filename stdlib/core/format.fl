@@ -1,0 +1,589 @@
+#import allocator;
+#import interfaces;
+#import panic;
+#import string;
+#import string_view;
+#import utf8;
+
+impl FormatSpec {
+    fn plain() -> FormatSpec {
+        return FormatSpec { .fillUnit = ' ', .align = '\0', .minWidth = 0, .places = -1, .kind = '\0', .showPlus = false, .showPrefix = false, .zeroPad = false };
+    }
+
+    fn parse(text: StringView, out: &FormatSpec) -> bool {
+        var spec = FormatSpec::plain();
+        var i: usize = 0;
+        const n: usize = text.length;
+        if (n >= 2 && isAlign(text.bytes[1]) && (text.bytes[0] as u32) < 0x80) {
+            spec.fillUnit = text.bytes[0];
+            spec.align = text.bytes[1];
+            i = 2;
+        } else if (n >= 1 && isAlign(text.bytes[0])) {
+            spec.align = text.bytes[0];
+            i = 1;
+        }
+        if (i < n && text.bytes[i] == '+') {
+            spec.showPlus = true;
+            i = i + 1;
+        }
+        if (i < n && text.bytes[i] == '#') {
+            spec.showPrefix = true;
+            i = i + 1;
+        }
+        if (i < n && text.bytes[i] == '0') {
+            spec.zeroPad = true;
+            i = i + 1;
+        }
+        while (i < n && isDigit(text.bytes[i])) {
+            if (spec.minWidth < 100000) {
+                spec.minWidth = spec.minWidth * 10 + ((text.bytes[i] as usize) - 48);
+            }
+            i = i + 1;
+        }
+        if (i < n && text.bytes[i] == '.') {
+            i = i + 1;
+            var digits: i32 = 0;
+            var any: bool = false;
+            while (i < n && isDigit(text.bytes[i])) {
+                if (digits < 100000) {
+                    digits = digits * 10 + ((text.bytes[i] as i32) - 48);
+                }
+                any = true;
+                i = i + 1;
+            }
+            if (!any) {
+                return false;
+            }
+            spec.places = digits;
+        }
+        if (i < n) {
+            const k = text.bytes[i];
+            if (k == 'x' || k == 'X' || k == 'b' || k == 'o' || k == 'e' || k == 'E' || k == '?') {
+                spec.kind = k;
+                i = i + 1;
+            }
+        }
+        if (i != n) {
+            return false;
+        }
+        *out = spec;
+        return true;
+    }
+
+    fn width(count: usize) -> FormatSpec { var s = *self; s.minWidth = count; return s; }
+    fn fill(unit: char8) -> FormatSpec { var s = *self; s.fillUnit = unit; return s; }
+    fn left() -> FormatSpec { var s = *self; s.align = '<'; return s; }
+    fn right() -> FormatSpec { var s = *self; s.align = '>'; return s; }
+    fn center() -> FormatSpec { var s = *self; s.align = '^'; return s; }
+    fn precision(digits: i32) -> FormatSpec { var s = *self; s.places = digits; return s; }
+    fn hex() -> FormatSpec { var s = *self; s.kind = 'x'; return s; }
+    fn upperHex() -> FormatSpec { var s = *self; s.kind = 'X'; return s; }
+    fn binary() -> FormatSpec { var s = *self; s.kind = 'b'; return s; }
+    fn octal() -> FormatSpec { var s = *self; s.kind = 'o'; return s; }
+    fn scientific() -> FormatSpec { var s = *self; s.kind = 'e'; return s; }
+    fn quoted() -> FormatSpec { var s = *self; s.kind = '?'; return s; }
+    fn plus() -> FormatSpec { var s = *self; s.showPlus = true; return s; }
+    fn prefixed() -> FormatSpec { var s = *self; s.showPrefix = true; return s; }
+    fn zeros() -> FormatSpec { var s = *self; s.zeroPad = true; return s; }
+}
+
+fn isAlign(unit: char8) -> bool {
+    return unit == '<' || unit == '>' || unit == '^';
+}
+
+fn isDigit(unit: char8) -> bool {
+    return unit >= '0' && unit <= '9';
+}
+
+/* The characters of UTF-8 text: the bytes that start one. */
+fn charCount(text: StringView) -> usize {
+    var count: usize = 0;
+    for (var i: usize = 0; i < text.length; i = i + 1) {
+        if (((text.bytes[i] as u32) & 0xC0) != 0x80) {
+            count = count + 1;
+        }
+    }
+    return count;
+}
+
+/* Pads what was written from `start` on to the width of the spec. `keep` bytes at its front (a sign, a `0x`) stay in front of zero
+   padding; `numeric` text goes right by default and may be padded with zeros. */
+fn alignTail<A: Allocator>(out: &String<A>, start: usize, keep: usize, spec: &const FormatSpec, numeric: bool) {
+    if (spec.minWidth == 0) {
+        return;
+    }
+    const written = out.asView().from(start);
+    const length = charCount(written);
+    if (spec.minWidth <= length) {
+        return;
+    }
+    const total: usize = spec.minWidth - length;
+    if (numeric && spec.zeroPad && spec.align == '\0') {
+        out.insertRepeated(start + keep, '0', total);
+        return;
+    }
+    var align = spec.align;
+    if (align == '\0') {
+        if (numeric) { align = '>'; } else { align = '<'; }
+    }
+    var before: usize = 0;
+    if (align == '>') {
+        before = total;
+    } else if (align == '^') {
+        before = total / 2;
+    }
+    if (before != 0) {
+        out.insertRepeated(start, spec.fillUnit, before);
+    }
+    if (total != before) {
+        out.appendRepeated(spec.fillUnit, total - before);
+    }
+}
+
+fn digitUnit(digit: u64, upper: bool) -> char8 {
+    if (digit < 10) {
+        return (48 + digit) as char8;
+    }
+    if (upper) {
+        return (55 + digit) as char8;
+    }
+    return (87 + digit) as char8;
+}
+
+/* Exactly `count` decimal digits of `value` (leading zeros included). */
+fn emitDigits<A: Allocator>(out: &String<A>, value: u64, count: i32) {
+    var div: u64 = 1;
+    var i: i32 = 1;
+    while (i < count) {
+        div = div * 10;
+        i = i + 1;
+    }
+    while (div != 0) {
+        out.push((48 + (value / div) % 10) as char8);
+        div = div / 10;
+    }
+}
+
+fn digitCount(value: u64) -> i32 {
+    var count: i32 = 1;
+    var rest: u64 = value / 10;
+    while (rest != 0) {
+        count = count + 1;
+        rest = rest / 10;
+    }
+    return count;
+}
+
+fn pow10u(n: i32) -> u64 {
+    var p: u64 = 1;
+    var i: i32 = 0;
+    while (i < n) {
+        p = p * 10;
+        i = i + 1;
+    }
+    return p;
+}
+
+/* `v * 10^k`. Exact (one rounding) when |k| <= 22; beyond that, in steps of 10^22 (10000000000000000000000.0). */
+fn scale10(v: f64, k: i32) -> f64 {
+    var x: f64 = v;
+    var e: i32 = k;
+    while (e > 22) {
+        x = x * 10000000000000000000000.0;
+        e = e - 22;
+    }
+    while (e < -22) {
+        x = x / 10000000000000000000000.0;
+        e = e + 22;
+    }
+    var a: i32 = e;
+    if (a < 0) { a = 0 - a; }
+    /* 10^a by squaring: 10, 10^2, 10^4, 10^8, 10^16 are exact, and so is every product of them up to 10^22 */
+    var p: f64 = 1.0;
+    var square: f64 = 10.0;
+    while (a != 0) {
+        if ((a & 1) != 0) {
+            p = p * square;
+        }
+        square = square * square;
+        a = a >> 1;
+    }
+    if (e >= 0) {
+        return x * p;
+    }
+    return x / p;
+}
+
+fn roundU64(x: f64) -> u64 {
+    var m: u64 = x as u64;
+    if (x - (m as f64) >= 0.5) {
+        m = m + 1;
+    }
+    return m;
+}
+
+/* The fewest significant digits (at most 17) that read back as `v` (finite, > 0): `v` is `digits * 10^(exponent - count + 1)`. */
+fn shortestDigits(v: f64, digits: &u64, count: &i32, exponent: &i32) {
+    var e: i32 = 0;
+    var w: f64 = v;
+    while (w >= 10000000000000000.0) { w = w / 10000000000000000.0; e = e + 16; }
+    while (w >= 10.0) { w = w / 10.0; e = e + 1; }
+    while (w < 0.0000000000000001) { w = w * 10000000000000000.0; e = e - 16; }
+    while (w < 1.0) { w = w * 10.0; e = e - 1; }
+    /* the estimate can be one off: settle it with 17 digits */
+    const m17 = roundU64(scale10(v, 16 - e));
+    if (m17 >= 100000000000000000) {
+        e = e + 1;
+    } else if (m17 < 10000000000000000) {
+        e = e - 1;
+    }
+    /* a binary search for the fewest digits: if `n` digits read back as `v`, so do `n + 1` */
+    var low: i32 = 1;
+    var high: i32 = 17;
+    while (low < high) {
+        const mid = (low + high) / 2;
+        var m: u64 = 0;
+        var ee: i32 = 0;
+        roundTo(v, mid, e, &m, &ee);
+        if (scale10(m as f64, ee - mid + 1) == v) {
+            high = mid;
+        } else {
+            low = mid + 1;
+        }
+    }
+    var m: u64 = 0;
+    var ee: i32 = 0;
+    roundTo(v, low, e, &m, &ee);
+    var c: i32 = low;
+    while (c > 1 && m % 10 == 0) {
+        m = m / 10;
+        c = c - 1;
+    }
+    *digits = m;
+    *count = c;
+    *exponent = ee;
+}
+
+/* `v` rounded to `sig` significant digits, `v` being about 10^e: the digits and the exponent of the first one. */
+fn roundTo(v: f64, sig: i32, e: i32, digits: &u64, exponent: &i32) {
+    var m = roundU64(scale10(v, sig - 1 - e));
+    var ee: i32 = e;
+    if (m >= pow10u(sig)) {   /* 9.99.. rounded up to 10 */
+        m = m / 10;
+        ee = ee + 1;
+    }
+    *digits = m;
+    *exponent = ee;
+}
+
+/* `digits` (of `count` digits) times 10^(exponent - count + 1), in scientific notation: `1.25e-7`; `places` >= 0 pads the
+   fraction with zeros to that many digits. */
+fn emitScientific<A: Allocator>(out: &String<A>, digits: u64, count: i32, exponent: i32, places: i32, upper: bool) {
+    const scale = pow10u(count - 1);
+    out.push((48 + digits / scale) as char8);
+    var fraction: i32 = count - 1;
+    if (fraction > 0 || places > 0) {
+        out.push('.');
+    }
+    if (fraction > 0) {
+        emitDigits(out, digits % scale, fraction);
+    }
+    if (places > fraction) {
+        out.appendRepeated('0', (places - fraction) as usize);
+    }
+    if (upper) { out.push('E'); } else { out.push('e'); }
+    out.appendI64(exponent as i64);
+}
+
+/* The same number written out in full: `1500`, `0.00125`, `3.25`. */
+fn emitPlain<A: Allocator>(out: &String<A>, digits: u64, count: i32, exponent: i32) {
+    if (exponent >= count - 1) {
+        emitDigits(out, digits, count);
+        out.appendRepeated('0', (exponent - count + 1) as usize);
+    } else if (exponent >= 0) {
+        const low = count - exponent - 1;
+        const scale = pow10u(low);
+        emitDigits(out, digits / scale, exponent + 1);
+        out.push('.');
+        emitDigits(out, digits % scale, low);
+    } else {
+        out.append("0.");
+        out.appendRepeated('0', (0 - exponent - 1) as usize);
+        emitDigits(out, digits, count);
+    }
+}
+
+fn appendInteger<A: Allocator>(out: &String<A>, negative: bool, magnitude: u64, spec: &const FormatSpec) {
+    const start = out.len();
+    var base: u64 = 10;
+    var upper: bool = false;
+    if (negative) {
+        out.push('-');
+    } else if (spec.showPlus) {
+        out.push('+');
+    }
+    const k = spec.kind;
+    if (k == 'x' || k == 'X') {
+        base = 16;
+        upper = k == 'X';
+        if (spec.showPrefix) { out.append("0x"); }
+    } else if (k == 'b') {
+        base = 2;
+        if (spec.showPrefix) { out.append("0b"); }
+    } else if (k == 'o') {
+        base = 8;
+        if (spec.showPrefix) { out.append("0o"); }
+    }
+    const keep = out.len() - start;
+    if (base == 10) {
+        out.appendU64(magnitude);   /* fills the digits from the back: one division per digit */
+        alignTail(out, start, keep, spec, true);
+        return;
+    }
+    var div: u64 = 1;
+    while (magnitude / div >= base) {
+        div = div * base;
+    }
+    while (div != 0) {
+        out.push(digitUnit((magnitude / div) % base, upper));
+        div = div / base;
+    }
+    alignTail(out, start, keep, spec, true);
+}
+
+fn appendFloat<A: Allocator>(out: &String<A>, value: f64, spec: &const FormatSpec) {
+    const start = out.len();
+    if (value != value) {
+        out.append("NaN");
+        alignTail(out, start, 0, spec, false);
+        return;
+    }
+    var v: f64 = value;
+    const negative = value < 0.0 || (value == 0.0 && 1.0 / value < 0.0);   /* -0.0 too */
+    if (negative) {
+        v = 0.0 - value;
+        out.push('-');
+    } else if (spec.showPlus) {
+        out.push('+');
+    }
+    const keep = out.len() - start;
+    if (v - v != 0.0) {   /* infinity: inf - inf is NaN */
+        out.append("inf");
+        alignTail(out, start, keep, spec, false);
+        return;
+    }
+    const scientific = spec.kind == 'e' || spec.kind == 'E';
+    const upper = spec.kind == 'E';
+    var digits: u64 = 0;
+    var count: i32 = 1;
+    var exponent: i32 = 0;
+    if (v != 0.0) {
+        shortestDigits(v, &digits, &count, &exponent);
+    }
+    if (scientific) {
+        if (spec.places >= 0 && spec.places + 1 < count && v != 0.0) {
+            /* fewer digits than the shortest form: round to `places + 1` significant digits */
+            const sig = spec.places + 1;
+            var m = roundU64(scale10(v, sig - 1 - exponent));
+            if (m >= pow10u(sig)) {
+                m = m / 10;
+                exponent = exponent + 1;
+            }
+            digits = m;
+            count = sig;
+        }
+        emitScientific(out, digits, count, exponent, spec.places, upper);
+    } else if (spec.places >= 0) {
+        var q: i32 = spec.places;
+        if (q > 17) { q = 17; }
+        const scaled = scale10(v, q);
+        if (scaled < 1000000000000000000.0) {
+            const m = roundU64(scaled);
+            const unit = pow10u(q);
+            out.appendU64(m / unit);
+            if (spec.places > 0) {
+                out.push('.');
+                emitDigits(out, m % unit, q);
+                if (spec.places > q) {
+                    out.appendRepeated('0', (spec.places - q) as usize);
+                }
+            }
+        } else {
+            /* too large for the digits to fit 64 bits: the shortest digits, then zeros */
+            emitPlain(out, digits, count, exponent);
+            if (spec.places > 0) {
+                out.push('.');
+                out.appendRepeated('0', spec.places as usize);
+            }
+        }
+    } else if (exponent > -7 && exponent < 21) {
+        emitPlain(out, digits, count, exponent);
+    } else {
+        emitScientific(out, digits, count, exponent, -1, false);
+    }
+    alignTail(out, start, keep, spec, true);
+}
+
+fn escapeUnit<A: Allocator>(out: &String<A>, unit: char8) {
+    const c = unit as u32;
+    if (unit == '"') { out.append("\\\""); }
+    else if (unit == '\\') { out.append("\\\\"); }
+    else if (unit == '\n') { out.append("\\n"); }
+    else if (unit == '\t') { out.append("\\t"); }
+    else if (unit == '\r') { out.append("\\r"); }
+    else if (c == 0) { out.append("\\0"); }
+    else if (c < 0x20 || c == 0x7F) {
+        out.append("\\x");
+        out.push(digitUnit((c >> 4) as u64, true));
+        out.push(digitUnit((c & 15) as u64, true));
+    } else {
+        out.push(unit);
+    }
+}
+
+fn appendText<A: Allocator>(out: &String<A>, text: StringView, spec: &const FormatSpec) {
+    const start = out.len();
+    var shown: StringView = text;
+    if (spec.places >= 0) {
+        /* at most `places` characters */
+        var chars: i32 = 0;
+        var i: usize = 0;
+        while (i < text.length) {
+            if (((text.bytes[i] as u32) & 0xC0) != 0x80) {
+                if (chars == spec.places) {
+                    break;
+                }
+                chars = chars + 1;
+            }
+            i = i + 1;
+        }
+        shown = text.subview(0, i);
+    }
+    if (spec.kind == '?') {
+        out.push('"');
+        for (var i: usize = 0; i < shown.length; i = i + 1) {
+            escapeUnit(out, shown.bytes[i]);
+        }
+        out.push('"');
+    } else {
+        out.append(shown);
+    }
+    alignTail(out, start, 0, spec, false);
+}
+
+fn appendFormatted<T: CanFormat, A: Allocator>(out: &String<A>, value: &const T, spec: &const FormatSpec) {
+    @if IsInteger<T> {
+        const raw: T = *value;
+        if (raw < (0 as T)) {
+            appendInteger(out, true, (~(raw as u64)) + 1, spec);
+        } else {
+            appendInteger(out, false, raw as u64, spec);
+        }
+    } @elif IsFloat<T> {
+        appendFloat(out, *value as f64, spec);
+    } @elif IsBool<T> {
+        if (*value) {
+            appendText(out, "true", spec);
+        } else {
+            appendText(out, "false", spec);
+        }
+    } @elif IsChar<T> {
+        const start = out.len();
+        @if IsSame<T, char8> {
+            out.push(*value);
+        } @else {
+            out.appendChar((*value as u32) as char);
+        }
+        alignTail(out, start, 0, spec, false);
+    } @elif IsSame<T, StringView> {
+        appendText(out, *value, spec);
+    } @elif IsSame<T, Utf8View> {
+        appendText(out, value.asBytes(), spec);
+    } @elif Formattable<T> {
+        const start = out.len();
+        @if IsSame<A, Global> {
+            value.formatTo(out, spec);
+        } @else {
+            var text = String::create();
+            value.formatTo(&text, spec);
+            out.append(text.asView());
+        }
+        alignTail(out, start, 0, spec, false);
+    } @elif HasTextView<T> {
+        appendText(out, value.asView(), spec);
+    } @elif IntoString<T> {
+        var text = value.toString();
+        appendText(out, text.asView(), spec);
+    } @else {
+        /* a pointer: its address, in hexadecimal with `0x` unless the spec says otherwise */
+        var shown = *spec;
+        if (shown.kind == '\0') {
+            shown.kind = 'x';
+            shown.showPrefix = true;
+        }
+        appendInteger(out, false, @reinterpret_cast<usize>(*value) as u64, &shown);
+    }
+}
+
+/* Copies the pattern from `from` on to `out` up to the next placeholder, reads its spec and returns the offset after it. With
+   `wanted` false the rest of the pattern is copied and a placeholder there is an error (an argument is missing). */
+fn scanPattern<A: Allocator>(out: &String<A>, pattern: StringView, from: usize, spec: &FormatSpec, wanted: bool) -> usize {
+    const n = pattern.length;
+    var i: usize = from;
+    var run: usize = from;
+    while (i < n) {
+        const c = pattern.bytes[i];
+        if (c == '{' || c == '}') {
+            if (i + 1 < n && pattern.bytes[i + 1] == c) {   /* `{{` or `}}`: one brace */
+                out.append(pattern.subview(run, i + 1 - run));
+                i = i + 2;
+                run = i;
+                continue;
+            }
+            if (c == '}') {
+                Panic::abort("format: a '}' without its '{' (write '}}' for a brace)");
+            }
+            if (!wanted) {
+                Panic::abort("format: the pattern has more placeholders than arguments");
+            }
+            out.append(pattern.subview(run, i - run));
+            var close: usize = i + 1;
+            while (close < n && pattern.bytes[close] != '}') {
+                close = close + 1;
+            }
+            if (close >= n) {
+                Panic::abort("format: a '{' without its '}' (write '{{' for a brace)");
+            }
+            const inner = pattern.subview(i + 1, close - i - 1);
+            if (inner.length == 0) {
+                *spec = FormatSpec::plain();
+            } else if (inner.bytes[0] != ':' || !FormatSpec::parse(inner.from(1), spec)) {
+                Panic::abort("format: a placeholder is '{}' or '{:spec}'");
+            }
+            return close + 1;
+        }
+        i = i + 1;
+    }
+    if (wanted) {
+        Panic::abort("format: more arguments than placeholders in the pattern");
+    }
+    out.append(pattern.subview(run, n - run));
+    return n;
+}
+
+fn formatInto<A: Allocator, Ts: CanFormat...>(out: &String<A>, pattern: StringView, args: Ts...) {
+    var at: usize = 0;
+    var spec = FormatSpec::plain();
+    @for (arg in args) {
+        at = scanPattern(out, pattern, at, &spec, true);
+        appendFormatted(out, &arg, &spec);
+    }
+    scanPattern(out, pattern, at, &spec, false);
+}
+
+fn format<Ts: CanFormat...>(pattern: StringView, args: Ts...) -> String {
+    var out = String::create();
+    out.reserve(pattern.length + 16);
+    formatInto(&out, pattern, args...);
+    return out;
+}

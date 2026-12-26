@@ -1,0 +1,108 @@
+/*
+   Run test: UTF-8 names reach the system unchanged and come back byte for byte. Folder and file names with 2-byte (é), 3-byte
+   (文字, файл is 2-byte Cyrillic) and 4-byte characters (😀, a surrogate pair in UTF-16) go through Fs (createDir, write,
+   readString, exists, fileSize, readDir, rename, removeDirAll) and File::openWith; an environment variable carries a UTF-8 value.
+   On Windows every path crosses as UTF-16 through the W functions; an ANSI (A) call would turn these names into '?'.
+   Everything happens in `utf8_test.tmp` in the folder the test runs in, removed at the end.
+*/
+// expect-exit: 0
+// expect-output: utf8 names ok\n
+
+#import @std:core;
+#import @std:io;
+#import @std:sys;
+
+fn check(condition: bool, number: i32) -> i32 {
+    if (!condition) {
+        IO::print("failed: ");
+        IO::printlnI64(number as i64);
+        return 1;
+    }
+    return 0;
+}
+
+fn ok(result: void!IoError) -> bool {
+    match result {
+        Result::Ok() => { return true; }
+        Result::Err(e) => {
+            var text = e.toString();
+            IO::eprintln(text.asView());
+            return false;
+        }
+    }
+}
+
+fn countNamed(entries: &const Vec<DirEntry>, name: StringView) -> i32 {
+    var n: i32 = 0;
+    for (var i: usize = 0; i < entries.len(); i = i + 1) {
+        if (entries[i].name().equals(name)) { n = n + 1; }
+    }
+    return n;
+}
+
+fn main() -> i32 {
+    var bad: i32 = 0;
+    const root = "utf8_test.tmp";
+    if (Fs::exists(root)) { Fs::removeDirAll(root); }
+    bad = bad + check(ok(Fs::createDir(root)), 1);
+
+    // a folder and a file whose names need 3- and 4-byte UTF-8
+    const dir = "utf8_test.tmp/文字 dir";
+    const file = "utf8_test.tmp/文字 dir/naïve 😀 файл.txt";
+    const content = "contenu: été 😀";
+    bad = bad + check(ok(Fs::createDir(dir)), 2);
+    bad = bad + check(Fs::isDir(dir), 3);
+    bad = bad + check(ok(Fs::write(file, content)), 4);
+    bad = bad + check(Fs::exists(file), 5);
+    match Fs::readString(file) {
+        Result::Ok(s) => { bad = bad + check(s == content, 6); }
+        Result::Err(_) => { bad = bad + check(false, 6); }
+    }
+    match Fs::fileSize(file) {
+        Result::Ok(n) => { bad = bad + check(n == content.length as u64, 7); }
+        Result::Err(_) => { bad = bad + check(false, 7); }
+    }
+
+    // the names the system lists are the bytes that went in
+    match Fs::readDir(root) {
+        Result::Ok(entries) => {
+            bad = bad + check(entries.len() == 1, 8);
+            bad = bad + check(countNamed(&entries, "文字 dir") == 1, 9);
+        }
+        Result::Err(_) => { bad = bad + check(false, 8); }
+    }
+    match Fs::readDir(dir) {
+        Result::Ok(entries) => {
+            bad = bad + check(entries.len() == 1, 10);
+            bad = bad + check(countNamed(&entries, "naïve 😀 файл.txt") == 1, 11);
+            if (entries.len() == 1) { bad = bad + check(entries[0].name().length == "naïve 😀 файл.txt".length, 12); }
+        }
+        Result::Err(_) => { bad = bad + check(false, 10); }
+    }
+
+    // rename to another UTF-8 name, then open it through File
+    const renamed = "utf8_test.tmp/文字 dir/Ωmega 🚀.txt";
+    bad = bad + check(ok(Fs::rename(file, renamed)), 13);
+    bad = bad + check(!Fs::exists(file) && Fs::exists(renamed), 14);
+    match File::openWith(renamed, OpenOptions::new().read()) {
+        Result::Ok(f) => {
+            var buffer: Vec<u8> = Vec<u8>::create();
+            buffer.resize(64, 0);
+            var span = buffer.asSpan();
+            const n = f.read(&span);
+            bad = bad + check(n == content.length as isize, 15);
+        }
+        Result::Err(_) => { bad = bad + check(false, 15); }
+    }
+
+    // an environment variable with a UTF-8 value
+    bad = bad + check(Env::set("FOOL_UTF8_TEST", "värde 文字 😀"), 16);
+    var value: String? = Env::get("FOOL_UTF8_TEST");
+    bad = bad + check(value != null && value == "värde 文字 😀", 17);
+    Env::remove("FOOL_UTF8_TEST");
+
+    bad = bad + check(ok(Fs::removeDirAll(root)), 18);
+    bad = bad + check(!Fs::exists(root), 19);
+    if (bad == 0) { IO::println("utf8 names ok"); }
+    return bad;
+}

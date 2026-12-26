@@ -1,0 +1,42 @@
+#import @std:core;
+
+/*
+   What went wrong in a file system operation, the same on every system. `Other` is any failure that has no kind of its own; the
+   system's own number is kept in `IoError.code` in every case.
+*/
+pub enum IoErrorKind {
+    NotFound,            // no such file or folder (or a folder on the way is missing)
+    PermissionDenied,
+    AlreadyExists,
+    NotADirectory,       // a folder was wanted (or a part of the path is a file)
+    IsADirectory,        // a file was wanted
+    DirectoryNotEmpty,
+    InvalidInput,        // a path or an argument the system refuses (an empty path, a bad name)
+    Busy,                // in use by another program (Windows' sharing violation, EBUSY)
+    Other,
+}
+
+/*
+   The error of the file system functions of `@std:io` (`Fs`, `File::openWith`, `Dir` walks): `T!IoError`. `kind` says what it was,
+   `code` is the system's number (`GetLastError()` on Windows, `errno` elsewhere; 0 when foolc's own code found the problem).
+   `message()` gives a short text, so `try` turns an `IoError` into an `Error` that keeps it (`fn load() -> String! { ... }`).
+*/
+pub struct IoError {
+    kind: IoErrorKind;
+    code: i32;
+
+    static fn of(kind: IoErrorKind) -> IoError;
+    /// The error the system reported for its number `code`.
+    static fn fromOs(code: i32) -> IoError;
+    /// The error of the system call that has just failed on this thread.
+    static fn last() -> IoError;
+    fn is(this &const self, kind: IoErrorKind) -> bool;
+    fn message(this &const self) -> StringView;
+    /// `message (os error N)`.
+    fn toString(this &const self) -> String;
+}
+
+/* The system's error number of the call that has just failed (GetLastError / errno). */
+mod fn last_os_code() -> i32;
+/* The kind of a system error number. */
+mod fn kind_of_os_code(code: i32) -> IoErrorKind;

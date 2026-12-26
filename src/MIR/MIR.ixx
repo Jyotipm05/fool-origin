@@ -49,7 +49,8 @@ enum class ProjectionKind : uint8_t {
     Deref,   ///< `*place`: the place holds a pointer or reference; the result is what it points to
     Field,   ///< `place.name`: m_index in declaration order; the place holds a class value
     Index,   ///< `place[local]`: the place holds a pointer; the result is the element m_local steps away
-    Payload  ///< `place.Variant.slot`: the place holds an enum value; m_variant and m_index (the slot) pick one payload value of that variant
+    Payload, ///< `place.Variant.slot`: the place holds an enum value; m_variant and m_index (the slot) pick one payload value of that variant
+    Unwrap   ///< the value inside the optional the place holds (`T?` -> `T`, where it is stored); the checker proved it is there
 };
 
 struct Projection {

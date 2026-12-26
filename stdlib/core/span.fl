@@ -1,4 +1,6 @@
+#import allocator;
 #import iter;
+#import sort;
 
 impl Span<T> {
     fn iter() -> Iter<T> {
@@ -55,5 +57,53 @@ impl Span<T> {
         }
         var sub_ptr = (self.ptr as usize + start * @size_of<T>()) as *T;
         return Span<T>::fromParts(sub_ptr, end - start);
+    }
+}
+
+impl Span<T> {
+    fn sort() {
+        var order = NaturalOrder<T> {};
+        sortWith(self.ptr, self.length, &order);
+    }
+
+    fn sortBy(before: fn(&const T, &const T) -> bool) {
+        var order = FnOrder<T> { .before = before };
+        sortWith(self.ptr, self.length, &order);
+    }
+
+    fn stableSort() {
+        var order = NaturalOrder<T> {};
+        var heap = Global::default();
+        stableSortWith(self.ptr, self.length, &order, &heap);
+    }
+
+    fn stableSortBy(before: fn(&const T, &const T) -> bool) {
+        var order = FnOrder<T> { .before = before };
+        var heap = Global::default();
+        stableSortWith(self.ptr, self.length, &order, &heap);
+    }
+
+    fn isSorted() -> bool {
+        var order = NaturalOrder<T> {};
+        return isSortedWith(self.ptr, self.length, &order);
+    }
+
+    fn binarySearch(key: &const T) -> usize? {
+        var order = NaturalOrder<T> {};
+        var at: usize = lowerBoundWith(self.ptr, self.length, key, &order);
+        if (at < self.length && !order.less(key, &self.ptr[at])) {
+            return at;
+        }
+        return null;
+    }
+
+    fn lowerBound(key: &const T) -> usize {
+        var order = NaturalOrder<T> {};
+        return lowerBoundWith(self.ptr, self.length, key, &order);
+    }
+
+    fn upperBound(key: &const T) -> usize {
+        var order = NaturalOrder<T> {};
+        return upperBoundWith(self.ptr, self.length, key, &order);
     }
 }

@@ -1,0 +1,44 @@
+/*
+   A set of distinct values, on top of `HashMap` (a map from the value to nothing: the value array takes no memory). It has the map's type
+   parameters: `HashSet<T: Hashable, H: Hasher = DefaultHasher, A: Allocator = Global>`.
+     insert(value)    true when the value is new (an equal one already there stays, and `value` is dropped).
+     contains(&v)     remove(&v) (true when it was there)   clear()   len()   isEmpty()   reserve(n)
+     for (&const x in set)   the values in no particular order; they are read-only (changing one would break its hash).
+     isSubsetOf(&other)      every value of this set is in `other`.
+   `HashSet<i32> { 1, 2, 3 }` builds one from a list.
+*/
+#import allocator;
+#import hash;
+#import hashmap;
+#import init_list;
+#import interfaces;
+
+/* The value of every entry of the map under a set: nothing, and no memory. */
+pub struct SetMember {}
+
+pub class HashSet<T: Hashable, H: Hasher = DefaultHasher, A: Allocator = Global> {
+    map: HashMap<T, SetMember, H, A>;
+
+    pub ctor create(this &out self) requires Default<A>;
+    pub ctor withCapacity(this &out self, capacity: usize) requires Default<A>;
+    pub ctor withAllocator(this &out self, alloc: A);
+    pub ctor withCapacityIn(this &out self, capacity: usize, alloc: A);
+    pub ctor ~From<InitList<T>>(this &out self, items: InitList<T>) requires Default<A>;
+    pub fn len(this &const self) -> usize;
+    pub fn isEmpty(this &const self) -> bool;
+    pub fn reserve(this &self, capacity: usize);
+    pub fn insert(this &self, value: T) -> bool;
+    pub fn contains(this &const self, value: &const T) -> bool;
+    pub fn remove(this &self, value: &const T) -> bool;
+    pub fn clear(this &self);
+    pub fn isSubsetOf(this &const self, other: &const HashSet<T, H, A>) -> bool;
+    pub fn iter(this &const self) -> SetIter<T, H, A>;
+}
+
+/* The walk over a set: `next()` gives each value, read-only. */
+pub class SetIter<T: Hashable, H: Hasher, A: Allocator> {
+    inner: ConstMapIter<T, SetMember, H, A>;
+
+    pub fn hasNext(this &const self) -> bool;
+    pub fn next(this &self) -> &const T;
+}

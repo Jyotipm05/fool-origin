@@ -1,0 +1,229 @@
+#import @std:core;
+#import @std:time;
+#import error;
+#import file;
+#import path;
+
+impl Metadata {
+    fn isFile() -> bool { return self.kind == EntryKind::File; }
+    fn isDir() -> bool { return self.kind == EntryKind::Dir; }
+    fn isSymlink() -> bool { return self.kind == EntryKind::Symlink; }
+}
+
+impl DirEntry {
+    fn name() -> StringView { return self.path.asPath().fileName(); }
+    fn isFile() -> bool { return self.kind == EntryKind::File; }
+    fn isDir() -> bool { return self.kind == EntryKind::Dir; }
+    fn isSymlink() -> bool { return self.kind == EntryKind::Symlink; }
+}
+
+fn bytes_of(text: StringView) -> Span<u8> {
+    return Span<u8> { .ptr = @reinterpret_cast<*u8>(@reinterpret_cast<usize>(text.bytes)), .length = text.length };
+}
+
+fn write_with(path: StringView, data: &const Span<u8>, options: OpenOptions) -> void!IoError {
+    var file = try File::openWith(path, options);
+    if !file.writeAllBytes(data) { return Result::Err(IoError::last()); }
+    return Result::Ok();
+}
+
+/* Every entry under `dir`, a folder before its contents; links are listed, not followed. */
+fn walk_into(dir: StringView, out: &Vec<DirEntry>) -> void!IoError {
+    const first = out.len();
+    try sys_read_dir(dir, out);
+    const last = out.len();
+    // The folders found are walked after the whole level is listed, so `out` grows behind the index and nothing moves under it
+    // but the entries themselves (a `Vec` may move its buffer): each path is copied before the next level is read.
+    for (var i = first; i < last; i = i + 1) {
+        if out[i].kind == EntryKind::Dir {
+            const entry: &const DirEntry = &out[i];
+            const sub: PathBuf = PathBuf::fromView(entry.path.asView());
+            try walk_into(sub.asView(), out);
+        }
+    }
+    return Result::Ok();
+}
+
+impl Fs {
+    fn readBytes(path: StringView) -> Vec<u8>!IoError {
+        var file = try File::openWith(path, OpenOptions::new().read());
+        // The size is a hint only (the file may grow or shrink while it is read): reading goes on to the end either way.
+        var capacity: usize = 0;
+        match file.size() {
+            Result::Ok(n) => { capacity = n as usize; }
+            Result::Err(_) => { }
+        }
+        var out: Vec<u8> = Vec<u8>::create();
+        out.resize(capacity + 1, 0);           // one byte more: a read that returns 0 there proves the end without growing
+        var filled: usize = 0;
+        while true {
+            if filled == out.len() {
+                const grown = filled * 2 + 4096;
+                out.resize(grown, 0);
+            }
+            const window = Span<u8> { .ptr = @reinterpret_cast<*u8>(@reinterpret_cast<usize>(out.asPtr()) + filled), .length = out.len() - filled };
+            const got = file.read(&window);
+            if got < 0 { return Result::Err(IoError::last()); }
+            if got == 0 { break; }
+            filled = filled + got as usize;
+        }
+        out.truncate(filled);
+        return Result::Ok(out);
+    }
+
+    /* Into the string through a 64 KiB window (String lends no buffer to write into): the file is in memory once, not twice. */
+    fn readString(path: StringView) -> String!IoError {
+        var file = try File::openWith(path, OpenOptions::new().read());
+        var out: String = String::create();
+        match file.size() {
+            Result::Ok(n) => { out.reserve(n as usize); }
+            Result::Err(_) => { }
+        }
+        var chunk: Vec<u8> = Vec<u8>::create();
+        chunk.resize(65536, 0);
+        var window = Span<u8> { .ptr = chunk.asPtr(), .length = 65536 };
+        while true {
+            const got = file.read(&window);
+            if got < 0 { return Result::Err(IoError::last()); }
+            if got == 0 { break; }
+            out.append(StringView::fromRaw(@reinterpret_cast<*const char8>(chunk.asPtr()), got as usize));
+        }
+        return Result::Ok(out);
+    }
+
+    fn write(path: StringView, text: StringView) -> void!IoError {
+        const data = bytes_of(text);
+        return write_with(path, &data, OpenOptions::new().write().create().truncate());
+    }
+
+    fn writeBytes(path: StringView, data: &const Span<u8>) -> void!IoError {
+        return write_with(path, data, OpenOptions::new().write().create().truncate());
+    }
+
+    fn append(path: StringView, text: StringView) -> void!IoError {
+        const data = bytes_of(text);
+        return write_with(path, &data, OpenOptions::new().append().create());
+    }
+
+    fn exists(path: StringView) -> bool {
+        match sys_metadata(path, true) {
+            Result::Ok(_) => { return true; }
+            Result::Err(_) => { return false; }
+        }
+    }
+
+    fn isFile(path: StringView) -> bool {
+        match sys_metadata(path, true) {
+            Result::Ok(m) => { return m.kind == EntryKind::File; }
+            Result::Err(_) => { return false; }
+        }
+    }
+
+    fn isDir(path: StringView) -> bool {
+        match sys_metadata(path, true) {
+            Result::Ok(m) => { return m.kind == EntryKind::Dir; }
+            Result::Err(_) => { return false; }
+        }
+    }
+
+    fn metadata(path: StringView) -> Metadata!IoError {
+        return sys_metadata(path, true);
+    }
+
+    fn linkMetadata(path: StringView) -> Metadata!IoError {
+        return sys_metadata(path, false);
+    }
+
+    fn fileSize(path: StringView) -> u64!IoError {
+        const m = try sys_metadata(path, true);
+        return Result::Ok(m.size);
+    }
+
+    fn modified(path: StringView) -> SystemTime!IoError {
+        const m = try sys_metadata(path, true);
+        return Result::Ok(m.modified);
+    }
+
+    fn remove(path: StringView) -> void!IoError {
+        return sys_remove_file(path);
+    }
+
+    fn rename(from: StringView, to: StringView) -> void!IoError {
+        return sys_rename(from, to);
+    }
+
+    fn copy(from: StringView, to: StringView) -> u64!IoError {
+        return sys_copy(from, to);
+    }
+
+    fn createDir(path: StringView) -> void!IoError {
+        return sys_create_dir(path);
+    }
+
+    /* Tries the folder itself first, so the usual case (the parent exists) is one system call; the parents only when it is missing. */
+    fn createDirAll(path: StringView) -> void!IoError {
+        if path.length == 0 { return Result::Err(IoError::of(IoErrorKind::InvalidInput)); }
+        match sys_create_dir(path) {
+            Result::Ok() => { return Result::Ok(); }
+            Result::Err(e) => {
+                if e.kind == IoErrorKind::AlreadyExists {
+                    if Fs::isDir(path) { return Result::Ok(); }
+                    return Result::Err(e);
+                }
+                if e.kind != IoErrorKind::NotFound { return Result::Err(e); }
+            }
+        }
+        const parent = Path::of(path).parent();
+        if parent.isEmpty() { return Result::Err(IoError::of(IoErrorKind::NotFound)); }
+        try Fs::createDirAll(parent.asView());
+        match sys_create_dir(path) {
+            Result::Ok() => { return Result::Ok(); }
+            Result::Err(e) => {
+                // another program may have made it in between
+                if e.kind == IoErrorKind::AlreadyExists && Fs::isDir(path) { return Result::Ok(); }
+                return Result::Err(e);
+            }
+        }
+    }
+
+    fn removeDir(path: StringView) -> void!IoError {
+        return sys_remove_dir(path);
+    }
+
+    fn removeDirAll(path: StringView) -> void!IoError {
+        const m = try sys_metadata(path, false);
+        if m.kind != EntryKind::Dir {
+            // a link (even one to a folder) or a file: only the link itself goes
+            if m.kind == EntryKind::Symlink {
+                match sys_remove_file(path) {
+                    Result::Ok() => { return Result::Ok(); }
+                    Result::Err(_) => { return sys_remove_dir(path); }   // a folder link on Windows
+                }
+            }
+            return Result::Err(IoError::of(IoErrorKind::NotADirectory));
+        }
+        var entries: Vec<DirEntry> = Vec<DirEntry>::create();
+        try sys_read_dir(path, &entries);
+        for (var i: usize = 0; i < entries.len(); i = i + 1) {
+            const entry: &const DirEntry = &entries[i];
+            if entry.kind == EntryKind::File || entry.kind == EntryKind::Other {
+                try sys_remove_file(entry.path.asView());
+            } else {
+                try Fs::removeDirAll(entry.path.asView());         // a folder, or a link (removed, not followed)
+            }
+        }
+        return sys_remove_dir(path);
+    }
+
+    fn readDir(path: StringView) -> Vec<DirEntry>!IoError {
+        var out: Vec<DirEntry> = Vec<DirEntry>::create();
+        try sys_read_dir(path, &out);
+        return Result::Ok(out);
+    }
+
+    fn walk(path: StringView) -> Vec<DirEntry>!IoError {
+        var out: Vec<DirEntry> = Vec<DirEntry>::create();
+        try walk_into(path, &out);
+        return Result::Ok(out);
+    }
+}

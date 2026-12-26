@@ -1,4 +1,54 @@
 #import @std:core;
+#import error;
+
+impl OpenOptions {
+    fn new() -> OpenOptions {
+        return OpenOptions { .reading = false, .writing = false, .appending = false, .creating = false, .creating_new = false, .truncating = false };
+    }
+
+    fn read() -> OpenOptions {
+        var out = *self;
+        out.reading = true;
+        return out;
+    }
+
+    fn write() -> OpenOptions {
+        var out = *self;
+        out.writing = true;
+        return out;
+    }
+
+    fn append() -> OpenOptions {
+        var out = *self;
+        out.appending = true;
+        return out;
+    }
+
+    fn create() -> OpenOptions {
+        var out = *self;
+        out.creating = true;
+        return out;
+    }
+
+    fn createNew() -> OpenOptions {
+        var out = *self;
+        out.creating_new = true;
+        return out;
+    }
+
+    fn truncate() -> OpenOptions {
+        var out = *self;
+        out.truncating = true;
+        return out;
+    }
+
+    fn isValid() -> bool {
+        const writes = self.writing || self.appending;
+        if (!self.reading && !writes) { return false; }
+        if ((self.creating || self.creating_new || self.truncating) && !writes) { return false; }
+        return !(self.truncating && self.appending);
+    }
+}
 
 impl File {
     dtor() {
@@ -38,18 +88,7 @@ impl File {
         if (!file.isOpen()) {
             return false;
         }
-        var ok: bool = true;
-        var offset: usize = 0;
-        while (offset < text.length) {
-            var window: Span<u8> = Span<u8> { .ptr = @reinterpret_cast<*u8>(@reinterpret_cast<usize>(text.bytes) + offset), .length = text.length - offset };
-            var wrote: isize = file.write(&window);
-            if (wrote <= 0) {
-                ok = false;
-                break;
-            }
-            offset = offset + wrote as usize;
-        }
-        return ok;
+        return file.writeText(text);
     }
 
     fn none() -> File {
@@ -58,10 +97,15 @@ impl File {
 
     /* All of `text` is written (a write may take only a part of it), or false when the system refuses. */
     fn writeText(text: StringView) -> bool {
+        const data = Span<u8> { .ptr = @reinterpret_cast<*u8>(@reinterpret_cast<usize>(text.bytes)), .length = text.length };
+        return self.writeAllBytes(&data);
+    }
+
+    fn writeAllBytes(data: &const Span<u8>) -> bool {
         var offset: usize = 0;
-        while (offset < text.length) {
-            var window: Span<u8> = Span<u8> { .ptr = @reinterpret_cast<*u8>(@reinterpret_cast<usize>(text.bytes) + offset), .length = text.length - offset };
-            var wrote: isize = self.write(&window);
+        while (offset < data.length) {
+            const window = Span<u8> { .ptr = @reinterpret_cast<*u8>(@reinterpret_cast<usize>(data.ptr) + offset), .length = data.length - offset };
+            const wrote: isize = self.write(&window);
             if (wrote <= 0) {
                 return false;
             }

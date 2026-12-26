@@ -1,0 +1,266 @@
+#import @std:core;
+#import @std:time;
+#import @std:io:sys:ffi;
+#import error;
+#import file;
+#import path;
+
+// struct stat and struct dirent are laid out differently on every system (and on Linux per architecture), and macOS on x86_64
+// and NetBSD name the functions of today's layout differently. Only three fields of stat are read (st_mode as 16 bits: the
+// file type is in its low half on every little-endian system, st_size, st_mtim) and two of dirent (d_type, d_name); the offsets
+// come from each system's headers. The buffer is larger than any of the structs.
+
+@target(os = "linux", arch = "x86_64")
+@target(os = "android", arch = "x86_64")
+const STAT_MODE: usize = 24;
+@target(os = "linux", arch = "aarch64")
+@target(os = "linux", arch = "riscv64")
+@target(os = "android", arch = "aarch64")
+const STAT_MODE: usize = 16;
+@target(os = "linux")
+@target(os = "android")
+const STAT_SIZE: usize = 48;
+@target(os = "linux")
+@target(os = "android")
+const STAT_MTIME: usize = 88;
+@target(os = "linux")
+@target(os = "android")
+const DIRENT_TYPE: usize = 18;
+@target(os = "linux")
+@target(os = "android")
+const DIRENT_NAME: usize = 19;
+
+@target(os = "darwin")
+const STAT_MODE: usize = 4;
+@target(os = "darwin")
+const STAT_SIZE: usize = 96;
+@target(os = "darwin")
+const STAT_MTIME: usize = 48;
+@target(os = "darwin")
+const DIRENT_TYPE: usize = 20;
+@target(os = "darwin")
+const DIRENT_NAME: usize = 21;
+
+@target(os = "freebsd")
+const STAT_MODE: usize = 24;
+@target(os = "freebsd")
+const STAT_SIZE: usize = 112;
+@target(os = "freebsd")
+const STAT_MTIME: usize = 64;
+@target(os = "freebsd")
+@target(os = "openbsd")
+const DIRENT_TYPE: usize = 18;
+@target(os = "freebsd")
+@target(os = "openbsd")
+const DIRENT_NAME: usize = 24;
+
+@target(os = "openbsd")
+const STAT_MODE: usize = 0;
+@target(os = "openbsd")
+const STAT_SIZE: usize = 80;
+@target(os = "openbsd")
+const STAT_MTIME: usize = 48;
+
+@target(os = "netbsd")
+const STAT_MODE: usize = 8;
+@target(os = "netbsd")
+const STAT_SIZE: usize = 112;
+@target(os = "netbsd")
+const STAT_MTIME: usize = 64;
+@target(os = "netbsd")
+const DIRENT_TYPE: usize = 12;
+@target(os = "netbsd")
+const DIRENT_NAME: usize = 13;
+
+/* Room for any system's struct stat (the largest is 144 bytes), on the stack and 8-byte aligned. */
+struct StatBuffer {
+    w0: u64; w1: u64; w2: u64; w3: u64; w4: u64; w5: u64; w6: u64; w7: u64;
+    w8: u64; w9: u64; w10: u64; w11: u64; w12: u64; w13: u64; w14: u64; w15: u64;
+    w16: u64; w17: u64; w18: u64; w19: u64; w20: u64; w21: u64; w22: u64; w23: u64;
+}
+
+// stat, lstat, opendir and readdir under their names for the 64-bit-inode layouts above.
+@target(os = "linux")
+@target(os = "android")
+@target(os = "freebsd")
+@target(os = "openbsd")
+@target(os = "darwin", arch = "aarch64")
+@extern("C", link_name = "stat")
+fn c_stat(path: *const char8, buffer: *u8) -> i32;
+@target(os = "linux")
+@target(os = "android")
+@target(os = "freebsd")
+@target(os = "openbsd")
+@target(os = "darwin", arch = "aarch64")
+@extern("C", link_name = "lstat")
+fn c_lstat(path: *const char8, buffer: *u8) -> i32;
+@target(os = "linux")
+@target(os = "android")
+@target(os = "freebsd")
+@target(os = "openbsd")
+@target(os = "darwin", arch = "aarch64")
+@extern("C", link_name = "opendir")
+fn c_opendir(path: *const char8) -> *u8;
+@target(os = "linux")
+@target(os = "android")
+@target(os = "freebsd")
+@target(os = "openbsd")
+@target(os = "darwin", arch = "aarch64")
+@extern("C", link_name = "readdir")
+fn c_readdir(dir: *u8) -> *u8;
+
+@target(os = "darwin", arch = "x86_64")
+@extern("C", link_name = "stat$INODE64")
+fn c_stat(path: *const char8, buffer: *u8) -> i32;
+@target(os = "darwin", arch = "x86_64")
+@extern("C", link_name = "lstat$INODE64")
+fn c_lstat(path: *const char8, buffer: *u8) -> i32;
+@target(os = "darwin", arch = "x86_64")
+@extern("C", link_name = "opendir$INODE64")
+fn c_opendir(path: *const char8) -> *u8;
+@target(os = "darwin", arch = "x86_64")
+@extern("C", link_name = "readdir$INODE64")
+fn c_readdir(dir: *u8) -> *u8;
+
+@target(os = "netbsd")
+@extern("C", link_name = "__stat50")
+fn c_stat(path: *const char8, buffer: *u8) -> i32;
+@target(os = "netbsd")
+@extern("C", link_name = "__lstat50")
+fn c_lstat(path: *const char8, buffer: *u8) -> i32;
+@target(os = "netbsd")
+@extern("C", link_name = "__opendir30")
+fn c_opendir(path: *const char8) -> *u8;
+@target(os = "netbsd")
+@extern("C", link_name = "__readdir30")
+fn c_readdir(dir: *u8) -> *u8;
+
+@target(os = "posix")
+@extern("C", link_name = "closedir")
+fn c_closedir(dir: *u8) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "mkdir")
+fn c_mkdir(path: *const char8, mode: u32) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "rmdir")
+fn c_rmdir(path: *const char8) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "rename")
+fn c_rename(from: *const char8, to: *const char8) -> i32;
+
+const S_IFMT: u16 = 0xF000;
+const S_IFDIR: u16 = 0x4000;
+const S_IFREG: u16 = 0x8000;
+const S_IFLNK: u16 = 0xA000;
+const DT_UNKNOWN: u8 = 0;
+const DT_DIR: u8 = 4;
+const DT_REG: u8 = 8;
+const DT_LNK: u8 = 10;
+
+fn at<T>(base: *u8, offset: usize) -> T {
+    return *@reinterpret_cast<*T>(@reinterpret_cast<usize>(base) + offset);
+}
+
+fn kind_of_mode(mode: u16) -> EntryKind {
+    const t = mode & S_IFMT;
+    if t == S_IFREG { return EntryKind::File; }
+    if t == S_IFDIR { return EntryKind::Dir; }
+    if t == S_IFLNK { return EntryKind::Symlink; }
+    return EntryKind::Other;
+}
+
+fn sys_metadata(path: StringView, follow: bool) -> Metadata!IoError {
+    var native: String = String::fromView(path);
+    var buffer = StatBuffer { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    const base = @reinterpret_cast<*u8>(&buffer);
+    var status: i32 = 0;
+    if follow { status = c_stat(native.asCStr(), base); } else { status = c_lstat(native.asCStr(), base); }
+    if status != 0 { return Result::Err(IoError::last()); }
+    const secs = at<i64>(base, STAT_MTIME);
+    const nanos = at<i64>(base, STAT_MTIME + 8);
+    return Result::Ok(Metadata {
+        .kind = kind_of_mode(at<u16>(base, STAT_MODE)),
+        .size = at<i64>(base, STAT_SIZE) as u64,
+        .modified = SystemTime::fromUnixNanos(secs * 1000000000 + nanos),
+    });
+}
+
+fn sys_remove_file(path: StringView) -> void!IoError {
+    var native: String = String::fromView(path);
+    if ffi::c_unlink(native.asCStr()) != 0 { return Result::Err(IoError::last()); }
+    return Result::Ok();
+}
+
+fn sys_rename(from: StringView, to: StringView) -> void!IoError {
+    var a: String = String::fromView(from);
+    var b: String = String::fromView(to);
+    if c_rename(a.asCStr(), b.asCStr()) != 0 { return Result::Err(IoError::last()); }
+    return Result::Ok();
+}
+
+/* Through this process, 64 KiB at a time; the new file gets the default mode (0666 less the umask). */
+fn sys_copy(from: StringView, to: StringView) -> u64!IoError {
+    var source = try File::openWith(from, OpenOptions::new().read());
+    var target = try File::openWith(to, OpenOptions::new().write().create().truncate());
+    var chunk: Vec<u8> = Vec<u8>::create();
+    chunk.resize(65536, 0);
+    var window = Span<u8> { .ptr = chunk.asPtr(), .length = 65536 };
+    var total: u64 = 0;
+    while true {
+        const got = source.read(&window);
+        if got < 0 { return Result::Err(IoError::last()); }
+        if got == 0 { break; }
+        const part = Span<u8> { .ptr = chunk.asPtr(), .length = got as usize };
+        if !target.writeAllBytes(&part) { return Result::Err(IoError::last()); }
+        total = total + got as u64;
+    }
+    return Result::Ok(total);
+}
+
+fn sys_create_dir(path: StringView) -> void!IoError {
+    var native: String = String::fromView(path);
+    if c_mkdir(native.asCStr(), 511) != 0 { return Result::Err(IoError::last()); }   // 0777 less the umask
+    return Result::Ok();
+}
+
+fn sys_remove_dir(path: StringView) -> void!IoError {
+    var native: String = String::fromView(path);
+    if c_rmdir(native.asCStr()) != 0 { return Result::Err(IoError::last()); }
+    return Result::Ok();
+}
+
+fn sys_read_dir(dir: StringView, out: &Vec<DirEntry>) -> void!IoError {
+    var native: String = String::fromView(dir);
+    if native.isEmpty() { native.push('.'); }
+    const handle = c_opendir(native.asCStr());
+    if @reinterpret_cast<usize>(handle) == 0 { return Result::Err(IoError::last()); }
+    const base = Path::of(dir);
+    while true {
+        const entry = c_readdir(handle);
+        if @reinterpret_cast<usize>(entry) == 0 { break; }      // the end (a read error ends the listing too)
+        const name_ptr = @reinterpret_cast<*const char8>(@reinterpret_cast<usize>(entry) + DIRENT_NAME);
+        var n: usize = 0;
+        while name_ptr[n] != 0 { n = n + 1; }
+        const name = StringView::fromRaw(name_ptr, n);
+        if name.equals(".") || name.equals("..") { continue; }
+        var entry_path: PathBuf = base.join(name);
+        var kind = EntryKind::Other;
+        const t = at<u8>(entry, DIRENT_TYPE);
+        if t == DT_REG { kind = EntryKind::File; }
+        if t == DT_DIR { kind = EntryKind::Dir; }
+        if t == DT_LNK { kind = EntryKind::Symlink; }
+        if t == DT_UNKNOWN {
+            // some file systems do not fill d_type: ask lstat
+            match sys_metadata(entry_path.asView(), false) {
+                Result::Ok(m) => { kind = m.kind; }
+                Result::Err(_) => { }
+            }
+        }
+        out.push(DirEntry { .path = entry_path, .kind = kind });
+    }
+    c_closedir(handle);
+    return Result::Ok();
+}

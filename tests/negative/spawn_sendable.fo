@@ -22,6 +22,20 @@ async fn cast(n: i32) -> i32 {
 }
 async fn drive(d: *Device, panel: Panel) -> i32 { return panel.id; }
 
+struct Holder<T> { pub item: T; }
+struct Nest<U> { pub inner: Holder<U>; }
+fn make_raw() -> *u8 { return 0 as *u8; }
+async fn many(v: Vec<*u8>) -> i32 { return 0; }
+async fn numbers(v: Vec<i64>) -> i32 { return 0; }
+async fn held(h: Holder<*u8>) -> i32 { return 0; }
+async fn nested(n: Nest<*u8>) -> i32 { return 0; }
+async fn plain(h: Holder<i64>) -> i32 { return 0; }
+async fn devices(v: Vec<*Device>) -> i32 { return 0; }
+async fn untyped(n: i32) -> i32 {
+    var p = make_raw();
+    return n;
+}
+
 async fn app() -> i32 {
     var byte: u8 = 1;
     var p: *u8 = &byte;
@@ -32,6 +46,16 @@ async fn app() -> i32 {
     var device = Device { .id = 1 };
     var dp: *Device = &device;
     var e = spawn(drive(dp, Panel { .device = dp, .id = 2 }));
+    var raws: Vec<*u8> = {};
+    var h = spawn(many(raws));                             // expect-error: the task 'many' holds 'v<0>' (*u8), a raw pointer
+    var nums: Vec<i64> = {};
+    var i = spawn(numbers(nums));
+    var j = spawn(held(Holder<*u8> { .item = make_raw() }));   // expect-error: the task 'held' holds 'h.item' (*u8), a raw pointer
+    var k = spawn(nested(Nest<*u8> { .inner = Holder<*u8> { .item = make_raw() } }));   // expect-error: 'n.inner.item' (*u8), a raw pointer
+    var l = spawn(plain(Holder<i64> { .item = 3 }));
+    var ds: Vec<*Device> = {};
+    var m = spawn(devices(ds));
+    var n = spawn(untyped(1));                             // expect-error: the task 'untyped' holds its local 'p' (*u8), a raw pointer
     var f = spawnLocal(scratch(1));
     var g = spawnLocal(cast(1));
     return 0;

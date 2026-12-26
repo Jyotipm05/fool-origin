@@ -1,0 +1,195 @@
+#import @std:core;
+#import @std:time;
+#import @std:io:sys:wide;
+#import error;
+#import file;
+#import path;
+
+@target(os = "windows")
+@extern("C", link_name = "GetFileAttributesExW")
+fn c_GetFileAttributesExW(name: *const u16, level: i32, info: *u8) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "CreateFileW")
+fn c_CreateFileW(name: *const u16, access: u32, share: u32, security: *void, disposition: u32, flags: u32, template: *void) -> *void;
+
+@target(os = "windows")
+@extern("C", link_name = "GetFileInformationByHandle")
+fn c_GetFileInformationByHandle(handle: *void, info: *u8) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "CloseHandle")
+fn c_CloseHandle(handle: *void) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "DeleteFileW")
+fn c_DeleteFileW(name: *const u16) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "MoveFileExW")
+fn c_MoveFileExW(from: *const u16, to: *const u16, flags: u32) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "CopyFileW")
+fn c_CopyFileW(from: *const u16, to: *const u16, fail_if_exists: i32) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "CreateDirectoryW")
+fn c_CreateDirectoryW(name: *const u16, security: *void) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "RemoveDirectoryW")
+fn c_RemoveDirectoryW(name: *const u16) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "FindFirstFileExW")
+fn c_FindFirstFileExW(name: *const u16, info_level: i32, data: *u8, search: i32, filter: *void, flags: u32) -> *void;
+
+@target(os = "windows")
+@extern("C", link_name = "FindNextFileW")
+fn c_FindNextFileW(handle: *void, data: *u8) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "FindClose")
+fn c_FindClose(handle: *void) -> i32;
+
+/* WIN32_FILE_ATTRIBUTE_DATA (GetFileAttributesExW): times are FILETIMEs, low half first. */
+struct AttributeData {
+    attributes: u32;
+    created_lo: u32;
+    created_hi: u32;
+    accessed_lo: u32;
+    accessed_hi: u32;
+    written_lo: u32;
+    written_hi: u32;
+    size_hi: u32;
+    size_lo: u32;
+}
+
+/* BY_HANDLE_FILE_INFORMATION (GetFileInformationByHandle). */
+struct HandleInfo {
+    attributes: u32;
+    created_lo: u32;
+    created_hi: u32;
+    accessed_lo: u32;
+    accessed_hi: u32;
+    written_lo: u32;
+    written_hi: u32;
+    volume: u32;
+    size_hi: u32;
+    size_lo: u32;
+    links: u32;
+    index_hi: u32;
+    index_lo: u32;
+}
+
+const ATTRIBUTE_DIRECTORY: u32 = 0x10;
+const ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+const BACKUP_SEMANTICS: u32 = 0x02000000;     // FILE_FLAG_BACKUP_SEMANTICS: a folder can be opened too
+const INVALID_HANDLE: usize = 0xFFFFFFFFFFFFFFFF;
+
+fn u32_at(buffer: &const Vec<u8>, offset: usize) -> u32 {
+    return *@reinterpret_cast<*u32>(@reinterpret_cast<usize>(buffer.asPtr()) + offset);
+}
+
+/* A FILETIME (100 ns ticks since 1601) as a SystemTime. */
+fn filetime(lo: u32, hi: u32) -> SystemTime {
+    const ticks = (lo as u64) | ((hi as u64) << 32);
+    return SystemTime::fromUnixNanos(((ticks as i64) - 116444736000000000) * 100);
+}
+
+fn kind_of(attributes: u32) -> EntryKind {
+    if (attributes & ATTRIBUTE_REPARSE_POINT) != 0 { return EntryKind::Symlink; }
+    if (attributes & ATTRIBUTE_DIRECTORY) != 0 { return EntryKind::Dir; }
+    return EntryKind::File;
+}
+
+fn sys_metadata(path: StringView, follow: bool) -> Metadata!IoError {
+    var native: Vec<u16> = Vec<u16>::create();
+    wide::to_wide(path, &native);
+    var data = AttributeData { 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    if c_GetFileAttributesExW(native.asPtr(), 0, @reinterpret_cast<*u8>(&data)) == 0 { return Result::Err(IoError::last()); }
+    if !follow || (data.attributes & ATTRIBUTE_REPARSE_POINT) == 0 {
+        const size = ((data.size_hi as u64) << 32) | (data.size_lo as u64);
+        return Result::Ok(Metadata { .kind = kind_of(data.attributes), .size = size, .modified = filetime(data.written_lo, data.written_hi) });
+    }
+    // A link: what it points to, through a handle (the system follows the link when it opens it).
+    const h = c_CreateFileW(native.asPtr(), 0, 7, 0 as *void, 3, BACKUP_SEMANTICS, 0 as *void);
+    if @reinterpret_cast<usize>(h) == INVALID_HANDLE { return Result::Err(IoError::last()); }
+    var info = HandleInfo { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    const ok = c_GetFileInformationByHandle(h, @reinterpret_cast<*u8>(&info));
+    const error = IoError::last();
+    c_CloseHandle(h);
+    if ok == 0 { return Result::Err(error); }
+    const size = ((info.size_hi as u64) << 32) | (info.size_lo as u64);
+    return Result::Ok(Metadata { .kind = kind_of(info.attributes & ~ATTRIBUTE_REPARSE_POINT), .size = size, .modified = filetime(info.written_lo, info.written_hi) });
+}
+
+fn sys_remove_file(path: StringView) -> void!IoError {
+    var native: Vec<u16> = Vec<u16>::create();
+    wide::to_wide(path, &native);
+    if c_DeleteFileW(native.asPtr()) == 0 { return Result::Err(IoError::last()); }
+    return Result::Ok();
+}
+
+fn sys_rename(from: StringView, to: StringView) -> void!IoError {
+    var a: Vec<u16> = Vec<u16>::create();
+    var b: Vec<u16> = Vec<u16>::create();
+    wide::to_wide(from, &a);
+    wide::to_wide(to, &b);
+    if c_MoveFileExW(a.asPtr(), b.asPtr(), 1) == 0 { return Result::Err(IoError::last()); }   // MOVEFILE_REPLACE_EXISTING
+    return Result::Ok();
+}
+
+fn sys_copy(from: StringView, to: StringView) -> u64!IoError {
+    var a: Vec<u16> = Vec<u16>::create();
+    var b: Vec<u16> = Vec<u16>::create();
+    wide::to_wide(from, &a);
+    wide::to_wide(to, &b);
+    // CopyFileW copies inside the system (and keeps the attributes): no bytes pass through this process.
+    if c_CopyFileW(a.asPtr(), b.asPtr(), 0) == 0 { return Result::Err(IoError::last()); }
+    const m = try sys_metadata(to, true);
+    return Result::Ok(m.size);
+}
+
+fn sys_create_dir(path: StringView) -> void!IoError {
+    var native: Vec<u16> = Vec<u16>::create();
+    wide::to_wide(path, &native);
+    if c_CreateDirectoryW(native.asPtr(), 0 as *void) == 0 { return Result::Err(IoError::last()); }
+    return Result::Ok();
+}
+
+fn sys_remove_dir(path: StringView) -> void!IoError {
+    var native: Vec<u16> = Vec<u16>::create();
+    wide::to_wide(path, &native);
+    if c_RemoveDirectoryW(native.asPtr()) == 0 { return Result::Err(IoError::last()); }
+    return Result::Ok();
+}
+
+fn sys_read_dir(dir: StringView, out: &Vec<DirEntry>) -> void!IoError {
+    var pattern: PathBuf = Path::of(dir).join("*");
+    var native: Vec<u16> = Vec<u16>::create();
+    wide::to_wide(pattern.asView(), &native);
+    // WIN32_FIND_DATAW: attributes at 0, the name (260 UTF-16 units, zero-ended) at 44; 592 bytes.
+    var data: Vec<u8> = Vec<u8>::create();
+    data.resize(592, 0);
+    // FindExInfoBasic (no 8.3 names) and FIND_FIRST_EX_LARGE_FETCH: fewer, larger requests to the file system.
+    const h = c_FindFirstFileExW(native.asPtr(), 1, data.asPtr(), 0, 0 as *void, 2);
+    if @reinterpret_cast<usize>(h) == INVALID_HANDLE { return Result::Err(IoError::last()); }
+    const name_units = @reinterpret_cast<*const u16>(@reinterpret_cast<usize>(data.asPtr()) + 44);
+    const base = Path::of(dir);
+    var scratch: Vec<u8> = Vec<u8>::create();         // every name is converted in it: no allocation per entry but the path
+    while true {
+        const n = wide::wide_len(name_units);
+        // `.` and `..` are not entries
+        const dots = (n == 1 && name_units[0] == 46) || (n == 2 && name_units[0] == 46 && name_units[1] == 46);
+        if !dots {
+            out.push(DirEntry { .path = base.join(wide::to_utf8(name_units, n, &scratch)), .kind = kind_of(u32_at(&data, 0)) });
+        }
+        if c_FindNextFileW(h, data.asPtr()) == 0 { break; }
+    }
+    const error = IoError::last();
+    c_FindClose(h);
+    if error.code != 18 { return Result::Err(error); }   // ERROR_NO_MORE_FILES is the normal end
+    return Result::Ok();
+}

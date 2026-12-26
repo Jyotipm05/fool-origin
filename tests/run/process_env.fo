@@ -1,0 +1,85 @@
+/*
+   Run test: environment variables. `Env::set`, `get` (null when unset), `remove` and `vars` on this program, then the
+   environment of a started program: it inherits ours, `Command::env` adds or replaces a variable, `envRemove` takes one away
+   and `envClear` starts from nothing. The program starts itself to look; each child's exit code is its number of mistakes.
+*/
+// expect-exit: 0
+
+#import @std:core;
+#import @std:sys:process;
+
+fn is(name: StringView, want: StringView) -> bool {
+    var value: String? = Env::get(name);
+    if (!value) { return false; }
+    return value.equals(want);
+}
+
+fn unset(name: StringView) -> bool {
+    var value: String? = Env::get(name);
+    if (value) { return false; }
+    return true;
+}
+
+fn child(mode: StringView) -> i32 {
+    var bad: i32 = 0;
+    if (mode.equals("inherit")) {
+        if (!is("FOOL_PROC_A", "alpha \u{e9}")) { bad += 1; }
+        if (!unset("FOOL_PROC_GONE")) { bad += 1; }
+    } else if (mode.equals("changed")) {
+        if (!is("FOOL_PROC_A", "replaced")) { bad += 1; }
+        if (!is("FOOL_PROC_NEW", "new")) { bad += 1; }
+        if (!unset("FOOL_PROC_B")) { bad += 1; }
+    } else if (mode.equals("cleared")) {
+        if (!unset("FOOL_PROC_A")) { bad += 1; }
+        if (!is("FOOL_PROC_ONLY", "1")) { bad += 1; }
+    } else {
+        bad = 90;
+    }
+    return bad;
+}
+
+fn run_child(cmd: &Command) -> i32 {
+    const code: i32? = cmd.status();
+    if (!code) { return 50; }
+    return code;
+}
+
+fn main() -> i32 {
+    if (Process::argsCount() > 2 && Process::getArg(1).equals("child-env")) { return child(Process::getArg(2)); }
+    var bad: i32 = 0;
+    const self_path = Process::getArg(0);
+
+    if (!Env::set("FOOL_PROC_A", "alpha \u{e9}") || !is("FOOL_PROC_A", "alpha \u{e9}")) { bad += 1; }
+    if (!Env::set("FOOL_PROC_B", "") || !is("FOOL_PROC_B", "")) { bad += 1; }   /* set, and empty */
+    if (!unset("FOOL_PROC_GONE")) { bad += 1; }
+    Env::set("FOOL_PROC_GONE", "x");
+    if (!Env::remove("FOOL_PROC_GONE") || !unset("FOOL_PROC_GONE")) { bad += 1; }
+    if (!Env::remove("FOOL_PROC_NEVER_SET")) { bad += 1; }   /* removing what is not there is fine */
+
+    var found: i32 = 0;
+    const all = Env::vars();
+    for (i in 0..all.len()) {
+        const v: &const EnvVar = &all[i];
+        if (v.name.equals("FOOL_PROC_A") && v.value.equals("alpha \u{e9}")) { found += 1; }
+        if (v.name.equals("FOOL_PROC_GONE")) { found += 10; }
+    }
+    if (found != 1) { bad += 1; }
+
+    var inherit = Command::create(self_path);
+    inherit.arg("child-env").arg("inherit");
+    bad += run_child(&inherit);
+
+    var changed = Command::create(self_path);
+    changed.arg("child-env").arg("changed").env("FOOL_PROC_A", "first").env("FOOL_PROC_NEW", "new").env("FOOL_PROC_A", "replaced")
+           .envRemove("FOOL_PROC_B");
+    bad += run_child(&changed);
+    if (!is("FOOL_PROC_A", "alpha \u{e9}")) { bad += 1; }   /* ours did not change */
+
+    var cleared = Command::create(self_path);
+    cleared.arg("child-env").arg("cleared").envClear().env("FOOL_PROC_ONLY", "1");
+    /* Windows needs SystemRoot to start most programs; ours does not, but keep it as real code would */
+    var root: String? = Env::get("SystemRoot");
+    if (root) { cleared.env("SystemRoot", root.asView()); }
+    bad += run_child(&cleared);
+    return bad;
+}

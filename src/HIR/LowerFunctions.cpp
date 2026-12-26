@@ -123,6 +123,27 @@ ExprPtr Lowerer::coerce(ExprPtr value, TypeId to, SourceSpan span) {
         value->m_type = to;
         return value;
     }
+    if (value->m_kind == ExprKind::AddrOf && !convertible(value->m_type, to)) {
+        // `&opt` where a `&T` is wanted: the checker narrowed `opt` to a value, so this is the address of the value inside the
+        // optional (the optional itself, not a copy, is what the callee changes)
+        const Type& f = ty(value->m_type);
+        const TypeId wanted = ty(to).m_kind == TypeKind::Optional ? ty(to).m_inner : to;   // `*T?` is a nullable pointer
+        const Type& t = ty(wanted);
+        const bool views = (f.m_kind == TypeKind::Pointer || f.m_kind == TypeKind::Reference) &&
+                           (t.m_kind == TypeKind::Pointer || t.m_kind == TypeKind::Reference);
+        if (views && ty(f.m_inner).m_kind == TypeKind::Optional) {
+            const TypeId inner = ty(f.m_inner).m_inner;
+            Type view = f;
+            view.m_inner = inner;
+            const TypeId view_type = intern(std::move(view));
+            if (convertible(view_type, wanted)) {
+                ExprPtr place = std::move(value->m_operands[0]);
+                value->m_operands[0] = wrap_one(ExprKind::Unwrap, inner, std::move(place));
+                value->m_type = view_type;
+                return coerce(std::move(value), to, span);
+            }
+        }
+    }
     if (!convertible(value->m_type, to)) {
         if (ExprPtr converted = convert_from(value, to, span)) return converted;
         maybe_retype(*value, to);
@@ -141,6 +162,10 @@ ExprPtr Lowerer::coerce(ExprPtr value, TypeId to, SourceSpan span) {
 }
 
 ExprPtr Lowerer::as_condition(ExprPtr value, SourceSpan span) {
+    if (ty(value->m_type).m_kind == TypeKind::Reference && ty(ty(value->m_type).m_inner).m_kind == TypeKind::Optional) {
+        const TypeId inner = ty(value->m_type).m_inner;   // `if (opt)` with `opt: &(T?)`: the optional it names
+        value = wrap_one(ExprKind::Deref, inner, std::move(value));
+    }
     if (ty(value->m_type).m_kind == TypeKind::Optional) {
         ExprPtr null = node(ExprKind::NullLit, value->m_type, span);
         ExprPtr test = node(ExprKind::Binary, bool_type(), span);

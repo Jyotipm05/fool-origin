@@ -1,8 +1,9 @@
+// Variadic in C: the mode (read only with O_CREAT) is passed the way the target passes variadic arguments (on the stack on Apple arm64).
 @target(os = "posix")
 @extern("C", link_name = "open")
-pub fn c_open(path: *const char8, flags: i32, mode: i32) -> i32;
+pub fn c_open(path: *const char8, flags: i32, ...) -> i32;
 
-// Not variadic, unlike `open`: the mode reaches the system on every calling convention.
+// Not variadic, unlike `open`.
 @target(os = "posix")
 @extern("C", link_name = "creat")
 pub fn c_creat(path: *const char8, mode: i32) -> i32;

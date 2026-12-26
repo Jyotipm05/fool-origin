@@ -1,0 +1,22 @@
+#import @std:core;
+
+@target(os = "windows")
+@extern("C", link_name = "GetLastError")
+fn c_GetLastError() -> u32;
+
+fn last_os_code() -> i32 {
+    return c_GetLastError() as i32;
+}
+
+fn kind_of_os_code(code: i32) -> IoErrorKind {
+    match code {
+        2 | 3 | 15 | 53 | 67 => { return IoErrorKind::NotFound; }     // FILE_NOT_FOUND, PATH_NOT_FOUND, INVALID_DRIVE, BAD_NETPATH, BAD_NET_NAME
+        5 => { return IoErrorKind::PermissionDenied; }            // ACCESS_DENIED
+        80 | 183 => { return IoErrorKind::AlreadyExists; }         // FILE_EXISTS, ALREADY_EXISTS
+        267 => { return IoErrorKind::NotADirectory; }             // DIRECTORY (the name is not a folder)
+        145 => { return IoErrorKind::DirectoryNotEmpty; }         // DIR_NOT_EMPTY
+        87 | 123 | 161 | 206 => { return IoErrorKind::InvalidInput; } // INVALID_PARAMETER, INVALID_NAME, BAD_PATHNAME, FILENAME_EXCED_RANGE
+        32 | 33 => { return IoErrorKind::Busy; }                   // SHARING_VIOLATION, LOCK_VIOLATION
+        _ => { return IoErrorKind::Other; }
+    }
+}

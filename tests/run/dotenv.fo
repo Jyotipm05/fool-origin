@@ -1,0 +1,80 @@
+/*
+   Run test: `.env` files (`@std:sys:dotenv`). Parsing alone (quotes, escapes, comments, `export`, blanks, CRLF, a repeated key,
+   malformed lines reported with their numbers), then a file written to the working folder and loaded: variables already set
+   are kept unless `overwrite`, `loadDefault` reads `./.env` and a missing file is no error. Returns the number of mistakes.
+*/
+// expect-exit: 0
+
+#import @std:core;
+#import @std:io;
+#import @std:sys:process;
+#import @std:sys:dotenv;
+
+fn value_of(env: &const DotEnv, name: StringView, want: StringView) -> bool {
+    for (k in 0..env.vars.len()) {
+        const e: &const EnvVar = &env.vars[k];
+        if (e.name.equals(name)) { return e.value.equals(want); }
+    }
+    return false;
+}
+
+fn is(name: StringView, want: StringView) -> bool {
+    var value: String? = Env::get(name);
+    if (!value) { return false; }
+    return value.equals(want);
+}
+
+fn main() -> i32 {
+    var bad: i32 = 0;
+    var text = String::create();
+    text << "# a comment\n\n  PLAIN = hello world   \nexport EXPORTED=yes\nSINGLE='keep \\n # as is'\r\n"
+         << "DOUBLE=\"tab\\there\\nnew \\\"q\\\" \\\\ # not a comment\" # a comment\nTRAIL=value # comment\nHASH=a#b\n"
+         << "EMPTY=\nDOTTED.key-1=x\nPLAIN=again\nno equals sign\n=novalue\nBAD KEY=1\nOPEN=\"never closed\nAFTER='x' y\nLAST=end";
+    var env = DotEnv::parse(text.asView());
+    if (env.vars.len() != 9) { bad += 1; }
+    if (!value_of(&env, "PLAIN", "again")) { bad += 1; }          /* the later value wins */
+    if (!value_of(&env, "EXPORTED", "yes")) { bad += 1; }
+    if (!value_of(&env, "SINGLE", "keep \\n # as is")) { bad += 1; }
+    if (!value_of(&env, "DOUBLE", "tab\there\nnew \"q\" \\ # not a comment")) { bad += 1; }
+    if (!value_of(&env, "TRAIL", "value") || !value_of(&env, "HASH", "a#b") || !value_of(&env, "EMPTY", "")) { bad += 1; }
+    if (!value_of(&env, "DOTTED.key-1", "x") || !value_of(&env, "LAST", "end")) { bad += 1; }
+    if (env.vars.len() > 0) {
+        const first: &const EnvVar = &env.vars[0];
+        if (!first.name.equals("PLAIN")) { bad += 1; }   /* the order of first appearance */
+    }
+    /* lines 12 to 16 are malformed */
+    if (env.errors.len() != 5) {
+        bad += 1;
+    } else {
+        for (k in 0..5) { if (env.errors[k].line != 12 + k) { bad += 1; } }
+    }
+
+    /* loading: a variable that is set stays unless overwrite */
+    Env::set("FOOL_DOTENV_KEPT", "original");
+    Env::remove("FOOL_DOTENV_NEW");
+    if (!File::writeAll("fool_test.env", "FOOL_DOTENV_KEPT=from file\nexport FOOL_DOTENV_NEW=\"new value\"\n")) { return 100; }
+    var loaded: DotEnv? = DotEnv::load("fool_test.env");
+    if (!loaded || loaded.errors.len() != 0) { bad += 1; }
+    if (!is("FOOL_DOTENV_KEPT", "original") || !is("FOOL_DOTENV_NEW", "new value")) { bad += 1; }
+    var again: DotEnv? = DotEnv::load("fool_test.env", true);
+    if (!again || !is("FOOL_DOTENV_KEPT", "from file")) { bad += 1; }
+    File::remove("fool_test.env");
+    var missing: DotEnv? = DotEnv::load("fool_test.env");
+    if (missing) { bad += 1; }
+
+    /* ./.env */
+    File::remove(".env");
+    var none = DotEnv::loadDefault();
+    if (none.vars.len() != 0 || none.errors.len() != 0) { bad += 1; }
+    if (!File::writeAll(".env", "FOOL_DOTENV_DEFAULT=1\n")) { return 101; }
+    var found = DotEnv::loadDefault();
+    if (found.vars.len() != 1 || !is("FOOL_DOTENV_DEFAULT", "1")) { bad += 1; }
+    File::remove(".env");
+
+    /* parsing alone leaves the environment alone */
+    var only = DotEnv::parse("FOOL_DOTENV_UNTOUCHED=1");
+    var untouched: String? = Env::get("FOOL_DOTENV_UNTOUCHED");
+    if (only.vars.len() != 1 || untouched) { bad += 1; }
+    if (only.apply() != 1 || !is("FOOL_DOTENV_UNTOUCHED", "1")) { bad += 1; }
+    return bad;
+}

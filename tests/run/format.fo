@@ -1,0 +1,128 @@
+/*
+   Run test: text formatting (`format` module). `format` and `formatInto` fill `{}` placeholders with integers in any base, floats
+   (shortest round-trip text, fixed precision, scientific), bools, characters, views, strings and a program's own type, with width,
+   fill, alignment, sign and zero padding; the builder `FormatSpec` and `appendFormatted` do the same without a pattern. The string
+   helpers a compiler needs (find, split, trim, replace, join, ...) are checked too.
+*/
+// expect-exit: 0
+
+#import @std:core;
+
+class Point {
+    pub x: i32;
+    pub y: i32;
+
+    pub fn formatTo(this &const self, out: &String, spec: &const FormatSpec) {
+        formatInto(out, "({}, {})", self.x, self.y);
+    }
+}
+
+var failures: i32 = 0;
+var checks: i32 = 0;
+
+fn expect(got: String, want: StringView) {
+    expectRef(&got, want);
+}
+
+fn expectRef(got: &const String, want: StringView) {
+    checks = checks + 1;
+    if (!got.equals(want) && failures == 0) {
+        failures = checks;   /* the first failing check is the exit code */
+    }
+}
+
+fn main() -> i32 {
+    expect(format("plain text"), "plain text");
+    expect(format("{} + {} = {}", 2, 3, 5), "2 + 3 = 5");
+    expect(format("{{}} {}", 7), "{} 7");
+    expect(format("[{:5}] [{:<5}] [{:^5}] [{:>5}]", 42, 42, 42, 42), "[   42] [42   ] [ 42  ] [   42]");
+    expect(format("[{:*^7}]", "ab"), "[**ab***]");
+    expect(format("{:05} {:+} {:+05}", -42, 7, 7), "-0042 +7 +0007");
+    expect(format("{:x} {:X} {:#x} {:#010x} {:b} {:#o}", 255, 255, 255, 255, 5, 8), "ff FF 0xff 0x000000ff 101 0o10");
+    var big: u64 = 18446744073709551615;
+    var small: i64 = -9223372036854775807 - 1;
+    expect(format("{} {}", big, small), "18446744073709551615 -9223372036854775808");
+    var byte: u8 = 200;
+    var neg8: i8 = -5;
+    expect(format("{} {}", byte, neg8), "200 -5");
+
+    expect(format("{} {} {} {}", 0.1, 1.5, 100.0, -2.25), "0.1 1.5 100 -2.25");
+    expect(format("{} {} {}", 1000000000000000000000.0, 0.00000015, 0.0000000001), "1e21 1.5e-7 1e-10");
+    expect(format("{} {}", 123456789.125, 0.000001), "123456789.125 0.000001");
+    expect(format("{:.2} {:.0} {:.3}", 3.14159, 2.5, -0.0005), "3.14 3 -0.001");
+    expect(format("{:8.3}|{:<8.1}|{:08.2}", 3.14159, 2.0, -1.5), "   3.142|2.0     |-0001.50");
+    expect(format("{:e} {:.2e} {:E}", 1234.5, 1234.5, 0.00025), "1.2345e3 1.23e3 2.5E-4");
+    var third: f64 = 1.0 / 3.0;
+    expect(format("{}", third), "0.3333333333333333");
+    var f: f32 = 0.5;
+    expect(format("{} {} {}", f, 0.0, 123456789012345680000.0), "0.5 0 123456789012345680000");
+
+    expect(format("{} {} {} {}", true, false, 'x', 'é'), "true false x é");
+    const view: StringView = "view";
+    var owned = String::fromView("owned");
+    expect(format("{}|{:>6}|{:.2}|{:?}", view, owned.asView(), "abc", "a\"b\n"), "view| owned|ab|\"a\\\"b\\n\"");
+    expect(format("{}", owned), "owned");
+    expect(format("[{:>3}]", "é"), "[  é]");   /* the width counts characters, not bytes */
+    expect(format("{} {:>10}", Point { .x = 1, .y = -2 }, Point { .x = 3, .y = 4 }), "(1, -2)     (3, 4)");
+
+    var out = String::fromView("> ");
+    formatInto(&out, "{}-{}", 1, "two");
+    expectRef(&out, "> 1-two");
+    var line = String::create();
+    const hex = FormatSpec::plain().width(6).zeros().upperHex().prefixed();
+    const value: u32 = 48879;
+    appendFormatted(&line, &value, &hex);
+    line.push(' ');
+    const fixed = FormatSpec::plain().precision(1).width(6).left().fill('.');
+    const pi: f64 = 3.14159;
+    appendFormatted(&line, &pi, &fixed);
+    expectRef(&line, "0xBEEF 3.1...");
+    var parsed = FormatSpec::plain();
+    if (!FormatSpec::parse("_>+#012.4x", &parsed) || parsed.fillUnit != '_' || parsed.minWidth != 12 || parsed.places != 4 || !parsed.zeroPad) {
+        return 90;
+    }
+    if (FormatSpec::parse("12q", &parsed)) {
+        return 91;
+    }
+
+    /* string helpers */
+    const text: StringView = "  let x = foo(bar, baz);  ";
+    const trimmed = text.trim();
+    if (!trimmed.equals("let x = foo(bar, baz);")) { return 92; }
+    if (!trimmed.startsWith("let") || !trimmed.endsWith(");") || !trimmed.contains("foo")) { return 93; }
+    const at = trimmed.find("ba");
+    if (at == null) { return 94; }
+    const atPlain: usize = at;
+    if (atPlain != 12) { return 95; }
+    const last = trimmed.rfind("ba");
+    if (last == null) { return 96; }
+    const next = trimmed.findFrom("ba", 15);
+    const equals = trimmed.findChar('=');
+    if (next == null || equals == null) { return 96; }
+    const lastPlain: usize = last;
+    const nextPlain: usize = next;
+    const equalsPlain: usize = equals;
+    if (lastPlain != 17 || nextPlain != 17 || trimmed.find("zz") != null || equalsPlain != 6) { return 97; }
+    var before: StringView = "";
+    var after: StringView = "";
+    if (!trimmed.splitOnce(" = ", &before, &after) || !before.equals("let x") || !after.equals("foo(bar, baz);")) { return 98; }
+    var parts = Vec<StringView>::create();
+    const csv: StringView = "a,,b,c";
+    for (part in csv.split(",")) {
+        parts.push(part);
+    }
+    if (parts.len() != 4 || !parts[1].isEmpty() || !parts[3].equals("c")) { return 99; }
+    var joined = String::join(&parts, "+");
+    expectRef(&joined, "a++b+c");
+    if (joined.replace("+", "--") != 3) { return 100; }
+    expectRef(&joined, "a----b--c");
+    if (joined.replace("--", "") != 3) { return 101; }
+    expectRef(&joined, "abc");
+    var a: StringView = "abc";
+    var b: StringView = "abd";
+    if (a.compare(&b) >= 0 || b.compare(&a) <= 0 || a.compare(&a) != 0) { return 102; }
+    var u = String::create();
+    u.appendChar('A').appendChar('é').appendChar('\u{1F600}');
+    if (u.len() != 7) { return 103; }
+    return failures;
+}

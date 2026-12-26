@@ -1,15 +1,387 @@
+#import @std:core;
+
 @target(os = "posix")
 @extern("C", link_name = "exit")
 fn c_exit(code: i32) -> !;
 
-fn Process::exit(code: i32) -> ! {
-    c_exit(code);
+// Kept by the C `main` that foolc writes for a program's `fn main`.
+@target(os = "posix")
+@extern("C", link_name = "__fool_argc")
+fn fool_argc() -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "__fool_argv")
+fn fool_argv() -> **char8;
+
+// The C `environ`: through the generated `main` where it is a variable of the C library, from `_NSGetEnviron()` on Apple
+// systems (where a program is meant to ask for it).
+@target(os = "linux")
+@target(os = "android")
+@target(os = "freebsd")
+@target(os = "openbsd")
+@target(os = "netbsd")
+@extern("C", link_name = "__fool_environ")
+fn fool_environ() -> **char8;
+
+@target(os = "darwin")
+@extern("C", link_name = "_NSGetEnviron")
+fn c_NSGetEnviron() -> ***char8;
+
+@target(os = "darwin")
+fn fool_environ() -> **char8 { return *c_NSGetEnviron(); }
+
+@target(os = "posix")
+@extern("C", link_name = "strlen")
+fn c_strlen(text: *const char8) -> usize;
+
+@target(os = "posix")
+@extern("C", link_name = "getpid")
+fn c_getpid() -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "getenv")
+fn c_getenv(name: *const char8) -> *char8;
+
+@target(os = "posix")
+@extern("C", link_name = "setenv")
+fn c_setenv(name: *const char8, value: *const char8, overwrite: i32) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "unsetenv")
+fn c_unsetenv(name: *const char8) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "pipe")
+fn c_pipe(fds: *i32) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "fcntl")
+fn c_fcntl(fd: i32, command: i32, ...) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "read")
+fn c_read(fd: i32, buffer: *u8, count: usize) -> isize;
+
+@target(os = "posix")
+@extern("C", link_name = "write")
+fn c_write(fd: i32, buffer: *const u8, count: usize) -> isize;
+
+@target(os = "posix")
+@extern("C", link_name = "close")
+fn c_close(fd: i32) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "waitpid")
+fn c_waitpid(pid: i32, status: *i32, options: i32) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "kill")
+fn c_kill(pid: i32, signal: i32) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "signal")
+fn c_signal(signal: i32, handler: usize) -> usize;
+
+@target(os = "posix")
+@extern("C", link_name = "posix_spawn_file_actions_init")
+fn c_actions_init(actions: *u8) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "posix_spawn_file_actions_destroy")
+fn c_actions_destroy(actions: *u8) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "posix_spawn_file_actions_adddup2")
+fn c_actions_adddup2(actions: *u8, fd: i32, target: i32) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "posix_spawn_file_actions_addopen")
+fn c_actions_addopen(actions: *u8, fd: i32, path: *const char8, flags: i32, mode: u32) -> i32;
+
+// glibc 2.29, musl 1.1.24, macOS 10.15 and the BSDs have it
+@target(os = "posix")
+@extern("C", link_name = "posix_spawn_file_actions_addchdir_np")
+fn c_actions_addchdir(actions: *u8, path: *const char8) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "posix_spawnp")
+fn c_posix_spawnp(pid: *i32, file: *const char8, actions: *u8, attributes: *u8, argv: **char8, envp: **char8) -> i32;
+
+// poll's nfds_t is an unsigned long on Linux and an unsigned int on macOS and the BSDs
+@target(os = "linux")
+@target(os = "android")
+@extern("C", link_name = "poll")
+fn c_poll(fds: *PollFd, count: u64, timeout: i32) -> i32;
+@target(os = "darwin")
+@target(os = "freebsd")
+@target(os = "openbsd")
+@target(os = "netbsd")
+@extern("C", link_name = "poll")
+fn c_poll(fds: *PollFd, count: u32, timeout: i32) -> i32;
+
+/* int[2], as pipe() fills it */
+class PipeFds {
+    read: i32;
+    write: i32;
 }
 
-fn Process::argsCount() -> usize {
-    return 1;
+/* struct pollfd */
+class PollFd {
+    fd: i32;
+    events: i16;
+    revents: i16;
 }
 
-fn Process::getArg(index: usize) -> StringView {
-    return StringView::fromRaw("fool_app", 8);
+/* These numbers are the same on Linux, macOS and the BSDs. */
+const F_SETFD: i32 = 2;
+const FD_CLOEXEC: i32 = 1;
+const O_RDWR: i32 = 2;
+const POLLIN: i16 = 1;
+const SIGPIPE: i32 = 13;
+const SIGKILL: i32 = 9;
+
+fn c_text(text: *const char8) -> StringView { return StringView::fromRaw(text, c_strlen(text)); }
+
+impl Process {
+    fn exit(code: i32) -> ! { c_exit(code); }
+
+    fn argsCount() -> usize { return fool_argc() as usize; }
+
+    fn getArg(index: usize) -> StringView {
+        if (index >= fool_argc() as usize) { return StringView::fromRaw("", 0); }
+        return c_text(fool_argv()[index]);
+    }
+
+    fn id() -> u32 { return c_getpid() as u32; }
 }
+
+impl Env {
+    fn get(name: StringView) -> String? {
+        var native = String::fromView(name);
+        const value = c_getenv(native.asCStr());
+        if (@reinterpret_cast<usize>(value) == 0) { return null; }
+        return String::fromView(c_text(value));
+    }
+
+    fn set(name: StringView, value: StringView) -> bool {
+        var native_name = String::fromView(name);
+        var native_value = String::fromView(value);
+        return c_setenv(native_name.asCStr(), native_value.asCStr(), 1) == 0;
+    }
+
+    fn remove(name: StringView) -> bool {
+        var native = String::fromView(name);
+        return c_unsetenv(native.asCStr()) == 0;
+    }
+
+    fn vars() -> Vec<EnvVar> {
+        var out = Vec<EnvVar>::create();
+        const list = fool_environ();
+        if (@reinterpret_cast<usize>(list) == 0) { return out; }
+        var i: usize = 0;
+        while (@reinterpret_cast<usize>(list[i]) != 0) {
+            const text = c_text(list[i]);
+            i += 1;
+            var eq: usize = 0;
+            while (eq < text.length && text.bytes[eq] != '=' as char8) { eq += 1; }
+            if (eq >= text.length) { continue; }
+            out.push(EnvVar { .name = String::fromView(text.subview(0, eq)), .value = String::fromView(text.subview(eq + 1, text.length - eq - 1)) });
+        }
+        return out;
+    }
+}
+
+/* Is `entry` (`name=value`) the variable `name`? */
+fn names(entry: StringView, name: StringView) -> bool {
+    return entry.length > name.length && entry.bytes[name.length] == '=' as char8 && entry.startsWith(name);
+}
+
+/*
+   argv and envp as C wants them: zero-terminated strings in one block (`text`), whose offsets `add` collects in `slots`;
+   `finish` turns the offsets into pointers and ends the array with a null. Both must outlive the call that uses them.
+*/
+class CArray {
+    text: String;
+    slots: Vec<usize>;
+}
+
+fn c_array() -> CArray { return CArray { .text = String::create(), .slots = Vec<usize>::create() }; }
+
+fn add(array: &CArray, part: StringView) {
+    array.slots.push(array.text.len());
+    array.text.append(part);
+    array.text.push(0 as char8);
+}
+
+fn add_entry(array: &CArray, name: StringView, value: StringView) {
+    array.slots.push(array.text.len());
+    array.text << name << "=" << value;
+    array.text.push(0 as char8);
+}
+
+fn finish(array: &CArray) -> **char8 {
+    const base = @reinterpret_cast<usize>(array.text.asCStr());   /* the block does not grow after this */
+    for (i in 0..array.slots.len()) { array.slots[i] += base; }
+    array.slots.push(0);
+    return @reinterpret_cast<**char8>(array.slots.asPtr());
+}
+
+/* The child's environment as `name=value` strings in `out`, when the command changes it. */
+fn child_environment(cmd: &const Command, out: &CArray) -> bool {
+    if (!cmd.cleared && cmd.changed.isEmpty() && cmd.removed.isEmpty()) { return false; }
+    if (!cmd.cleared) {
+        const list = fool_environ();
+        var i: usize = 0;
+        while (@reinterpret_cast<usize>(list) != 0 && @reinterpret_cast<usize>(list[i]) != 0) {
+            const entry = c_text(list[i]);
+            i += 1;
+            var keep = true;
+            for (j in 0..cmd.removed.len()) {
+                const removed = cmd.removed[j].asView();
+                if (names(entry, removed)) { keep = false; break; }
+            }
+            for (j in 0..cmd.changed.len()) {
+                const c: &const EnvVar = &cmd.changed[j];   /* typed: an inferred element binding loses its fields' methods (foolc) */
+                if (names(entry, c.name.asView())) { keep = false; break; }
+            }
+            if (keep) { add(out, entry); }
+        }
+    }
+    for (i in 0..cmd.changed.len()) {
+        const c: &const EnvVar = &cmd.changed[i];
+        var last = true;   /* the last change of a name wins */
+        for (j in i + 1..cmd.changed.len()) {
+            const later: &const EnvVar = &cmd.changed[j];
+            if (c.name.equals(later.name.asView())) { last = false; break; }
+        }
+        if (!last) { continue; }
+        add_entry(out, c.name.asView(), c.value.asView());
+    }
+    return true;
+}
+
+/* A pipe whose ends are closed in every program started later; the child's end is moved to its stream by a dup2, which clears that. */
+fn make_pipe(fds: &PipeFds) -> bool {
+    if (c_pipe(@reinterpret_cast<*i32>(&fds)) != 0) { return false; }
+    c_fcntl(fds.read, F_SETFD, FD_CLOEXEC);
+    c_fcntl(fds.write, F_SETFD, FD_CLOEXEC);
+    return true;
+}
+
+/* Sets up stream `fd` of the child; `ours` gets our end of a pipe. False when a pipe cannot be made. */
+fn child_stream(actions: *u8, mode: Stdio, fd: i32, ours: *i64, theirs: *i32) -> bool {
+    *theirs = -1;
+    if (mode == Stdio::Inherit) { return true; }
+    if (mode == Stdio::Null) {
+        c_actions_addopen(actions, fd, "/dev/null", O_RDWR, 0);
+        return true;
+    }
+    var fds = PipeFds { .read = -1, .write = -1 };
+    if (!make_pipe(&fds)) { return false; }
+    var child_end = fds.write;
+    var our_end = fds.read;
+    if (fd == 0) { child_end = fds.read; our_end = fds.write; }
+    c_actions_adddup2(actions, child_end, fd);
+    *ours = our_end as i64;
+    *theirs = child_end;
+    return true;
+}
+
+var ignoring_sigpipe: bool = false;
+
+fn sys_spawn(cmd: &const Command, input: Stdio, output: Stdio, error: Stdio, child: &Child) -> bool {
+    var args = c_array();
+    args.slots.reserve(cmd.arguments.len() + 2);
+    add(&args, cmd.program.asView());
+    for (&const a in cmd.arguments) { add(&args, a.asView()); }
+    const argv = finish(&args);
+
+    var env = c_array();
+    var envp = fool_environ();
+    if (child_environment(cmd, &env)) { envp = finish(&env); }
+
+    /* posix_spawn_file_actions_t: 80 bytes on glibc, a pointer on macOS and the BSDs; 256 aligned bytes cover them all */
+    var actions = Vec<u64>::withCapacity(32);
+    actions.resize(32, 0);
+    const fa = @reinterpret_cast<*u8>(actions.asPtr());
+    c_actions_init(fa);
+    var in_end: i32 = -1;
+    var out_end: i32 = -1;
+    var err_end: i32 = -1;
+    var ok = child_stream(fa, input, 0, &child.input, &in_end) && child_stream(fa, output, 1, &child.output, &out_end) &&
+             child_stream(fa, error, 2, &child.error, &err_end);
+    var folder = String::create();
+    if (ok && cmd.has_directory) {
+        folder.append(cmd.directory.asView());
+        c_actions_addchdir(fa, folder.asCStr());
+    }
+    if (ok && input == Stdio::Piped && !ignoring_sigpipe) {
+        /* a write to a program that has exited must fail, not end this one */
+        c_signal(SIGPIPE, 1 /* SIG_IGN */);
+        ignoring_sigpipe = true;
+    }
+    var pid: i32 = 0;
+    if (ok) {
+        ok = c_posix_spawnp(&pid, argv[0], fa, 0 as *u8, argv, envp) == 0;
+    }
+    c_actions_destroy(fa);
+    /* the child has its own copies now */
+    if (in_end >= 0) { c_close(in_end); }
+    if (out_end >= 0) { c_close(out_end); }
+    if (err_end >= 0) { c_close(err_end); }
+    if (!ok) {
+        if (child.input >= 0) { sys_close(child.input); child.input = -1; }
+        if (child.output >= 0) { sys_close(child.output); child.output = -1; }
+        if (child.error >= 0) { sys_close(child.error); child.error = -1; }
+        return false;
+    }
+    child.process = pid as i64;
+    child.pid = pid as u32;
+    return true;
+}
+
+fn sys_wait(child: &Child) -> i32 {
+    var status: i32 = 0;
+    if (c_waitpid(child.process as i32, &status, 0) < 0) { return -1; }
+    if ((status & 0x7F) == 0) { return (status >> 8) & 0xFF; }   /* exited */
+    return 128 + (status & 0x7F);                                  /* ended by a signal */
+}
+
+fn sys_collect(child: &Child, out: &String, err: &String) {
+    var chunk = Vec<u8>::withCapacity(65536);
+    chunk.resize(65536, 0);
+    var fds = Vec<PollFd> { PollFd { .fd = child.output as i32, .events = POLLIN, .revents = 0 },
+                            PollFd { .fd = child.error as i32, .events = POLLIN, .revents = 0 } };
+    /* a negative fd is skipped by poll */
+    while (fds[0].fd >= 0 || fds[1].fd >= 0) {
+        if (c_poll(fds.asPtr(), 2, -1) < 0) { continue; }   /* EINTR */
+        for (k in 0..2) {
+            if (fds[k].fd < 0 || fds[k].revents == 0) { continue; }
+            const got = c_read(fds[k].fd, chunk.asPtr(), 65536);
+            if (got <= 0) {
+                fds[k].fd = -1;   /* the end (or an error): closed below */
+                continue;
+            }
+            const text = StringView::fromRaw(@reinterpret_cast<*const char8>(chunk.asPtr()), got as usize);
+            if (k == 0) { out.append(text); } else { err.append(text); }
+        }
+    }
+    if (child.output >= 0) { sys_close(child.output); child.output = -1; }
+    if (child.error >= 0) { sys_close(child.error); child.error = -1; }
+}
+
+fn sys_write(pipe: i64, data: StringView) -> bool {
+    var offset: usize = 0;
+    while (offset < data.length) {
+        const wrote = c_write(pipe as i32, @reinterpret_cast<*const u8>(data.bytes) + offset, data.length - offset);
+        if (wrote <= 0) { return false; }
+        offset += wrote as usize;
+    }
+    return true;
+}
+
+fn sys_close(pipe: i64) { c_close(pipe as i32); }
+
+fn sys_kill(child: &Child) -> bool { return c_kill(child.process as i32, SIGKILL) == 0; }
+
+fn sys_release(child: &Child) {}

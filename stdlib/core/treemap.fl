@@ -1,0 +1,406 @@
+#import allocator;
+#import hashmap;
+#import init_list;
+#import interfaces;
+#import panic;
+#import sort;
+
+fn noEntry<K, V>() -> *TreeEntry<K, V> {
+    return @reinterpret_cast<*TreeEntry<K, V>>(0);
+}
+
+fn isNull<K, V>(entry: *const TreeEntry<K, V>) -> bool {
+    return @reinterpret_cast<usize>(entry) == 0;
+}
+
+fn heightOf<K, V>(entry: *TreeEntry<K, V>) -> i32 {
+    if (isNull(entry)) {
+        return 0;
+    }
+    return (*entry).height;
+}
+
+fn fixHeight<K, V>(entry: *TreeEntry<K, V>) {
+    const l = heightOf((*entry).left);
+    const r = heightOf((*entry).right);
+    if (l > r) {
+        (*entry).height = l + 1;
+    } else {
+        (*entry).height = r + 1;
+    }
+}
+
+fn leftmost<K, V>(start: *TreeEntry<K, V>) -> *TreeEntry<K, V> {
+    var entry = start;
+    while (!isNull((*entry).left)) {
+        entry = (*entry).left;
+    }
+    return entry;
+}
+
+fn rightmost<K, V>(start: *TreeEntry<K, V>) -> *TreeEntry<K, V> {
+    var entry = start;
+    while (!isNull((*entry).right)) {
+        entry = (*entry).right;
+    }
+    return entry;
+}
+
+/* The entry with the next larger key, or null after the last one. */
+fn successorOf<K, V>(entry: *TreeEntry<K, V>) -> *TreeEntry<K, V> {
+    if (!isNull((*entry).right)) {
+        return leftmost((*entry).right);
+    }
+    var child = entry;
+    var up = (*entry).parent;
+    while (!isNull(up) && (*up).right == child) {
+        child = up;
+        up = (*up).parent;
+    }
+    return up;
+}
+
+impl TreeEntry<K, V> {
+    fn key() -> &const K {
+        return &self.k;
+    }
+
+    fn value() -> &auto V {
+        return &self.v;
+    }
+}
+
+impl TreeMap<K, V, A> {
+    ctor create() {
+        self = TreeMap<K, V, A>::withAllocator(A::default());
+    }
+
+    ctor withAllocator(alloc: A) {
+        self.root = noEntry<K, V>();
+        self.count = 0;
+        self.alloc = alloc;
+    }
+
+    ctor ~From<InitList<KeyValue<K, V>>>(items: InitList<KeyValue<K, V>>) {
+        self = TreeMap<K, V, A>::create();
+        while (!items.isEmpty()) {
+            const entry: *KeyValue<K, V> = items.takePlace();   /* its key and value move into the map */
+            self.insert(@ptr_read(&(*entry).key), @ptr_read(&(*entry).value));
+        }
+    }
+
+    fn len() -> usize {
+        return self.count;
+    }
+
+    fn isEmpty() -> bool {
+        return self.count == 0;
+    }
+
+    /* The entry of `key`, or null. */
+    fn locate(key: &const K) -> *TreeEntry<K, V> {
+        var entry = self.root;
+        while (!isNull(entry)) {
+            const order = compare(key, &(*entry).k);
+            if (order == 0) {
+                return entry;
+            }
+            if (order < 0) {
+                entry = (*entry).left;
+            } else {
+                entry = (*entry).right;
+            }
+        }
+        return entry;
+    }
+
+    /* The first entry whose key is not less than `key` (`inclusive`) or greater than it, or null. */
+    fn bound(key: &const K, inclusive: bool) -> *TreeEntry<K, V> {
+        var found = noEntry<K, V>();
+        var entry = self.root;
+        while (!isNull(entry)) {
+            const order = compare(&(*entry).k, key);
+            if (order > 0 || (inclusive && order == 0)) {
+                found = entry;
+                entry = (*entry).left;
+            } else {
+                entry = (*entry).right;
+            }
+        }
+        return found;
+    }
+
+    /* Puts `fresh` where `old` hung under `parent` (null `parent`: at the root). */
+    fn link(parent: *TreeEntry<K, V>, old: *TreeEntry<K, V>, fresh: *TreeEntry<K, V>) {
+        if (isNull(parent)) {
+            self.root = fresh;
+        } else if ((*parent).left == old) {
+            (*parent).left = fresh;
+        } else {
+            (*parent).right = fresh;
+        }
+        if (!isNull(fresh)) {
+            (*fresh).parent = parent;
+        }
+    }
+
+    fn rotateLeft(x: *TreeEntry<K, V>) -> *TreeEntry<K, V> {
+        var y = (*x).right;
+        (*x).right = (*y).left;
+        if (!isNull((*y).left)) {
+            (*(*y).left).parent = x;
+        }
+        self.link((*x).parent, x, y);
+        (*y).left = x;
+        (*x).parent = y;
+        fixHeight(x);
+        fixHeight(y);
+        return y;
+    }
+
+    fn rotateRight(x: *TreeEntry<K, V>) -> *TreeEntry<K, V> {
+        var y = (*x).left;
+        (*x).left = (*y).right;
+        if (!isNull((*y).right)) {
+            (*(*y).right).parent = x;
+        }
+        self.link((*x).parent, x, y);
+        (*y).right = x;
+        (*x).parent = y;
+        fixHeight(x);
+        fixHeight(y);
+        return y;
+    }
+
+    /* Restores the AVL balance from `from` up to the root. The walk stops at the first entry that needed no rotation and whose height
+       did not change: nothing above it changes either. */
+    fn rebalance(from: *TreeEntry<K, V>) {
+        var entry = from;
+        while (!isNull(entry)) {
+            const before = (*entry).height;
+            fixHeight(entry);
+            const balance = heightOf((*entry).left) - heightOf((*entry).right);
+            if (balance > 1) {
+                const l = (*entry).left;
+                if (heightOf((*l).left) < heightOf((*l).right)) {
+                    self.rotateLeft(l);
+                }
+                entry = self.rotateRight(entry);
+            } else if (balance < -1) {
+                const r = (*entry).right;
+                if (heightOf((*r).right) < heightOf((*r).left)) {
+                    self.rotateRight(r);
+                }
+                entry = self.rotateLeft(entry);
+            } else if ((*entry).height == before) {
+                return;
+            }
+            entry = (*entry).parent;
+        }
+    }
+
+    fn insert(key: K, value: V) -> bool {
+        var parent = noEntry<K, V>();
+        var entry = self.root;
+        var goLeft: bool = false;
+        while (!isNull(entry)) {
+            const order = compare(&key, &(*entry).k);
+            if (order == 0) {
+                (*entry).v = value;   /* the old value is dropped; the key there stays and `key` is dropped */
+                return false;
+            }
+            parent = entry;
+            goLeft = order < 0;
+            if (goLeft) {
+                entry = (*entry).left;
+            } else {
+                entry = (*entry).right;
+            }
+        }
+        var raw: *u8 = self.alloc.allocate(@size_of<TreeEntry<K, V>>(), @align_of<TreeEntry<K, V>>());
+        if (@reinterpret_cast<usize>(raw) == 0) {
+            Panic::abort("TreeMap::insert: out of memory");
+        }
+        var fresh = @reinterpret_cast<*TreeEntry<K, V>>(raw);
+        @ptr_write(fresh, TreeEntry<K, V> { .k = key, .v = value, .left = noEntry<K, V>(), .right = noEntry<K, V>(), .parent = parent, .height = 1 });
+        if (isNull(parent)) {
+            self.root = fresh;
+        } else if (goLeft) {
+            (*parent).left = fresh;
+        } else {
+            (*parent).right = fresh;
+        }
+        self.count = self.count + 1;
+        self.rebalance(parent);
+        return true;
+    }
+
+    fn containsKey(key: &const K) -> bool {
+        return !isNull(self.locate(key));
+    }
+
+    fn find(key: &const K) -> *V {
+        var entry = self.locate(key);
+        if (isNull(entry)) {
+            return @reinterpret_cast<*V>(0);
+        }
+        return &(*entry).v;
+    }
+
+    fn getOr(key: &const K, fallback: V) -> V {
+        var entry = self.locate(key);
+        if (isNull(entry)) {
+            return fallback;
+        }
+        return (*entry).v;
+    }
+
+    fn operator[](key: &const K) -> &auto V {
+        var entry = self.locate(key);
+        if (isNull(entry)) {
+            Panic::abort("TreeMap: no such key");
+        }
+        return &(*entry).v;
+    }
+
+    fn remove(key: &const K) -> bool {
+        var z = self.locate(key);
+        if (isNull(z)) {
+            return false;
+        }
+        var start = noEntry<K, V>();   /* the lowest entry whose subtree changed */
+        if (isNull((*z).left) || isNull((*z).right)) {
+            var child = (*z).left;
+            if (isNull(child)) {
+                child = (*z).right;
+            }
+            start = (*z).parent;
+            self.link((*z).parent, z, child);
+        } else {
+            /* two children: the next entry in order takes z's place (entries are relinked, never moved) */
+            var y = leftmost((*z).right);
+            if ((*y).parent != z) {
+                start = (*y).parent;
+                self.link((*y).parent, y, (*y).right);
+                (*y).right = (*z).right;
+                (*(*y).right).parent = y;
+            } else {
+                start = y;
+            }
+            self.link((*z).parent, z, y);
+            (*y).left = (*z).left;
+            (*(*y).left).parent = y;
+            (*y).height = (*z).height;
+        }
+        self.rebalance(start);
+        self.destroy(z);
+        self.count = self.count - 1;
+        return true;
+    }
+
+    fn destroy(entry: *TreeEntry<K, V>) {
+        @drop_in_place(entry);   /* the key and the value; the links are plain pointers */
+        self.alloc.deallocate(@reinterpret_cast<*u8>(entry), @size_of<TreeEntry<K, V>>(), @align_of<TreeEntry<K, V>>());
+    }
+
+    /* Drops every entry without recursion: go down to a leaf, cut it off, climb back. */
+    fn clear() {
+        var entry = self.root;
+        while (!isNull(entry)) {
+            if (!isNull((*entry).left)) {
+                const l = (*entry).left;
+                (*entry).left = noEntry<K, V>();
+                entry = l;
+            } else if (!isNull((*entry).right)) {
+                const r = (*entry).right;
+                (*entry).right = noEntry<K, V>();
+                entry = r;
+            } else {
+                const up = (*entry).parent;
+                self.destroy(entry);
+                entry = up;
+            }
+        }
+        self.root = noEntry<K, V>();
+        self.count = 0;
+    }
+
+    fn first() -> *TreeEntry<K, V> {
+        if (isNull(self.root)) {
+            return self.root;
+        }
+        return leftmost(self.root);
+    }
+
+    fn last() -> *TreeEntry<K, V> {
+        if (isNull(self.root)) {
+            return self.root;
+        }
+        return rightmost(self.root);
+    }
+
+    fn lowerBound(key: &const K) -> *TreeEntry<K, V> {
+        return self.bound(key, true);
+    }
+
+    fn upperBound(key: &const K) -> *TreeEntry<K, V> {
+        return self.bound(key, false);
+    }
+
+    fn iter() -> TreeIter<K, V> {
+        return TreeIter<K, V> { .node = self.first(), .stop = noEntry<K, V>() };
+    }
+
+    fn constIter() -> ConstTreeIter<K, V> {
+        var start = self.root;
+        if (!isNull(start)) {
+            start = leftmost(start);
+        }
+        return ConstTreeIter<K, V> { .node = start };
+    }
+
+    fn range(low: &const K, high: &const K) -> TreeIter<K, V> {
+        if (compare(high, low) <= 0) {
+            return TreeIter<K, V> { .node = noEntry<K, V>(), .stop = noEntry<K, V>() };
+        }
+        return TreeIter<K, V> { .node = self.bound(low, true), .stop = self.bound(high, true) };
+    }
+
+    dtor() {
+        self.clear();
+    }
+}
+
+impl TreeIter<K, V> {
+    fn iter() -> TreeIter<K, V> {
+        return *self;
+    }
+
+    fn hasNext() -> bool {
+        return self.node != self.stop;
+    }
+
+    fn next() -> &TreeEntry<K, V> {
+        if (isNull(self.node)) {
+            Panic::abort("TreeIter: next() past the end");
+        }
+        const current = self.node;
+        self.node = successorOf(current);
+        return &(*current);
+    }
+}
+
+impl ConstTreeIter<K, V> {
+    fn hasNext() -> bool {
+        return !isNull(self.node);
+    }
+
+    fn next() -> &const TreeEntry<K, V> {
+        if (isNull(self.node)) {
+            Panic::abort("ConstTreeIter: next() past the end");
+        }
+        const current = self.node;
+        self.node = successorOf(current);
+        return &(*current);
+    }
+}

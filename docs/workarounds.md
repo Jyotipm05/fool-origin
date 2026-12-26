@@ -51,8 +51,8 @@ A spawned task must not hold references, views (`StringView`) or raw pointers in
 | Put it in a static or global | none | data that lives for the whole program (configuration, tables) |
 | Turn the check down: `--check-level spawn-borrow=warn` or `[checks] spawn_borrow = "warn"` | you take the responsibility | you know the data outlives the task (a local of `main` that waits for every task) |
 
-A string literal is fine as it is: `spawn(log("started"))` borrows static data. (`Arc<T>` and `Box<T>` are not in the standard
-library yet; until they are, move the data in, use `scope`, or use a static.)
+A string literal is fine as it is: `spawn(log("started"))` borrows static data. (`Arc<T>` is not in the standard library yet;
+until it is, move the data in, use `scope`, or use a static. `Box<T>` is in `@std:core`.)
 
 ### `sendable`: "the frame is not Sendable"
 

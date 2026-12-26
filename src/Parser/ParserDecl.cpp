@@ -3061,6 +3061,22 @@ StmtNode* Parser::parse_statement() {
                 synchronize_statement();
                 return nullptr;
             }
+            if (next.m_kind == TokenKind::Identifier &&
+                (peek(2).m_kind == TokenKind::KwVar || peek(2).m_kind == TokenKind::KwConst || peek(2).m_kind == TokenKind::KwConstx)) {
+                // `@unsafe_narrowed var x: T? = ...`: an attribute of a local variable
+                AttributeNode attr = parse_attribute();
+                if (peek().m_kind == TokenKind::OpenParen || peek().m_kind == TokenKind::OpenBrace) {
+                    error_here("an attribute cannot be given to a destructuring declaration");
+                    return parse_binding(start);
+                }
+                VarDeclNode* var = parse_var_decl();
+                if (var == nullptr) return nullptr;
+                var->m_attributes.push_back(std::move(attr));
+                var->m_span = span_from(start);
+                auto* decl_stmt = m_arena.create<DeclStmt>(var);
+                decl_stmt->m_span = var->m_span;
+                return decl_stmt;
+            }
             break; // intrinsic call used as an expression statement
         }
         default:

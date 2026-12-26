@@ -1,7 +1,42 @@
-pub class Channel<T> {
-    pub capacity: usize;
+#import @std:core;
+#import mutex;
 
+/// A bounded channel between threads: any number of threads send and receive through clones of one Channel. `send` waits while
+/// the buffer is full, `receive` while it is empty; `close` ends it (what is still buffered can be received). A waiting thread
+/// sleeps (waitOnAddress), it does not spin. For tasks of the async runtime use `@std:async`'s `channel` instead.
+pub class Channel<T> {
+    pub state: *ChannelBuffer<T>;
+
+    /// A channel that buffers up to `capacity` items (0 counts as 1).
     pub static fn create(capacity: usize) -> Channel<T>;
-    pub fn send(this &self, item: T) -> bool;
-    pub fn receive(this &self) -> T;
+    /// Another handle to the same channel, for another thread; the last handle to go frees the channel.
+    pub fn clone(this &const self) -> Channel<T>;
+    /// Puts `item` in the buffer, waiting while it is full: true, or false when the channel is closed (the item is dropped).
+    pub fn send(this &const self, item: T) -> bool;
+    /// Takes the oldest item, waiting while the buffer is empty: null once the channel is closed and empty.
+    pub fn receive(this &const self) -> T?;
+    /// Takes the oldest item without waiting: null when the buffer is empty.
+    pub fn tryReceive(this &const self) -> T?;
+    /// Ends the channel: sends fail from now on, and receivers get null once the buffer is empty. Wakes every waiting thread.
+    pub fn close(this &const self);
+    pub fn isClosed(this &const self) -> bool;
+    /// The items in the buffer now.
+    pub fn len(this &const self) -> usize;
+    dtor(this &self);
+}
+
+/// The state the handles share: a ring buffer under a lock, and two counters waiting threads sleep on.
+pub class ChannelBuffer<T> {
+    pub lock: RawLock;
+    pub refs: Atomic<u32>;       // the handles: the last one frees the state
+    pub items: *T;
+    pub capacity: usize;
+    pub head: usize;
+    pub count: usize;
+    pub closed: bool;
+    pub readers: u32;            // threads waiting for an item (under the lock)
+    pub writers: u32;            // threads waiting for room (under the lock)
+    pub readable: Atomic<u32>;   // bumped when an item comes or the channel closes
+    pub writable: Atomic<u32>;   // bumped when room frees or the channel closes
+    pub static fn free(state: *ChannelBuffer<T>);
 }

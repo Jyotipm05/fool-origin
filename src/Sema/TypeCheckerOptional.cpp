@@ -104,6 +104,22 @@ void TypeCheckerPass2::kill_narrowing(SymbolID name) {
     if (SymbolBinding* binding = lookup(name)) binding->m_narrowed = false;
 }
 
+std::string TypeCheckerPass2::escape_hint(const ExprNode* expr) {
+    const auto* id = as_identifier(expr);
+    const SymbolBinding* binding = id != nullptr ? lookup(id->m_identifier) : nullptr;
+    if (binding == nullptr || !binding->m_escaped || binding->m_narrowed || !binding->m_static_type.is_optional()) return {};
+    return " ('" + name_of(id->m_identifier) + "' escaped: its address was taken or a lambda captures it, so a call, an await or a write "
+           "through a pointer may have set it back to null; check it again after that, or declare it '@unsafe_narrowed')";
+}
+
+void TypeCheckerPass2::forget_escaped_narrowing() {
+    if (!m_any_escaped) return;   // the usual case: nothing of this function escaped, every call keeps its narrowings
+    for (const SymbolID name : m_narrow_log) {   // every narrowing in force went through narrow()
+        SymbolBinding* binding = lookup(name);
+        if (binding != nullptr && binding->m_narrowed && binding->m_escaped && !binding->m_unsafe_narrowed) binding->m_narrowed = false;
+    }
+}
+
 // A loop body may run any number of times, so a variable it assigns (or whose address it takes) is not known to
 // hold a value at the top of the body even if it did before the loop. Walk the body and forget those.
 void TypeCheckerPass2::kill_assigned_in(const ExprNode* expr) {
@@ -204,7 +220,7 @@ void TypeCheckerPass2::require_non_null(const ExprNode* object, SourceSpan span)
     const StaticType type = infer_type(object);
     if (!type.is_optional()) return;
     if (const auto* id = as_identifier(object)) {
-        m_diag.error(span, "'" + name_of(id->m_identifier) + "' may be null: check it first with 'if (" + name_of(id->m_identifier) + ")'");
+        m_diag.error(span, "'" + name_of(id->m_identifier) + "' may be null: check it first with 'if (" + name_of(id->m_identifier) + ")'" + escape_hint(object));
     } else {
         m_diag.error(span, "a value of type '" + describe(type) + "' may be null: store it in a variable and check it first with 'if (...)'");
     }

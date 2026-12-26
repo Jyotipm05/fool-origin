@@ -10,6 +10,8 @@
 #import interfaces;
 #import iter;
 #import panic;
+#import sort;
+#import span;
 
 pub class Vec<T, A: Allocator = Global> {
     data: *T;           /* private: only the methods below touch the buffer, its length and its capacity */
@@ -33,6 +35,23 @@ pub class Vec<T, A: Allocator = Global> {
     pub fn truncate(this &self, length: usize);
     pub fn resize(this &self, length: usize, value: T) requires IsScalar<T>;   /* grows with copies of `value`, or truncates */
     pub fn clear(this &self);
+    pub fn asSpan(this &self) -> Span<T>;   /* the elements as a span, valid until the vector grows or is dropped */
+
+    /* Order (`sort` module): `sort` is unstable and in place, `stableSort` keeps equal elements in their order (it takes a buffer
+       from the allocator for the time of the call); the `By` forms take a function `before(&a, &b)`, true when `a` must come
+       first. The searches need a vector sorted in the same order: `binarySearch` gives an index of an element equal to `key`
+       (null when there is none), `lowerBound` the first index whose element is not less than `key`, `upperBound` the first
+       whose element is greater (both `len()` when there is none). */
+    pub fn sort(this &self) requires Ordered<T>;
+    pub fn sortBy(this &self, before: fn(&const T, &const T) -> bool);
+    pub fn stableSort(this &self) requires Ordered<T>;
+    pub fn stableSortBy(this &self, before: fn(&const T, &const T) -> bool);
+    pub fn isSorted(this &const self) -> bool requires Ordered<T>;
+    pub fn binarySearch(this &const self, key: &const T) -> usize? requires Ordered<T>;
+    pub fn lowerBound(this &const self, key: &const T) -> usize requires Ordered<T>;
+    pub fn upperBound(this &const self, key: &const T) -> usize requires Ordered<T>;
+    pub fn swap(this &self, a: usize, b: usize);   /* exchanges two elements (checked) */
+    pub fn reverse(this &self);
     dtor(this &self);
 
     /* Operators: `v << a << b` pushes both (it returns the vector), `v += a` pushes one, `v[i]` is the element (checked, and a

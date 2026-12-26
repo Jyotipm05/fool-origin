@@ -1,0 +1,54 @@
+#import @std:core;
+#import @std:io:sys:wide;
+#import error;
+
+fn windows_paths() -> bool { return true; }
+
+@target(os = "windows")
+@extern("C", link_name = "GetCurrentDirectoryW")
+fn c_GetCurrentDirectoryW(len: u32, buffer: *u16) -> u32;
+
+@target(os = "windows")
+@extern("C", link_name = "SetCurrentDirectoryW")
+fn c_SetCurrentDirectoryW(path: *const u16) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "GetFullPathNameW")
+fn c_GetFullPathNameW(path: *const u16, len: u32, buffer: *u16, file_part: *void) -> u32;
+
+fn sys_current_dir() -> PathBuf!IoError {
+    var buffer: Vec<u16> = Vec<u16>::create();
+    buffer.resize(260, 0);
+    var n = c_GetCurrentDirectoryW(260, buffer.asPtr());
+    if n > 260 {
+        // too small: n is the size needed, zero included
+        buffer.resize(n as usize, 0);
+        n = c_GetCurrentDirectoryW(n, buffer.asPtr());
+    }
+    if n == 0 { return Result::Err(IoError::last()); }
+    var scratch: Vec<u8> = Vec<u8>::create();
+    return Result::Ok(PathBuf::fromView(wide::to_utf8(buffer.asPtr(), n as usize, &scratch)));
+}
+
+fn sys_set_current_dir(path: StringView) -> void!IoError {
+    var native: Vec<u16> = Vec<u16>::create();
+    wide::to_wide(path, &native);
+    if c_SetCurrentDirectoryW(native.asPtr()) == 0 { return Result::Err(IoError::last()); }
+    return Result::Ok();
+}
+
+fn sys_absolute(path: StringView) -> PathBuf!IoError {
+    if path.length == 0 { return Result::Err(IoError::of(IoErrorKind::InvalidInput)); }
+    var native: Vec<u16> = Vec<u16>::create();
+    wide::to_wide(path, &native);
+    var buffer: Vec<u16> = Vec<u16>::create();
+    buffer.resize(260, 0);
+    var n = c_GetFullPathNameW(native.asPtr(), 260, buffer.asPtr(), 0 as *void);
+    if n > 260 {
+        buffer.resize(n as usize, 0);
+        n = c_GetFullPathNameW(native.asPtr(), n, buffer.asPtr(), 0 as *void);
+    }
+    if n == 0 { return Result::Err(IoError::last()); }
+    var scratch: Vec<u8> = Vec<u8>::create();
+    return Result::Ok(PathBuf::fromView(wide::to_utf8(buffer.asPtr(), n as usize, &scratch)));
+}

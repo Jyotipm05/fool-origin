@@ -108,6 +108,11 @@ ExprPtr Lowerer::lower_expr(const ExprNode* e, TypeId expected) {
     if (const auto* cast = fast_cast<const CastExpr*>(e)) {
         ExprPtr operand = lower_expr(cast->m_operand, NO_TYPE);
         const TypeId target = lower_type(cast->m_target);
+        // a cast of an optional the checker narrowed (`if x == null { return; } x as u64`): of its value
+        if (ty(operand->m_type).m_kind == TypeKind::Optional && ty(target).m_kind != TypeKind::Optional) {
+            const TypeId inner = ty(operand->m_type).m_inner;
+            operand = wrap_one(ExprKind::Unwrap, inner, std::move(operand));
+        }
         // An enum value can be turned into its number, never the other way round (the checker rejects that).
         const Type& from_type = ty(operand->m_type);
         if (from_type.m_kind == TypeKind::Named && m_module.find_enum(from_type) != nullptr) {
@@ -575,6 +580,10 @@ ExprPtr Lowerer::lower_unary(const UnaryExpr* unary, TypeId expected) {
         }
         case TokenKind::Bang: {
             ExprPtr operand = lower_expr(unary->m_operand, NO_TYPE);
+            if (ty(operand->m_type).m_kind == TypeKind::Reference && ty(ty(operand->m_type).m_inner).m_kind == TypeKind::Optional) {
+                const TypeId inner = ty(operand->m_type).m_inner;   // `!opt` with `opt: &(T?)`: the optional it names
+                operand = wrap_one(ExprKind::Deref, inner, std::move(operand));
+            }
             if (ty(operand->m_type).m_kind == TypeKind::Optional) {
                 // `!a` on an optional: true when it is empty.
                 ExprPtr null = node(ExprKind::NullLit, operand->m_type, unary->m_span);
@@ -665,6 +674,7 @@ ExprPtr Lowerer::late_operator(const ExprNode* lhs_node, ExprNode* rhs, const st
     // `it + 3`, `it += 1` where `it` is a variable whose class the checker could not name (`var it = v.begin() + 1;`): the class's
     // operator, found now that the type is known. Only for a variable: lowering it twice has no effect.
     if (fast_cast<const IdentifierExpr*>(lhs_node) == nullptr) return nullptr;
+    if (fast_cast<const NullLiteralExpr*>(rhs) != nullptr) return nullptr;   // `s != null`: whether the optional holds a value
     ExprPtr lhs = lower_expr(lhs_node, NO_TYPE);
     if (ty(lhs->m_type).m_kind == TypeKind::Pointer) return nullptr;   // `p[i]` of a pointer indexes memory; `p + n` moves it
     const TypeId type = value_type(lhs->m_type);
@@ -1270,6 +1280,10 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
         receiver = early_receiver != nullptr ? std::move(early_receiver) : lower_operand(resolved->m_receiver, NO_TYPE, steps[0]);
         if (const auto* member = fast_cast<const MemberExpr*>(call->m_callee); member != nullptr && member->m_object == resolved->m_receiver) {
             require_no_pointer(receiver->m_type, member);
+        }
+        if (ty(receiver->m_type).m_kind == TypeKind::Reference && ty(ty(receiver->m_type).m_inner).m_kind == TypeKind::Optional) {
+            const TypeId optional = ty(receiver->m_type).m_inner;   // `opt.f()` with `opt: &(T?)`: the value in the optional it names
+            receiver = wrap_one(ExprKind::Deref, optional, std::move(receiver));
         }
         if (ty(receiver->m_type).m_kind == TypeKind::Optional) {
             const TypeId inner = ty(receiver->m_type).m_inner;

@@ -88,9 +88,38 @@ bb0:
   ret void
 }
 
-define i32 @main() {
+@fool.argc = internal global i32 0
+@fool.argv = internal global ptr null
+@environ = extern_weak global ptr
+
+define i32 @main(i32 %argc, ptr %argv) {
 entry:
+  store i32 %argc, ptr @fool.argc
+  store ptr %argv, ptr @fool.argv
   call void @"control.main"()
   ret i32 0
+}
+
+define i32 @__fool_argc() {
+entry:
+  %v = load i32, ptr @fool.argc
+  ret i32 %v
+}
+
+define ptr @__fool_argv() {
+entry:
+  %v = load ptr, ptr @fool.argv
+  ret ptr %v
+}
+
+define ptr @__fool_environ() {
+entry:
+  %set = icmp ne ptr @environ, null
+  br i1 %set, label %load, label %none
+load:
+  %v = load ptr, ptr @environ
+  ret ptr %v
+none:
+  ret ptr null
 }
 

@@ -1,0 +1,65 @@
+#import allocator;
+#import heap;
+#import interfaces;
+#import panic;
+
+impl Box<T, A> {
+    ctor create(value: T) {
+        self = Box<T, A>::withAllocator(value, A::default());
+    }
+
+    ctor withAllocator(value: T, alloc: A) {
+        self.alloc = alloc;
+        if (@size_of<T>() == 0) {
+            self.ptr = Heap<T>::dangling();
+        } else {
+            var raw: *u8 = self.alloc.allocate(@size_of<T>(), @align_of<T>());
+            if (@reinterpret_cast<usize>(raw) == 0) {
+                Panic::abort("Box::create: out of memory");
+            }
+            self.ptr = @reinterpret_cast<*T>(raw);
+        }
+        @ptr_write(self.ptr, value);
+    }
+
+    fn get() -> &auto T {
+        return &self.ptr[0];
+    }
+
+    fn asPtr() -> *T {
+        return self.ptr;
+    }
+
+    fn set(value: T) {
+        self.ptr[0] = value;   /* an assignment: the old value is dropped */
+    }
+
+    fn replace(value: T) -> T {
+        var old = @ptr_read(self.ptr);
+        @ptr_write(self.ptr, value);
+        return old;
+    }
+
+    fn take() -> T {
+        var value = @ptr_read(self.ptr);
+        if (@size_of<T>() != 0) {
+            self.alloc.deallocate(@reinterpret_cast<*u8>(self.ptr), @size_of<T>(), @align_of<T>());
+        }
+        self.ptr = @reinterpret_cast<*T>(0);   /* the value has left: the destructor only checks this */
+        return value;
+    }
+
+    fn operator*() -> &T {
+        return &self.ptr[0];
+    }
+
+    dtor() {
+        if (@reinterpret_cast<usize>(self.ptr) == 0) {
+            return;
+        }
+        @drop_in_place(self.ptr);
+        if (@size_of<T>() != 0) {
+            self.alloc.deallocate(@reinterpret_cast<*u8>(self.ptr), @size_of<T>(), @align_of<T>());
+        }
+    }
+}

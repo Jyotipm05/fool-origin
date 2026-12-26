@@ -1,4 +1,5 @@
 #import @std:core;
+#import error;
 
 pub enum FileMode {
     Read,
@@ -7,21 +8,58 @@ pub enum FileMode {
 }
 
 /*
+   How `File::openWith` opens a file, built by chaining: `OpenOptions::new().read().write().create()`. At least one of `read`,
+   `write` and `append` is needed; `create`, `createNew` and `truncate` need `write` or `append` (`truncate` with `write` only).
+     read       the file may be read
+     write      the file may be written, from the start
+     append     every write goes to the end (it implies `write`)
+     create     a missing file is created (an existing one is opened)
+     createNew  the file is created, and the open fails with `AlreadyExists` when it is there
+     truncate   an existing file is emptied
+   The other combinations are refused with `InvalidInput`.
+*/
+pub struct OpenOptions {
+    priv reading: bool;
+    priv writing: bool;
+    priv appending: bool;
+    priv creating: bool;
+    priv creating_new: bool;
+    priv truncating: bool;
+
+    static fn new() -> OpenOptions;
+    fn read(this &const self) -> OpenOptions;
+    fn write(this &const self) -> OpenOptions;
+    fn append(this &const self) -> OpenOptions;
+    fn create(this &const self) -> OpenOptions;
+    fn createNew(this &const self) -> OpenOptions;
+    fn truncate(this &const self) -> OpenOptions;
+    /// Whether the combination can be opened (see above).
+    fn isValid(this &const self) -> bool;
+}
+
+/*
    An open file of the operating system. The handle is private: it is only made by `open` and only closing gives it back, so a
    `File` cannot be forged from outside. `open` takes any `StringView` (the path need not end in a zero) and `isOpen` tells
    whether it worked. A `File` is closed when it is dropped; `close` closes it earlier (and may be called again: nothing happens). `readToString` and `writeAll` do a whole file at once, `remove` deletes one; all three tell whether
-   they worked.
+   they worked. `openWith` takes `OpenOptions` and says why it failed (`IoError`); `Fs` (io/fs) has the whole-file and folder
+   operations with errors.
 */
 pub class File {
     handle: i64;
     opened: bool;
 
     pub static fn open(path: StringView, mode: FileMode = FileMode::Read) -> File;
+    /// Opens with the chosen options; the error says why it failed (`NotFound`, `PermissionDenied`, `AlreadyExists`, ...).
+    pub static fn openWith(path: StringView, options: OpenOptions) -> File!IoError;
     pub static fn none() -> File;
     pub fn isOpen(this &const self) -> bool;
     pub fn read(this &self, buffer: &Span<u8>) -> isize;
     pub fn write(this &self, data: &const Span<u8>) -> isize;
     pub fn writeText(this &self, text: StringView) -> bool;
+    /// All of `data` written (a write may take only a part of it); false when the system refuses.
+    pub fn writeAllBytes(this &self, data: &const Span<u8>) -> bool;
+    /// The size of the open file in bytes.
+    pub fn size(this &const self) -> u64!IoError;
     pub fn close(this &self);
     dtor(this &self);
     pub static fn readToString(path: StringView, out: &String) -> bool;

@@ -1,0 +1,140 @@
+/*
+   Run test: io:path. The parts of a path (parent, file name, stem, extension), join, extension changes, normalize, isAbsolute,
+   PathBuf push/pop, and the current folder and absolute paths. On Windows `\` separates parts too, drives and shares start
+   paths, and what is built uses `\`; the expectations are written with the separator of the system.
+*/
+// expect-exit: 0
+
+#import @std:core;
+#import @std:io;
+
+fn check(condition: bool, number: i32) -> i32 {
+    if (!condition) {
+        IO::print("failed: ");
+        IO::printlnI64(number as i64);
+        return 1;
+    }
+    return 0;
+}
+
+/* `text` with every `/` written as the system's separator. */
+fn native(text: StringView) -> String {
+    var out: String = String::create();
+    for (var i: usize = 0; i < text.length; i = i + 1) {
+        if (text.bytes[i] == '/') { out.push(Path::separator()); } else { out.push(text.bytes[i]); }
+    }
+    return out;
+}
+
+fn same(a: StringView, b: StringView) -> bool {
+    return a.equals(b);
+}
+
+fn main() -> i32 {
+    var bad: i32 = 0;
+    const p = Path::of("dir/sub/file.tar.gz");
+    bad = bad + check(same(p.parent().asView(), "dir/sub"), 1);
+    bad = bad + check(same(p.fileName(), "file.tar.gz"), 2);
+    bad = bad + check(same(p.stem(), "file.tar"), 3);
+    bad = bad + check(same(p.extension(), "gz"), 4);
+    bad = bad + check(same(Path::of("dir/sub/").fileName(), "sub"), 5);
+    bad = bad + check(same(Path::of("dir/sub/").parent().asView(), "dir"), 6);
+    bad = bad + check(same(Path::of("file").parent().asView(), ""), 7);
+    bad = bad + check(same(Path::of("/").parent().asView(), ""), 8);
+    bad = bad + check(same(Path::of("/a").parent().asView(), "/"), 9);
+    bad = bad + check(same(Path::of("/").fileName(), ""), 10);
+    bad = bad + check(same(Path::of("a/..").fileName(), ""), 11);
+    bad = bad + check(same(Path::of(".hidden").stem(), ".hidden"), 12);
+    bad = bad + check(same(Path::of(".hidden").extension(), ""), 13);
+    bad = bad + check(same(Path::of("noext").extension(), ""), 14);
+    bad = bad + check(same(Path::of("a.b/c").extension(), ""), 15);
+
+    // join: a separator only when needed; an absolute part replaces the path
+    var j1 = Path::of("a/b").join("c.txt");
+    bad = bad + check(j1 == "a/b/c.txt", 16);       // the separator the path already uses
+    var j2 = Path::of("a/b/").join("c");
+    bad = bad + check(j2 == "a/b/c", 17);
+    var j3 = Path::of("a").join("/abs");
+    bad = bad + check(j3 == "/abs" || Path::separator() == '\\', 18);
+    var j4 = Path::of("").join("x");
+    bad = bad + check(j4 == "x", 19);
+
+    // extensions
+    var e1 = Path::of("dir/file.tar.gz").withExtension("zip");
+    bad = bad + check(e1 == "dir/file.tar.zip", 20);
+    var e2 = Path::of("dir/file.txt").withoutExtension();
+    bad = bad + check(e2 == "dir/file", 21);
+    var e3 = Path::of("dir/file").withExtension("fo");
+    bad = bad + check(e3 == "dir/file.fo", 22);
+    var e4 = Path::of("dir/").withExtension("x");
+    bad = bad + check(e4 == "dir.x/", 23);
+
+    // normalize
+    var n1 = Path::of("a/./b/../c//d/").normalize();
+    var want_n1 = native("a/c/d");
+    bad = bad + check(n1 == want_n1.asView(), 24);
+    var n2 = Path::of("../a/../../b").normalize();
+    var want_n2 = native("../../b");
+    bad = bad + check(n2 == want_n2.asView(), 25);
+    var n3 = Path::of("a/..").normalize();
+    bad = bad + check(n3 == ".", 26);
+    var n4 = Path::of("/../x/./").normalize();
+    var want_n4 = native("/x");
+    bad = bad + check(n4 == want_n4.asView(), 27);
+
+    // PathBuf: push and pop
+    var buf: PathBuf = PathBuf::fromView("root");
+    buf.push("one").push("two.txt");
+    var want_buf = native("root/one/two.txt");
+    bad = bad + check(buf == want_buf.asView(), 28);
+    bad = bad + check(same(buf.asPath().stem(), "two"), 29);
+    bad = bad + check(buf.pop(), 30);
+    var want_pop = native("root/one");
+    bad = bad + check(buf == want_pop.asView(), 31);
+    bad = bad + check(buf.pop() && buf == "root", 32);
+    bad = bad + check(buf.pop() && buf.isEmpty() && !buf.pop(), 33);
+    var ext: PathBuf = PathBuf::fromView("out/main.fo");
+    ext.setExtension("o");
+    bad = bad + check(ext == "out/main.o", 52);
+
+    // the current folder and absolute paths
+    match PathBuf::current() {
+        Result::Ok(cwd) => {
+            bad = bad + check(cwd.asPath().isAbsolute(), 34);
+            match Path::of("x/../y.txt").absolute() {
+                Result::Ok(abs) => {
+                    bad = bad + check(abs.asPath().isAbsolute(), 35);
+                    bad = bad + check(same(abs.asPath().fileName(), "y.txt"), 36);
+                    bad = bad + check(same(abs.asPath().parent().asView(), cwd.asView()), 37);
+                }
+                Result::Err(_) => { bad = bad + check(false, 38); }
+            }
+        }
+        Result::Err(_) => { bad = bad + check(false, 39); }
+    }
+
+    if (Path::separator() == '\\') {
+        // Windows: drives, shares, both separators
+        bad = bad + check(Path::of("C:\\x").isAbsolute(), 40);
+        bad = bad + check(Path::of("C:/x").isAbsolute(), 41);
+        bad = bad + check(!Path::of("C:x").isAbsolute(), 42);
+        bad = bad + check(!Path::of("\\x").isAbsolute(), 43);
+        bad = bad + check(Path::of("\\\\server\\share\\x").isAbsolute(), 44);
+        bad = bad + check(same(Path::of("C:\\dir\\f.txt").parent().asView(), "C:\\dir"), 45);
+        bad = bad + check(same(Path::of("C:\\f.txt").parent().asView(), "C:\\"), 46);
+        bad = bad + check(same(Path::of("a\\b/c").fileName(), "c"), 47);
+        var w1 = Path::of("C:/a/b/../c").normalize();
+        bad = bad + check(w1 == "C:\\a\\c", 48);
+        var w2 = Path::of("C:\\a").join("D:\\b");
+        bad = bad + check(w2 == "D:\\b", 49);
+        var w3 = Path::of("C:\\a\\b").join("\\top");
+        bad = bad + check(w3 == "C:\\top", 50);
+        var w4 = Path::of("C:\\a").join("b");
+        bad = bad + check(w4 == "C:\\a\\b", 51);
+    } else {
+        bad = bad + check(Path::of("/x").isAbsolute(), 40);
+        bad = bad + check(!Path::of("x/y").isAbsolute(), 41);
+        bad = bad + check(same(Path::of("a\\b").fileName(), "a\\b"), 42);
+    }
+    return bad;
+}

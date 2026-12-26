@@ -1,0 +1,82 @@
+/*
+   Text formatting. `format(pattern, args...)` returns a new `String` and `formatInto(&out, pattern, args...)` appends to one; each `{}`
+   in the pattern takes the next argument, `{{` and `}}` are a single brace:
+       var line = format("{}:{}: {}", file, row, message);          // file and message: StringView, row: an integer
+       formatInto(&out, "{:>8} | {:08.3} | {:#x}", name, ratio, flags);
+   A placeholder may hold a spec after a colon, `{:[[fill]align][+][#][0][width][.precision][kind]}`:
+       align       `<` left, `>` right, `^` centre (numbers go right and text left by default); `fill` is any ASCII character before it
+       `+`         a plus sign before positive numbers           `#`  the prefix `0x`, `0b` or `0o` before a number in that base
+       `0`         pads a number with zeros after its sign       width       the least number of characters (counted as characters, not bytes)
+       .precision  digits after the point of a float (rounded), or the most characters of a text
+       kind        `x` / `X` hexadecimal, `b` binary, `o` octal, `e` / `E` scientific notation, `?` text quoted with escapes
+   The arguments are numbers (`{}` of a float is the shortest text that reads back as the same value), `bool`, `char` and `char8`,
+   `StringView`, `String`, `Utf8View`, pointers (their address), and any type that formats itself: one with
+   `fn formatTo(this &const self, out: &String, spec: &const FormatSpec)` (the ruleset `Formattable`; width, fill and alignment are
+   applied around what it writes) or with `toString()`. The pattern and the arguments must agree: a placeholder without an argument,
+   or an argument without a placeholder, stops the program with a message.
+   An argument is passed by value, so a `String` moves into the call: pass `s.asView()` to keep it.
+
+   The same pieces work without a pattern: `FormatSpec::plain().width(8).zeros().hex()` builds a spec, and `appendFormatted(&out,
+   &value, &spec)` writes one value with it.
+*/
+#import allocator;
+#import interfaces;
+#import panic;
+#import string;
+#import string_view;
+#import utf8;
+
+/* How one value is written. Build one with `FormatSpec::plain()` and the methods below (each returns a changed copy), or read one
+   from the text of a placeholder with `parse`. */
+pub struct FormatSpec {
+    pub fillUnit: char8;    /* what pads to the width: ' ' unless set */
+    pub align: char8;       /* '<', '>', '^', or 0 for the default of the value */
+    pub minWidth: usize;
+    pub places: i32;        /* the precision, or -1 when there is none */
+    pub kind: char8;        /* 'x', 'X', 'b', 'o', 'e', 'E', '?', or 0 */
+    pub showPlus: bool;
+    pub showPrefix: bool;
+    pub zeroPad: bool;
+
+    static fn plain() -> FormatSpec;
+    static fn parse(text: StringView, out: &FormatSpec) -> bool;   /* the text between `{:` and `}`; false when it is not a spec */
+    fn width(this &const self, count: usize) -> FormatSpec;
+    fn fill(this &const self, unit: char8) -> FormatSpec;
+    fn left(this &const self) -> FormatSpec;
+    fn right(this &const self) -> FormatSpec;
+    fn center(this &const self) -> FormatSpec;
+    fn precision(this &const self, digits: i32) -> FormatSpec;
+    fn hex(this &const self) -> FormatSpec;
+    fn upperHex(this &const self) -> FormatSpec;
+    fn binary(this &const self) -> FormatSpec;
+    fn octal(this &const self) -> FormatSpec;
+    fn scientific(this &const self) -> FormatSpec;
+    fn quoted(this &const self) -> FormatSpec;
+    fn plus(this &const self) -> FormatSpec;
+    fn prefixed(this &const self) -> FormatSpec;
+    fn zeros(this &const self) -> FormatSpec;
+}
+
+/// A type that writes itself: `fn formatTo(this &const self, out: &String, spec: &const FormatSpec)`. It may read the spec (the
+/// precision, the kind); the width, fill and alignment are applied around what it writes.
+pub ruleset Formattable<T> {
+    fn formatTo(this &const self, out: &String, spec: &const FormatSpec);
+}
+
+/// An owned text that lends itself as a `StringView`: `String<A>` of any allocator.
+pub ruleset HasTextView<T> {
+    fn asView(this &const self) -> StringView;
+}
+
+/// What `format` and `appendFormatted` take.
+pub ruleset CanFormat<T> = IsInteger<T> || IsFloat<T> || IsBool<T> || IsChar<T> || IsSame<T, StringView> || IsSame<T, Utf8View> ||
+                           HasTextView<T> || Formattable<T> || IntoString<T> || IsPointer<T>;
+
+pub fn format<Ts: CanFormat...>(pattern: StringView, args: Ts...) -> String;
+pub fn formatInto<A: Allocator, Ts: CanFormat...>(out: &String<A>, pattern: StringView, args: Ts...);
+pub fn appendFormatted<T: CanFormat, A: Allocator>(out: &String<A>, value: &const T, spec: &const FormatSpec);
+
+/* The pieces, for a `formatTo` of a program's own type or anyone who builds text by hand. */
+pub fn appendInteger<A: Allocator>(out: &String<A>, negative: bool, magnitude: u64, spec: &const FormatSpec);
+pub fn appendFloat<A: Allocator>(out: &String<A>, value: f64, spec: &const FormatSpec);
+pub fn appendText<A: Allocator>(out: &String<A>, text: StringView, spec: &const FormatSpec);

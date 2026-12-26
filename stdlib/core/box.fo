@@ -1,0 +1,30 @@
+/*
+   `Box<T>`: one value of `T` on the heap, owned by the box. The box is a pointer in size (plus its allocator, which is nothing for
+   the default `Global`), so a type can hold itself through one: `class Expr { left: Box<Expr>?; ... }`, the shape of tree nodes.
+   Dropping the box drops the value and gives its memory back.
+     create(value)                  moves `value` to the heap (`withAllocator` takes the allocator; `create` needs `A::default()`).
+     get() / *box                   the value, a reference (read-only through a const box): `(*b).name`, `*b = other`.
+     set(value)                     replaces the value (the old one is dropped); `replace(value)` gives the old one back instead.
+     take()                         consumes the box and gives the value back; the memory is freed.
+     asPtr()                        the address of the value, valid while the box lives.
+   A box always holds a value; an empty place is a `Box<T>?`.
+*/
+#import allocator;
+#import heap;
+#import interfaces;
+#import panic;
+
+pub class Box<T, A: Allocator = Global> {
+    ptr: *T;    /* private: the value, or `Heap<T>::dangling()` for a type of size 0; null only after `take` */
+    alloc: A;
+
+    pub ctor create(this &out self, value: T) requires Default<A>;
+    pub ctor withAllocator(this &out self, value: T, alloc: A);
+    pub fn get(this &auto self) -> &auto T;
+    pub fn asPtr(this &const self) -> *T;
+    pub fn set(this &self, value: T);
+    pub fn replace(this &self, value: T) -> T;
+    pub fn take(this self) -> T;
+    pub fn operator*(this &self) -> &T;   /* `*b`: the value, a place (`*b = x`, `(*b).field`) */
+    dtor(this &self);
+}

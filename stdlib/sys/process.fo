@@ -1,7 +1,126 @@
+/*
+   The running program and the programs it starts.
+
+   `Process` is this program: its command-line arguments (UTF-8; `getArg(0)` is the program as it was started), its id, and `exit`.
+   `Env` reads and changes its environment variables. `Command` starts another program: name the program, add arguments, a working
+   folder and environment changes, then `status()` runs it and waits for its exit code, `output()` runs it and collects what it
+   wrote to stdout and stderr, and `spawn()` starts it and hands back a `Child` to talk to and wait for. No shell is involved:
+   every argument reaches the program exactly as given (on Windows they are quoted the way the C runtime reads them back).
+
+       const code = Process::run("clang", { "--version" });           // i32?: null when the program could not be started
+       var cmd = Command::create("git");
+       cmd.arg("status").arg("--short").cwd("D:/src");
+       const out = cmd.output();                                       // ProcessOutput?
+       if (out) { print(out.stdout.asView()); }
+
+   An exit code is the program's own number; on POSIX a program ended by a signal gives 128 + the signal, as a shell reports it.
+*/
 #import @std:core;
 
 pub class Process {
     pub static fn exit(code: i32) -> !;
+    /* The command-line arguments; the first is the program itself. A view stays valid until the program ends. */
     pub static fn argsCount() -> usize;
-    pub static fn getArg(index: usize) -> StringView;
+    pub static fn getArg(index: usize) -> StringView;   /* "" past the end */
+    pub static fn args() -> Vec<StringView>;
+    pub static fn id() -> u32;
+    /* Runs `program` with `args`, its stdin, stdout and stderr shared with this program, and waits for its exit code. */
+    pub static fn run(program: StringView, args: Vec<StringView>) -> i32?;
 }
+
+/* One environment variable, as `Env::vars` lists them. */
+pub class EnvVar {
+    pub name: String;
+    pub value: String;
+}
+
+/* The environment variables of this program, which the programs it starts inherit. */
+pub class Env {
+    pub static fn get(name: StringView) -> String?;         /* null when it is not set */
+    pub static fn set(name: StringView, value: StringView) -> bool;
+    pub static fn remove(name: StringView) -> bool;        /* true when it is gone afterwards */
+    pub static fn vars() -> Vec<EnvVar>;
+}
+
+/* What a started program's stdin, stdout or stderr is connected to. */
+pub enum Stdio {
+    Inherit,   /* this program's own */
+    Piped,     /* a pipe to this program: `Child::writeStdin`, or collected by `Child::waitWithOutput` */
+    Null,      /* nothing: reads see the end, writes are thrown away */
+}
+
+/* A finished program: its exit code and what it wrote (empty for a stream that was not piped). */
+pub class ProcessOutput {
+    pub status: i32;
+    pub stdout: String;
+    pub stderr: String;
+    pub fn success(this &const self) -> bool;   /* the exit code is 0 */
+}
+
+/*
+   A program to start: its name or path (a name without a folder is looked up on the PATH), arguments, working folder and
+   environment changes. The setters return the command, so they chain. A command can be run any number of times.
+*/
+pub class Command {
+    program: String;
+    arguments: Vec<String>;
+    directory: String;
+    has_directory: bool;
+    changed: Vec<EnvVar>;       /* set in the child, in this order */
+    removed: Vec<String>;       /* removed in the child */
+    cleared: bool;              /* the child starts with no variables but `changed` */
+    input: Stdio?;              /* null: the default of `status`/`spawn` (Inherit) or of `output` */
+    output_mode: Stdio?;
+    error_mode: Stdio?;
+
+    pub ctor create(this &out self, program: StringView);
+    pub fn arg(this &self, value: StringView) -> &Command;
+    pub fn args(this &self, values: Vec<StringView>) -> &Command;
+    pub fn cwd(this &self, folder: StringView) -> &Command;
+    pub fn env(this &self, name: StringView, value: StringView) -> &Command;
+    pub fn envRemove(this &self, name: StringView) -> &Command;
+    pub fn envClear(this &self) -> &Command;
+    pub fn stdin(this &self, mode: Stdio) -> &Command;
+    pub fn stdout(this &self, mode: Stdio) -> &Command;
+    pub fn stderr(this &self, mode: Stdio) -> &Command;
+    /* Starts the program (streams Inherit unless set); check `isStarted` on the result. */
+    pub fn spawn(this &const self) -> Child;
+    /* Starts it and waits for its exit code. */
+    pub fn status(this &const self) -> i32?;
+    /* Starts it with stdout and stderr piped (unless set) and stdin Null (unless set), collects both and waits. */
+    pub fn output(this &const self) -> ProcessOutput?;
+}
+
+/*
+   A started program, or none when `spawn` failed (`isStarted`). `wait` closes its stdin pipe (so a program reading it sees the end) and waits for the exit code;
+   `waitWithOutput` also collects its piped stdout and stderr, both at once, so neither pipe can fill up and stall it. A `Child`
+   dropped before it is waited for is left running.
+*/
+pub class Child {
+    process: i64;      /* Windows: the process handle; POSIX: the pid */
+    pid: u32;
+    input: i64;        /* our end of each pipe, -1 for none */
+    output: i64;
+    error: i64;
+    finished: bool;
+    code: i32;
+
+    ctor blank(this &out self);   /* no process yet */
+    pub fn isStarted(this &const self) -> bool;
+    pub fn id(this &const self) -> u32;
+    pub fn writeStdin(this &self, data: StringView) -> bool;   /* false when stdin is not piped or the program closed it */
+    pub fn closeStdin(this &self);
+    pub fn wait(this &self) -> i32;                            /* -1 when none was started */
+    pub fn waitWithOutput(this &self) -> ProcessOutput;
+    pub fn kill(this &self) -> bool;
+    dtor(this &self);
+}
+
+// The system part (process@windows.fl, process@posix.fl, process@wasi.fl).
+fn sys_spawn(cmd: &const Command, input: Stdio, output: Stdio, error: Stdio, child: &Child) -> bool;
+fn sys_wait(child: &Child) -> i32;
+fn sys_collect(child: &Child, out: &String, err: &String);   /* reads both pipes to their end, then closes them */
+fn sys_write(pipe: i64, data: StringView) -> bool;
+fn sys_close(pipe: i64);
+fn sys_kill(child: &Child) -> bool;
+fn sys_release(child: &Child);                                /* the process handle, once it is not needed */

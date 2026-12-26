@@ -2,10 +2,11 @@
 #import @std:io;
 #import future;
 #import runtime;
+#import @std:io:sys:wide;
 
 @target(os = "windows")
-@extern("C", link_name = "CreateFileA")
-fn c_CreateFileA(name: *const char8, access: u32, share: u32, security: *u8, disposition: u32, flags: u32, template: *u8) -> *u8;
+@extern("C", link_name = "CreateFileW")
+fn c_CreateFileW(name: *const u16, access: u32, share: u32, security: *u8, disposition: u32, flags: u32, template: *u8) -> *u8;
 
 @target(os = "windows")
 @extern("C", link_name = "ReadFile")
@@ -44,9 +45,10 @@ fn open_file(path: StringView, mode: FileMode) -> i64 {
         access = 0x40000000;        // GENERIC_WRITE
         creation = 2;               // CREATE_ALWAYS
     }
-    var native: String = String::fromView(path);
-    // FILE_SHARE_READ | FILE_SHARE_WRITE; FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED
-    const file = c_CreateFileA(native.asCStr(), access, 3, 0 as *u8, creation, 0x40000080, 0 as *u8);
+    var native: Vec<u16> = Vec<u16>::create();
+    wide::to_wide(path, &native);   // UTF-8 to UTF-16: the A form would read the path in the ANSI code page
+    // FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE (as File::open); FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED
+    const file = c_CreateFileW(native.asPtr(), access, 7, 0 as *u8, creation, 0x40000080, 0 as *u8);
     const handle = @reinterpret_cast<isize>(file) as i64;
     if handle == -1 { return -1; }
     c_AssociatePort(file, reactorPort(), 0, 0);   // its completions come to the reactor

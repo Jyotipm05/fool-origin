@@ -70,15 +70,13 @@ fn order(c: &Counter) -> i32 {
 
 fn optionals(c: &Counter, p: Point?) -> i32 {
   let _2: bool;
-  let _3: Point;
   bb0:
     (*c#0).last = p#1
     (*c#0).last = null:Point?
     _2 = p#1 != null:Point?
     branch _2, bb1, bb2
   bb1:
-    _3 = unwrap p#1
-    return _3.x
+    return p#1!.x
   bb2:
     return 0:i32
 }

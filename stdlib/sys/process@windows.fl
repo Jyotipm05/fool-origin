@@ -1,15 +1,574 @@
+#import @std:core;
+
 @target(os = "windows")
 @extern("C", link_name = "ExitProcess")
 fn c_ExitProcess(code: u32) -> !;
 
-fn Process::exit(code: i32) -> ! {
-    c_ExitProcess(code as u32);
+@target(os = "windows")
+@extern("C", link_name = "GetCommandLineW")
+fn c_GetCommandLineW() -> *const u16;
+
+@target(os = "windows")
+@extern("C", link_name = "GetCurrentProcessId")
+fn c_GetCurrentProcessId() -> u32;
+
+@target(os = "windows")
+@extern("C", link_name = "MultiByteToWideChar")
+fn c_MultiByteToWideChar(page: u32, flags: u32, text: *const char8, length: i32, wide: *u16, capacity: i32) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "WideCharToMultiByte")
+fn c_WideCharToMultiByte(page: u32, flags: u32, wide: *const u16, length: i32, text: *char8, capacity: i32, fallback: *u8, used: *i32) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "GetEnvironmentVariableW")
+fn c_GetEnvironmentVariableW(name: *const u16, buffer: *u16, size: u32) -> u32;
+
+@target(os = "windows")
+@extern("C", link_name = "SetEnvironmentVariableW")
+fn c_SetEnvironmentVariableW(name: *const u16, value: *const u16) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "GetEnvironmentStringsW")
+fn c_GetEnvironmentStringsW() -> *u16;
+
+@target(os = "windows")
+@extern("C", link_name = "FreeEnvironmentStringsW")
+fn c_FreeEnvironmentStringsW(block: *u16) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "GetLastError")
+fn c_GetLastError() -> u32;
+
+@target(os = "windows")
+@extern("C", link_name = "CreatePipe")
+fn c_CreatePipe(read: **void, write: **void, security: *SecurityAttributes, size: u32) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "CreateFileW")
+fn c_CreateFileW(name: *const u16, access: u32, share: u32, security: *SecurityAttributes, disposition: u32, flags: u32, template: *void) -> *void;
+
+@target(os = "windows")
+@extern("C", link_name = "GetStdHandle")
+fn c_GetStdHandle(which: u32) -> *void;
+
+@target(os = "windows")
+@extern("C", link_name = "DuplicateHandle")
+fn c_DuplicateHandle(from_process: *void, handle: *void, to_process: *void, target: **void, access: u32, inherit: i32, options: u32) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "GetCurrentProcess")
+fn c_GetCurrentProcess() -> *void;
+
+@target(os = "windows")
+@extern("C", link_name = "CreateProcessW")
+fn c_CreateProcessW(application: *const u16, command_line: *u16, process_security: *void, thread_security: *void, inherit: i32,
+                    flags: u32, environment: *void, folder: *const u16, startup: *StartupInfo, info: *ProcessInformation) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "WaitForSingleObject")
+fn c_WaitForSingleObject(handle: *void, ms: u32) -> u32;
+
+@target(os = "windows")
+@extern("C", link_name = "GetExitCodeProcess")
+fn c_GetExitCodeProcess(handle: *void, code: *u32) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "TerminateProcess")
+fn c_TerminateProcess(handle: *void, code: u32) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "CloseHandle")
+fn c_CloseHandle(handle: *void) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "ReadFile")
+fn c_ReadFile(handle: *void, buffer: *u8, length: u32, read: *u32, overlapped: *void) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "WriteFile")
+fn c_WriteFile(handle: *void, buffer: *const u8, length: u32, written: *u32, overlapped: *void) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "CreateThread")
+fn c_CreateThread(security: *u8, stack: usize, entry: @extern("C") fn(*u8) -> u32, arg: *u8, flags: u32, id: *u32) -> *u8;
+
+/* SECURITY_ATTRIBUTES, STARTUPINFOW and PROCESS_INFORMATION, field for field. */
+class SecurityAttributes {
+    length: u32;
+    descriptor: *void;
+    inherit: i32;
 }
 
-fn Process::argsCount() -> usize {
-    return 1;
+class StartupInfo {
+    size: u32;
+    reserved: *void;
+    desktop: *void;
+    title: *void;
+    x: u32;
+    y: u32;
+    width: u32;
+    height: u32;
+    columns: u32;
+    rows: u32;
+    fill: u32;
+    flags: u32;
+    show: u16;
+    reserved2_size: u16;
+    reserved2: *void;
+    input: *void;
+    output: *void;
+    error: *void;
 }
 
-fn Process::getArg(index: usize) -> StringView {
-    return StringView::fromRaw("fool_app.exe", 12);
+class ProcessInformation {
+    process: *void;
+    thread: *void;
+    pid: u32;
+    tid: u32;
+}
+
+const CP_UTF8: u32 = 65001;
+const INFINITE: u32 = 0xFFFFFFFF;
+const INVALID_HANDLE: i64 = -1;
+
+fn handle_of(value: i64) -> *void { return @reinterpret_cast<*void>(value as isize); }
+fn value_of(handle: *void) -> i64 { return @reinterpret_cast<isize>(handle) as i64; }
+
+/* `text` as UTF-16 with a terminating zero, appended to `out`. One call: UTF-8 never takes fewer units than UTF-16. */
+fn widen(text: StringView, out: &Vec<u16>) {
+    const start = out.len();
+    out.resize(start + text.length + 1, 0);
+    if (text.length == 0) { return; }
+    const units = c_MultiByteToWideChar(CP_UTF8, 0, text.bytes, text.length as i32, out.asPtr() + start, text.length as i32);
+    out.truncate(start + units as usize + 1);
+    out[start + units as usize] = 0;
+}
+
+/* `count` UTF-16 units at `wide`, as UTF-8 appended to `out`. One call: a unit takes at most 3 bytes (a pair takes 4). */
+fn narrow(wide: *const u16, count: usize, out: &String) {
+    if (count == 0) { return; }
+    var buffer = Vec<char8>::withCapacity(count * 3);
+    buffer.resize(count * 3, 0 as char8);
+    const bytes = c_WideCharToMultiByte(CP_UTF8, 0, wide, count as i32, buffer.asPtr(), (count * 3) as i32, 0 as *u8, 0 as *i32);
+    if (bytes <= 0) { return; }
+    out.append(StringView::fromRaw(buffer.asPtr(), bytes as usize));
+}
+
+fn wide_len(wide: *const u16) -> usize {
+    var n: usize = 0;
+    while (wide[n] != 0) { n += 1; }
+    return n;
+}
+
+// ---- arguments ----------------------------------------------------------------------------------
+
+/* The arguments, parsed from the command line on first use: views into one block that lives until the program ends. */
+class ArgTable {
+    count: usize;
+    items: *StringView;
+}
+
+var arg_table: usize = 0;   /* a *ArgTable once parsed */
+
+/*
+   The C runtime's rules (since 2008): the program name runs to the closing quote or the first blank, as it is; after it,
+   arguments are split at blanks outside quotes, 2n backslashes before a quote are n backslashes and the quote opens or closes,
+   2n+1 are n and a literal quote, `""` inside quotes is a literal quote, and other backslashes are themselves.
+*/
+fn parse_command_line() -> *ArgTable {
+    var line = String::create();
+    const raw = c_GetCommandLineW();
+    narrow(raw, wide_len(raw), &line);
+    const text = line.asView();
+    const n = text.length;
+    var block = Heap<char8>::allocate(n + 1);
+    var items = Heap<StringView>::allocate(n / 2 + 2);   /* every argument but the first takes a byte and a blank */
+    var count: usize = 0;
+    var written: usize = 0;
+    var i: usize = 0;
+    /* the program name */
+    const start = written;
+    if (n > 0 && text.bytes[0] == '"' as char8) {
+        i = 1;
+        while (i < n && text.bytes[i] != '"' as char8) { block[written] = text.bytes[i]; written += 1; i += 1; }
+        if (i < n) { i += 1; }
+    } else {
+        while (i < n && text.bytes[i] != ' ' as char8 && text.bytes[i] != '\t' as char8) { block[written] = text.bytes[i]; written += 1; i += 1; }
+    }
+    items[count] = StringView::fromRaw(block + start, written - start);
+    count += 1;
+    while (true) {
+        while (i < n && (text.bytes[i] == ' ' as char8 || text.bytes[i] == '\t' as char8)) { i += 1; }
+        if (i >= n) { break; }
+        const from = written;
+        var quoted = false;
+        while (i < n) {
+            const c = text.bytes[i];
+            if (c == '\\' as char8) {
+                var slashes: usize = 0;
+                while (i < n && text.bytes[i] == '\\' as char8) { slashes += 1; i += 1; }
+                if (i < n && text.bytes[i] == '"' as char8) {
+                    for (k in 0..slashes / 2) { block[written] = '\\' as char8; written += 1; }
+                    if (slashes % 2 == 1) { block[written] = '"' as char8; written += 1; i += 1; }
+                } else {
+                    for (k in 0..slashes) { block[written] = '\\' as char8; written += 1; }
+                }
+            } else if (c == '"' as char8) {
+                if (quoted && i + 1 < n && text.bytes[i + 1] == '"' as char8) {
+                    block[written] = '"' as char8; written += 1; i += 2;
+                } else {
+                    quoted = !quoted;
+                    i += 1;
+                }
+            } else if (!quoted && (c == ' ' as char8 || c == '\t' as char8)) {
+                break;
+            } else {
+                block[written] = c; written += 1; i += 1;
+            }
+        }
+        items[count] = StringView::fromRaw(block + from, written - from);
+        count += 1;
+    }
+    var table = Heap<ArgTable>::allocate(1);
+    table[0] = ArgTable { .count = count, .items = items };
+    return table;
+}
+
+fn args_table() -> *ArgTable {
+    if (arg_table == 0) { arg_table = @reinterpret_cast<usize>(parse_command_line()); }
+    return @reinterpret_cast<*ArgTable>(arg_table);
+}
+
+impl Process {
+    fn exit(code: i32) -> ! { c_ExitProcess(code as u32); }
+
+    fn argsCount() -> usize { return args_table()[0].count; }
+
+    fn getArg(index: usize) -> StringView {
+        const table = args_table();
+        if (index >= table[0].count) { return StringView::fromRaw("", 0); }
+        return table[0].items[index];
+    }
+
+    fn id() -> u32 { return c_GetCurrentProcessId(); }
+}
+
+// ---- environment --------------------------------------------------------------------------------
+
+/* Every variable of the block `GetEnvironmentStringsW` gives; `hidden` keeps the `=C:=C:\dir` entries cmd.exe uses too. */
+fn environment_entries(hidden: bool) -> Vec<EnvVar> {
+    var out = Vec<EnvVar>::create();
+    const block = c_GetEnvironmentStringsW();
+    if (@reinterpret_cast<usize>(block) == 0) { return out; }
+    var at: usize = 0;
+    while (block[at] != 0) {
+        const length = wide_len(block + at);
+        var entry = String::create();
+        narrow(block + at, length, &entry);
+        at += length + 1;
+        const text = entry.asView();
+        var eq: usize = 1;   /* a name may start with '=' */
+        while (eq < text.length && text.bytes[eq] != '=' as char8) { eq += 1; }
+        if (eq >= text.length || (!hidden && text.bytes[0] == '=' as char8)) { continue; }
+        out.push(EnvVar { .name = String::fromView(text.subview(0, eq)), .value = String::fromView(text.subview(eq + 1, text.length - eq - 1)) });
+    }
+    c_FreeEnvironmentStringsW(block);
+    return out;
+}
+
+impl Env {
+    fn get(name: StringView) -> String? {
+        var wide_name = Vec<u16>::create();
+        widen(name, &wide_name);
+        var buffer = Vec<u16>::create();
+        buffer.resize(256, 0);
+        while (true) {
+            const got = c_GetEnvironmentVariableW(wide_name.asPtr(), buffer.asPtr(), buffer.len() as u32);
+            if (got == 0) {
+                if (c_GetLastError() == 203) { return null; }   /* ERROR_ENVVAR_NOT_FOUND; otherwise it is set and empty */
+                return String::create();
+            }
+            if ((got as usize) < buffer.len()) {
+                var out = String::create();
+                narrow(buffer.asPtr(), got as usize, &out);
+                return out;
+            }
+            buffer.resize(got as usize, 0);   /* too small: `got` is the size it needs, its zero included */
+        }
+        return null;
+    }
+
+    fn set(name: StringView, value: StringView) -> bool {
+        var wide = Vec<u16>::create();
+        widen(name, &wide);
+        const at = wide.len();
+        widen(value, &wide);
+        return c_SetEnvironmentVariableW(wide.asPtr(), wide.asPtr() + at) != 0;
+    }
+
+    fn remove(name: StringView) -> bool {
+        var wide = Vec<u16>::create();
+        widen(name, &wide);
+        if (c_SetEnvironmentVariableW(wide.asPtr(), 0 as *const u16) != 0) { return true; }
+        return c_GetLastError() == 203;   /* it was not set */
+    }
+
+    fn vars() -> Vec<EnvVar> { return environment_entries(false); }
+}
+
+// ---- starting programs --------------------------------------------------------------------------
+
+/* Windows compares variable names without regard to ASCII case. */
+fn same_name(a: StringView, b: StringView) -> bool {
+    if (a.length != b.length) { return false; }
+    for (i in 0..a.length) {
+        var x = a.bytes[i] as u8;
+        var y = b.bytes[i] as u8;
+        if (x >= 'a' as u8 && x <= 'z' as u8) { x -= 32; }
+        if (y >= 'a' as u8 && y <= 'z' as u8) { y -= 32; }
+        if (x != y) { return false; }
+    }
+    return true;
+}
+
+/* One argument as the C runtime reads it back (see parse_command_line), appended to `line`. */
+fn append_quoted(line: &String, arg: StringView) {
+    var plain = arg.length != 0;
+    for (i in 0..arg.length) {
+        const c = arg.bytes[i];
+        if (c == ' ' as char8 || c == '\t' as char8 || c == '\n' as char8 || c == '\x0B' as char8 || c == '"' as char8) { plain = false; break; }
+    }
+    if (plain) { line.append(arg); return; }
+    line.push('"' as char8);
+    var slashes: usize = 0;
+    for (i in 0..arg.length) {
+        const c = arg.bytes[i];
+        if (c == '\\' as char8) {
+            slashes += 1;
+            continue;
+        }
+        if (c == '"' as char8) {
+            for (k in 0..slashes * 2 + 1) { line.push('\\' as char8); }
+        } else {
+            for (k in 0..slashes) { line.push('\\' as char8); }
+        }
+        slashes = 0;
+        line.push(c);
+    }
+    for (k in 0..slashes * 2) { line.push('\\' as char8); }
+    line.push('"' as char8);
+}
+
+/* The child's environment block (UTF-16, `name=value` entries, an empty one at the end), when the command changes it. */
+fn environment_block(cmd: &const Command, out: &Vec<u16>) -> bool {
+    if (!cmd.cleared && cmd.changed.isEmpty() && cmd.removed.isEmpty()) { return false; }
+    var entries = Vec<EnvVar>::create();
+    if (!cmd.cleared) { entries = environment_entries(true); }
+    var entry = String::create();
+    for (k in 0..entries.len()) {
+        const e: &const EnvVar = &entries[k];   /* typed: an inferred element binding loses its fields' methods (foolc) */
+        const name = e.name.asView();
+        var keep = true;
+        for (j in 0..cmd.removed.len()) {
+            const removed = cmd.removed[j].asView();
+            if (same_name(name, removed)) { keep = false; break; }
+        }
+        for (j in 0..cmd.changed.len()) {
+            const c: &const EnvVar = &cmd.changed[j];
+            const changed = c.name.asView();
+            if (same_name(name, changed)) { keep = false; break; }
+        }
+        if (!keep) { continue; }
+        entry.clear();
+        entry << name << "=" << e.value.asView();
+        widen(entry.asView(), out);
+    }
+    for (i in 0..cmd.changed.len()) {
+        /* the last change of a name wins */
+        const c: &const EnvVar = &cmd.changed[i];
+        var last = true;
+        for (j in i + 1..cmd.changed.len()) {
+            const later: &const EnvVar = &cmd.changed[j];
+            if (same_name(c.name.asView(), later.name.asView())) { last = false; break; }
+        }
+        if (!last) { continue; }
+        entry.clear();
+        entry << c.name.asView() << "=" << c.value.asView();
+        widen(entry.asView(), out);
+    }
+    if (out.isEmpty()) { out.push(0); }
+    out.push(0);
+    return true;
+}
+
+/* An inheritable pipe: the child's end is inheritable, ours is not. `child_reads` says which end is the child's. */
+fn make_pipe(child_reads: bool, ours: *i64, theirs: *i64) -> bool {
+    var security = SecurityAttributes { .length = 24, .descriptor = 0 as *void, .inherit = 1 };
+    var read_end: *void = 0 as *void;
+    var write_end: *void = 0 as *void;
+    if (c_CreatePipe(&read_end, &write_end, &security, 0) == 0) { return false; }
+    var mine = write_end;
+    var child = read_end;
+    if (!child_reads) { mine = read_end; child = write_end; }
+    /* a copy of our end that the child does not inherit */
+    var private_end: *void = 0 as *void;
+    const process = c_GetCurrentProcess();
+    if (c_DuplicateHandle(process, mine, process, &private_end, 0, 0, 2 /* DUPLICATE_SAME_ACCESS */) == 0) {
+        c_CloseHandle(read_end);
+        c_CloseHandle(write_end);
+        return false;
+    }
+    c_CloseHandle(mine);
+    *ours = value_of(private_end);
+    *theirs = value_of(child);
+    return true;
+}
+
+/* An inheritable handle of NUL. */
+fn null_device() -> i64 {
+    var security = SecurityAttributes { .length = 24, .descriptor = 0 as *void, .inherit = 1 };
+    var name = Vec<u16>::create();
+    widen("NUL", &name);
+    return value_of(c_CreateFileW(name.asPtr(), 0xC0000000 /* GENERIC_READ | GENERIC_WRITE */, 3 /* FILE_SHARE_READ | WRITE */, &security, 3 /* OPEN_EXISTING */, 0, 0 as *void));
+}
+
+/* The child's handle for one stream: ours (inherited from the console), a pipe end, or NUL. `close` tells whether it is ours to close. */
+fn child_stream(mode: Stdio, which: u32, child_reads: bool, ours: *i64, close: *bool) -> i64 {
+    *close = false;
+    if (mode == Stdio::Inherit) { return value_of(c_GetStdHandle(which)); }
+    if (mode == Stdio::Null) {
+        *close = true;
+        return null_device();
+    }
+    var theirs: i64 = INVALID_HANDLE;
+    if (!make_pipe(child_reads, ours, &theirs)) { return INVALID_HANDLE; }
+    *close = true;
+    return theirs;
+}
+
+fn sys_spawn(cmd: &const Command, input: Stdio, output: Stdio, error: Stdio, child: &Child) -> bool {
+    var line = String::create();
+    append_quoted(&line, cmd.program.asView());
+    for (&const a in cmd.arguments) {
+        line.push(' ' as char8);
+        append_quoted(&line, a.asView());
+    }
+    var wide_line = Vec<u16>::create();
+    widen(line.asView(), &wide_line);
+    var folder = Vec<u16>::create();
+    var folder_ptr: *const u16 = 0 as *const u16;
+    if (cmd.has_directory) {
+        widen(cmd.directory.asView(), &folder);
+        folder_ptr = folder.asPtr();
+    }
+    var block = Vec<u16>::create();
+    var block_ptr: *void = 0 as *void;
+    if (environment_block(cmd, &block)) { block_ptr = @reinterpret_cast<*void>(block.asPtr()); }
+
+    var close_in = false;
+    var close_out = false;
+    var close_err = false;
+    const in_handle = child_stream(input, 0xFFFFFFF6 /* STD_INPUT_HANDLE */, true, &child.input, &close_in);
+    const out_handle = child_stream(output, 0xFFFFFFF5 /* STD_OUTPUT_HANDLE */, false, &child.output, &close_out);
+    const err_handle = child_stream(error, 0xFFFFFFF4 /* STD_ERROR_HANDLE */, false, &child.error, &close_err);
+
+    var startup = StartupInfo {
+        .size = 104, .reserved = 0 as *void, .desktop = 0 as *void, .title = 0 as *void, .x = 0, .y = 0, .width = 0, .height = 0,
+        .columns = 0, .rows = 0, .fill = 0, .flags = 0x100 /* STARTF_USESTDHANDLES */, .show = 0, .reserved2_size = 0,
+        .reserved2 = 0 as *void, .input = handle_of(in_handle), .output = handle_of(out_handle), .error = handle_of(err_handle)
+    };
+    var info = ProcessInformation { .process = 0 as *void, .thread = 0 as *void, .pid = 0, .tid = 0 };
+    const ok = c_CreateProcessW(0 as *const u16, wide_line.asPtr(), 0 as *void, 0 as *void, 1, 0x400 /* CREATE_UNICODE_ENVIRONMENT */,
+                                block_ptr, folder_ptr, &startup, &info);
+    /* the child has its own copies now */
+    if (close_in && in_handle != INVALID_HANDLE) { c_CloseHandle(handle_of(in_handle)); }
+    if (close_out && out_handle != INVALID_HANDLE) { c_CloseHandle(handle_of(out_handle)); }
+    if (close_err && err_handle != INVALID_HANDLE) { c_CloseHandle(handle_of(err_handle)); }
+    if (ok == 0) {
+        if (child.input >= 0) { sys_close(child.input); child.input = -1; }
+        if (child.output >= 0) { sys_close(child.output); child.output = -1; }
+        if (child.error >= 0) { sys_close(child.error); child.error = -1; }
+        return false;
+    }
+    c_CloseHandle(info.thread);
+    child.process = value_of(info.process);
+    child.pid = info.pid;
+    return true;
+}
+
+fn sys_wait(child: &Child) -> i32 {
+    const handle = handle_of(child.process);
+    c_WaitForSingleObject(handle, INFINITE);
+    var code: u32 = 0;
+    c_GetExitCodeProcess(handle, &code);
+    return code as i32;
+}
+
+/* Everything left in a pipe, appended to `text`. */
+fn read_pipe(pipe: i64, text: &String) {
+    var chunk = Vec<u8>::withCapacity(65536);
+    chunk.resize(65536, 0);
+    while (true) {
+        var got: u32 = 0;
+        if (c_ReadFile(handle_of(pipe), chunk.asPtr(), 65536, &got, 0 as *void) == 0 || got == 0) { break; }
+        text.append(StringView::fromRaw(@reinterpret_cast<*const char8>(chunk.asPtr()), got as usize));
+    }
+}
+
+/* What the second thread of sys_collect reads. */
+class PipeReader {
+    pipe: i64;
+    text: String;
+}
+
+fn reader_main(arg: *u8) -> u32 {
+    const job = @reinterpret_cast<*PipeReader>(arg);
+    read_pipe(job[0].pipe, &job[0].text);
+    return 0;
+}
+
+fn sys_collect(child: &Child, out: &String, err: &String) {
+    if (child.output >= 0 && child.error >= 0) {
+        /* stderr on a thread of its own, so a program that fills one pipe while we wait on the other cannot stall */
+        var job = PipeReader { .pipe = child.error, .text = String::create() };
+        const thread = c_CreateThread(0 as *u8, 0, reader_main, @reinterpret_cast<*u8>(&job), 0, 0 as *u32);
+        read_pipe(child.output, out);
+        if (@reinterpret_cast<usize>(thread) == 0) {
+            read_pipe(child.error, &job.text);
+        } else {
+            c_WaitForSingleObject(@reinterpret_cast<*void>(thread), INFINITE);
+            c_CloseHandle(@reinterpret_cast<*void>(thread));
+        }
+        err.append(job.text.asView());
+    } else if (child.output >= 0) {
+        read_pipe(child.output, out);
+    } else if (child.error >= 0) {
+        read_pipe(child.error, err);
+    }
+    if (child.output >= 0) { sys_close(child.output); child.output = -1; }
+    if (child.error >= 0) { sys_close(child.error); child.error = -1; }
+}
+
+fn sys_write(pipe: i64, data: StringView) -> bool {
+    var offset: usize = 0;
+    while (offset < data.length) {
+        var chunk = data.length - offset;
+        if (chunk > 0x40000000) { chunk = 0x40000000; }
+        var wrote: u32 = 0;
+        if (c_WriteFile(handle_of(pipe), @reinterpret_cast<*const u8>(data.bytes) + offset, chunk as u32, &wrote, 0 as *void) == 0) { return false; }
+        offset += wrote as usize;
+    }
+    return true;
+}
+
+fn sys_close(pipe: i64) { c_CloseHandle(handle_of(pipe)); }
+
+fn sys_kill(child: &Child) -> bool { return c_TerminateProcess(handle_of(child.process), 1) != 0; }
+
+fn sys_release(child: &Child) {
+    if (child.process >= 0) {
+        c_CloseHandle(handle_of(child.process));
+        child.process = -1;
+    }
 }

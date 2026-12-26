@@ -16,8 +16,10 @@ deadline, so the nearest is the first and the expired ones are a prefix.
 The thread pool followed: `spawn(f)` queues a task for worker threads (`PoolRuntime::create(PoolConfig { .workers = n })
 .blockOn(f)` sizes them; a plain `blockOn` starts one worker per logical processor at the first `spawn`). Pool and local tasks
 share one reentrant runtime lock, which costs nothing while no pool runs; a task woken while a worker polls it is queued again
-when that poll ends, never twice, and task headers are recycled rather than freed while the pool runs, so a late waker never
-reaches freed memory. Idle workers sleep on a futex word; the thread of `blockOn` keeps the timers and the reactor, and is woken
+when that poll ends, never twice. A task header counts its references (the runtime's own and every clone of its waker) and is
+freed, or kept for the next task while the pool runs, only when the last one goes, so a waker that another thread wakes late
+never reaches freed memory. Without a pool, a wake from another thread goes to a queue under a lock of its own and ends the
+runtime's wait in the reactor; the thread of `blockOn` takes the queue at the start of each round (`tests/run/async_remote_wake`). Idle workers sleep on a futex word; the thread of `blockOn` keeps the timers and the reactor, and is woken
 there when a pool task finishes or a timer is added. `spawnBlocking` jobs now run on a pool of parked threads (up to 64).
 TCP sockets (`async:net`: `TcpListener::bind`, `accept`, `TcpStream::connect`, `read`, `write`, `writeAll`, `parseAddr`) are
 overlapped operations on the completion port on Windows (`AcceptEx`, `ConnectEx`, completions skipped when a call finishes at
@@ -27,8 +29,10 @@ block waits in its socket's read or write slot until the reactor retries it.
 channels (`channel<T>(n)` gives a `Sender<T>` that can be cloned and a `Receiver<T>`; `send` waits while full and gives false once
 the receiver is gone, `recv` gives null once every sender is gone) work across workers; neither wakes a task while it holds its
 own lock. `spawn` checks that the task's frame is Sendable (the `sendable` check): no raw pointer in its arguments or in a local
-it declares, directly or in a field of a class, unless the class pointed at is marked `@unsafe_sendable`; standard-library
-classes are trusted except `Rc`, `Weak`, `MutexGuard` and `Scope`.
+(by its written type, else the result type of the call that makes it, else its inferred type), directly, in a field of a class or
+in a generic argument, unless the class pointed at is marked `@unsafe_sendable`. A generic class of the program is checked through
+its fields with its arguments put in (`Holder<*u8>` is refused, `Holder<i64>` is not); a standard-library container through its
+arguments (`Vec<*u8>` is refused); `Rc`, `Weak`, `MutexGuard` and `Scope` are always refused.
 Not yet: work stealing, UDP and name lookup, and the `Shareable` ruleset.
 Workarounds for the checks described here are collected in [workarounds.md](workarounds.md).
 

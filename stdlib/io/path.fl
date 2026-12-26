@@ -1,0 +1,330 @@
+#import @std:core;
+#import error;
+
+// windows_paths() (path@<platform>.fl) says whether `\` separates parts and drives and shares start paths.
+
+fn slice(text: StringView, start: usize, end: usize) -> StringView {
+    return StringView::fromRaw((text.bytes as usize + start) as *const char8, end - start);
+}
+
+fn is_sep(c: char8) -> bool {
+    return c == '/' || (windows_paths() && c == '\\');
+}
+
+fn is_letter(c: char8) -> bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+/* `C:` (2), or `\\server\share` up to the separator after the share; `\\?\` and `\\.\` count as a share named by the next part. */
+fn path_prefix_len(text: StringView) -> usize {
+    if (!windows_paths()) { return 0; }
+    const n = text.length;
+    if (n >= 2 && text.bytes[1] == ':' && is_letter(text.bytes[0])) { return 2; }
+    if (n >= 2 && is_sep(text.bytes[0]) && is_sep(text.bytes[1])) {
+        var i: usize = 2;
+        var parts: i32 = 0;
+        while (i < n && parts < 2) {
+            while (i < n && !is_sep(text.bytes[i])) { i = i + 1; }
+            parts = parts + 1;
+            if (parts < 2 && i < n) { i = i + 1; }
+        }
+        return i;
+    }
+    return 0;
+}
+
+/* The prefix and the separators right after it: where the parts start. */
+fn root_len(text: StringView) -> usize {
+    var i = path_prefix_len(text);
+    while (i < text.length && is_sep(text.bytes[i])) { i = i + 1; }
+    return i;
+}
+
+/* The end of the text once separators at the end are left out (never below the root). */
+fn trimmed_end(text: StringView, root: usize) -> usize {
+    var end = text.length;
+    while (end > root && is_sep(text.bytes[end - 1])) { end = end - 1; }
+    return end;
+}
+
+/* Where the last part starts and ends; start == end when there is none. */
+fn last_part(text: StringView, start: &usize, end: &usize) {
+    const root = root_len(text);
+    const e = trimmed_end(text, root);
+    var s = e;
+    while (s > root && !is_sep(text.bytes[s - 1])) { s = s - 1; }
+    *start = s;
+    *end = e;
+}
+
+fn is_dot_dot(part: StringView) -> bool {
+    return part.length == 2 && part.bytes[0] == '.' && part.bytes[1] == '.';
+}
+
+fn name_range(text: StringView, start: &usize, end: &usize) {
+    last_part(text, start, end);
+    const part = slice(text, *start, *end);
+    if (is_dot_dot(part) || (part.length == 1 && part.bytes[0] == '.')) { *start = *end; }
+}
+
+/* Where the extension's dot is in `name`, or `name.length` when it has none (a dot at the start is not one). */
+fn dot_of(name: StringView) -> usize {
+    var i = name.length;
+    while (i > 1) {
+        i = i - 1;
+        if (name.bytes[i] == '.') { return i; }
+    }
+    return name.length;
+}
+
+/* Only the first `n` bytes of `text` stay. */
+fn keep_first(text: &String, n: usize) {
+    var kept: String = String::fromView(slice(text.asView(), 0, n));
+    *text = kept;
+}
+
+fn append_joined(out: &String, other: StringView) {
+    if (other.length == 0) { return; }
+    const other_prefix = path_prefix_len(other);
+    if (other_prefix > 0 || is_sep(other.bytes[0])) {
+        if (other_prefix == 0 && windows_paths()) {
+            // `\x` on Windows: the root of this path's drive
+            keep_first(out, path_prefix_len(out.asView()));
+        } else {
+            out.clear();
+        }
+        out.append(other);
+        return;
+    }
+    const t = out.asView();
+    if (t.length > 0 && !is_sep(t.bytes[t.length - 1])) {
+        out.push(separator_in(t));
+    }
+    out.append(other);
+}
+
+/* The separator a path already uses (its last one), so that joining does not mix them; the system's own when it has none. */
+fn separator_in(text: StringView) -> char8 {
+    if (!windows_paths()) { return '/'; }
+    var i = text.length;
+    while (i > 0) {
+        i = i - 1;
+        if (is_sep(text.bytes[i])) { return text.bytes[i]; }
+    }
+    return '\\';
+}
+
+impl Path {
+    fn of(text: StringView) -> Path {
+        return Path { .text = text };
+    }
+
+    fn separator() -> char8 {
+        if (windows_paths()) { return '\\'; }
+        return '/';
+    }
+
+    fn isSeparator(c: char8) -> bool {
+        return is_sep(c);
+    }
+
+    fn asView() -> StringView {
+        return self.text;
+    }
+
+    fn isEmpty() -> bool {
+        return self.text.length == 0;
+    }
+
+    fn isAbsolute() -> bool {
+        const t = self.text;
+        if (!windows_paths()) { return t.length > 0 && t.bytes[0] == '/'; }
+        const prefix = path_prefix_len(t);
+        if (prefix == 0) { return false; }
+        if (t.bytes[1] != ':') { return true; }                       // a share is absolute
+        return prefix < t.length && is_sep(t.bytes[prefix]);           // C:\ yes, C:x no
+    }
+
+    fn parent() -> Path {
+        const t = self.text;
+        const root = root_len(t);
+        var start: usize = 0;
+        var end: usize = 0;
+        last_part(t, &start, &end);
+        if (start == end) { return Path { .text = slice(t, 0, 0) }; }
+        return Path { .text = slice(t, 0, trimmed_end(slice(t, 0, start), root)) };
+    }
+
+    fn fileName() -> StringView {
+        var start: usize = 0;
+        var end: usize = 0;
+        name_range(self.text, &start, &end);
+        return slice(self.text, start, end);
+    }
+
+    fn stem() -> StringView {
+        const name = self.fileName();
+        return slice(name, 0, dot_of(name));
+    }
+
+    fn extension() -> StringView {
+        const name = self.fileName();
+        const dot = dot_of(name);
+        if (dot == name.length) { return slice(name, 0, 0); }
+        return slice(name, dot + 1, name.length);
+    }
+
+    fn join(other: StringView) -> PathBuf {
+        var out: PathBuf = PathBuf::create();
+        out.text.reserve(self.text.length + 1 + other.length);     // the result's size: one allocation
+        out.text.append(self.text);
+        append_joined(&out.text, other);
+        return out;
+    }
+
+    fn withExtension(ext: StringView) -> PathBuf {
+        const t = self.text;
+        var start: usize = 0;
+        var end: usize = 0;
+        name_range(t, &start, &end);
+        var out: PathBuf = PathBuf::fromView(t);
+        if (start == end) { return out; }
+        const name = slice(t, start, end);
+        out.text.clear();
+        out.text.append(slice(t, 0, start + dot_of(name)));
+        if (ext.length > 0) {
+            out.text.push('.');
+            out.text.append(ext);
+        }
+        out.text.append(slice(t, end, t.length));
+        return out;
+    }
+
+    fn withoutExtension() -> PathBuf {
+        return self.withExtension("");
+    }
+
+    fn normalize() -> PathBuf {
+        const t = self.text;
+        const prefix = path_prefix_len(t);
+        const root = root_len(t);
+        const rooted = root > prefix;
+        var out: PathBuf = PathBuf::create();
+        out.text.reserve(t.length);
+        for (var i: usize = 0; i < prefix; i = i + 1) {
+            const c = t.bytes[i];
+            if (is_sep(c)) { out.text.push(Path::separator()); } else { out.text.push(c); }
+        }
+        if (rooted) { out.text.push(Path::separator()); }
+        var parts: Vec<StringView> = Vec<StringView>::create();
+        var i = root;
+        while (i < t.length) {
+            var j = i;
+            while (j < t.length && !is_sep(t.bytes[j])) { j = j + 1; }
+            const part = slice(t, i, j);
+            i = j + 1;
+            if (part.length == 0 || (part.length == 1 && part.bytes[0] == '.')) { continue; }
+            if (is_dot_dot(part)) {
+                if (parts.len() > 0 && !is_dot_dot(parts.get(parts.len() - 1))) {
+                    parts.pop();
+                    continue;
+                }
+                if (rooted) { continue; }    // nothing is above a root
+            }
+            parts.push(part);
+        }
+        for (var k: usize = 0; k < parts.len(); k = k + 1) {
+            if (k > 0) { out.text.push(Path::separator()); }
+            out.text.append(parts.get(k));
+        }
+        if (out.text.isEmpty()) { out.text.push('.'); }
+        return out;
+    }
+
+    fn absolute() -> PathBuf!IoError {
+        return sys_absolute(self.text);
+    }
+
+    fn toPathBuf() -> PathBuf {
+        return PathBuf::fromView(self.text);
+    }
+
+    fn operator==(other: StringView) -> bool {
+        return self.text.equals(other);
+    }
+}
+
+impl PathBuf {
+    ctor create() {
+        self.text = String::create();
+    }
+
+    ctor fromView(view: StringView) {
+        self.text = String::fromView(view);
+    }
+
+    ctor ~From<StringView>(view: StringView) {
+        self.text = String::fromView(view);
+    }
+
+    fn current() -> PathBuf!IoError {
+        return sys_current_dir();
+    }
+
+    fn setCurrent(path: StringView) -> void!IoError {
+        return sys_set_current_dir(path);
+    }
+
+    fn asView() -> StringView {
+        return self.text.asView();
+    }
+
+    fn asPath() -> Path {
+        return Path { .text = self.text.asView() };
+    }
+
+    fn len() -> usize {
+        return self.text.len();
+    }
+
+    fn isEmpty() -> bool {
+        return self.text.isEmpty();
+    }
+
+    fn push(part: StringView) -> &PathBuf {
+        append_joined(&self.text, part);
+        return self;
+    }
+
+    fn pop() -> bool {
+        const t = self.text.asView();
+        var start: usize = 0;
+        var end: usize = 0;
+        last_part(t, &start, &end);
+        if (start == end) { return false; }
+        keep_first(&self.text, trimmed_end(slice(t, 0, start), root_len(t)));
+        return true;
+    }
+
+    fn setExtension(ext: StringView) {
+        var next: PathBuf = self.asPath().withExtension(ext);
+        self.text.clear();
+        self.text.append(next.text.asView());
+    }
+
+    fn join(other: StringView) -> PathBuf {
+        return self.asPath().join(other);
+    }
+
+    fn toString() -> String {
+        return String::fromView(self.text.asView());
+    }
+
+    fn operator==(other: StringView) -> bool {
+        return self.text.equals(other);
+    }
+
+    fn operator!=(other: StringView) -> bool {
+        return !self.text.equals(other);
+    }
+}

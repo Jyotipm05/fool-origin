@@ -1,10 +1,53 @@
+/*
+   A borrowed run of UTF-8 code units: a pointer and a length, copied freely. The searches give byte offsets; `find` and its kin give
+   null when there is nothing (`usize?`). The trims take ASCII white space (space, tab, line feed, carriage return, form feed,
+   vertical tab) off the ends. `split(sep)` walks the pieces between the separators without allocating:
+       for (part in "a,b,,c".split(",")) { ... }        // "a", "b", "", "c"
+   `compare` orders by bytes (so UTF-8 text sorts by code point), and `hashInto` / `sameKey` make a view a key of a `HashMap`.
+*/
+#import interfaces;
+
 pub class StringView {
     pub bytes: *const char8;   /* the UTF-8 code units (any sequence of them: a plain "..." literal is not checked) */
     pub length: usize;
 
     pub static fn fromRaw(raw: *const char8, len: usize) -> StringView;
     pub fn len(this &const self) -> usize;
+    pub fn isEmpty(this &const self) -> bool;
     pub fn equals(this &const self, other: StringView) -> bool;
+    pub fn compare(this &const self, other: &const StringView) -> i32;   /* negative, zero or positive, byte by byte */
     pub fn startsWith(this &const self, prefix: StringView) -> bool;
+    pub fn endsWith(this &const self, suffix: StringView) -> bool;
+    pub fn contains(this &const self, needle: StringView) -> bool;
+    pub fn find(this &const self, needle: StringView) -> usize?;            /* the first offset of `needle` */
+    pub fn findFrom(this &const self, needle: StringView, start: usize) -> usize?;   /* ... at or after `start` */
+    pub fn rfind(this &const self, needle: StringView) -> usize?;           /* the last offset */
+    pub fn findChar(this &const self, unit: char8) -> usize?;               /* the first offset of one code unit */
     pub fn subview(this &const self, offset: usize, count: usize) -> StringView;
+    pub fn from(this &const self, offset: usize) -> StringView;             /* from `offset` to the end (empty past the end) */
+    pub fn trim(this &const self) -> StringView;
+    pub fn trimStart(this &const self) -> StringView;
+    pub fn trimEnd(this &const self) -> StringView;
+    pub fn split(this &const self, separator: StringView) -> Split;
+    pub fn splitOnce(this &const self, separator: StringView, before: &StringView, after: &StringView) -> bool;
+    pub fn hashInto<H: Hasher>(this &const self, state: &H);
+    pub fn sameKey(this &const self, other: &const StringView) -> bool;
+    pub fn operator==(this &const self, other: StringView) -> bool;
+    pub fn operator!=(this &const self, other: StringView) -> bool;
+}
+
+/*
+   The pieces of a text between the separators, in order: `n` separators give `n + 1` pieces, empty ones included; an empty separator
+   gives the whole text as one piece. A loop takes them with `for (part in text.split(","))`; `next()` gives a reference to the
+   iterator's current piece, which a copy keeps.
+*/
+pub class Split {
+    rest: StringView;
+    separator: StringView;
+    current: StringView;
+    done: bool;
+
+    pub fn iter(this &const self) -> Split;
+    pub fn hasNext(this &const self) -> bool;
+    pub fn next(this &self) -> &StringView;
 }

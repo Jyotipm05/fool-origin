@@ -1,0 +1,231 @@
+/*
+   Run test: io:fs and File::openWith. Everything happens in the folder `fs_test.tmp`, made in the folder the test runs in (its
+   output folder) and removed at the end. Folders (createDir, createDirAll, readDir, walk, removeDir, removeDirAll), whole files
+   (write, append, readString, readBytes, copy, rename, remove), metadata (kind, size, modified time), OpenOptions, a UTF-8 file
+   name, and the errors of ordinary failures: each is an `Err` with its kind, never an abort, and `try` turns it into an `Error`.
+*/
+// expect-exit: 0
+
+#import @std:core;
+#import @std:io;
+#import @std:time;
+
+fn check(condition: bool, number: i32) -> i32 {
+    if (!condition) {
+        IO::print("failed: ");
+        IO::printlnI64(number as i64);
+        return 1;
+    }
+    return 0;
+}
+
+fn ok(result: void!IoError) -> bool {
+    match result {
+        Result::Ok() => { return true; }
+        Result::Err(e) => {
+            var text = e.toString();
+            IO::eprintln(text.asView());
+            return false;
+        }
+    }
+}
+
+fn kind(result: void!IoError) -> IoErrorKind? {
+    match result {
+        Result::Ok() => { return null; }
+        Result::Err(e) => { return e.kind; }
+    }
+}
+
+fn failsWith(result: void!IoError, want: IoErrorKind) -> bool {
+    match result {
+        Result::Ok() => { return false; }
+        Result::Err(e) => { return e.kind == want; }
+    }
+}
+
+fn text(path: StringView) -> String {
+    match Fs::readString(path) {
+        Result::Ok(s) => { return s; }
+        Result::Err(_) => { return String::fromView("<error>"); }
+    }
+}
+
+/* `try` passes an IoError on as an `Error` that keeps its message. */
+fn loadAny(path: StringView) -> usize! {
+    var content = try Fs::readString(path);
+    return Result::Ok(content.len());
+}
+
+fn countNamed(entries: &const Vec<DirEntry>, name: StringView) -> i32 {
+    var n: i32 = 0;
+    for (var i: usize = 0; i < entries.len(); i = i + 1) {
+        if (entries[i].name().equals(name)) { n = n + 1; }
+    }
+    return n;
+}
+
+fn main() -> i32 {
+    var bad: i32 = 0;
+    const root = "fs_test.tmp";
+    if (Fs::exists(root)) { Fs::removeDirAll(root); }          // left over from a run that stopped
+    bad = bad + check(!Fs::exists(root), 1);
+
+    // folders
+    bad = bad + check(ok(Fs::createDir(root)), 2);
+    bad = bad + check(Fs::isDir(root) && !Fs::isFile(root), 3);
+    bad = bad + check(failsWith(Fs::createDir(root), IoErrorKind::AlreadyExists), 4);
+    bad = bad + check(failsWith(Fs::createDir("fs_test.tmp/no/such"), IoErrorKind::NotFound), 5);
+    bad = bad + check(ok(Fs::createDirAll("fs_test.tmp/a/b/c")), 6);
+    bad = bad + check(ok(Fs::createDirAll("fs_test.tmp/a/b/c")), 7);     // already there: fine
+    bad = bad + check(Fs::isDir("fs_test.tmp/a/b/c"), 8);
+
+    // whole files
+    const f = "fs_test.tmp/a/hello.txt";
+    bad = bad + check(ok(Fs::write(f, "hello")), 9);
+    bad = bad + check(ok(Fs::append(f, ", world")), 10);
+    var got = text(f);
+    bad = bad + check(got == "hello, world", 11);
+    match Fs::readBytes(f) {
+        Result::Ok(bytes) => { bad = bad + check(bytes.len() == 12 && bytes[0] == 104 && bytes[11] == 100, 12); }
+        Result::Err(_) => { bad = bad + check(false, 12); }
+    }
+    match Fs::fileSize(f) {
+        Result::Ok(n) => { bad = bad + check(n == 12, 13); }
+        Result::Err(_) => { bad = bad + check(false, 13); }
+    }
+    match Fs::metadata(f) {
+        Result::Ok(m) => {
+            bad = bad + check(m.isFile() && !m.isDir() && m.size == 12, 14);
+            // written just now: within a day of the clock (file systems round the time)
+            var age = SystemTime::now() - m.modified;
+            bad = bad + check(age.asSecs() < 86400 && age.asSecs() > -86400, 15);
+        }
+        Result::Err(_) => { bad = bad + check(false, 14); }
+    }
+    match Fs::metadata("fs_test.tmp/a") {
+        Result::Ok(m) => { bad = bad + check(m.isDir(), 16); }
+        Result::Err(_) => { bad = bad + check(false, 16); }
+    }
+    bad = bad + check(ok(Fs::write(f, "short")), 17);              // write empties the file first
+    var again = text(f);
+    bad = bad + check(again == "short", 18);
+    var empty_bytes: Vec<u8> = Vec<u8>::create();
+    const nothing = Span<u8> { .ptr = empty_bytes.asPtr(), .length = 0 };
+    bad = bad + check(ok(Fs::writeBytes("fs_test.tmp/empty.bin", &nothing)), 19);
+    match Fs::readBytes("fs_test.tmp/empty.bin") {
+        Result::Ok(bytes) => { bad = bad + check(bytes.len() == 0, 59); }
+        Result::Err(_) => { bad = bad + check(false, 59); }
+    }
+
+    // copy and rename
+    match Fs::copy(f, "fs_test.tmp/a/b/copy.txt") {
+        Result::Ok(n) => { bad = bad + check(n == 5, 20); }
+        Result::Err(_) => { bad = bad + check(false, 20); }
+    }
+    var copied = text("fs_test.tmp/a/b/copy.txt");
+    bad = bad + check(copied == "short", 21);
+    bad = bad + check(ok(Fs::rename("fs_test.tmp/a/b/copy.txt", "fs_test.tmp/a/b/c/moved.txt")), 22);
+    bad = bad + check(!Fs::exists("fs_test.tmp/a/b/copy.txt") && Fs::isFile("fs_test.tmp/a/b/c/moved.txt"), 23);
+    bad = bad + check(ok(Fs::write("fs_test.tmp/a/b/other.txt", "other")), 24);
+    bad = bad + check(ok(Fs::rename("fs_test.tmp/a/b/other.txt", "fs_test.tmp/a/b/c/moved.txt")), 25);   // replaces it
+    var replaced = text("fs_test.tmp/a/b/c/moved.txt");
+    bad = bad + check(replaced == "other", 26);
+
+    // a UTF-8 name
+    const utf8 = "fs_test.tmp/a/b/\xC3\xBCn\xC3\xAFc\xC3\xB8d\xC3\xA9.txt";
+    bad = bad + check(ok(Fs::write(utf8, "ok")), 27);
+    var utf8_text = text(utf8);
+    bad = bad + check(utf8_text == "ok", 28);
+
+    // listing
+    match Fs::readDir("fs_test.tmp/a/b") {
+        Result::Ok(entries) => {
+            bad = bad + check(entries.len() == 2, 29);                         // c/ and the UTF-8 file
+            bad = bad + check(countNamed(&entries, "c") == 1, 30);
+            bad = bad + check(countNamed(&entries, "\xC3\xBCn\xC3\xAFc\xC3\xB8d\xC3\xA9.txt") == 1, 31);
+            for (var i: usize = 0; i < entries.len(); i = i + 1) {
+                if (entries[i].name().equals("c")) { bad = bad + check(entries[i].isDir(), 32); }
+                else { bad = bad + check(entries[i].isFile(), 33); }
+            }
+        }
+        Result::Err(_) => { bad = bad + check(false, 29); }
+    }
+    match Fs::walk(root) {
+        Result::Ok(all) => {
+            // a/, empty.bin, a/hello.txt, a/b/, a/b/c/, a/b/<utf8>, a/b/c/moved.txt
+            bad = bad + check(all.len() == 7, 34);
+            bad = bad + check(countNamed(&all, "moved.txt") == 1 && countNamed(&all, "hello.txt") == 1, 35);
+            var folders: i32 = 0;
+            for (var i: usize = 0; i < all.len(); i = i + 1) {
+                if (all[i].isDir()) { folders = folders + 1; }
+            }
+            bad = bad + check(folders == 3, 36);
+        }
+        Result::Err(_) => { bad = bad + check(false, 34); }
+    }
+
+    // OpenOptions
+    const o = "fs_test.tmp/options.bin";
+    match File::openWith(o, OpenOptions::new().write().createNew()) {
+        Result::Ok(file) => { bad = bad + check(file.writeText("12345678"), 37); }
+        Result::Err(_) => { bad = bad + check(false, 37); }
+    }
+    match File::openWith(o, OpenOptions::new().write().createNew()) {
+        Result::Ok(_) => { bad = bad + check(false, 38); }
+        Result::Err(e) => { bad = bad + check(e.kind == IoErrorKind::AlreadyExists, 38); }
+    }
+    match File::openWith(o, OpenOptions::new().read().write()) {
+        Result::Ok(file) => {
+            match file.size() {
+                Result::Ok(n) => { bad = bad + check(n == 8, 39); }
+                Result::Err(_) => { bad = bad + check(false, 39); }
+            }
+            bad = bad + check(file.writeText("ab"), 40);        // over the first two bytes: no truncation
+        }
+        Result::Err(_) => { bad = bad + check(false, 39); }
+    }
+    var patched = text(o);
+    bad = bad + check(patched == "ab345678", 41);
+    match File::openWith(o, OpenOptions::new().write().truncate()) {
+        Result::Ok(file) => { bad = bad + check(file.writeText("x"), 42); }
+        Result::Err(_) => { bad = bad + check(false, 42); }
+    }
+    var truncated = text(o);
+    bad = bad + check(truncated == "x", 43);
+    match File::openWith(o, OpenOptions::new().read().truncate()) {
+        Result::Ok(_) => { bad = bad + check(false, 44); }
+        Result::Err(e) => { bad = bad + check(e.kind == IoErrorKind::InvalidInput, 44); }
+    }
+    match File::openWith("fs_test.tmp/missing.bin", OpenOptions::new().read()) {
+        Result::Ok(_) => { bad = bad + check(false, 45); }
+        Result::Err(e) => { bad = bad + check(e.kind == IoErrorKind::NotFound && e.code != 0, 45); }
+    }
+
+    // ordinary failures are errors with a kind
+    match Fs::readString("fs_test.tmp/missing.txt") {
+        Result::Ok(_) => { bad = bad + check(false, 46); }
+        Result::Err(e) => { bad = bad + check(e.is(IoErrorKind::NotFound) && e.message().equals("not found"), 46); }
+    }
+    match loadAny("fs_test.tmp/missing.txt") {
+        Result::Ok(_) => { bad = bad + check(false, 47); }
+        Result::Err(e) => { bad = bad + check(e.message().equals("not found") && e.typeName().equals("IoError"), 47); }
+    }
+    bad = bad + check(failsWith(Fs::remove("fs_test.tmp/missing.txt"), IoErrorKind::NotFound), 48);
+    bad = bad + check(failsWith(Fs::removeDir("fs_test.tmp/a"), IoErrorKind::DirectoryNotEmpty), 49);
+    bad = bad + check(kind(Fs::removeDir(f)) != null, 50);                     // a file is not a folder
+    match Fs::readDir(f) {
+        Result::Ok(_) => { bad = bad + check(false, 51); }
+        Result::Err(e) => { bad = bad + check(e.kind == IoErrorKind::NotADirectory || e.kind == IoErrorKind::InvalidInput, 51); }
+    }
+    bad = bad + check(!Fs::exists("fs_test.tmp/missing.txt") && !Fs::isDir("fs_test.tmp/missing"), 52);
+
+    // removal
+    bad = bad + check(ok(Fs::remove(f)), 53);
+    bad = bad + check(!Fs::exists(f), 54);
+    bad = bad + check(ok(Fs::createDir("fs_test.tmp/gone")) && ok(Fs::removeDir("fs_test.tmp/gone")), 55);
+    bad = bad + check(ok(Fs::removeDirAll(root)), 56);
+    bad = bad + check(!Fs::exists(root), 57);
+    bad = bad + check(failsWith(Fs::removeDirAll(root), IoErrorKind::NotFound), 58);
+    return bad;
+}

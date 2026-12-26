@@ -7,7 +7,8 @@ where something is only parsed or only type-checked (there is no code generator 
 
 Contents: [1. Source files](#1-source-files) · [2. Lexical structure](#2-lexical-structure) · [3. Modules and imports](#3-modules-and-imports) ·
 [4. Types](#4-types) · [5. Declarations](#5-declarations) · [6. Statements](#6-statements) · [7. Expressions](#7-expressions) ·
-[8. Directives](#8-directives) · [9. Implicit conversions](#9-implicit-conversions) · [10. What does not exist yet](#10-what-does-not-exist-yet)
+[8. Directives](#8-directives) · [9. Implicit conversions](#9-implicit-conversions) · [The standard library](#the-standard-library) ·
+[10. What does not exist yet](#10-what-does-not-exist-yet)
 
 ---
 
@@ -666,7 +667,16 @@ never rebinds it, and `var r: &const Point` does the opposite.
 A value that may be absent. `null` is the empty value, and only an optional can hold it. `T` converts to `T?`, never
 back. The compiler narrows an optional to its value after `if (a)`, `a != null`, an early `return` in
 `if (a == null)`, inside `&&` / `||`, in a loop condition's body, and after assigning a plain value; see the README
-section on optionals for the full list. `*T?` is a nullable pointer. `T??` is rejected.
+section on optionals for the full list. A narrowed optional is the value it holds, in place: `opt.method()`, `opt.field = x`
+and `&opt` (where a `&T` is wanted) reach that value, not a copy. `*T?` is a nullable pointer and `&T?` a nullable reference; a
+pointer or reference to an optional is written `*(T?)` / `&(T?)`. `T??` is rejected.
+
+A variable *escapes* once its address is taken while it may be null (`&a` is then a `&(T?)`; once narrowed, `&a` is a `&T` to the
+value, through which no one can empty it) or a lambda captures it (captures are by reference). From then on, any
+call, `await`, `@ptr_write` or write through a pointer or reference ends its narrowing, because that code may have set it back
+to null: check it again afterwards. A variable that never escapes keeps its narrowing across calls. Where the programmer knows
+better, `@unsafe_narrowed var a: T? = ...;` keeps the narrowing anyway (only on optional locals); like `@unsafe_sendable`, it is
+a promise the compiler does not check.
 
 ### Function types
 
@@ -1173,7 +1183,10 @@ fn main() -> i32 {
   one runs to its end, and `blockOn` waits for it.
 - Threads (`@std:sync:thread`): `var t = Thread::start(work, arg);` runs a C function pointer on a new thread, `t.join()` waits.
   `Atomic<T>` (integers and pointers) compiles to LLVM's atomic instructions; `Mutex<T>::lock()` gives a guard that unlocks when
-  it goes.
+  it goes. `Channel<T>::create(capacity)` (`@std:sync:channel`) is a bounded channel between threads: `send(item)` waits while
+  it is full (false once closed), `receive()` waits while it is empty (null once closed and empty), `tryReceive()` does not
+  wait, `close()` wakes every waiting thread, `clone()` gives another handle (the last one frees it). Waiting threads sleep on
+  a futex word.
 - Not yet: recursion (box the call), async lambdas (each would need a frame type of its own, which a function value cannot
   name), sockets, a thread pool (`spawn`) and the `Sendable` / `Shareable` rulesets.
 
@@ -1470,6 +1483,73 @@ var arena = HashMap<u32, u32, DefaultHasher, ArenaAllocator>::withAllocator(Aren
 or an interface of the parameter declares (`static fn default() -> T;`). The containers' `create()` and `withCapacity()` are declared
 `requires Default<A>`: they exist only for an allocator that can make itself (`Global` can), and a constructor may carry a condition like
 any method.
+
+#### Boxes, sets, ordered maps, sorting and formatting
+
+The rest of `@std:core` that a program such as a compiler leans on. Every container takes its allocator as the last type parameter
+(`Global` by default), like `Vec` and `HashMap`.
+
+```fool
+class Expr { op: char8; operands: Vec<Box<Expr>>; }        // a type holds itself through a Box
+var b = Box<Token>::create(Token::make(1));                 // one value on the heap; `*b`, `b.get()`, `b.set(v)`, `b.replace(v)`
+var t = b.take();                                           // consumes the box, gives the value back
+
+names.sort();  names.sortBy(byLength);  names.stableSort();  names.stableSortBy((a: &const Item, b: &const Item) -> bool { return a.key < b.key; });
+var at: usize? = sorted.binarySearch(&key);                 // also lowerBound / upperBound / isSorted; `Span` has the same methods
+
+var seen = HashSet<StringView>::create();   seen.insert("fn");   seen.contains(&word);   for (&const w in seen) { ... }
+var scopes = TreeMap<String, i32>::create();                 // keys in order: for (&e in scopes) { e.key(); e.value(); }
+scopes.first();  scopes.last();  scopes.lowerBound(&k);  for (&e in scopes.range(&low, &high)) { ... }
+
+var line = format("{}:{}: {:>8} {:#06x} {:.3}", file, row, name, flags, ratio);
+formatInto(&out, "{} = {}", key, value);
+```
+
+- **`Box<T, A>`** owns one value on the heap. `create(value)` (or `withAllocator(value, alloc)`) moves it there; `get()` and the
+  prefix `*` give it (read-only through a const box); `set` replaces it, `replace` gives the old value back, `take()` consumes the
+  box and returns the value; dropping the box drops the value and frees it. A box always holds a value: an empty place is a
+  `Box<T>?`. A `T` of size 0 takes no memory.
+- **Order.** A type is `Ordered` when it is an integer, a float, a character, `bool`, a type with `fn compare(this &const self,
+  other: &const T) -> i32` (the ruleset `HasCompare`; `String` and `StringView` have it, byte order) or a type that lists
+  `Comparable`. The free functions `compare(&a, &b)` and `less(&a, &b)` take any of them.
+- **Sorting** (`Vec` and `Span` methods): `sort()` is unstable and in place, a pattern-defeating quicksort (O(n log n) in the worst
+  case: insertion sort for short runs, a median or ninther pivot, equal keys gathered in one pass, sorted runs finished early, heap
+  sort when partitions keep going wrong); `stableSort()` is a merge sort that keeps equal elements in order and borrows a buffer
+  of `len()` elements from the vector's allocator for the time of the call. The `By` forms take `fn(&const T, &const T) -> bool`
+  (true when the first must come first): a named function or a lambda. On a sorted vector `binarySearch(&key)` gives an index of an
+  equal element or null, `lowerBound` / `upperBound` the first index not less / greater than the key. `swap(i, j)`, `reverse()` and
+  `asSpan()` complete `Vec`. The algorithms themselves are free functions over a block (`sortWith(data, length, &order)`,
+  `stableSortWith`, `lowerBoundWith`, `upperBoundWith`, `isSortedWith`) with a comparator, any value with `less(&a, &b)` (the
+  ruleset `Comparator`): `NaturalOrder<T>`, `ReverseOrder<T>` or `FnOrder<T> { .before = f }`. A comparator is a type of its own, so
+  the natural order compiles to direct comparisons. A comparator that contradicts itself gives some order, never a read outside the block.
+- **`HashSet<T, H, A>`** is a `HashMap` from the value to nothing (the value array takes no memory): `insert` (true when new),
+  `contains`, `remove`, `clear`, `len`, `reserve`, `isSubsetOf`, a list (`HashSet<i32> { 1, 2, 3 }`), and `for (&const x in set)` with
+  read-only values.
+- **`TreeMap<K: Ordered, V, A>`** is an AVL tree: `insert` (true when the key is new; an existing key gets the new value), `find`
+  (`*V`, null when absent), `map[key]` (a place; a missing key stops the program), `containsKey`, `getOr`, `remove`, `clear`, `len`,
+  a list of `KeyValue` pairs, `first()` / `last()` / `lowerBound(&k)` / `upperBound(&k)` (a `*TreeEntry<K, V>`, null when there is
+  none, with `key()` and `value()`), `for (&e in map)` / `for (&const e in map)` in key order and `range(&low, &high)` over
+  `low <= key < high`. Each entry is one allocation that never moves while it is in the map, so a pointer to it stays valid while
+  other entries come and go.
+- **Formatting** (`format` module). `format(pattern, args...)` returns a `String`, `formatInto(&out, pattern, args...)` appends to
+  one; both are variadic generic functions, so the arguments are checked against the ruleset `CanFormat` when the call is compiled.
+  `{}` takes the next argument, `{{` and `}}` are braces, and `{:spec}` is `[[fill]align][+][#][0][width][.precision][kind]`, as in
+  Rust: align `<` `>` `^`, `+` for a plus sign, `#` for a `0x` / `0b` / `0o` prefix, `0` for zeros after the sign, a width in
+  characters, a precision (digits after the point of a float, rounded; the most characters of a text) and a kind (`x`, `X`, `b`,
+  `o`, `e`, `E`, and `?` for text in quotes with escapes). An argument is an integer, a float (`{}` is the shortest text that reads
+  back as the same value: `0.1`, `1e21`), `bool`, `char`, `char8`, `StringView`, `String`, `Utf8View`, a pointer (its address), or
+  a type that formats itself with `fn formatTo(this &const self, out: &String, spec: &const FormatSpec)` (the ruleset
+  `Formattable`; width and alignment are applied around what it writes) or has `toString()`. A placeholder without an argument, an
+  argument without a placeholder and a malformed spec stop the program with a message. Arguments are passed by value, so pass
+  `s.asView()` to keep a `String`. Without a pattern: `appendFormatted(&out, &value, &spec)` with
+  `FormatSpec::plain().width(8).zeros().hex()` (also `fill`, `left`, `right`, `center`, `precision`, `upperHex`, `binary`, `octal`,
+  `scientific`, `quoted`, `plus`, `prefixed`) or `FormatSpec::parse(text, &spec)`; `appendInteger`, `appendFloat` and `appendText`
+  are the pieces a `formatTo` can call.
+- **Text helpers.** `StringView` has `isEmpty`, `compare`, `startsWith`, `endsWith`, `contains`, `find` / `findFrom` / `rfind` /
+  `findChar` (a `usize?` byte offset), `subview`, `from(offset)`, `trim` / `trimStart` / `trimEnd` (ASCII white space),
+  `splitOnce(sep, &before, &after)`, `split(sep)` (a walk that allocates nothing: `for (part in line.split(","))`), `==` / `!=`, and
+  `hashInto` / `sameKey`, so a view is a `HashMap` key. `String` has `String::join(&parts, ", ")`, `replace(from, to)` (in place,
+  returns the count), `appendChar` (a `char` as UTF-8), `appendRepeated`, `insertRepeated`, `truncate` and `compare`.
 
 ### Defaults and named arguments
 
@@ -2231,6 +2311,55 @@ another. These rules come from bugs the CI found on macOS that Linux never showe
 - **Check every target you change.** `foolc --target darwin-aarch64 --project -I stdlib` (and `linux-x86_64`,
   `windows-x86_64`, `wasm32-wasi`) checks the platform files of that target; `--emit-llvm` on a platform file shows which
   constant each target got. Code that runs is only proven by the CI jobs (Linux, macOS, Windows; ASan and UBSan on Linux).
+- **The C `main` keeps argc and argv.** For a program's `fn main` foolc writes a C `main(argc, argv)` that stores both and
+  defines `__fool_argc()`, `__fool_argv()` and `__fool_environ()` (the C `environ`, a weak reference: null where the C library
+  has none). The text is the same on every system. `@std:sys:process` reads the arguments and the environment through them
+  (Fool code has no other way to name a C global); on Apple systems it asks `_NSGetEnviron()` instead, and on Windows the
+  arguments come from `GetCommandLineW`, so they are UTF-8 there too.
+
+### Programs and processes (`@std:sys:process`)
+
+```fool
+#import @std:sys:process;
+
+const n = Process::argsCount();                     // the arguments: getArg(0) is the program, a view valid until it ends
+const code: i32? = Process::run("clang", { "--version" });   // exit code; null when the program could not be started
+var home: String? = Env::get("HOME");               // null when unset; Env::set, Env::remove, Env::vars() -> Vec<EnvVar>
+
+var cmd = Command::create("git");                   // a name without a folder is looked up on the PATH
+cmd.arg("status").arg("--short").cwd("src").env("GIT_PAGER", "cat");
+const out: ProcessOutput? = cmd.output();           // status, stdout, stderr (both pipes read at once)
+var child = cmd.stdin(Stdio::Piped).spawn();        // a Child; check child.isStarted()
+child.writeStdin("data");
+const status = child.wait();                        // closes stdin first; waitWithOutput() also collects stdout/stderr
+```
+
+- **No shell.** Each argument reaches the program as it is; on Windows the command line is quoted the way the C runtime
+  splits it again (blanks, quotes, backslashes before a quote). `envClear()` starts the child with no variables but the ones
+  `env` sets; Windows compares variable names without regard to ASCII case.
+- **Streams.** `Stdio::Inherit` (the default of `status` and `spawn`), `Piped` or `Null`. `output()` pipes stdout and stderr and
+  gives the child a Null stdin unless the command sets them. Writing to the stdin of a program that has exited returns false; on
+  POSIX the first piped stdin makes the program ignore `SIGPIPE` for that.
+- **Exit codes.** The program's own number (Windows: the 32-bit code as an `i32`); on POSIX a program ended by a signal gives
+  128 + the signal, as a shell reports it. A `Child` dropped without `wait` is left running.
+- **Not yet:** WASI cannot start programs (every spawn fails) or change its environment; on Windows, pipes made at the same time
+  on two threads may both reach both children (the handles are inherited as a whole, not listed per child).
+
+`.env` files (`@std:sys:dotenv`):
+
+```fool
+var env = DotEnv::loadDefault();             // ./.env into the environment if it exists; variables already set are kept
+var all: DotEnv? = DotEnv::load("prod.env", true);   // overwrite = true; null when the file cannot be read
+var pairs = DotEnv::parse(text);             // only parse: pairs.vars (Vec<EnvVar>), pairs.errors; pairs.apply() sets them
+for (i in 0..env.errors.len()) { /* env.errors[i].line, env.errors[i].message */ }
+```
+
+- One `KEY=VALUE` per line; blank lines and `#` lines are skipped, `export KEY=VALUE` is read as `KEY=VALUE`, and blanks around
+  the key and around an unquoted value are trimmed. A key is letters, digits, `_`, `.` and `-`.
+- An unquoted value ends at the line's end or at a `#` after a blank (`a#b` stays). `'single quotes'` are literal; `"double
+  quotes"` read `\n \t \r \" \\`. After a closing quote only blanks and a comment may follow; a quoted value does not span lines.
+- A malformed line is reported in `errors` (its line number and a constant message) and skipped; the rest is read. A key that
+  appears twice keeps its later value.
 
 ### Macros
 
@@ -2340,6 +2469,73 @@ convert to the other), `&&` / `||` operands and conditions. A type the checker c
 missed error is possible but a wrong one should not be.
 
 ---
+
+## The standard library
+
+The modules of `stdlib/` are described in their `.fo` files (the README lists them); this section covers the parts that need
+more than a comment.
+
+### Files and folders: `@std:io`
+
+`#import @std:io;` brings the whole-file and folder functions (`Fs`), files with chosen modes (`File`, `OpenOptions`), paths
+(`Path`, `PathBuf`) and their error (`IoError`); `@std:io:fs`, `@std:io:file`, `@std:io:path` and `@std:io:error` take one part.
+Paths are `StringView`s in UTF-8; on Windows the wide (`...W`) functions of the system are called, so any name works, and both
+`/` and `\` separate the parts.
+
+```fool
+#import @std:core;
+#import @std:io;
+
+fn build(out_dir: StringView) -> void!IoError {
+    try Fs::createDirAll(out_dir);                           // every missing parent too
+    var source = try Fs::readString("main.fo");              // String!IoError
+    var target = Path::of(out_dir).join("main.txt");          // a PathBuf
+    try Fs::write(target.asView(), source.asView());
+    var entries = try Fs::readDir(out_dir);                  // Vec<DirEntry>: path, kind, name()
+    for (&const entry in entries) {
+        if (entry.isFile()) { IO::println(entry.name()); }
+    }
+    return Result::Ok();
+}
+```
+
+- **Errors.** Every operation that can fail returns `T!IoError`; an ordinary failure (a missing file, no permission, a folder
+  that is not empty) is an `Err`, never an abort. `IoError` has a `kind` (`IoErrorKind::NotFound`, `PermissionDenied`,
+  `AlreadyExists`, `NotADirectory`, `IsADirectory`, `DirectoryNotEmpty`, `InvalidInput`, `Busy`, `Other`), the system's number
+  `code` (`GetLastError()` / `errno`; 0 when the library found the problem itself), `is(kind)`, `message()` and `toString()`
+  (`not found (os error 2)`). Because it has a `message()`, `try` turns it into the general `Error` in a `T!` function.
+  `Fs::exists`, `isFile` and `isDir` return a plain `bool` (false when the path cannot be asked about).
+- **Whole files** (`Fs`): `readBytes` (`Vec<u8>`), `readString` (the bytes as they are, unchecked), `write` / `writeBytes`
+  (created or emptied first), `append` (created when missing), `copy(from, to)` (returns the bytes copied; on Windows
+  `CopyFileW`), `rename(from, to)` (replaces a file at `to`), `remove` (a file or a link).
+- **Metadata:** `Fs::metadata(path)` follows links, `Fs::linkMetadata(path)` describes the link itself; a `Metadata` has
+  `kind` (`EntryKind::File`, `Dir`, `Symlink`, `Other`), `size` (bytes) and `modified` (a `SystemTime` of `@std:time`), and
+  `isFile()` / `isDir()` / `isSymlink()`. `Fs::fileSize` and `Fs::modified` give one value.
+- **Folders:** `createDir` (the parent must exist), `createDirAll` (an existing folder is fine), `removeDir` (empty only),
+  `removeDirAll` (everything in it; links are removed, never followed), `readDir` (a `Vec<DirEntry>` without `.` and `..`, in
+  the system's order) and `walk` (every entry at any depth, each folder before what it holds). A `DirEntry` has `path` (the
+  folder given joined with the name), `kind` (of the entry itself: a link is `Symlink`), `name()`, `isFile()`, `isDir()`,
+  `isSymlink()`.
+- **Opening files:** `File::open(path, FileMode)` is the short form (`Read`, `Write`, `Append`; check `isOpen()`).
+  `File::openWith(path, options) -> File!IoError` takes `OpenOptions`, built by chaining
+  `OpenOptions::new().read().write().append().create().createNew().truncate()` (any subset: `read`, `write` or `append` is
+  needed; `create`, `createNew` and `truncate` need writing; `truncate` with `append` is refused as `InvalidInput`).
+  `createNew` fails with `AlreadyExists` when the file is there, atomically. An open `File` has `read`, `write`, `writeText`,
+  `writeAllBytes`, `size()` and `close()`; it closes when dropped. On POSIX files are opened with `O_CLOEXEC`; on Windows
+  with every sharing mode, so another program may read, rename or remove a file that is open, as on POSIX.
+- **Paths:** `Path::of(text)` borrows a path; `parent()` (a `Path`), `fileName()`, `stem()` and `extension()` (views into the
+  same text, empty when absent: `Path::of("a.txt").parent()` is `""`, `Path::of("/").fileName()` is `""`), `isAbsolute()`
+  (`/x`; on Windows `C:\x` and `\\server\share\x`, not `\x` or `C:x`). `join(part)`, `withExtension(ext)`,
+  `withoutExtension()` and `normalize()` build a `PathBuf`. `join` puts a separator only where one is missing, uses the one
+  the path already has (the system's own, `Path::separator()`, when it has none), and an absolute part replaces the path.
+  `normalize` works on the text only: `.` parts go, `..` takes back the part before it (a leading `..` of a relative path
+  stays, one above a root goes), separators become single and the system's own, an empty result is `.`. `absolute()` makes a
+  path absolute against the current folder and normalizes it (`GetFullPathNameW` on Windows). `PathBuf` owns its text:
+  `push(part)` (chains), `pop()` (the last part removed; false when there was none), `setExtension(ext)`, `asPath()`,
+  `asView()`, `toString()`, `==` with a view; `PathBuf::current()` and `PathBuf::setCurrent(path)` are the process's current
+  folder.
+- **Platforms.** Windows, Linux, macOS and the BSDs. On WASI the file system is not reached yet: every operation returns an
+  `Other` error. `tests/run/filesystem.fo` and `tests/run/paths.fo` show all of it.
 
 ## 10. What does not exist yet
 

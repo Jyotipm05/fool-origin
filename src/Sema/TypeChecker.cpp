@@ -1464,6 +1464,7 @@ namespace fool {
         m_unresolved.clear();
         m_narrow_log.clear();
         m_narrow_marks.clear();
+        m_any_escaped = false;
         push_scope();
 
         if (fn->m_receiver.m_kind != ReceiverKind::None) {
@@ -1865,6 +1866,18 @@ namespace fool {
         if (var->m_type != nullptr && var->m_initializer != nullptr && binding.m_static_type.is_optional()) {
             const StaticType initial = infer_type(var->m_initializer);
             binding.m_narrowed = initial.known() && initial.m_kind != StaticType::Kind::Null && !initial.is_optional();
+        }
+        for (const AttributeNode& attr : var->m_attributes) {
+            if (name_of(attr.m_name) != "unsafe_narrowed") {
+                m_diag.error(attr.m_span, "unknown attribute '@" + name_of(attr.m_name) + "' on a local variable (expected unsafe_narrowed)");
+                continue;
+            }
+            // `@unsafe_narrowed var x: T? = ...`: its narrowing survives calls and writes through pointers
+            if (!attr.m_args.empty()) m_diag.error(attr.m_span, "'@unsafe_narrowed' takes no arguments");
+            if (binding.m_static_type.known() && !binding.m_static_type.is_optional()) {
+                m_diag.error(attr.m_span, "'@unsafe_narrowed' applies to optional variables ('" + name_of(var->m_name) + "' is not one)");
+            }
+            binding.m_unsafe_narrowed = true;
         }
         SymbolBinding *declared = declare(binding);
         if (declared->m_narrowed) { declared->m_narrowed = false; narrow({var->m_name}); }

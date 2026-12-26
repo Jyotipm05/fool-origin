@@ -1,0 +1,161 @@
+#import @std:core;
+
+impl Process {
+    fn args() -> Vec<StringView> {
+        const count = Process::argsCount();
+        var out = Vec<StringView>::withCapacity(count);
+        for (i in 0..count) { out.push(Process::getArg(i)); }
+        return out;
+    }
+
+    fn run(program: StringView, args: Vec<StringView>) -> i32? {
+        var cmd = Command::create(program);
+        cmd.args(args);
+        return cmd.status();
+    }
+}
+
+impl ProcessOutput {
+    fn success() -> bool { return self.status == 0; }
+}
+
+impl Command {
+    ctor create(program: StringView) {
+        self.program = String::fromView(program);
+        self.arguments = Vec<String>::create();
+        self.directory = String::create();
+        self.has_directory = false;
+        self.changed = Vec<EnvVar>::create();
+        self.removed = Vec<String>::create();
+        self.cleared = false;
+        self.input = null;
+        self.output_mode = null;
+        self.error_mode = null;
+    }
+
+    fn arg(value: StringView) -> &Command {
+        self.arguments.push(String::fromView(value));
+        return self;
+    }
+
+    fn args(values: Vec<StringView>) -> &Command {
+        self.arguments.reserve(self.arguments.len() + values.len());
+        for (value in values) { self.arguments.push(String::fromView(value)); }
+        return self;
+    }
+
+    fn cwd(folder: StringView) -> &Command {
+        self.directory.clear();
+        self.directory.append(folder);
+        self.has_directory = true;
+        return self;
+    }
+
+    fn env(name: StringView, value: StringView) -> &Command {
+        self.changed.push(EnvVar { .name = String::fromView(name), .value = String::fromView(value) });
+        return self;
+    }
+
+    fn envRemove(name: StringView) -> &Command {
+        self.removed.push(String::fromView(name));
+        return self;
+    }
+
+    fn envClear() -> &Command {
+        self.cleared = true;
+        self.changed.clear();
+        self.removed.clear();
+        return self;
+    }
+
+    fn stdin(mode: Stdio) -> &Command { self.input = mode; return self; }
+    fn stdout(mode: Stdio) -> &Command { self.output_mode = mode; return self; }
+    fn stderr(mode: Stdio) -> &Command { self.error_mode = mode; return self; }
+
+    fn spawn() -> Child {
+        var child = Child::blank();
+        if (!sys_spawn(self, pick(self.input, Stdio::Inherit), pick(self.output_mode, Stdio::Inherit), pick(self.error_mode, Stdio::Inherit), &child)) {
+            child.finished = true;   /* nothing to wait for */
+            child.code = -1;
+        }
+        return child;
+    }
+
+    fn status() -> i32? {
+        var child = self.spawn();
+        if (!child.isStarted()) { return null; }
+        return child.wait();
+    }
+
+    fn output() -> ProcessOutput? {
+        var child = Child::blank();
+        if (!sys_spawn(self, pick(self.input, Stdio::Null), pick(self.output_mode, Stdio::Piped), pick(self.error_mode, Stdio::Piped), &child)) {
+            return null;
+        }
+        return child.waitWithOutput();
+    }
+}
+
+fn pick(mode: Stdio?, fallback: Stdio) -> Stdio {
+    if (mode) { return mode; }
+    return fallback;
+}
+
+impl Child {
+    ctor blank() {
+        self.process = -1;
+        self.pid = 0;
+        self.input = -1;
+        self.output = -1;
+        self.error = -1;
+        self.finished = false;
+        self.code = 0;
+    }
+
+    fn isStarted() -> bool { return self.pid != 0; }
+
+    fn id() -> u32 { return self.pid; }
+
+    fn writeStdin(data: StringView) -> bool {
+        if (self.input < 0) { return false; }
+        return sys_write(self.input, data);
+    }
+
+    fn closeStdin() {
+        if (self.input >= 0) {
+            sys_close(self.input);
+            self.input = -1;
+        }
+    }
+
+    fn wait() -> i32 {
+        self.closeStdin();
+        if (!self.finished) {
+            self.code = sys_wait(self);
+            self.finished = true;
+            sys_release(self);
+        }
+        return self.code;
+    }
+
+    fn waitWithOutput() -> ProcessOutput {
+        self.closeStdin();
+        var out = String::create();
+        var err = String::create();
+        sys_collect(self, &out, &err);
+        const code = self.wait();
+        return ProcessOutput { .status = code, .stdout = out, .stderr = err };
+    }
+
+    fn kill() -> bool {
+        if (self.finished) { return false; }
+        return sys_kill(self);
+    }
+
+    dtor() {
+        self.closeStdin();
+        if (self.output >= 0) { sys_close(self.output); }
+        if (self.error >= 0) { sys_close(self.error); }
+        if (!self.finished) { sys_release(self); }
+    }
+}

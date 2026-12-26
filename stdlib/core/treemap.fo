@@ -1,0 +1,87 @@
+/*
+   A map whose keys stay in order: a balanced binary search tree (AVL). `TreeMap<K: Ordered, V, A: Allocator = Global>`: the key is
+   `Ordered` (a number, a character, `bool`, `String`, `StringView`, or a type with `compare`), and every entry is one block from the
+   allocator `A`. Insert, lookup and removal take O(log n) steps; walking the map gives the entries smallest key first.
+     insert(key, value)       true when the key is new; an existing key keeps its entry and gets the new value (the old one is dropped).
+     find(&key) -> *V         null when absent; `map[key]` is the value (the program stops when there is none), a place.
+     containsKey  getOr  remove(&key)  clear  len  isEmpty
+     first() / last()         the entry with the smallest / largest key, null when the map is empty.
+     lowerBound(&key)         the first entry whose key is not less than `key`; `upperBound(&key)` the first whose key is greater
+                              (null when there is none).
+     for (&e in map)          every entry in key order, with `e.key()` (read-only) and `e.value()`; `for (&const e in map)` reads.
+     range(&low, &high)       a walk over the entries with `low <= key < high`: `for (&e in map.range(&a, &b))`.
+   An entry stays where it is until it is removed, so a pointer from `find`, `first` or a walk stays valid while other entries come
+   and go (inserting or removing while walking is still a mistake: the walk may skip or repeat entries).
+*/
+#import allocator;
+#import hashmap;
+#import init_list;
+#import interfaces;
+#import panic;
+#import sort;
+
+/* One entry of a tree map: its key, its value and its links in the tree. */
+pub class TreeEntry<K, V> {
+    k: K;
+    v: V;
+    left: *TreeEntry<K, V>;
+    right: *TreeEntry<K, V>;
+    parent: *TreeEntry<K, V>;
+    height: i32;
+
+    pub fn key(this &const self) -> &const K;
+    pub fn value(this &auto self) -> &auto V;
+}
+
+pub class TreeMap<K: Ordered, V, A: Allocator = Global> {
+    root: *TreeEntry<K, V>;   /* private: null while the map is empty */
+    count: usize;
+    alloc: A;
+
+    pub ctor create(this &out self) requires Default<A>;
+    pub ctor withAllocator(this &out self, alloc: A);
+    pub ctor ~From<InitList<KeyValue<K, V>>>(this &out self, items: InitList<KeyValue<K, V>>) requires Default<A>;   /* a later key wins */
+    pub fn len(this &const self) -> usize;
+    pub fn isEmpty(this &const self) -> bool;
+    pub fn insert(this &self, key: K, value: V) -> bool;
+    pub fn containsKey(this &const self, key: &const K) -> bool;
+    pub fn find(this &auto self, key: &const K) -> *V;
+    pub fn getOr(this &const self, key: &const K, fallback: V) -> V;
+    pub fn remove(this &self, key: &const K) -> bool;
+    pub fn clear(this &self);
+    pub fn first(this &self) -> *TreeEntry<K, V>;
+    pub fn last(this &self) -> *TreeEntry<K, V>;
+    pub fn lowerBound(this &self, key: &const K) -> *TreeEntry<K, V>;
+    pub fn upperBound(this &self, key: &const K) -> *TreeEntry<K, V>;
+    pub fn iter(this &self) -> TreeIter<K, V>;
+    pub fn constIter(this &const self) -> ConstTreeIter<K, V>;
+    pub fn range(this &self, low: &const K, high: &const K) -> TreeIter<K, V>;
+    pub fn operator[](this &auto self, key: &const K) -> &auto V;
+    dtor(this &self);
+
+    fn locate(this &const self, key: &const K) -> *TreeEntry<K, V>;
+    fn bound(this &const self, key: &const K, inclusive: bool) -> *TreeEntry<K, V>;
+    fn link(this &self, parent: *TreeEntry<K, V>, old: *TreeEntry<K, V>, fresh: *TreeEntry<K, V>);
+    fn rotateLeft(this &self, x: *TreeEntry<K, V>) -> *TreeEntry<K, V>;
+    fn rotateRight(this &self, x: *TreeEntry<K, V>) -> *TreeEntry<K, V>;
+    fn rebalance(this &self, from: *TreeEntry<K, V>);
+    fn destroy(this &self, entry: *TreeEntry<K, V>);
+}
+
+/* The walk over a tree map in key order (`TreeMap::iter`, `range`): `next()` gives each entry, whose value can be changed. */
+pub class TreeIter<K, V> {
+    node: *TreeEntry<K, V>;
+    stop: *TreeEntry<K, V>;   /* the entry after the last one of the walk (null: the end of the map) */
+
+    pub fn iter(this &const self) -> TreeIter<K, V>;   /* itself, so a range can be looped over */
+    pub fn hasNext(this &const self) -> bool;
+    pub fn next(this &self) -> &TreeEntry<K, V>;
+}
+
+/* The read-only walk (`TreeMap::constIter`). */
+pub class ConstTreeIter<K, V> {
+    node: *TreeEntry<K, V>;
+
+    pub fn hasNext(this &const self) -> bool;
+    pub fn next(this &self) -> &const TreeEntry<K, V>;
+}

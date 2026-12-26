@@ -769,7 +769,8 @@ void TypeCheckerPass2::check_operands(const BinaryExpr* binary) {
         m_diag.error(binary->m_span, "operator '" + std::string(text) + "' cannot be applied to '" + describe(lhs) + "' and '" +
                                      describe(rhs) + "'" +
                                      (equality ? "; compare with 'null', or check the value with 'if (x)' and compare the plain value"
-                                               : "; check the optional with 'if (x)' first"));
+                                               : "; check the optional with 'if (x)' first") +
+                                     escape_hint(binary->m_lhs) + escape_hint(binary->m_rhs));
         return;
     }
     if (arithmetic && (lhs.is_view() || rhs.is_view())) {

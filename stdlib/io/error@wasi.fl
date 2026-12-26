@@ -1,0 +1,10 @@
+#import @std:core;
+
+// The file system is not reached on WASI yet (io/file@wasi.fl): every failure is `Other` with no number.
+fn last_os_code() -> i32 {
+    return 0;
+}
+
+fn kind_of_os_code(code: i32) -> IoErrorKind {
+    return IoErrorKind::Other;
+}

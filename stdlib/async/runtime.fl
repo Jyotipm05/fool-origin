@@ -15,6 +15,14 @@ var RT_OWNER: Atomic<u64> = Atomic<u64> { .value = 0 };
 var RT_DEPTH: u32 = 0;
 var PARKED: bool = false;       // the thread of blockOn waits in the reactor: what it must look at wakes it
 
+// Wakes from other threads without a pool (lockRuntime is no lock then): queued under a lock of their own for the thread of blockOn.
+var DRIVER_THREAD: u64 = 0;     // the thread of blockOn
+var REMOTE_LOCK: RawLock = RawLock { .state = Atomic<u32> { .value = 0 } };
+var REMOTE: *TaskHeader = 0 as *TaskHeader;   // tasks woken from other threads (linked by `remote_next`, each holding a reference)
+var REMOTE_MAIN: bool = false;  // the future given to blockOn was woken from another thread
+var REMOTE_USED: bool = false;  // another thread has woken something: with nothing else to wait for, wait for it in the reactor
+var DRIVER_SLEEPING: bool = false;   // the thread of blockOn waits in the reactor (or is about to): a remote wake must wake it
+
 fn lockRuntime() {
     if !POOL_ON { return; }
     const me = currentThreadId();
@@ -47,6 +55,10 @@ fn kick_driver() {
 // --- wakers -----------------------------------------------------------------------------------------------------------------
 
 fn wake_main(data: *u8) {
+    if !POOL_ON && currentThreadId() != DRIVER_THREAD {
+        remote_wake(0 as *TaskHeader);
+        return;
+    }
     lockRuntime();
     MAIN_WOKEN = true;
     WOKEN = true;
@@ -57,6 +69,10 @@ fn wake_main(data: *u8) {
 // Local and pool tasks alike: queued once; a pool task woken while a worker polls it is queued again when that poll ends.
 fn wake_task(data: *u8) {
     const task = @reinterpret_cast<*TaskHeader>(data);
+    if !POOL_ON && currentThreadId() != DRIVER_THREAD {
+        remote_wake(task);
+        return;
+    }
     lockRuntime();
     if !(*task).woken && !(*task).finished {
         (*task).woken = true;
@@ -71,14 +87,63 @@ fn wake_task(data: *u8) {
     unlockRuntime();
 }
 
-// No reference counts: a waker is used only while what it names lives (a timer leaves the list when it is dropped, a handle forgets
-// its joiner when it is dropped, a finished task is not woken), and task headers are recycled rather than freed while other
-// threads may still hold a waker.
+// Another thread woke a task (null: the future of blockOn) while no pool runs: queue it for the thread of blockOn and wake that
+// thread if it waits. The queued task keeps a reference until the queue is taken.
+fn remote_wake(task: *TaskHeader) {
+    REMOTE_LOCK.lock();
+    REMOTE_USED = true;
+    if task == 0 as *TaskHeader {
+        REMOTE_MAIN = true;
+    } else if !(*task).remote_queued {
+        (*task).remote_queued = true;
+        (*task).refs.fetchAdd(1, MemoryOrder::Relaxed);
+        (*task).remote_next = REMOTE;
+        REMOTE = task;
+    }
+    const sleeping = DRIVER_SLEEPING;
+    DRIVER_SLEEPING = false;
+    REMOTE_LOCK.unlock();
+    if sleeping { wake_reactor(); }
+}
+
+// On the thread of blockOn: the wakes other threads queued become ordinary wakes. True when there was one.
+fn take_remote_wakes() -> bool {
+    REMOTE_LOCK.lock();
+    const any = REMOTE_MAIN || REMOTE != 0 as *TaskHeader;
+    if REMOTE_MAIN {
+        REMOTE_MAIN = false;
+        MAIN_WOKEN = true;
+        WOKEN = true;
+    }
+    var task = REMOTE;
+    REMOTE = 0 as *TaskHeader;
+    while task != 0 as *TaskHeader {   // under the lock: a thread may queue the same task again once its flag is cleared
+        const next = (*task).remote_next;
+        (*task).remote_queued = false;
+        wake_task(@reinterpret_cast<*u8>(task));
+        drop_task(@reinterpret_cast<*u8>(task));
+        task = next;
+    }
+    REMOTE_LOCK.unlock();
+    return any;
+}
+
+// A task's waker counts as a reference to its header (TaskHeader.refs); the future of blockOn needs none.
 fn clone_plain(data: *u8) -> *u8 { return data; }
 fn drop_plain(data: *u8) {}
 
+fn clone_task(data: *u8) -> *u8 {
+    (*@reinterpret_cast<*TaskHeader>(data)).refs.fetchAdd(1, MemoryOrder::Relaxed);
+    return data;
+}
+
+fn drop_task(data: *u8) {
+    const task = @reinterpret_cast<*TaskHeader>(data);
+    if (*task).refs.fetchSub(1, MemoryOrder::AcqRel) == 1 { Heap<TaskHeader>::release(task); }   // the task was released already
+}
+
 var MAIN_WAKER: WakerVTable = WakerVTable { .wake = wake_main, .clone = clone_plain, .drop = drop_plain };
-var TASK_WAKER: WakerVTable = WakerVTable { .wake = wake_task, .clone = clone_plain, .drop = drop_plain };
+var TASK_WAKER: WakerVTable = WakerVTable { .wake = wake_task, .clone = clone_task, .drop = drop_task };
 
 // --- blockOn ----------------------------------------------------------------------------------------------------------------
 
@@ -87,8 +152,10 @@ fn blockOn<T, F: Future<T>>(future: F) -> T { return block_on(future); }
 fn block_on<T, F: Future<T>>(future: F) -> T {
     var task = future;
     var cx = Context { .waker = Waker { .data = 0 as *u8, .vtable = &MAIN_WAKER }, .budget = 0, .ext = 0 as *u8 };
+    DRIVER_THREAD = currentThreadId();
     MAIN_WOKEN = true;
     while true {
+        if REMOTE_USED { take_remote_wakes(); }   // set by another thread: a stale false only delays the take by a round
         lockRuntime();
         WOKEN = false;
         const poll_main = MAIN_WOKEN;
@@ -146,31 +213,54 @@ fn wait_for_timers() {
         unlockRuntime();
         return;
     }
-    if TIMERS == 0 as *TimerEntry && IO_PENDING == 0 && POOL_TASKS == 0 as *TaskHeader {
-        MAIN_WOKEN = true;
-        var task = TASKS;
-        while task != 0 as *TaskHeader {
-            wake_task(@reinterpret_cast<*u8>(task));
-            task = (*task).next;
-        }
+    const idle = TIMERS == 0 as *TimerEntry && IO_PENDING == 0 && POOL_TASKS == 0 as *TaskHeader;
+    if idle && !REMOTE_USED {
+        wake_all_local();
         unlockRuntime();
         return;
     }
     var timeout: i64 = -1;
+    if idle { timeout = 1000000; }   // another thread may still wake something: wait a millisecond for it before polling everything
     if TIMERS != 0 as *TimerEntry {
         timeout = ((*TIMERS).deadline - Instant::now()).asNanos();   // the list is sorted: the nearest is first
         if timeout < 0 { timeout = 0; }
     }
-    const use_reactor = IO_PENDING > 0 || POOL_ON;
     if timeout != 0 { PARKED = POOL_ON; }
     unlockRuntime();
-    if timeout != 0 {
-        if use_reactor { reactor_wait(timeout); } else { sleepThread(Duration::ns(timeout)); }
+    if timeout != 0 && !POOL_ON {
+        // wait in the reactor (not a plain sleep): a wake from another thread (remote_wake) can end the wait
+        prepare_wake();
+        REMOTE_LOCK.lock();
+        const pending = REMOTE_MAIN || REMOTE != 0 as *TaskHeader;
+        DRIVER_SLEEPING = !pending;
+        REMOTE_LOCK.unlock();
+        if !pending { reactor_wait(timeout); }
+        REMOTE_LOCK.lock();
+        DRIVER_SLEEPING = false;
+        const remote = REMOTE_MAIN || REMOTE != 0 as *TaskHeader;
+        REMOTE_LOCK.unlock();
+        if idle && !remote {
+            wake_all_local();
+            return;
+        }
+    } else if timeout != 0 {
+        reactor_wait(timeout);   // the pool runs: kick_driver ends the wait
     }
     lockRuntime();
     PARKED = false;
     fire_due_timers();
+    if idle && !WOKEN { wake_all_local(); }   // the pool ran out of tasks while a remote wake was possible
     unlockRuntime();
+}
+
+// Nothing can wake anyone: every local task, and the future of blockOn, is polled again (an extra poll is allowed).
+fn wake_all_local() {
+    MAIN_WOKEN = true;
+    var task = TASKS;
+    while task != 0 as *TaskHeader {
+        wake_task(@reinterpret_cast<*u8>(task));
+        task = (*task).next;
+    }
 }
 
 // Under the lock: wakes the timers whose deadline has passed.
@@ -203,6 +293,7 @@ fn list_timer(entry: *TimerEntry) {
 fn unlist_timer(entry: *TimerEntry) {
     if (*entry).prev != 0 as *TimerEntry { (*(*entry).prev).next = (*entry).next; } else { TIMERS = (*entry).next; }
     if (*entry).next != 0 as *TimerEntry { (*(*entry).next).prev = (*entry).prev; } else { TIMERS_TAIL = (*entry).prev; }
+    (*entry).waker.release();
     Heap<TimerEntry>::release(entry);
 }
 
@@ -228,7 +319,9 @@ impl Timer {
             list_timer(entry);
             self.entry = entry;
         } else {
+            const old = (*self.entry).waker;
             (*self.entry).waker = cx.waker.clone();   // the latest poller is the one to wake
+            old.release();
         }
         unlockRuntime();
         return Poll::Pending;
@@ -339,7 +432,11 @@ fn unlink_task(task: *TaskHeader) {
 fn finish_task(task: *TaskHeader) {
     (*task).finished = true;
     unlink_task(task);
-    if (*task).has_joiner { (*task).joiner.wake(); }   // whoever awaits the handle can go on
+    if (*task).has_joiner {   // whoever awaits the handle can go on
+        (*task).has_joiner = false;
+        (*task).joiner.wake();
+        (*task).joiner.release();
+    }
     if (*task).detached && !(*task).woken && !(*task).running { release_task(task); }
 }
 
@@ -390,9 +487,10 @@ fn new_header() -> *TaskHeader {
 fn release_task(task: *TaskHeader) {
     const free = (*task).free;
     free((*task).cell);
+    (*task).finished = true;
+    (*task).woken = false;
+    if (*task).refs.fetchSub(1, MemoryOrder::AcqRel) != 1 { return; }   // a waker still names it: its last drop frees the header
     if POOL_ON {
-        (*task).finished = true;
-        (*task).woken = false;
         (*task).next = SPARE_HEADERS;
         SPARE_HEADERS = task;
         return;
@@ -417,8 +515,11 @@ impl JoinHandle<T> {
         const take = self.take;
         lockRuntime();
         if !(*self.task).finished {   // a worker may be writing the result: it counts once the task is marked finished
+            const had = (*self.task).has_joiner;
+            const old = (*self.task).joiner;
             (*self.task).joiner = cx.waker.clone();   // woken when the task finishes
             (*self.task).has_joiner = true;
+            if had { old.release(); }
             unlockRuntime();
             return Poll::Pending;
         }
@@ -442,7 +543,10 @@ impl JoinHandle<T> {
     }
     dtor() {
         lockRuntime();
-        (*self.task).has_joiner = false;   // the awaiting task goes with its handle: never wake it
+        if (*self.task).has_joiner {   // the awaiting task goes with its handle: never wake it
+            (*self.task).has_joiner = false;
+            (*self.task).joiner.release();
+        }
         if (*self.task).linked || (*self.task).woken || (*self.task).running { (*self.task).detached = true; } else { release_task(self.task); }
         unlockRuntime();
     }
@@ -458,7 +562,8 @@ fn new_task<T, F: Future<T>>(future: F, pool: bool) -> JoinHandle<T> {
         .next = 0 as *TaskHeader, .prev = 0 as *TaskHeader, .ready_next = 0 as *TaskHeader, .cell = @reinterpret_cast<*u8>(cell),
         .step = TaskCell<T, F>::step, .cancel = TaskCell<T, F>::cancel, .free = TaskCell<T, F>::free, .finished = false,
         .detached = false, .woken = true, .linked = false, .joiner = Waker { .data = 0 as *u8, .vtable = &TASK_WAKER },
-        .has_joiner = false, .pool = pool, .running = false, .aborted = false });
+        .has_joiner = false, .pool = pool, .running = false, .aborted = false, .refs = Atomic<u32> { .value = 1 },
+        .remote_next = 0 as *TaskHeader, .remote_queued = false });
     link_task(header);
     if pool {
         push_pool(header);
@@ -699,7 +804,8 @@ impl Scope {
         @ptr_write(header, TaskHeader {
             .next = self.children, .prev = 0 as *TaskHeader, .ready_next = 0 as *TaskHeader, .cell = @reinterpret_cast<*u8>(cell), .step = TaskCell<T, F>::step,
             .cancel = TaskCell<T, F>::cancel, .free = TaskCell<T, F>::free, .finished = false, .detached = true, .woken = true, .linked = true,
-            .joiner = Waker { .data = 0 as *u8, .vtable = &TASK_WAKER }, .has_joiner = false, .pool = false, .running = false, .aborted = false });
+            .joiner = Waker { .data = 0 as *u8, .vtable = &TASK_WAKER }, .has_joiner = false, .pool = false, .running = false, .aborted = false,
+            .refs = Atomic<u32> { .value = 1 }, .remote_next = 0 as *TaskHeader, .remote_queued = false });
         self.children = header;
     }
     fn poll(this &self, cx: &Context) -> Poll<bool> {
@@ -831,6 +937,7 @@ fn complete_io(state: *IoState, bytes: u32, error: u32) {
 fn freeIo(state: *IoState) {
     if (*state).kind == IO_ACCEPT && (*state).extra != -1 { closeSocket((*state).extra); }   // accepted, and nobody took it
     socketOpEnded((*state).reg);
+    if (*state).has_waker { (*state).waker.release(); }
     @drop_in_place(&(*state).buf);
     Heap<IoState>::release(state);
 }

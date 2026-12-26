@@ -1,0 +1,43 @@
+#import @std:core;
+
+// Where errno lives: a function of the C library gives its address for this thread, under a name that differs per system.
+@target(os = "linux")
+@extern("C", link_name = "__errno_location")
+fn c_errno_at() -> *i32;
+@target(os = "darwin")
+@target(os = "freebsd")
+@extern("C", link_name = "__error")
+fn c_errno_at() -> *i32;
+@target(os = "android")
+@target(os = "openbsd")
+@target(os = "netbsd")
+@extern("C", link_name = "__errno")
+fn c_errno_at() -> *i32;
+
+// ENOTEMPTY is the only number below that differs: 39 on Linux, 66 on macOS and the BSDs.
+@target(os = "linux")
+@target(os = "android")
+const ENOTEMPTY: i32 = 39;
+@target(os = "darwin")
+@target(os = "freebsd")
+@target(os = "openbsd")
+@target(os = "netbsd")
+const ENOTEMPTY: i32 = 66;
+
+fn last_os_code() -> i32 {
+    return *c_errno_at();
+}
+
+fn kind_of_os_code(code: i32) -> IoErrorKind {
+    if (code == ENOTEMPTY) { return IoErrorKind::DirectoryNotEmpty; }
+    match code {
+        2 => { return IoErrorKind::NotFound; }                 // ENOENT
+        1 | 13 => { return IoErrorKind::PermissionDenied; }    // EPERM, EACCES
+        17 => { return IoErrorKind::AlreadyExists; }           // EEXIST
+        20 => { return IoErrorKind::NotADirectory; }           // ENOTDIR
+        21 => { return IoErrorKind::IsADirectory; }            // EISDIR
+        22 => { return IoErrorKind::InvalidInput; }            // EINVAL
+        16 | 26 => { return IoErrorKind::Busy; }               // EBUSY, ETXTBSY
+        _ => { return IoErrorKind::Other; }
+    }
+}

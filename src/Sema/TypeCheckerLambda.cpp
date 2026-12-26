@@ -74,8 +74,10 @@ void TypeCheckerPass2::check_lambda(const LambdaExpr* lambda) {
             m_diag.error(capture.m_span, "'" + text + "' is captured more than once");
             continue;
         }
-        if (const SymbolBinding* outer = lookup(capture.m_name)) {
+        if (SymbolBinding* outer = lookup(capture.m_name)) {
             if (outer->m_is_moved) m_diag.error(capture.m_span, "use of moved value '" + text + "'");
+            outer->m_escaped = true;
+            m_any_escaped = true;   // captured by reference: calling the lambda may change it
             SymbolBinding copy = *outer;
             copy.m_narrowed = false; // the enclosing code may change it while the lambda lives
             captured.push_back(std::move(copy));

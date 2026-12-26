@@ -1,0 +1,18 @@
+#import @std:core;
+#import @std:time;
+#import error;
+#import file;
+#import path;
+
+// Files on WASI need a preopened directory (path_open); not done yet (io/file@wasi.fl), so every operation fails with `Other`.
+fn unsupported() -> IoError {
+    return IoError::of(IoErrorKind::Other);
+}
+
+fn sys_metadata(path: StringView, follow: bool) -> Metadata!IoError { return Result::Err(unsupported()); }
+fn sys_remove_file(path: StringView) -> void!IoError { return Result::Err(unsupported()); }
+fn sys_rename(from: StringView, to: StringView) -> void!IoError { return Result::Err(unsupported()); }
+fn sys_copy(from: StringView, to: StringView) -> u64!IoError { return Result::Err(unsupported()); }
+fn sys_create_dir(path: StringView) -> void!IoError { return Result::Err(unsupported()); }
+fn sys_remove_dir(path: StringView) -> void!IoError { return Result::Err(unsupported()); }
+fn sys_read_dir(dir: StringView, out: &Vec<DirEntry>) -> void!IoError { return Result::Err(unsupported()); }

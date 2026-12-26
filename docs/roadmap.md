@@ -71,6 +71,12 @@ An index only: the details are in the sections it links to.
   prefixes by `pre literal fn re(text: StringView) -> T` (`re"[a-z]+"`); the checker
   now knows the class of `a + b` when a class operator makes it (`var d = a + b; (d * 2).method()`). Not yet: running a literal
   fn at compile time (constant evaluation has no class values), so `250ms` is an ordinary call that the optimizer folds.
+- **2026-12-26:** the file system in `@std:io`: `Fs` (whole files, metadata, copy, rename, folders, `readDir`, `walk`),
+  `File::openWith` with `OpenOptions`, `Path` / `PathBuf`, errors as `T!IoError`; Windows through the wide (W) API with UTF-8 paths.
+- **2026-12-26:** `@std:core` for self-hosting: `Box<T>`, sorting (pattern-defeating quicksort, stable merge sort, binary search on
+  `Vec` / `Span`, the rulesets `Ordered` / `Comparator`), `HashSet<T>`, the ordered map `TreeMap<K, V>` (AVL), `format` /
+  `formatInto` with `{:spec}` placeholders (variadic generics, `Formattable` types), and the text helpers `find` / `split` / `trim` /
+  `replace` / `join` (language.md, "Boxes, sets, ordered maps, sorting and formatting").
 
 ---
 
@@ -510,8 +516,19 @@ follow later, since the self-hosted compiler is built on enums and `match`, not 
   parked threads for `spawnBlocking`, and TCP sockets (`async:net`, IOCP overlapped calls on Windows, edge-triggered readiness
   on epoll and kqueue; `tests/run/async_net`), `AsyncMutex` and bounded channels (`tests/run/async_lock`,
   `tests/run/async_channel`, `tests/run/async_sync_pool`), and the Sendable check for `spawn` with `@unsafe_sendable`
-  (`tests/negative/spawn_sendable`). The lowering now unwraps a narrowed optional in a call through a function pointer and in
-  arithmetic or ordering.
+  (`tests/negative/spawn_sendable`). The lowering now unwraps a narrowed optional in a call through a function pointer, in
+  arithmetic or ordering, and in a cast. Task headers count their references, so a waker another thread wakes late never
+  reaches freed memory; without a pool, wakes from other threads are queued and end the runtime's wait
+  (`tests/run/async_remote_wake`). The blocking `Channel<T>` of `@std:sync` works (it was a stub; `tests/run/sync_channel`).
+  The sendable check now looks into generic arguments (`Vec<*u8>`, `Holder<*u8>`) and untyped locals, and narrowing ends for a
+  variable that escaped (address taken, captured) at the next call, await or write through a pointer, unless it is declared
+  `@unsafe_narrowed` (`tests/negative/spawn_sendable`, `tests/negative/narrowing_escape`).
+  UTF-8 on Windows: the stdlib calls only the UTF-16 (W) functions, converting from and to UTF-8 (the async file open and the
+  io:sys:ffi declarations still used the ANSI forms), and foolc embeds a manifest that makes UTF-8 its process code page, so it
+  builds projects in folders with non-ASCII names (`tests/run/fs_utf8`). `s == null` / `s != null` on an optional of a class with
+  its own `==` / `!=` (`String?`) compares with null instead of calling the class's operator. A narrowed optional is used in
+  place: `opt.method()`, `opt.field = x` and `&opt` reach the optional's value instead of a copy (a MIR `Unwrap` projection,
+  `p!`), and `!opt`, `if (opt)` and `opt.method()` work on a `&(T?)` (`tests/run/optional_methods`).
 - **Build speed** (2026-12-26, after an outside benchmark on a generated 40-module program): `--release` compiles each module in
   its own clang run, `-j` at a time, like a debug build (it used to run one clang over all modules in turn, which never inlined
   across them either); the object cache works for release builds too, in `obj/debug`, `obj/release` and `obj/lto` with the flags
@@ -653,9 +670,14 @@ Steps 1–2 first (they make "hello world" independent of the C runtime), then 8
 - **Code generation for everything the compiler uses**: optionals, computed globals, lambdas with captured state.
 
 ### What the standard library needs first
-- File system: read and write whole files, directories, paths, timestamps (the BMI cache and stamps need them).
-- Processes: spawn with arguments, folder and environment, capture output (what `fool.platform` does now).
-- Environment variables, command-line arguments, exit codes.
+- File system: read and write whole files, directories, paths, timestamps (the BMI cache and stamps need them). Done
+  2026-12-26 (`Fs`, `Path`, `OpenOptions`, `IoError` in `@std:io`); not yet: WASI, file locks, memory-mapped files.
+- Processes: spawn with arguments, folder and environment, capture output (what `fool.platform` does now). Done 2026-12-26:
+  `@std:sys:process` (`Command`, `Child`, `ProcessOutput`; CreateProcessW / posix_spawnp, pipes, tests `process_spawn`).
+- Environment variables, command-line arguments, exit codes. Done 2026-12-26: `Env` (get/set/remove/vars) and
+  `Process::argsCount`/`getArg`/`args` (Windows: the command line parsed by the C runtime's rules; POSIX: argc/argv kept by
+  the generated `main`), tests `process_args`, `process_env`. `.env` files: `@std:sys:dotenv` (`DotEnv::parse`/`load`/
+  `loadDefault`/`apply`), test `dotenv`.
 - Threads and a large-stack thread (the compiler runs on 512 MiB today), and later a thread pool.
 - SHA-256 (the BMI cache key) and a fast hash for maps.
 - Time, for build stamps.

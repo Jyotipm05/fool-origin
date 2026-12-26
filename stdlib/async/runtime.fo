@@ -6,9 +6,10 @@
 // without waking anyone: an extra poll is allowed).
 //
 // While the pool runs, the runtime's lists (timers, queues, I/O in flight) are shared between threads and guarded by one lock that
-// a thread may take again (lockRuntime); without a pool the lock costs a test of a flag. Task headers are recycled, not freed, while
-// the pool runs: a waker that comes late finds a finished task (or another task, which then gets one extra poll) instead of freed
-// memory.
+// a thread may take again (lockRuntime); without a pool the lock costs a test of a flag. A task header counts its references (the
+// runtime's own and every clone of its waker): it is freed, or kept for the next task while the pool runs, only when the last goes,
+// so a waker that comes late from another thread finds a finished task instead of freed memory. Without a pool, a wake from another
+// thread is queued under a lock of its own and wakes the reactor; the thread of blockOn takes the queue at the start of each round.
 
 #import future;
 #import @std:time;
@@ -89,6 +90,9 @@ pub struct TaskHeader {
     pub pool: bool;                        // a task of the pool (spawn), polled by the workers
     pub running: bool;                     // being polled now (a pool task woken meanwhile is queued again after the poll)
     pub aborted: bool;                     // aborted during its poll: cancelled once the poll ends
+    pub refs: Atomic<u32>;                 // the runtime's reference and every clone of its waker: the last one frees the header
+    pub remote_next: *TaskHeader;          // the queue of wakes from other threads without a pool (under REMOTE_LOCK)
+    pub remote_queued: bool;
 }
 
 /// A spawned task's future and, once it is done, its value.

@@ -1,0 +1,153 @@
+/*
+   Run test: starting programs. The program starts itself in several roles and checks: the exit code; stdout and stderr
+   collected by `output()` (also 300 KB of each at once, which would stall a reader that drained one pipe before the other);
+   streams set to Null; a piped stdin written with `writeStdin`; `kill` on a child that waits forever; the working folder;
+   and null from a program that does not exist. Returns the number of mistakes.
+*/
+// expect-exit: 0
+
+#import @std:core;
+#import @std:io;
+#import @std:sys:process;
+
+fn child(mode: StringView) -> i32 {
+    if (mode.equals("exit")) { return 42; }
+    if (mode.equals("talk")) {
+        IO::print("to stdout\n");
+        IO::eprint("to stderr\n");
+        return 3;
+    }
+    if (mode.equals("flood")) {
+        var line = String::create();
+        for (i in 0..100) { line.push('x' as char8); }
+        line.push('\n' as char8);
+        for (i in 0..3000) {
+            IO::print(line.asView());
+            IO::eprint(line.asView());
+        }
+        return 0;
+    }
+    if (mode.equals("echo")) {
+        /* each line of stdin back, with a prefix */
+        var line = String::create();
+        var count: i32 = 0;
+        while (IO::readLine(&line)) {
+            IO::print("got ");
+            IO::print(line.asView());
+            IO::print("\n");
+            line.clear();
+            count += 1;
+        }
+        return count;
+    }
+    if (mode.equals("hang")) {
+        var line = String::create();
+        while (IO::readLine(&line)) { line.clear(); }   /* until stdin ends, which it never does */
+        return 0;
+    }
+    return 90;
+}
+
+fn me(mode: StringView) -> Command {
+    var cmd = Command::create(Process::getArg(0));
+    cmd.arg("child-spawn").arg(mode);
+    return cmd;
+}
+
+/* A program that prints its working folder, and a folder that exists. */
+@target(os = "windows")
+fn folder_printer() -> Command {
+    var cmd = Command::create("cmd");
+    cmd.arg("/c").arg("cd");
+    return cmd;
+}
+@target(os = "windows")
+const SOME_FOLDER: StringView = "C:\\Windows";
+@target(os = "windows")
+const SOME_FOLDER_SHOWN: StringView = "C:\\Windows\r\n";
+
+@target(os = "posix")
+fn folder_printer() -> Command { return Command::create("pwd"); }
+@target(os = "posix")
+const SOME_FOLDER: StringView = "/";
+@target(os = "posix")
+const SOME_FOLDER_SHOWN: StringView = "/\n";
+
+fn status_of(cmd: &Command) -> i32 {
+    const code: i32? = cmd.status();
+    if (!code) { return -1000; }
+    return code;
+}
+
+fn main() -> i32 {
+    if (Process::argsCount() > 2 && Process::getArg(1).equals("child-spawn")) { return child(Process::getArg(2)); }
+    var bad: i32 = 0;
+
+    /* the exit code */
+    var exit = me("exit");
+    if (status_of(&exit) != 42) { bad += 1; }
+
+    /* both streams collected */
+    var talk = me("talk");
+    var out: ProcessOutput? = talk.output();
+    if (!out) {
+        bad += 1;
+    } else {
+        if (out.status != 3 || out.success()) { bad += 1; }
+        if (!out.stdout.equals("to stdout\n") || !out.stderr.equals("to stderr\n")) { bad += 1; }
+    }
+
+    /* stderr thrown away, stdout still collected */
+    var quiet = me("talk");
+    quiet.stderr(Stdio::Null);
+    var half: ProcessOutput? = quiet.output();
+    if (!half || !half.stdout.equals("to stdout\n") || half.stderr.len() != 0) { bad += 1; }
+
+    /* a lot on both pipes at once */
+    var flood = me("flood");
+    var big: ProcessOutput? = flood.output();
+    if (!big || !big.success() || big.stdout.len() != 303000 || big.stderr.len() != 303000) { bad += 1; }
+
+    /* stdin piped in */
+    var echo = me("echo");
+    echo.stdin(Stdio::Piped).stdout(Stdio::Piped);
+    var running = echo.spawn();
+    if (!running.isStarted()) {
+        bad += 1;
+    } else {
+        if (running.id() == 0) { bad += 1; }
+        if (!running.writeStdin("one\ntwo\n")) { bad += 1; }
+        const echoed = running.waitWithOutput();
+        if (echoed.status != 2 || !echoed.stdout.equals("got one\ngot two\n")) { bad += 1; }
+        if (running.wait() != 2) { bad += 1; }   /* waiting again gives the same code */
+    }
+
+    /* kill */
+    var hang = me("hang");
+    hang.stdin(Stdio::Piped);
+    var stuck = hang.spawn();
+    if (!stuck.isStarted()) {
+        bad += 1;
+    } else {
+        if (!stuck.kill()) { bad += 1; }
+        const killed = stuck.wait();
+        if (killed == 0) { bad += 1; }
+        if (stuck.kill()) { bad += 1; }   /* already waited for */
+    }
+
+    /* the working folder */
+    var where = folder_printer();
+    where.cwd(SOME_FOLDER);
+    var shown: ProcessOutput? = where.output();
+    if (!shown || !shown.stdout.equals(SOME_FOLDER_SHOWN)) { bad += 1; }
+
+    /* a program that is not there */
+    var missing = Command::create("fool-no-such-program-xyz");
+    const none: i32? = missing.status();
+    if (none) { bad += 1; }
+    var nothing: ProcessOutput? = missing.output();
+    if (nothing) { bad += 1; }
+    var never = missing.spawn();
+    if (never.isStarted() || never.wait() != -1 || never.kill()) { bad += 1; }
+    return bad;
+}

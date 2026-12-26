@@ -28,6 +28,7 @@ impl BlockingJob<A, T> {
     }
     static fn free(job: *u8) {
         const self_job = @reinterpret_cast<*BlockingJob<A, T>>(job);
+        if (*self_job).header.has_waker { (*self_job).header.waker.release(); }
         @drop_in_place(self_job);
         Heap<BlockingJob<A, T>>::release(self_job);
     }
@@ -40,8 +41,11 @@ impl BlockingOp<A, T> {
         if job == 0 as *BlockingJob<A, T> { @unreachable(); }   // polled again after it finished
         lockRuntime();   // drain_jobs, on the reactor's thread, marks it done
         if !(*job).header.done {
+            const had = (*job).header.has_waker;
+            const old = (*job).header.waker;
             (*job).header.waker = cx.waker.clone();
             (*job).header.has_waker = true;
+            if had { old.release(); }
             unlockRuntime();
             return Poll::Pending;
         }

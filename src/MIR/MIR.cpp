@@ -114,6 +114,7 @@ private:
                 case ProjectionKind::Deref: text = "(*" + text + ")"; break;
                 case ProjectionKind::Field: text += "." + name_of(projection.m_name); break;
                 case ProjectionKind::Index: text += "[" + local_text(projection.m_local) + "]"; break;
+                case ProjectionKind::Unwrap: text += "!"; break;
                 case ProjectionKind::Payload: {
                     const hir::Type& enum_type = m_module.m_types.get(current);
                     const hir::EnumInfo* info = enum_type.m_kind == hir::TypeKind::Named ? m_module.find_enum(enum_type) : nullptr;
@@ -278,6 +279,12 @@ private:
         for (const Projection& projection : place.m_projections) {
             if (projection.m_kind == ProjectionKind::Field) {
                 if (!is_kind(current, hir::TypeKind::Named) && !is_kind(current, hir::TypeKind::Tuple)) error("a field is read from a value that is not a class or a tuple");
+            } else if (projection.m_kind == ProjectionKind::Unwrap) {
+                if (!is_kind(current, hir::TypeKind::Optional)) {
+                    error("an unwrap projection of '" + m_module.m_types.text(current) + "', which is not an optional");
+                } else if (m_module.m_types.get(current).m_inner != projection.m_type) {
+                    error("an unwrap projection of '" + m_module.m_types.text(current) + "' records the wrong type");
+                }
             } else if (projection.m_kind == ProjectionKind::Payload) {
                 const hir::EnumInfo* info = is_kind(current, hir::TypeKind::Named) ? m_module.find_enum(m_module.m_types.get(current)) : nullptr;
                 if (info == nullptr) {

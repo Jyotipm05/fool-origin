@@ -1,15 +1,116 @@
+#import @std:core;
+
 @target(os = "wasi")
 @extern("wasi_snapshot_preview1", link_name = "proc_exit")
 fn proc_exit(rval: i32) -> !;
 
-fn Process::exit(code: i32) -> ! {
-    proc_exit(code);
+@target(os = "wasi")
+@extern("wasi_snapshot_preview1", link_name = "args_sizes_get")
+fn args_sizes_get(count: *u32, bytes: *u32) -> u16;
+
+@target(os = "wasi")
+@extern("wasi_snapshot_preview1", link_name = "args_get")
+fn args_get(argv: **char8, buffer: *char8) -> u16;
+
+@target(os = "wasi")
+@extern("wasi_snapshot_preview1", link_name = "environ_sizes_get")
+fn environ_sizes_get(count: *u32, bytes: *u32) -> u16;
+
+@target(os = "wasi")
+@extern("wasi_snapshot_preview1", link_name = "environ_get")
+fn environ_get(environ: **char8, buffer: *char8) -> u16;
+
+/* A list of zero-terminated strings that WASI wrote into blocks of ours. */
+class CStrings {
+    count: usize;
+    items: **char8;
 }
 
-fn Process::argsCount() -> usize {
-    return 0;
+fn c_length(text: *const char8) -> usize {
+    var n: usize = 0;
+    while (text[n] != 0 as char8) { n += 1; }
+    return n;
 }
 
-fn Process::getArg(index: usize) -> StringView {
-    return StringView::fromRaw("", 0);
+var arg_table: usize = 0;   /* a *CStrings once read */
+
+fn args_table() -> *CStrings {
+    if (arg_table == 0) {
+        var count: u32 = 0;
+        var bytes: u32 = 0;
+        var table = Heap<CStrings>::allocate(1);
+        table[0] = CStrings { .count = 0, .items = Heap<*char8>::allocate(1) };
+        if (args_sizes_get(&count, &bytes) == 0) {
+            const items = Heap<*char8>::allocate(count as usize + 1);
+            const buffer = Heap<char8>::allocate(bytes as usize + 1);
+            if (args_get(items, buffer) == 0) { table[0] = CStrings { .count = count as usize, .items = items }; }
+        }
+        arg_table = @reinterpret_cast<usize>(table);
+    }
+    return @reinterpret_cast<*CStrings>(arg_table);
 }
+
+/* The environment as WASI gives it (a copy that `Env::set` cannot change: WASI has no such call). */
+fn environment(out: &Vec<EnvVar>) {
+    var count: u32 = 0;
+    var bytes: u32 = 0;
+    if (environ_sizes_get(&count, &bytes) != 0) { return; }
+    var items = Vec<usize>::withCapacity(count as usize + 1);
+    items.resize(count as usize + 1, 0);
+    var buffer = Vec<char8>::withCapacity(bytes as usize + 1);
+    buffer.resize(bytes as usize + 1, 0 as char8);
+    if (environ_get(@reinterpret_cast<**char8>(items.asPtr()), buffer.asPtr()) != 0) { return; }
+    for (i in 0..count as usize) {
+        const entry = @reinterpret_cast<*const char8>(items[i]);
+        const text = StringView::fromRaw(entry, c_length(entry));
+        var eq: usize = 0;
+        while (eq < text.length && text.bytes[eq] != '=' as char8) { eq += 1; }
+        if (eq >= text.length) { continue; }
+        out.push(EnvVar { .name = String::fromView(text.subview(0, eq)), .value = String::fromView(text.subview(eq + 1, text.length - eq - 1)) });
+    }
+}
+
+impl Process {
+    fn exit(code: i32) -> ! { proc_exit(code); }
+
+    fn argsCount() -> usize { return args_table()[0].count; }
+
+    fn getArg(index: usize) -> StringView {
+        const table = args_table();
+        if (index >= table[0].count) { return StringView::fromRaw("", 0); }
+        const text = table[0].items[index];
+        return StringView::fromRaw(text, c_length(text));
+    }
+
+    fn id() -> u32 { return 0; }   /* WASI has no process ids */
+}
+
+impl Env {
+    fn get(name: StringView) -> String? {
+        var all = Vec<EnvVar>::create();
+        environment(&all);
+        for (i in 0..all.len()) {
+            const e: &const EnvVar = &all[i];   /* typed: an inferred element binding loses its fields' methods (foolc) */
+            if (e.name.equals(name)) { return String::fromView(e.value.asView()); }
+        }
+        return null;
+    }
+
+    fn set(name: StringView, value: StringView) -> bool { return false; }
+    fn remove(name: StringView) -> bool { return false; }
+
+    fn vars() -> Vec<EnvVar> {
+        var all = Vec<EnvVar>::create();
+        environment(&all);
+        return all;
+    }
+}
+
+/* WASI cannot start programs: every spawn fails, so the rest is never reached. */
+fn sys_spawn(cmd: &const Command, input: Stdio, output: Stdio, error: Stdio, child: &Child) -> bool { return false; }
+fn sys_wait(child: &Child) -> i32 { return -1; }
+fn sys_collect(child: &Child, out: &String, err: &String) {}
+fn sys_write(pipe: i64, data: StringView) -> bool { return false; }
+fn sys_close(pipe: i64) {}
+fn sys_kill(child: &Child) -> bool { return false; }
+fn sys_release(child: &Child) {}

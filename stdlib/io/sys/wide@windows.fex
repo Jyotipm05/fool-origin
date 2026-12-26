@@ -1,0 +1,46 @@
+#import @std:core;
+
+// Text crosses into Windows as UTF-16 and comes back as UTF-8: every path given to a *W function goes through `to_wide`, every
+// name it hands back through `to_utf8`. Code page 65001 is UTF-8; flags 0 lets an invalid sequence become U+FFFD.
+
+@target(os = "windows")
+@extern("C", link_name = "MultiByteToWideChar")
+pub fn MultiByteToWideChar(code_page: u32, flags: u32, src: *const char8, src_len: i32, dst: *u16, dst_len: i32) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "WideCharToMultiByte")
+pub fn WideCharToMultiByte(code_page: u32, flags: u32, src: *const u16, src_len: i32, dst: *u8, dst_len: i32, default_char: *const u8, used_default: *i32) -> i32;
+
+/* `text` as UTF-16 with a zero at the end, in `out` (what was there is replaced). */
+@target(os = "windows")
+pkg fn to_wide(text: StringView, out: &Vec<u16>) {
+    out.clear();
+    if text.length == 0 {
+        out.push(0);
+        return;
+    }
+    // A UTF-8 text never has more UTF-16 units than bytes: one pass with room for the worst case, no length query.
+    out.resize(text.length + 1, 0);
+    const n = MultiByteToWideChar(65001, 0, text.bytes, text.length as i32, out.asPtr(), text.length as i32);
+    out.truncate(n as usize + 1);
+    out.set(n as usize, 0);
+}
+
+/* The UTF-16 units `wide[0..len]` as UTF-8, in `scratch` (kept by the caller and reused): a view valid until it changes. */
+@target(os = "windows")
+pkg fn to_utf8(wide: *const u16, len: usize, scratch: &Vec<u8>) -> StringView {
+    if len == 0 { return StringView::fromRaw(0 as *const char8, 0); }
+    // At most 3 bytes per UTF-16 unit (a surrogate pair is 2 units for 4 bytes): one pass, no length query.
+    if scratch.len() < len * 3 { scratch.resize(len * 3, 0); }
+    var n = WideCharToMultiByte(65001, 0, wide, len as i32, scratch.asPtr(), scratch.len() as i32, 0 as *const u8, 0 as *i32);
+    if n < 0 { n = 0; }
+    return StringView::fromRaw(@reinterpret_cast<*const char8>(scratch.asPtr()), n as usize);
+}
+
+/* How many units come before the first zero. */
+@target(os = "windows")
+pkg fn wide_len(wide: *const u16) -> usize {
+    var n: usize = 0;
+    while wide[n] != 0 { n = n + 1; }
+    return n;
+}

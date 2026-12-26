@@ -1,0 +1,397 @@
+#import allocator;
+#import interfaces;
+#import panic;
+
+fn compare<T: Ordered>(a: &const T, b: &const T) -> i32 {
+    @if HasCompare<T> {
+        return a.compare(b);
+    } @elif IsBool<T> {
+        if (*a == *b) { return 0; }
+        if (*b) { return -1; }
+        return 1;
+    } @else {
+        if (*a < *b) { return -1; }
+        if (*b < *a) { return 1; }
+        return 0;
+    }
+}
+
+fn less<T: Ordered>(a: &const T, b: &const T) -> bool {
+    @if HasCompare<T> {
+        return a.compare(b) < 0;
+    } @elif IsBool<T> {
+        return !*a && *b;
+    } @else {
+        return *a < *b;
+    }
+}
+
+impl NaturalOrder<T> {
+    fn less(a: &const T, b: &const T) -> bool {
+        return less(a, b);
+    }
+}
+
+impl ReverseOrder<T> {
+    fn less(a: &const T, b: &const T) -> bool {
+        return less(b, a);
+    }
+}
+
+impl FnOrder<T> {
+    fn less(a: &const T, b: &const T) -> bool {
+        return self.before(a, b);
+    }
+}
+
+/* ---- helpers: elements move as bits (`@ptr_read` / `@ptr_write`), so nothing is copied or dropped twice. Comparisons take
+   `data + i` (a pointer, which becomes the `&const T` the comparator wants) rather than `&data[i]`: two of those in one call
+   would be two mutable borrows of `data`. ---- */
+
+fn swapAt<T>(data: *T, a: usize, b: usize) {
+    var held = @ptr_read(&data[a]);
+    @ptr_write(&data[a], @ptr_read(&data[b]));
+    @ptr_write(&data[b], held);
+}
+
+/* Orders the three elements so that `data[b]` is their median (and `data[a] <= data[b] <= data[c]`). */
+fn sort3<T, C>(data: *T, a: usize, b: usize, c: usize, order: &const C) requires Comparator<C, T> {
+    if (order.less(data + b, data + a)) { swapAt(data, a, b); }
+    if (order.less(data + c, data + b)) {
+        swapAt(data, b, c);
+        if (order.less(data + b, data + a)) { swapAt(data, a, b); }
+    }
+}
+
+/* Insertion sort of [lo, hi): the shifting loop is bounded by `lo`, so a bad comparator cannot walk off the block. */
+fn insertionSort<T, C>(data: *T, lo: usize, hi: usize, order: &const C) requires Comparator<C, T> {
+    var i: usize = lo + 1;
+    while (i < hi) {
+        if (order.less(data + i, data + (i - 1))) {
+            var held = @ptr_read(&data[i]);
+            var j: usize = i;
+            @ptr_write(&data[j], @ptr_read(&data[j - 1]));
+            j = j - 1;
+            while (j > lo && order.less(&held, data + (j - 1))) {
+                @ptr_write(&data[j], @ptr_read(&data[j - 1]));
+                j = j - 1;
+            }
+            @ptr_write(&data[j], held);
+        }
+        i = i + 1;
+    }
+}
+
+/* Insertion sort that gives up after moving 8 elements: true when [lo, hi) ended up sorted. */
+fn partialInsertionSort<T, C>(data: *T, lo: usize, hi: usize, order: &const C) -> bool requires Comparator<C, T> {
+    var moved: usize = 0;
+    var i: usize = lo + 1;
+    while (i < hi) {
+        if (order.less(data + i, data + (i - 1))) {
+            if (moved >= 8) {
+                return false;
+            }
+            var held = @ptr_read(&data[i]);
+            var j: usize = i;
+            @ptr_write(&data[j], @ptr_read(&data[j - 1]));
+            j = j - 1;
+            while (j > lo && order.less(&held, data + (j - 1))) {
+                @ptr_write(&data[j], @ptr_read(&data[j - 1]));
+                j = j - 1;
+            }
+            @ptr_write(&data[j], held);
+            moved = moved + (i - j);
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn siftDown<T, C>(data: *T, lo: usize, start: usize, count: usize, order: &const C) requires Comparator<C, T> {
+    var root: usize = start;
+    while (true) {
+        var child: usize = 2 * root + 1;
+        if (child >= count) {
+            return;
+        }
+        if (child + 1 < count && order.less(data + (lo + child), data + (lo + child + 1))) {
+            child = child + 1;
+        }
+        if (!order.less(data + (lo + root), data + (lo + child))) {
+            return;
+        }
+        swapAt(data, lo + root, lo + child);
+        root = child;
+    }
+}
+
+fn heapSort<T, C>(data: *T, lo: usize, hi: usize, order: &const C) requires Comparator<C, T> {
+    var count: usize = hi - lo;
+    var start: usize = count / 2;
+    while (start > 0) {
+        start = start - 1;
+        siftDown(data, lo, start, count, order);
+    }
+    var end: usize = count;
+    while (end > 1) {
+        end = end - 1;
+        swapAt(data, lo, lo + end);
+        siftDown(data, lo, 0, end, order);
+    }
+}
+
+/* The pivot `data[lo]` splits [lo, hi): what is less goes left, the rest right. Returns the pivot's final index; `swapped` tells
+   whether any element had to move (none did: the block may already be sorted). */
+fn partitionRight<T, C>(data: *T, lo: usize, hi: usize, order: &const C, swapped: &bool) -> usize requires Comparator<C, T> {
+    var i: usize = lo + 1;
+    var j: usize = hi;
+    *swapped = false;
+    while (true) {
+        while (i < j && order.less(data + i, data + lo)) { i = i + 1; }
+        while (i < j && !order.less(data + (j - 1), data + lo)) { j = j - 1; }
+        if (i >= j) {
+            break;
+        }
+        swapAt(data, i, j - 1);
+        *swapped = true;
+        i = i + 1;
+        j = j - 1;
+    }
+    var at: usize = i - 1;
+    if (at != lo) {
+        swapAt(data, lo, at);
+    }
+    return at;
+}
+
+/* The pivot `data[lo]` is equal to an element left of the block (one not greater than anything in it): what is not greater than the
+   pivot goes left. Everything left of the returned index is then equal to the pivot and needs no more sorting. */
+fn partitionLeft<T, C>(data: *T, lo: usize, hi: usize, order: &const C) -> usize requires Comparator<C, T> {
+    var i: usize = lo + 1;
+    var j: usize = hi;
+    while (true) {
+        while (i < j && !order.less(data + lo, data + i)) { i = i + 1; }
+        while (i < j && order.less(data + lo, data + (j - 1))) { j = j - 1; }
+        if (i >= j) {
+            break;
+        }
+        swapAt(data, i, j - 1);
+        i = i + 1;
+        j = j - 1;
+    }
+    var at: usize = i - 1;
+    if (at != lo) {
+        swapAt(data, lo, at);
+    }
+    return at;
+}
+
+/* Sorts [lo, hi). `hasLeft`: the element just before `lo` belongs to the caller and is not greater than any element here.
+   `budget`: how many unbalanced partitions may still happen before heap sort takes over. */
+fn pdqLoop<T, C>(data: *T, start: usize, end: usize, order: &const C, budget: u32, leftKnown: bool) requires Comparator<C, T> {
+    var lo: usize = start;
+    var hi: usize = end;
+    var bad: u32 = budget;
+    var hasLeft: bool = leftKnown;
+    while (true) {
+        var size: usize = hi - lo;
+        if (size <= 20) {
+            insertionSort(data, lo, hi, order);
+            return;
+        }
+        /* the pivot: the median of three, or of three medians for a large block, placed at `lo` */
+        var mid: usize = lo + size / 2;
+        if (size > 128) {
+            sort3(data, lo, mid, hi - 1, order);
+            sort3(data, lo + 1, mid - 1, hi - 2, order);
+            sort3(data, lo + 2, mid + 1, hi - 3, order);
+            sort3(data, mid - 1, mid, mid + 1, order);
+        } else {
+            sort3(data, lo, mid, hi - 1, order);
+        }
+        swapAt(data, lo, mid);
+
+        /* many equal keys: the pivot equals its left neighbour, so gather everything equal to it and go on with what is greater */
+        if (hasLeft && !order.less(data + (lo - 1), data + lo)) {
+            lo = partitionLeft(data, lo, hi, order) + 1;
+            continue;
+        }
+
+        var swapped: bool = false;
+        var at: usize = partitionRight(data, lo, hi, order, &swapped);
+        var leftSize: usize = at - lo;
+        var rightSize: usize = hi - at - 1;
+        if (leftSize < size / 8 || rightSize < size / 8) {
+            if (bad == 0) {
+                heapSort(data, lo, hi, order);
+                return;
+            }
+            bad = bad - 1;
+            /* break a pattern: move a few elements around so the next pivots are chosen from other places */
+            if (leftSize >= 20) {
+                swapAt(data, lo, lo + leftSize / 4);
+                swapAt(data, at - 1, at - leftSize / 4);
+            }
+            if (rightSize >= 20) {
+                swapAt(data, at + 1, at + 1 + rightSize / 4);
+                swapAt(data, hi - 1, hi - rightSize / 4);
+            }
+        } else if (!swapped) {
+            /* nothing moved: the block was probably sorted already; finish it with a few insertions if it was */
+            if (partialInsertionSort(data, lo, at, order) && partialInsertionSort(data, at + 1, hi, order)) {
+                return;
+            }
+        }
+
+        /* recurse into the smaller side, loop on the larger one: the stack stays O(log n) */
+        if (leftSize < rightSize) {
+            pdqLoop(data, lo, at, order, bad, hasLeft);
+            lo = at + 1;
+            hasLeft = true;
+        } else {
+            pdqLoop(data, at + 1, hi, order, bad, true);
+            hi = at;
+        }
+    }
+}
+
+fn sortWith<T, C>(data: *T, length: usize, order: &const C) requires Comparator<C, T> {
+    if (length < 2 || @size_of<T>() == 0) {
+        return;
+    }
+    /* the number of bad partitions allowed: log2 of the length */
+    var budget: u32 = 0;
+    var n: usize = length;
+    while (n > 1) {
+        budget = budget + 1;
+        n = n >> 1;
+    }
+    pdqLoop(data, 0, length, order, budget, false);
+}
+
+/* Moves the sorted runs [lo, mid) and [mid, hi) of `src` into `dst` as one sorted run; on a tie the left run goes first. */
+fn mergeRuns<T, C>(src: *T, dst: *T, lo: usize, mid: usize, hi: usize, order: &const C) requires Comparator<C, T> {
+    var i: usize = lo;
+    var j: usize = mid;
+    var k: usize = lo;
+    if (mid > lo && mid < hi && !order.less(src + mid, src + (mid - 1))) {
+        /* already in order: one block move */
+        while (k < hi) {
+            @ptr_write(&dst[k], @ptr_read(&src[k]));
+            k = k + 1;
+        }
+        return;
+    }
+    while (i < mid && j < hi) {
+        if (order.less(src + j, src + i)) {
+            @ptr_write(&dst[k], @ptr_read(&src[j]));
+            j = j + 1;
+        } else {
+            @ptr_write(&dst[k], @ptr_read(&src[i]));
+            i = i + 1;
+        }
+        k = k + 1;
+    }
+    while (i < mid) {
+        @ptr_write(&dst[k], @ptr_read(&src[i]));
+        i = i + 1;
+        k = k + 1;
+    }
+    while (j < hi) {
+        @ptr_write(&dst[k], @ptr_read(&src[j]));
+        j = j + 1;
+        k = k + 1;
+    }
+}
+
+fn stableSortWith<T, C, A: Allocator>(data: *T, length: usize, order: &const C, alloc: &A) requires Comparator<C, T> {
+    if (length < 2 || @size_of<T>() == 0) {
+        return;
+    }
+    const run: usize = 16;
+    /* sorted runs of 16 by insertion sort (stable: it only moves an element past greater ones) */
+    var lo: usize = 0;
+    while (lo < length) {
+        var hi: usize = lo + run;
+        if (hi > length) { hi = length; }
+        insertionSort(data, lo, hi, order);
+        lo = hi;
+    }
+    if (length <= run) {
+        return;
+    }
+    if (length > (~(0 as usize)) / @size_of<T>()) {
+        Panic::abort("stableSort: the buffer overflows the address space");
+    }
+    var bytes: usize = length * @size_of<T>();
+    var buffer: *T = @reinterpret_cast<*T>(alloc.allocate(bytes, @align_of<T>()));
+    if (@reinterpret_cast<usize>(buffer) == 0) {
+        Panic::abort("stableSort: out of memory");
+    }
+    /* merge passes go back and forth between the block and the buffer */
+    var src: *T = data;
+    var dst: *T = buffer;
+    var width: usize = run;
+    while (width < length) {
+        var start: usize = 0;
+        while (start < length) {
+            var mid: usize = start + width;
+            if (mid > length) { mid = length; }
+            var end: usize = mid + width;
+            if (end > length || end < mid) { end = length; }
+            mergeRuns(src, dst, start, mid, end, order);
+            start = end;
+        }
+        var swap: *T = src;
+        src = dst;
+        dst = swap;
+        width = width * 2;
+    }
+    if (src != data) {
+        var k: usize = 0;
+        while (k < length) {
+            @ptr_write(&data[k], @ptr_read(&src[k]));
+            k = k + 1;
+        }
+    }
+    alloc.deallocate(@reinterpret_cast<*u8>(buffer), bytes, @align_of<T>());
+}
+
+fn lowerBoundWith<T, C>(data: *const T, length: usize, key: &const T, order: &const C) -> usize requires Comparator<C, T> {
+    var lo: usize = 0;
+    var hi: usize = length;
+    while (lo < hi) {
+        var mid: usize = lo + (hi - lo) / 2;
+        if (order.less(data + mid, key)) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+fn upperBoundWith<T, C>(data: *const T, length: usize, key: &const T, order: &const C) -> usize requires Comparator<C, T> {
+    var lo: usize = 0;
+    var hi: usize = length;
+    while (lo < hi) {
+        var mid: usize = lo + (hi - lo) / 2;
+        if (order.less(key, data + mid)) {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    return lo;
+}
+
+fn isSortedWith<T, C>(data: *const T, length: usize, order: &const C) -> bool requires Comparator<C, T> {
+    var i: usize = 1;
+    while (i < length) {
+        if (order.less(data + i, data + (i - 1))) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}

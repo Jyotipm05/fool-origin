@@ -1,0 +1,70 @@
+/*
+   Run test: the blocking channel between threads. Four producer threads send 1000 items each through a channel of 8 to two
+   consumer threads; every item arrives once, each producer's items in its own order for each consumer, and after `close` the
+   consumers get null and a send fails. tryReceive on an empty channel gives null without waiting.
+*/
+// expect-exit: 0
+
+#import @std:core;
+#import @std:sync;
+
+var CH: *Channel<i64> = 0 as *Channel<i64>;
+var RECEIVED: Atomic<u64> = Atomic<u64> { .value = 0 };
+var SUM: Atomic<u64> = Atomic<u64> { .value = 0 };
+var DISORDER: Atomic<u32> = Atomic<u32> { .value = 0 };
+
+fn producer(arg: *u8) {
+    const id = @reinterpret_cast<usize>(arg) as i64;
+    var i: i64 = 0;
+    while i < 1000 {
+        if !(*CH).send(id * 100000 + i) { return; }
+        i = i + 1;
+    }
+}
+
+fn consumer(arg: *u8) {
+    var last: Vec<i64> = {};
+    last.resize(4, -1);
+    while true {
+        const item = (*CH).receive();
+        if item == null { return; }
+        const value: i64 = item;
+        const id = (value / 100000) as usize;
+        const seq = item % 100000;
+        if seq <= last[id] { DISORDER.fetchAdd(1, MemoryOrder::Relaxed); }
+        last[id] = seq;
+        RECEIVED.fetchAdd(1, MemoryOrder::Relaxed);
+        SUM.fetchAdd(item as u64, MemoryOrder::Relaxed);   // a cast of the narrowed optional
+    }
+}
+
+fn main() -> i32 {
+    CH = Heap<Channel<i64>>::allocate(1);
+    @ptr_write(CH, Channel<i64>::create(8));
+    if (*CH).tryReceive() != null { return 1; }
+
+    var consumers: Vec<Thread> = {};
+    var k = 0;
+    while k < 2 { consumers.push(Thread::start(consumer, 0 as *u8)); k = k + 1; }
+    var producers: Vec<Thread> = {};
+    var id: usize = 0;
+    while id < 4 { producers.push(Thread::start(producer, @reinterpret_cast<*u8>(id))); id = id + 1; }
+    var i: usize = 0;
+    while i < producers.len() { producers[i].join(); i = i + 1; }
+    (*CH).close();
+    i = 0;
+    while i < consumers.len() { consumers[i].join(); i = i + 1; }
+
+    if RECEIVED.load(MemoryOrder::Relaxed) != 4000 { return 2; }
+    var expected: u64 = 0;
+    var p: u64 = 0;
+    while p < 4 { expected = expected + p * 100000 * 1000 + 999 * 1000 / 2; p = p + 1; }
+    if SUM.load(MemoryOrder::Relaxed) != expected { return 3; }
+    if DISORDER.load(MemoryOrder::Relaxed) != 0 { return 4; }
+    if (*CH).send(7) { return 5; }             // closed
+    if (*CH).receive() != null { return 6; }   // closed and empty: no wait
+    if !(*CH).isClosed() || (*CH).len() != 0 { return 7; }
+    @drop_in_place(CH);
+    Heap<Channel<i64>>::release(CH);
+    return 0;
+}

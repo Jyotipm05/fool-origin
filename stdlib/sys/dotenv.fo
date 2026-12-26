@@ -1,0 +1,41 @@
+/*
+   `.env` files: `KEY=VALUE` lines read into the environment, or only parsed.
+
+       var env = DotEnv::loadDefault();               // ./.env, if it exists, into the environment (set variables are kept)
+       for (i in 0..env.errors.len()) { ... }         // lines that were not understood: line number and what was wrong
+       var parsed = DotEnv::parse(text);              // the pairs only; parsed.apply(true) sets them, overwriting
+
+   The format, one entry per line:
+     - blank lines and lines starting with `#` are skipped; `export KEY=VALUE` is read as `KEY=VALUE`;
+     - the key is letters, digits, `_`, `.` and `-`, with blanks around it ignored;
+     - an unquoted value runs to the end of the line or to a `#` after a blank (a comment), with blanks around it trimmed;
+     - 'single quotes' keep everything between them as it is;
+     - "double quotes" read the escapes \n \t \r \" and \\ (any other backslash stays);
+     - after a closing quote only blanks and a comment may follow. A quoted value ends on its own line.
+   A line that breaks a rule is reported in `errors` and skipped; the rest of the file is still read. When a key appears
+   twice, the later value wins.
+*/
+#import @std:core;
+#import process;
+
+/* A line of a `.env` file that was not understood. `message` is a constant text. */
+pub class DotEnvError {
+    pub line: usize;           /* counted from 1 */
+    pub message: StringView;
+}
+
+pub class DotEnv {
+    pub vars: Vec<EnvVar>;            /* in the order of the file, each key once */
+    pub errors: Vec<DotEnvError>;
+
+    pub static fn parse(text: StringView) -> DotEnv;
+    /* The file parsed; null when it cannot be read. */
+    pub static fn read(path: StringView) -> DotEnv?;
+    /* Sets the variables in the environment of this program; one that is already set is kept unless `overwrite`. Returns
+       how many were set. */
+    pub fn apply(this &const self, overwrite: bool = false) -> usize;
+    /* `read` then `apply`; null when the file cannot be read (the environment is then untouched). */
+    pub static fn load(path: StringView, overwrite: bool = false) -> DotEnv?;
+    /* `load(".env")` from the current folder; a missing file gives an empty result, not an error. */
+    pub static fn loadDefault(overwrite: bool = false) -> DotEnv;
+}

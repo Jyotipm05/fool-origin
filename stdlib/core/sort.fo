@@ -1,0 +1,64 @@
+/*
+   Order and sorting. A type is `Ordered` when its values can be put in order: the integers, the floats, the characters, `bool`, a type
+   with `compare` (the ruleset `HasCompare`: `String` and `StringView` have it) and a type that lists the interface `Comparable`. The free
+   functions `compare(&a, &b)` (negative, zero or positive) and `less(&a, &b)` take any of them.
+
+   The algorithms work on a block of elements (`data`, `length`) with a comparator: a value with `less(&a, &b)` (the ruleset
+   `Comparator`). `NaturalOrder<T>` is the order of `Ordered` types, `ReverseOrder<T>` the opposite, and `FnOrder<T>` wraps a function
+   value `fn(&const T, &const T) -> bool` (a named function or a lambda). Each comparator is a type of its own, so the natural order
+   compiles to direct comparisons, not calls through a pointer.
+     sortWith         unstable, in place, O(n log n) in the worst case: pattern-defeating quicksort (insertion sort for short runs,
+                      median of three or a ninther as pivot, equal keys gathered in one pass, already sorted runs finished early,
+                      heap sort when the partitions keep going wrong).
+     stableSortWith   stable (equal elements keep their order), O(n log n): a merge sort that takes a buffer of `length` elements
+                      from the allocator it is given and gives it back before it returns.
+     lowerBoundWith   in a sorted block, the first index whose element is not less than `key` (`length` when there is none);
+     upperBoundWith   the first index whose element is greater than `key`.
+   An inconsistent comparator (one that says both `a < b` and `b < a`) gives some order, never a read outside the block.
+   `Vec` and `Span` have the short forms: `v.sort()`, `v.sortBy(f)`, `v.stableSort()`, `v.binarySearch(&key)`, ...
+*/
+#import allocator;
+#import interfaces;
+#import panic;
+
+/// A type with its own order: `a.compare(&b)` is negative when `a` comes first, zero when they are equal, positive otherwise.
+pub ruleset HasCompare<T> {
+    fn compare(this &const self, other: &const T) -> i32;
+}
+
+/// The types that can be sorted without a comparator.
+pub ruleset Ordered<T> = IsInteger<T> || IsFloat<T> || IsChar<T> || IsBool<T> || HasCompare<T> || Implements<T, Comparable>;
+
+/// Negative, zero or positive as `a` comes before, with or after `b`.
+pub fn compare<T: Ordered>(a: &const T, b: &const T) -> i32;
+
+/// `a` comes before `b`.
+pub fn less<T: Ordered>(a: &const T, b: &const T) -> bool;
+
+/// What the algorithms take: `less(&a, &b)` is true when `a` must come before `b`.
+pub ruleset Comparator<C, T> {
+    fn less(this &const self, a: &const T, b: &const T) -> bool;
+}
+
+/// The natural order of an `Ordered` type (smallest first).
+pub struct NaturalOrder<T: Ordered> {
+    fn less(this &const self, a: &const T, b: &const T) -> bool;
+}
+
+/// The opposite of the natural order (largest first).
+pub struct ReverseOrder<T: Ordered> {
+    fn less(this &const self, a: &const T, b: &const T) -> bool;
+}
+
+/// An order given by a function value: `FnOrder<T> { .before = byLength }`.
+pub struct FnOrder<T> {
+    before: fn(&const T, &const T) -> bool;
+
+    fn less(this &const self, a: &const T, b: &const T) -> bool;
+}
+
+pub fn sortWith<T, C>(data: *T, length: usize, order: &const C) requires Comparator<C, T>;
+pub fn stableSortWith<T, C, A: Allocator>(data: *T, length: usize, order: &const C, alloc: &A) requires Comparator<C, T>;
+pub fn lowerBoundWith<T, C>(data: *const T, length: usize, key: &const T, order: &const C) -> usize requires Comparator<C, T>;
+pub fn upperBoundWith<T, C>(data: *const T, length: usize, key: &const T, order: &const C) -> usize requires Comparator<C, T>;
+pub fn isSortedWith<T, C>(data: *const T, length: usize, order: &const C) -> bool requires Comparator<C, T>;

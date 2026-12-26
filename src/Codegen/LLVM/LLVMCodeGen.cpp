@@ -867,6 +867,14 @@ private:
                     current = element;
                     break;
                 }
+                case mir::ProjectionKind::Unwrap: {
+                    // a nullable pointer is stored as the pointer itself; any other optional as { i1, T }, the value second
+                    if (is_nullable_pointer(current_type)) break;
+                    const std::string element = temp();
+                    line(element + " = getelementptr " + type(current_type) + ", ptr " + current + ", i32 0, i32 1");
+                    current = element;
+                    break;
+                }
                 case mir::ProjectionKind::Payload: {
                     const hir::EnumInfo* en = m_module.find_enum(m_module.m_types.get(current_type));
                     if (en == nullptr) throw Unsupported("an enum payload of '" + m_module.m_types.text(current_type) + "'");
@@ -1661,14 +1669,34 @@ private:
         }
         m_result.m_has_main = true;
         m_result.m_main_symbol = raw_symbol(fn.m_decl, fn.m_name);
-        std::string out = "define i32 @main() {\nentry:\n";
+        // Outside wasm the C `main` keeps argc and argv for @std:sys:process, which reads them through `__fool_argc()` and
+        // `__fool_argv()`; `__fool_environ()` gives it the C `environ`, which Fool cannot name. The text is the same on every
+        // system: `environ` is a weak reference, null where the C library has none (Windows, which never asks for it).
+        const bool keeps_args = !target_is_wasm();
+        std::string out;
+        if (keeps_args) {
+            out += "@fool.argc = internal global i32 0\n@fool.argv = internal global ptr null\n@environ = extern_weak global ptr\n";
+            out += "\ndefine i32 @main(i32 %argc, ptr %argv) {\nentry:\n  store i32 %argc, ptr @fool.argc\n  store ptr %argv, ptr @fool.argv\n";
+        } else {
+            out += "define i32 @main() {\nentry:\n";
+        }
         if (ret == "void") {
             out += "  call void " + symbol + "()\n  ret i32 0\n";
         } else {
             out += "  %status = call i32 " + symbol + "()\n  ret i32 %status\n";
         }
-        return out + "}\n\n";
+        out += "}\n\n";
+        if (keeps_args) {
+            out += "define i32 @__fool_argc() {\nentry:\n  %v = load i32, ptr @fool.argc\n  ret i32 %v\n}\n\n";
+            out += "define ptr @__fool_argv() {\nentry:\n  %v = load ptr, ptr @fool.argv\n  ret ptr %v\n}\n\n";
+            out += "define ptr @__fool_environ() {\nentry:\n  %set = icmp ne ptr @environ, null\n  br i1 %set, label %load, label %none\n"
+                   "load:\n  %v = load ptr, ptr @environ\n  ret ptr %v\nnone:\n  ret ptr null\n}\n\n";
+        }
+        return out;
     }
+
+    /// A wasm target, whose `main` takes no arguments (WASI hands them out through `args_get`); an empty triple is the host's.
+    [[nodiscard]] bool target_is_wasm() const { return m_options.m_target_triple.starts_with("wasm"); }
 };
 
 }  // namespace

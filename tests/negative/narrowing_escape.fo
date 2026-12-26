@@ -1,0 +1,61 @@
+/* A checked optional stays checked until something could change it: an assignment to it, or, once it escaped (its address was
+   taken, or a lambda captures it), any call, await or write through a pointer. `@unsafe_narrowed` keeps the check anyway. */
+
+fn clear(p: &(i64?)) { *p = null; }
+fn nothing() {}
+
+fn escaped(start: i64?) -> i64 {
+    var x: i64? = start;
+    const r = &x;
+    if x == null { return 0; }
+    clear(r);
+    return x + 1;   // expect-error: 'x' escaped: its address was taken or a lambda captures it
+}
+
+fn written(start: i64?, slot: *(i64?)) -> i64 {
+    var x: i64? = start;
+    const keep = &x;   // escaped: the address may have reached 'slot'
+    if x == null { return 0; }
+    *slot = null;
+    return x + 1;   // expect-error: 'x' escaped
+}
+
+fn captured(start: i64?) -> i64 {
+    var x: i64? = start;
+    var reset = (n: i32) -> i32 capture=[x] { x = null; return n; };
+    if x == null { return 0; }
+    const r = reset(1);
+    return x + 1;   // expect-error: 'x' escaped
+}
+
+fn never_escapes(start: i64?) -> i64 {
+    var x: i64? = start;
+    if x == null { return 0; }
+    nothing();
+    return x + 1;
+}
+
+fn checked_again(start: i64?) -> i64 {
+    var x: i64? = start;
+    const r = &x;
+    if x == null { return 0; }
+    clear(r);
+    if x == null { return 1; }
+    return x + 1;
+}
+
+fn trusted(start: i64?) -> i64 {
+    @unsafe_narrowed var x: i64? = start;
+    const r = &x;
+    if x == null { return 0; }
+    clear(r);
+    return x + 1;
+}
+
+fn wrong() -> i64 {
+    @unsafe_narrowed var n: i64 = 3;   // expect-error: '@unsafe_narrowed' applies to optional variables ('n' is not one)
+    @inline var m: i64 = 4;            // expect-error: unknown attribute '@inline' on a local variable
+    return n + m;
+}
+
+fn main() -> i32 { return 0; }

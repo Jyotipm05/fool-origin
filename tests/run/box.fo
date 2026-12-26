@@ -1,0 +1,93 @@
+/*
+   Run test: `Box<T>`, one owned value on the heap. A recursive type holds itself through `Box<T>?` (a small expression tree here);
+   `take` gives the value back and frees the box, `set` and `replace` change it, and every value is dropped exactly once.
+*/
+// expect-exit: 0
+
+#import @std:core;
+
+var live: i32 = 0;
+
+class Token {
+    id: i32;
+
+    pub ctor make(this &out self, id: i32);
+    pub fn value(this &const self) -> i32;
+    dtor(this &self);
+}
+
+impl Token {
+    ctor make(id: i32) {
+        self.id = id;
+        live = live + 1;
+    }
+
+    fn value() -> i32 {
+        return self.id;
+    }
+
+    dtor() {
+        live = live - 1;
+    }
+}
+
+/* An expression tree: a number, or an operator whose operands are boxed. `link` shows an optional box in a field. */
+class Expr {
+    pub op: char8;
+    pub number: i64;
+    pub operands: Vec<Box<Expr>>;
+    pub link: Box<Expr>?;
+}
+
+fn num(n: i64) -> Box<Expr> {
+    return Box<Expr>::create(Expr { .op = 'n', .number = n, .operands = Vec<Box<Expr>>::create(), .link = null });
+}
+
+fn bin(op: char8, l: Box<Expr>, r: Box<Expr>) -> Box<Expr> {
+    var operands = Vec<Box<Expr>>::create();
+    operands.push(l);
+    operands.push(r);
+    return Box<Expr>::create(Expr { .op = op, .number = 0, .operands = operands, .link = num(99) });
+}
+
+fn eval(e: &const Expr) -> i64 {
+    if (e.op == 'n') {
+        return e.number;
+    }
+    var result: i64 = 0;
+    if (e.op == '*') { result = 1; }
+    for (&const operand in e.operands) {
+        const value = eval(operand.get());
+        if (e.op == '+') { result = result + value; } else { result = result * value; }
+    }
+    return result;
+}
+
+struct Empty {}
+
+fn main() -> i32 {
+    {
+        var b = Box<Token>::create(Token::make(7));
+        if (live != 1) { return 1; }
+        if ((*b).value() != 7 || b.get().value() != 7) { return 2; }
+        b.set(Token::make(8));                   /* the old token is dropped */
+        if (live != 1 || b.get().value() != 8) { return 3; }
+        var old = b.replace(Token::make(9));     /* the old token comes back */
+        if (live != 2 || old.value() != 8 || b.get().value() != 9) { return 4; }
+        var t = b.take();                        /* the box is gone, the token lives on */
+        if (live != 2 || t.value() != 9) { return 5; }
+    }
+    if (live != 0) { return 6; }
+
+    var n = Box<i64>::create(40);
+    *n = *n + 2;
+    if (*n.get() != 42) { return 7; }
+
+    /* (2 + 3) * (4 + 1) = 25 */
+    var tree = bin('*', bin('+', num(2), num(3)), bin('+', num(4), num(1)));
+    if (eval(tree.get()) != 25) { return 8; }
+
+    var z = Box<Empty>::create(Empty {});        /* a type of size 0 takes no memory */
+    var e = z.take();
+    return 0;
+}

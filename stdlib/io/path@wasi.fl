@@ -1,0 +1,18 @@
+#import @std:core;
+#import error;
+
+fn windows_paths() -> bool { return false; }
+
+// No current folder on WASI yet (io/file@wasi.fl): a relative path stays relative.
+fn sys_current_dir() -> PathBuf!IoError {
+    return Result::Err(IoError::of(IoErrorKind::Other));
+}
+
+fn sys_set_current_dir(path: StringView) -> void!IoError {
+    return Result::Err(IoError::of(IoErrorKind::Other));
+}
+
+fn sys_absolute(path: StringView) -> PathBuf!IoError {
+    if Path::of(path).isAbsolute() { return Result::Ok(Path::of(path).normalize()); }
+    return Result::Err(IoError::of(IoErrorKind::Other));
+}

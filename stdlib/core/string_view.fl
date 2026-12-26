@@ -1,3 +1,19 @@
+#import interfaces;
+
+fn isSpace(unit: char8) -> bool {
+    return unit == ' ' || unit == '\t' || unit == '\n' || unit == '\r' || unit == '\x0C' || unit == '\x0B';
+}
+
+/* The bytes of `a` from `at` are those of `b`: the caller checked that they fit. */
+fn sameAt(a: *const char8, at: usize, b: *const char8, count: usize) -> bool {
+    for (var i: usize = 0; i < count; i = i + 1) {
+        if a[at + i] != b[i] {
+            return false;
+        }
+    }
+    return true;
+}
+
 impl StringView {
     fn fromRaw(raw: *const char8, len: usize) -> StringView {
         return StringView { .bytes = raw, .length = len };
@@ -7,35 +23,184 @@ impl StringView {
         return self.length;
     }
 
+    fn isEmpty() -> bool {
+        return self.length == 0;
+    }
+
     fn equals(other: StringView) -> bool {
         if self.length != other.length {
             return false;
         }
-        for (var i: usize = 0; i < self.length; i = i + 1) {
-            if self.bytes[i] != other.bytes[i] {
-                return false;
+        return sameAt(self.bytes, 0, other.bytes, self.length);
+    }
+
+    fn compare(other: &const StringView) -> i32 {
+        var shorter: usize = self.length;
+        if (other.length < shorter) { shorter = other.length; }
+        for (var i: usize = 0; i < shorter; i = i + 1) {
+            const a = self.bytes[i] as u32;
+            const b = other.bytes[i] as u32;
+            if (a != b) {
+                if (a < b) { return -1; }
+                return 1;
             }
         }
-        return true;
+        if (self.length < other.length) { return -1; }
+        if (self.length > other.length) { return 1; }
+        return 0;
     }
 
     fn startsWith(prefix: StringView) -> bool {
         if prefix.length > self.length {
             return false;
         }
-        for (var i: usize = 0; i < prefix.length; i = i + 1) {
-            if self.bytes[i] != prefix.bytes[i] {
-                return false;
+        return sameAt(self.bytes, 0, prefix.bytes, prefix.length);
+    }
+
+    fn endsWith(suffix: StringView) -> bool {
+        if suffix.length > self.length {
+            return false;
+        }
+        return sameAt(self.bytes, self.length - suffix.length, suffix.bytes, suffix.length);
+    }
+
+    fn contains(needle: StringView) -> bool {
+        return self.findFrom(needle, 0) != null;
+    }
+
+    fn find(needle: StringView) -> usize? {
+        return self.findFrom(needle, 0);
+    }
+
+    fn findFrom(needle: StringView, start: usize) -> usize? {
+        if (start > self.length || needle.length > self.length - start) {
+            return null;
+        }
+        if (needle.length == 0) {
+            return start;
+        }
+        const first = needle.bytes[0];
+        const last: usize = self.length - needle.length;   /* the last offset where the needle fits */
+        var at: usize = start;
+        while (at <= last) {
+            if (self.bytes[at] == first && sameAt(self.bytes, at + 1, needle.bytes + 1, needle.length - 1)) {
+                return at;
+            }
+            at = at + 1;
+        }
+        return null;
+    }
+
+    fn rfind(needle: StringView) -> usize? {
+        if (needle.length > self.length) {
+            return null;
+        }
+        var at: usize = self.length - needle.length + 1;
+        while (at > 0) {
+            at = at - 1;
+            if (sameAt(self.bytes, at, needle.bytes, needle.length)) {
+                return at;
             }
         }
-        return true;
+        return null;
+    }
+
+    fn findChar(unit: char8) -> usize? {
+        for (var i: usize = 0; i < self.length; i = i + 1) {
+            if (self.bytes[i] == unit) {
+                return i;
+            }
+        }
+        return null;
     }
 
     fn subview(offset: usize, count: usize) -> StringView {
-        if offset + count > self.length {
+        if (offset > self.length || count > self.length - offset) {
             return StringView::fromRaw(0 as *const char8, 0);
         }
-        var new_ptr = (self.bytes as usize + offset) as *const char8;
-        return StringView::fromRaw(new_ptr, count);
+        return StringView::fromRaw(self.bytes + offset, count);
+    }
+
+    fn from(offset: usize) -> StringView {
+        if (offset >= self.length) {
+            return StringView::fromRaw(self.bytes + self.length, 0);
+        }
+        return StringView::fromRaw(self.bytes + offset, self.length - offset);
+    }
+
+    fn trim() -> StringView {
+        const head = self.trimStart();
+        return head.trimEnd();
+    }
+
+    fn trimStart() -> StringView {
+        var i: usize = 0;
+        while (i < self.length && isSpace(self.bytes[i])) {
+            i = i + 1;
+        }
+        return StringView::fromRaw(self.bytes + i, self.length - i);
+    }
+
+    fn trimEnd() -> StringView {
+        var n: usize = self.length;
+        while (n > 0 && isSpace(self.bytes[n - 1])) {
+            n = n - 1;
+        }
+        return StringView::fromRaw(self.bytes, n);
+    }
+
+    fn split(separator: StringView) -> Split {
+        return Split { .rest = *self, .separator = separator, .current = StringView::fromRaw(self.bytes, 0), .done = false };
+    }
+
+    fn splitOnce(separator: StringView, before: &StringView, after: &StringView) -> bool {
+        const found = self.findFrom(separator, 0);
+        if (found == null) {
+            return false;
+        }
+        *before = StringView::fromRaw(self.bytes, found);
+        *after = self.from(found + separator.length);
+        return true;
+    }
+
+    fn hashInto<H: Hasher>(this &const self, state: &H) {
+        state.writeBytes(@reinterpret_cast<*const u8>(self.bytes), self.length);
+        state.writeU64(self.length as u64);   /* as `String` does, so a view and a string of the same text hash alike */
+    }
+
+    fn sameKey(this &const self, other: &const StringView) -> bool {
+        return self.equals(*other);
+    }
+
+    fn operator==(other: StringView) -> bool {
+        return self.equals(other);
+    }
+
+    fn operator!=(other: StringView) -> bool {
+        return !self.equals(other);
+    }
+}
+
+impl Split {
+    fn iter() -> Split {
+        return *self;
+    }
+
+    fn hasNext() -> bool {
+        return !self.done;
+    }
+
+    fn next() -> &StringView {
+        if (self.separator.length != 0) {
+            const found = self.rest.findFrom(self.separator, 0);
+            if (found != null) {
+                self.current = StringView::fromRaw(self.rest.bytes, found);
+                self.rest = self.rest.from(found + self.separator.length);
+                return &self.current;
+            }
+        }
+        self.current = self.rest;   /* the last piece */
+        self.done = true;
+        return &self.current;
     }
 }

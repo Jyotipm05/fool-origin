@@ -11,6 +11,7 @@
 #import memory;
 #import panic;
 #import string_view;
+#import vec;
 
 pub class String<A: Allocator = Global> {
     data: *char8;
@@ -22,6 +23,7 @@ pub class String<A: Allocator = Global> {
     pub ctor fromView(this &out self, view: StringView);
     pub ctor ~From<StringView>(this &out self, view: StringView);   /* `var s: String = "text";` converts by itself */
     pub ctor withAllocator(this &out self, alloc: A);
+    pub ctor join(this &out self, parts: &const Vec<StringView>, separator: StringView) requires Default<A>;   /* "a, b, c" */
     pub fn len(this &const self) -> usize;
     pub fn isEmpty(this &const self) -> bool;
     pub fn reserve(this &self, capacity: usize);
@@ -31,7 +33,13 @@ pub class String<A: Allocator = Global> {
     pub fn asCStr(this &self) -> *const char8;
     pub fn appendU64(this &self, value: u64) -> &String<A>;
     pub fn appendI64(this &self, value: i64) -> &String<A>;
+    pub fn appendChar(this &self, rune: char) -> &String<A>;   /* one character, encoded as UTF-8 (a non-scalar value is a panic) */
+    pub fn appendRepeated(this &self, unit: char8, count: usize) -> &String<A>;
+    pub fn insertRepeated(this &self, at: usize, unit: char8, count: usize);   /* `count` copies of `unit` before the byte at `at` */
     pub fn equals(this &const self, other: StringView) -> bool;
+    pub fn compare(this &const self, other: &const String<A>) -> i32;   /* byte order, as `StringView::compare` */
+    pub fn replace(this &self, from: StringView, to: StringView) -> usize;   /* every `from` becomes `to`; the count of them */
+    pub fn truncate(this &self, length: usize);   /* keeps the first `length` bytes (nothing happens when there are fewer) */
     pub fn clear(this &self);
     /* What a hash map asks of its key (the ruleset `Hashable`). */
     pub fn hashInto<H: Hasher>(this &const self, state: &H);

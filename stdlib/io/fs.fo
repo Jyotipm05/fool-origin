@@ -1,0 +1,88 @@
+#import @std:core;
+#import @std:time;
+#import error;
+#import file;
+#import path;
+
+/* What a path names. A link is `Symlink` only where links are not followed (`Fs::linkMetadata`, `Fs::readDir`, `Fs::walk`). */
+pub enum EntryKind {
+    File,
+    Dir,
+    Symlink,             // a symbolic link (on Windows any reparse point: also a junction)
+    Other,               // a device, a pipe, a socket
+}
+
+/* What `Fs::metadata` tells about a file or folder. `size` is in bytes (0 for a folder on most systems). */
+pub struct Metadata {
+    kind: EntryKind;
+    size: u64;
+    modified: SystemTime;
+
+    fn isFile(this &const self) -> bool;
+    fn isDir(this &const self) -> bool;
+    fn isSymlink(this &const self) -> bool;
+}
+
+/* One entry of a folder: its path (the folder that was listed joined with the name) and its kind, a link not followed. */
+pub struct DirEntry {
+    path: PathBuf;
+    kind: EntryKind;
+
+    /// The entry's own name: the last part of `path`.
+    fn name(this &const self) -> StringView;
+    fn isFile(this &const self) -> bool;
+    fn isDir(this &const self) -> bool;
+    fn isSymlink(this &const self) -> bool;
+}
+
+/*
+   The file system, a whole file or folder at a time. Every function takes a path as a `StringView` (UTF-8; on Windows `/` and `\`
+   both work) and returns `T!IoError`: an ordinary failure (no such file, no permission, a folder that is not empty) is an `Err`,
+   never an abort. `exists`, `isFile` and `isDir` answer false for anything that cannot be asked.
+
+     readBytes / readString      the whole file (`readString` checks nothing: the bytes as they are)
+     write / writeBytes          the file created or emptied, then the data written
+     append                      the data added at the end (the file is created when missing)
+     metadata / linkMetadata     kind, size and last-modified time; `linkMetadata` describes a link itself instead of its target
+     fileSize / modified         the same, one value
+     remove                      a file (or a link); a folder is `removeDir`
+     rename                      a file or folder moved or renamed; a file already at `to` is replaced
+     copy                        the bytes of a file into `to` (created or emptied); returns how many
+     createDir / createDirAll    one folder (its parent must exist) / the folder and every missing parent; an existing folder is fine for createDirAll
+     removeDir / removeDirAll    an empty folder / a folder and everything in it (links are removed, never followed)
+     readDir                     the entries of a folder (not `.` and `..`), in the order the system gives them
+     walk                        every entry under a folder, at any depth: a folder comes before what it holds; links are not followed
+*/
+pub class Fs {
+    pub static fn readBytes(path: StringView) -> Vec<u8>!IoError;
+    pub static fn readString(path: StringView) -> String!IoError;
+    pub static fn write(path: StringView, text: StringView) -> void!IoError;
+    pub static fn writeBytes(path: StringView, data: &const Span<u8>) -> void!IoError;
+    pub static fn append(path: StringView, text: StringView) -> void!IoError;
+    pub static fn exists(path: StringView) -> bool;
+    pub static fn isFile(path: StringView) -> bool;
+    pub static fn isDir(path: StringView) -> bool;
+    pub static fn metadata(path: StringView) -> Metadata!IoError;
+    pub static fn linkMetadata(path: StringView) -> Metadata!IoError;
+    pub static fn fileSize(path: StringView) -> u64!IoError;
+    pub static fn modified(path: StringView) -> SystemTime!IoError;
+    pub static fn remove(path: StringView) -> void!IoError;
+    pub static fn rename(from: StringView, to: StringView) -> void!IoError;
+    pub static fn copy(from: StringView, to: StringView) -> u64!IoError;
+    pub static fn createDir(path: StringView) -> void!IoError;
+    pub static fn createDirAll(path: StringView) -> void!IoError;
+    pub static fn removeDir(path: StringView) -> void!IoError;
+    pub static fn removeDirAll(path: StringView) -> void!IoError;
+    pub static fn readDir(path: StringView) -> Vec<DirEntry>!IoError;
+    pub static fn walk(path: StringView) -> Vec<DirEntry>!IoError;
+}
+
+/* The system's side, in fs@<platform>.fl. */
+fn sys_metadata(path: StringView, follow: bool) -> Metadata!IoError;
+fn sys_remove_file(path: StringView) -> void!IoError;
+fn sys_rename(from: StringView, to: StringView) -> void!IoError;
+fn sys_copy(from: StringView, to: StringView) -> u64!IoError;
+fn sys_create_dir(path: StringView) -> void!IoError;
+fn sys_remove_dir(path: StringView) -> void!IoError;
+/* The entries of `dir` appended to `out`, each path `dir` joined with the name. */
+fn sys_read_dir(dir: StringView, out: &Vec<DirEntry>) -> void!IoError;

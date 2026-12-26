@@ -1,0 +1,41 @@
+#import @std:core;
+
+impl IoError {
+    fn of(kind: IoErrorKind) -> IoError {
+        return IoError { .kind = kind, .code = 0 };
+    }
+
+    fn fromOs(code: i32) -> IoError {
+        return IoError { .kind = kind_of_os_code(code), .code = code };
+    }
+
+    fn last() -> IoError {
+        return IoError::fromOs(last_os_code());
+    }
+
+    fn is(kind: IoErrorKind) -> bool {
+        return self.kind == kind;
+    }
+
+    fn message() -> StringView {
+        match self.kind {
+            IoErrorKind::NotFound => { return "not found"; }
+            IoErrorKind::PermissionDenied => { return "permission denied"; }
+            IoErrorKind::AlreadyExists => { return "already exists"; }
+            IoErrorKind::NotADirectory => { return "not a directory"; }
+            IoErrorKind::IsADirectory => { return "is a directory"; }
+            IoErrorKind::DirectoryNotEmpty => { return "directory not empty"; }
+            IoErrorKind::InvalidInput => { return "invalid input"; }
+            IoErrorKind::Busy => { return "in use"; }
+            IoErrorKind::Other => { return "i/o error"; }
+        }
+    }
+
+    fn toString() -> String {
+        var out: String = String::fromView(self.message());
+        if (self.code != 0) {
+            out.append(" (os error ").appendI64(self.code as i64).append(")");
+        }
+        return out;
+    }
+}

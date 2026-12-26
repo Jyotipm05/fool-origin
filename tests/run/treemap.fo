@@ -1,0 +1,136 @@
+/*
+   Run test: `TreeMap<K, V>`, an ordered map (an AVL tree). Entries come out in key order; lookups, replacement, removal (of leaves,
+   of entries with one and with two children), first/last, bounds and ranges are checked against a plain array, and the map drops
+   the keys and values it owns.
+*/
+// expect-exit: 0
+
+#import @std:core;
+
+var live: i32 = 0;
+
+class Token {
+    id: i32;
+
+    pub ctor make(this &out self, id: i32);
+    pub fn value(this &const self) -> i32;
+    dtor(this &self);
+}
+
+impl Token {
+    ctor make(id: i32) {
+        self.id = id;
+        live = live + 1;
+    }
+
+    fn value() -> i32 {
+        return self.id;
+    }
+
+    dtor() {
+        live = live - 1;
+    }
+}
+
+var seed: u64 = 99;
+
+fn rand() -> u64 {
+    seed = seed * 6364136223846793005 + 1442695040888963407;
+    return seed >> 33;
+}
+
+/* The keys must come out strictly increasing, and as many as `len()` says. */
+fn inOrder(map: &const TreeMap<i64, i64>) -> bool {
+    var count: usize = 0;
+    var previous: i64 = -1;
+    for (&const e in map) {
+        if (*e.key() <= previous) { return false; }
+        if (*e.value() != *e.key() * 10) { return false; }
+        previous = *e.key();
+        count = count + 1;
+    }
+    return count == map.len();
+}
+
+fn main() -> i32 {
+    /* random inserts and removals against an array of flags */
+    var map = TreeMap<i64, i64>::create();
+    var present = Vec<bool>::create();
+    present.resize(2000, false);
+    var round: i32 = 0;
+    while (round < 20000) {
+        const key = (rand() % 2000) as i64;
+        if (rand() % 3 == 0) {
+            if (map.remove(&key) != present[key as usize]) { return 1; }
+            present[key as usize] = false;
+        } else {
+            if (map.insert(key, key * 10) == present[key as usize]) { return 2; }
+            present[key as usize] = true;
+        }
+        round = round + 1;
+    }
+    if (!inOrder(&map)) { return 3; }
+    var expected: usize = 0;
+    var k: usize = 0;
+    while (k < 2000) {
+        const key = k as i64;
+        if (present[k]) {
+            expected = expected + 1;
+            if (!map.containsKey(&key) || map[key] != key * 10) { return 4; }
+        } else if (map.find(&key) != @reinterpret_cast<*i64>(0) || map.getOr(&key, -1) != -1) {
+            return 5;
+        }
+        k = k + 1;
+    }
+    if (map.len() != expected) { return 6; }
+
+    /* first, last, bounds, ranges */
+    var small = TreeMap<i32, i32> { { 50, 5 }, { 10, 1 }, { 30, 3 }, { 20, 2 }, { 40, 4 } };
+    const firstEntry = small.first();
+    const lastEntry = small.last();
+    if (*(*firstEntry).key() != 10 || *(*lastEntry).value() != 5) { return 7; }
+    const q = 25;
+    const exact = 30;
+    if (*(*small.lowerBound(&q)).key() != 30 || *(*small.lowerBound(&exact)).key() != 30 || *(*small.upperBound(&exact)).key() != 40) { return 8; }
+    const past = 60;
+    if (small.lowerBound(&past) != @reinterpret_cast<*TreeEntry<i32, i32>>(0)) { return 9; }
+    var sum: i32 = 0;
+    const low = 20;
+    const high = 45;
+    for (&e in small.range(&low, &high)) {
+        sum = sum + *e.key();
+        *e.value() = 0;   /* values can be changed through the walk */
+    }
+    if (sum != 20 + 30 + 40 || small[30] != 0 || small[50] != 5) { return 10; }
+    small[50] = 7;
+    if (small.insert(50, 8) || small[50] != 8) { return 11; }
+
+    /* strings as keys, tokens as values: replaced and removed values are dropped */
+    {
+        var names = TreeMap<String, Token>::create();
+        names.insert(String::fromView("pear"), Token::make(3));
+        names.insert(String::fromView("apple"), Token::make(1));
+        names.insert(String::fromView("fig"), Token::make(2));
+        names.insert(String::fromView("fig"), Token::make(20));
+        if (live != 3) { return 12; }
+        var order = String::create();
+        for (&const e in names) {
+            order.append(e.key().asView()).append(" ");
+        }
+        if (!order.equals("apple fig pear ")) { return 13; }
+        const fig = String::fromView("fig");
+        if (names[fig].value() != 20) { return 14; }
+        if (!names.remove(&fig) || live != 2) { return 15; }
+    }
+    if (live != 0) { return 16; }
+
+    /* views as keys, and an empty map */
+    var views = TreeMap<StringView, i32>::create();
+    views.insert("b", 2);
+    views.insert("a", 1);
+    const a: StringView = "a";
+    if (views[a] != 1 || !(*views.first()).key().equals("a")) { return 17; }
+    views.clear();
+    if (!views.isEmpty() || views.first() != @reinterpret_cast<*TreeEntry<StringView, i32>>(0)) { return 18; }
+    return 0;
+}

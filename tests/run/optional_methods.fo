@@ -1,0 +1,87 @@
+/*
+   Run test: a narrowed optional is the value itself, not a copy of it. A `this &self` method called on it, a field written
+   through it and a reference taken to it all change the value the optional holds: in a local, behind a reference parameter
+   and behind a nullable pointer, for plain data and for a class with a destructor (which must still be dropped exactly once).
+   Returns the number of mistakes.
+*/
+// expect-exit: 0
+
+#import @std:core;
+
+var live: i32 = 0;
+
+class Counter {
+    pub n: i32;
+    pub fn bump(this &self) -> i32;
+}
+
+impl Counter {
+    fn bump() -> i32 { self.n += 1; return self.n; }
+}
+
+class Owner {
+    n: i32;
+    name: String;
+    pub ctor make(this &out self);
+    pub fn bump(this &self) -> i32;
+    pub fn count(this &const self) -> i32;
+    pub fn rename(this &self, text: StringView);
+    pub fn nameLength(this &const self) -> usize;
+    dtor(this &self);
+}
+
+impl Owner {
+    ctor make() { self.n = 0; self.name = String::create(); live += 1; }
+    fn bump() -> i32 { self.n += 1; return self.n; }
+    fn count() -> i32 { return self.n; }
+    fn rename(text: StringView) { self.name.clear(); self.name.append(text); }
+    fn nameLength() -> usize { return self.name.len(); }
+    dtor() { live -= 1; }
+}
+
+fn make_counter() -> Counter? { return Counter { .n = 0 }; }
+fn make_owner() -> Owner? { return Owner::make(); }
+
+fn add_one(c: &Counter) { c.n += 1; }
+
+fn bump_through(c: &(Counter?)) {
+    if (!c) { return; }
+    c.bump();
+    c.bump();
+    c.n += 100;
+}
+
+fn main() -> i32 {
+    var bad: i32 = 0;
+
+    var c: Counter? = make_counter();
+    if (!c) { return 100; }
+    c.bump();
+    if (c.bump() != 2) { bad += 1; }
+    c.n += 10;                         /* a field written through the optional */
+    add_one(&c);                       /* a reference to the value inside */
+    if (c.n != 13) { bad += 1; }
+
+    {
+        var o: Owner? = make_owner();
+        if (!o) { return 101; }
+        o.bump();
+        o.bump();
+        o.rename("abc");
+        if (o.count() != 2 || o.nameLength() != 3) { bad += 1; }
+        if (live != 1) { bad += 1; }
+    }
+    if (live != 0) { bad += 1; }       /* dropped once, at the end of its block */
+
+    var r: Counter? = make_counter();
+    bump_through(&r);
+    if (!r) { return 102; }
+    if (r.n != 102) { bad += 1; }      /* the caller's optional changed */
+
+    var p: *Counter? = &c;             /* a nullable pointer: the optional is the pointer itself */
+    if (p) {
+        (*p).bump();
+        if (c.n != 14) { bad += 1; }
+    }
+    return bad;
+}

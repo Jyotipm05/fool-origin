@@ -1,12 +1,127 @@
-fn Channel<T>::create(capacity: usize) -> Channel<T> {
-    return Channel<T> { .capacity = capacity };
+#import @std:core;
+#import mutex;
+#import thread;
+
+impl Channel<T> {
+    static fn create(capacity: usize) -> Channel<T> {
+        var cap = capacity;
+        if cap == 0 { cap = 1; }
+        const state = Heap<ChannelBuffer<T>>::allocate(1);
+        @ptr_write(state, ChannelBuffer<T> {
+            .lock = RawLock { .state = Atomic<u32> { .value = 0 } }, .refs = Atomic<u32> { .value = 1 }, .items = Heap<T>::allocate(cap),
+            .capacity = cap, .head = 0, .count = 0, .closed = false, .readers = 0, .writers = 0,
+            .readable = Atomic<u32> { .value = 0 }, .writable = Atomic<u32> { .value = 0 } });
+        return Channel<T> { .state = state };
+    }
+
+    fn clone(this &const self) -> Channel<T> {
+        (*self.state).refs.fetchAdd(1, MemoryOrder::Relaxed);
+        return Channel<T> { .state = self.state };
+    }
+
+    fn send(this &const self, item: T) -> bool {
+        const s = self.state;
+        (*s).lock.lock();
+        while !(*s).closed && (*s).count == (*s).capacity {
+            // the counter is read under the lock: a receiver that frees room bumps it before we sleep, and the wait returns at once
+            const seq = (*s).writable.load(MemoryOrder::Relaxed);
+            (*s).writers = (*s).writers + 1;
+            (*s).lock.unlock();
+            waitOnAddress(&(*s).writable, seq);
+            (*s).lock.lock();
+            (*s).writers = (*s).writers - 1;
+        }
+        if (*s).closed {
+            (*s).lock.unlock();
+            return false;   // `item` is dropped here
+        }
+        @ptr_write((*s).items + ((*s).head + (*s).count) % (*s).capacity, item);
+        (*s).count = (*s).count + 1;
+        const wake = (*s).readers > 0;
+        if wake { (*s).readable.fetchAdd(1, MemoryOrder::Release); }
+        (*s).lock.unlock();
+        if wake { wakeAddress(&(*s).readable, 1); }
+        return true;
+    }
+
+    fn receive(this &const self) -> T? {
+        const s = self.state;
+        (*s).lock.lock();
+        while !(*s).closed && (*s).count == 0 {
+            const seq = (*s).readable.load(MemoryOrder::Relaxed);
+            (*s).readers = (*s).readers + 1;
+            (*s).lock.unlock();
+            waitOnAddress(&(*s).readable, seq);
+            (*s).lock.lock();
+            (*s).readers = (*s).readers - 1;
+        }
+        return take_locked(s);
+    }
+
+    fn tryReceive(this &const self) -> T? {
+        const s = self.state;
+        (*s).lock.lock();
+        return take_locked(s);
+    }
+
+    fn close(this &const self) {
+        const s = self.state;
+        (*s).lock.lock();
+        (*s).closed = true;
+        (*s).readable.fetchAdd(1, MemoryOrder::Release);
+        (*s).writable.fetchAdd(1, MemoryOrder::Release);
+        (*s).lock.unlock();
+        wakeAddress(&(*s).readable, -1);
+        wakeAddress(&(*s).writable, -1);
+    }
+
+    fn isClosed(this &const self) -> bool {
+        const s = self.state;
+        (*s).lock.lock();
+        const closed = (*s).closed;
+        (*s).lock.unlock();
+        return closed;
+    }
+
+    fn len(this &const self) -> usize {
+        const s = self.state;
+        (*s).lock.lock();
+        const count = (*s).count;
+        (*s).lock.unlock();
+        return count;
+    }
+
+    dtor() {
+        const s = self.state;
+        if (*s).refs.fetchSub(1, MemoryOrder::AcqRel) == 1 { ChannelBuffer<T>::free(s); }
+    }
 }
 
-fn Channel<T>::send(this &self, item: T) -> bool {
-    return true; // Simplified ring-buffer queue
-}
-
-fn Channel<T>::receive(this &self) -> T {
-    var item: T;
+// Under the lock, which it gives up: the oldest item (and room for a waiting sender), or null when the buffer is empty.
+fn take_locked<T>(s: *ChannelBuffer<T>) -> T? {
+    if (*s).count == 0 {
+        (*s).lock.unlock();
+        const none: T? = null;
+        return none;
+    }
+    const item = @ptr_read((*s).items + (*s).head);
+    (*s).head = ((*s).head + 1) % (*s).capacity;
+    (*s).count = (*s).count - 1;
+    const wake = (*s).writers > 0;
+    if wake { (*s).writable.fetchAdd(1, MemoryOrder::Release); }
+    (*s).lock.unlock();
+    if wake { wakeAddress(&(*s).writable, 1); }
     return item;
+}
+
+impl ChannelBuffer<T> {
+    static fn free(state: *ChannelBuffer<T>) {
+        var i: usize = 0;
+        while i < (*state).count {
+            @drop_in_place((*state).items + ((*state).head + i) % (*state).capacity);
+            i = i + 1;
+        }
+        Heap<T>::release((*state).items);
+        Heap<ChannelBuffer<T>>::release(state);
+    }
 }

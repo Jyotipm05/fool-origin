@@ -1,0 +1,84 @@
+#import allocator;
+#import hash;
+#import hashmap;
+#import init_list;
+#import interfaces;
+
+impl HashSet<T, H, A> {
+    ctor create() {
+        self.map = HashMap<T, SetMember, H, A>::create();
+    }
+
+    ctor withCapacity(capacity: usize) {
+        self.map = HashMap<T, SetMember, H, A>::withCapacity(capacity);
+    }
+
+    ctor withAllocator(alloc: A) {
+        self.map = HashMap<T, SetMember, H, A>::withAllocator(alloc);
+    }
+
+    ctor withCapacityIn(capacity: usize, alloc: A) {
+        self.map = HashMap<T, SetMember, H, A>::withCapacityIn(capacity, alloc);
+    }
+
+    ctor ~From<InitList<T>>(items: InitList<T>) {
+        self.map = HashMap<T, SetMember, H, A>::withCapacity(items.len());
+        while (!items.isEmpty()) {
+            self.insert(items.take());
+        }
+    }
+
+    fn len() -> usize {
+        return self.map.len();
+    }
+
+    fn isEmpty() -> bool {
+        return self.map.isEmpty();
+    }
+
+    fn reserve(capacity: usize) {
+        self.map.reserve(capacity);
+    }
+
+    fn insert(value: T) -> bool {
+        return self.map.insert(value, SetMember {});   /* one lookup; when the value is there it stays and this one is dropped */
+    }
+
+    fn contains(value: &const T) -> bool {
+        return self.map.containsKey(value);
+    }
+
+    fn remove(value: &const T) -> bool {
+        return self.map.remove(value);
+    }
+
+    fn clear() {
+        self.map.clear();
+    }
+
+    fn isSubsetOf(other: &const HashSet<T, H, A>) -> bool {
+        if (self.len() > other.len()) {
+            return false;
+        }
+        for (&const value in self) {
+            if (!other.contains(value)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    fn iter() -> SetIter<T, H, A> {
+        return SetIter<T, H, A> { .inner = ConstMapIter<T, SetMember, H, A>::over(&self.map) };
+    }
+}
+
+impl SetIter<T, H, A> {
+    fn hasNext() -> bool {
+        return self.inner.hasNext();
+    }
+
+    fn next() -> &const T {
+        return self.inner.next().key();
+    }
+}

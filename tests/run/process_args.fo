@@ -1,0 +1,38 @@
+/*
+   Run test: command-line arguments. The program starts itself with arguments that need quoting on Windows (blanks, quotes,
+   backslashes before quotes and at the end, an empty one, UTF-8) and the child checks that each one arrives unchanged through
+   `Process::argsCount`, `getArg` and `args`. The child's exit code is the number of mistakes it found; the parent returns the
+   number of its own plus the child's.
+*/
+// expect-exit: 0
+
+#import @std:core;
+#import @std:sys:process;
+
+fn expected() -> Vec<StringView> {
+    return { "child-args", "plain", "two words", "", "quote\"inside", "back\\slash", "trail\\", "\\\"both\\\\\"", "tab\there",
+             "end with space ", "\u{e9}t\u{e9} \u{1F600}", "--flag=a b" };
+}
+
+fn child() -> i32 {
+    var bad: i32 = 0;
+    const want = expected();
+    if (Process::argsCount() != want.len() + 1) { return 100 + Process::argsCount() as i32; }
+    for (i in 0..want.len()) {
+        if (!Process::getArg(i + 1).equals(want[i])) { bad += 1; }
+    }
+    const all = Process::args();
+    if (all.len() != want.len() + 1 || !all[1].equals("child-args")) { bad += 1; }
+    if (!Process::getArg(99).equals("")) { bad += 1; }   /* past the end */
+    return bad;
+}
+
+fn main() -> i32 {
+    if (Process::argsCount() > 1 && Process::getArg(1).equals("child-args")) { return child(); }
+    var bad: i32 = 0;
+    if (Process::argsCount() != 1 || Process::getArg(0).length == 0) { bad += 1; }
+    if (Process::id() == 0) { bad += 1; }
+    const code: i32? = Process::run(Process::getArg(0), expected());
+    if (!code) { return 50; }
+    return bad + code;
+}

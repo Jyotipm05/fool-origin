@@ -1,6 +1,6 @@
 @target(os = "windows")
-@extern("C", link_name = "CreateFileA")
-pub fn CreateFileA(name: *const char8, acc: u32, share: u32, sec:*void, disp: u32, flags: u32, templ: *void) ->*void;
+@extern("C", link_name = "CreateFileW")   // UTF-16 names (io:sys:wide converts UTF-8); never the A forms, which use the ANSI code page
+pub fn CreateFileW(name: *const u16, acc: u32, share: u32, sec:*void, disp: u32, flags: u32, templ: *void) ->*void;
 
 @target(os = "windows")
 @extern("C", link_name = "ReadFile")
@@ -19,5 +19,5 @@ pub fn CloseHandle(h: *void) -> i32;
 pub fn GetStdHandle(nStdHandle: u32) -> *void;
 
 @target(os = "windows")
-@extern("C", link_name = "DeleteFileA")
-pub fn DeleteFileA(name: *const char8) -> i32;
+@extern("C", link_name = "DeleteFileW")
+pub fn DeleteFileW(name: *const u16) -> i32;

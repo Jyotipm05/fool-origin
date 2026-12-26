@@ -1,0 +1,165 @@
+/*
+   Run test: sorting (`sort` module). `Vec` and `Span` sort in place, by the natural order or by a function; `stableSort` keeps equal
+   elements in their order; binary searches find elements in a sorted vector. Elements that own memory (`String`) move during the
+   sort and are each dropped once.
+*/
+// expect-exit: 0
+
+#import @std:core;
+
+/* a small generator of pseudo-random numbers, so the test does the same every time */
+var seed: u64 = 12345;
+
+fn rand() -> u64 {
+    seed = seed * 6364136223846793005 + 1442695040888963407;
+    return seed >> 33;
+}
+
+fn sortedAsc(v: &const Vec<i64>) -> bool {
+    var i: usize = 1;
+    while (i < v.len()) {
+        if (v[i] < v[i - 1]) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn sum(v: &const Vec<i64>) -> i64 {
+    var total: i64 = 0;
+    for (x in v) { total = total + x; }
+    return total;
+}
+
+fn greater(a: &const i64, b: &const i64) -> bool {
+    return *a > *b;
+}
+
+struct Item {
+    key: i32;
+    order: i32;
+}
+
+fn byKey(a: &const Item, b: &const Item) -> bool {
+    return a.key < b.key;
+}
+
+/* a class with its own order */
+class Version {
+    pub major: i32;
+    pub minor: i32;
+
+    pub fn compare(this &const self, other: &const Version) -> i32 {
+        if (self.major != other.major) { return self.major - other.major; }
+        return self.minor - other.minor;
+    }
+}
+
+fn check(n: usize, kind: i32) -> bool {
+    var v = Vec<i64>::create();
+    var i: usize = 0;
+    while (i < n) {
+        var x: i64 = 0;
+        if (kind == 0) { x = (rand() % 1000000) as i64; }          /* random */
+        else if (kind == 1) { x = i as i64; }                      /* sorted */
+        else if (kind == 2) { x = (n - i) as i64; }                /* reversed */
+        else if (kind == 3) { x = (rand() % 4) as i64; }           /* few distinct keys */
+        else if (kind == 4) { x = 7; }                             /* all equal */
+        else if (kind == 5) { x = ((i % 100) as i64); }            /* saw */
+        else { x = (i as i64) ^ 1; }                               /* nearly sorted */
+        v.push(x);
+        i = i + 1;
+    }
+    var before = sum(&v);
+    var w = Vec<i64>::create();
+    for (x in v) { w.push(x); }
+    v.sort();
+    if (!sortedAsc(&v) || sum(&v) != before || !v.isSorted()) { return false; }
+    w.stableSort();
+    if (!sortedAsc(&w) || sum(&w) != before) { return false; }
+    i = 0;
+    while (i < n) {
+        if (v[i] != w[i]) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn main() -> i32 {
+    var sizes = Vec<usize> { 0, 1, 2, 3, 10, 21, 50, 129, 1000, 5000 };
+    for (n in sizes) {
+        var kind: i32 = 0;
+        while (kind < 7) {
+            if (!check(n, kind)) { return 1 + kind; }
+            kind = kind + 1;
+        }
+    }
+
+    /* by a function: largest first */
+    var d = Vec<i64> { 3, 9, 1, 7, 5 };
+    d.sortBy(greater);
+    if (d[0] != 9 || d[4] != 1) { return 10; }
+    d.sortBy((a: &const i64, b: &const i64) -> bool { return *a < *b; });
+    if (d[0] != 1 || d[4] != 9) { return 11; }
+
+    /* stable: equal keys keep the order they came in */
+    var items = Vec<Item>::create();
+    var k: i32 = 0;
+    while (k < 300) {
+        items.push(Item { .key = ((k * 7) % 5) as i32, .order = k });
+        k = k + 1;
+    }
+    items.stableSortBy(byKey);
+    k = 1;
+    while (k < 300) {
+        const a = items[(k - 1) as usize];
+        const b = items[k as usize];
+        if (a.key > b.key || (a.key == b.key && a.order > b.order)) { return 12; }
+        k = k + 1;
+    }
+
+    /* strings: they move and are dropped once each */
+    var names = Vec<String>::create();
+    names.push(String::fromView("pear"));
+    names.push(String::fromView("apple"));
+    names.push(String::fromView("fig"));
+    names.push(String::fromView("banana"));
+    names.sort();
+    if (!names[0].equals("apple") || !names[1].equals("banana") || !names[2].equals("fig") || !names[3].equals("pear")) { return 13; }
+    names.reverse();
+    if (!names[0].equals("pear")) { return 14; }
+    names.stableSort();
+    if (!names[0].equals("apple") || !names[3].equals("pear")) { return 15; }
+
+    /* a class with `compare` */
+    var versions = Vec<Version> { Version { .major = 1, .minor = 10 }, Version { .major = 0, .minor = 9 }, Version { .major = 1, .minor = 2 } };
+    versions.sort();
+    if (versions[0].major != 0 || versions[1].minor != 2 || versions[2].minor != 10) { return 16; }
+
+    /* binary search */
+    var s = Vec<i32> { 1, 3, 3, 3, 8, 13 };
+    const three: i32 = 3;
+    const four: i32 = 4;
+    const zero: i32 = 0;
+    const big: i32 = 20;
+    if (s.lowerBound(&three) != 1 || s.upperBound(&three) != 4) { return 17; }
+    if (s.lowerBound(&four) != 4 || s.lowerBound(&zero) != 0 || s.lowerBound(&big) != 6) { return 18; }
+    var found = s.binarySearch(&three);
+    if (found == null) { return 19; }
+    if (s.binarySearch(&four) != null) { return 20; }
+
+    /* a span of part of a vector, and the reverse order */
+    var parts = Vec<i32> { 9, 5, 4, 3, 2, 1 };
+    var span = parts.asSpan().slice(1, 5);
+    span.sort();
+    if (parts[0] != 9 || parts[1] != 2 || parts[4] != 5 || parts[5] != 1) { return 21; }
+    var floats = Vec<f64> { 2.5, -1.0, 0.0, 10.25 };
+    floats.sort();
+    if (floats[0] != -1.0 || floats[3] != 10.25) { return 22; }
+    var chars = Vec<char8> { 'c', 'a', 'b' };
+    chars.sort();
+    if (chars[0] != 'a' || chars[2] != 'c') { return 23; }
+    var rev = ReverseOrder<i32> {};
+    sortWith(parts.asPtr(), parts.len(), &rev);
+    if (parts[0] != 9 || parts[5] != 1) { return 24; }
+    return 0;
+}

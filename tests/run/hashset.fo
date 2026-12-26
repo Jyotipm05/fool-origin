@@ -1,0 +1,44 @@
+/*
+   Run test: `HashSet<T>`, a set on top of `HashMap`. Values are inserted once, looked up, removed and walked; a set of `String`
+   drops what it owns, and a set of views can be built from a list.
+*/
+// expect-exit: 0
+
+#import @std:core;
+
+fn main() -> i32 {
+    var seen = HashSet<i32>::create();
+    if (!seen.insert(3) || !seen.insert(5) || seen.insert(3)) { return 1; }
+    if (seen.len() != 2 || !seen.contains(&3) || seen.contains(&4)) { return 2; }
+    var i: i32 = 0;
+    while (i < 1000) {
+        seen.insert(i * 2);
+        i = i + 1;
+    }
+    if (seen.len() != 1002) { return 3; }   /* 0, 2, ..., 1998 and the 3 and 5 from before */
+    if (!seen.remove(&5) || seen.remove(&5) || seen.len() != 1001) { return 4; }
+    var total: i64 = 0;
+    for (&const x in seen) {
+        total = total + (*x as i64);
+    }
+    if (total != 999 * 1000 + 3) { return 5; }
+
+    var words = HashSet<String>::create();
+    words.insert(String::fromView("let"));
+    words.insert(String::fromView("fn"));
+    words.insert(String::fromView("let"));
+    const probe = String::fromView("fn");
+    if (words.len() != 2 || !words.contains(&probe)) { return 6; }
+
+    var small: HashSet<i32> = { 1, 2, 3 };
+    var big: HashSet<i32> = { 3, 2, 1, 0 };
+    if (!small.isSubsetOf(&big) || big.isSubsetOf(&small)) { return 7; }
+    small.clear();
+    if (!small.isEmpty() || !small.isSubsetOf(&big)) { return 8; }
+
+    var keywords = HashSet<StringView> { "if", "else", "while" };
+    const word: StringView = "while";
+    const other: StringView = "for";
+    if (!keywords.contains(&word) || keywords.contains(&other)) { return 9; }
+    return 0;
+}

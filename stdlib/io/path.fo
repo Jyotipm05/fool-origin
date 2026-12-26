@@ -1,0 +1,83 @@
+#import @std:core;
+#import error;
+
+/*
+   A file system path, borrowed: a `StringView` with path operations. Nothing here touches the disk except `absolute`. On Windows
+   both `/` and `\` separate the parts, and a path may start with a drive (`C:`) or a share (`\\server\share`); elsewhere only `/`
+   does. The parts that are asked for (`parent`, `fileName`, `stem`, `extension`) are views into the same text, and an absent part
+   is the empty view: `Path::of("a.txt").parent()` is `""`, so is `Path::of("/").fileName()`. What makes a new path (`join`,
+   `withExtension`, `normalize`) returns a `PathBuf`.
+*/
+pub class Path {
+    text: StringView;
+
+    pub static fn of(text: StringView) -> Path;
+    /// The separator this system writes: `\` on Windows, `/` elsewhere.
+    pub static fn separator() -> char8;
+    /// Whether `c` separates parts here (`/`, and `\` on Windows).
+    pub static fn isSeparator(c: char8) -> bool;
+    pub fn asView(this &const self) -> StringView;
+    pub fn isEmpty(this &const self) -> bool;
+    /// Starts at the root of a file system: `/x`; on Windows `C:\x` or `\\server\share\x` (not `\x` or `C:x`, which depend on the current drive or folder).
+    pub fn isAbsolute(this &const self) -> bool;
+    /// The path without its last part (and the separators before it): `a/b/c` -> `a/b`, `/a` -> `/`, `a` -> `""`, `/` -> `""`.
+    pub fn parent(this &const self) -> Path;
+    /// The last part, separators at the end left out: `a/b.txt` -> `b.txt`, `a/b/` -> `b`; `""` for a root or when the last part is `..`.
+    pub fn fileName(this &const self) -> StringView;
+    /// The file name without its extension: `b.tar.gz` -> `b.tar`, `.hidden` -> `.hidden`.
+    pub fn stem(this &const self) -> StringView;
+    /// What follows the last dot of the file name, without the dot: `b.tar.gz` -> `gz`; `""` for `b` and `.hidden`.
+    pub fn extension(this &const self) -> StringView;
+    /// This path, then `other` (a separator between them when needed); an absolute `other` replaces it.
+    pub fn join(this &const self, other: StringView) -> PathBuf;
+    /// The file name's extension replaced by `ext` (given without a dot); an empty `ext` removes it.
+    pub fn withExtension(this &const self, ext: StringView) -> PathBuf;
+    pub fn withoutExtension(this &const self) -> PathBuf;
+    /// `.` parts dropped, `..` taken back against the part before it, separators made single and the system's own: `a/./b/../c/` -> `a/c`.
+    /// A `..` at the start of a relative path stays; one above a root is dropped. An empty result is `.`. The disk is not asked
+    /// (a link is not followed), so `a/link/..` gives `a`.
+    pub fn normalize(this &const self) -> PathBuf;
+    /// The path made absolute against the current folder and normalized (on Windows `GetFullPathNameW`).
+    pub fn absolute(this &const self) -> PathBuf!IoError;
+    pub fn toPathBuf(this &const self) -> PathBuf;
+    pub fn operator==(this &const self, other: StringView) -> bool;
+}
+
+/*
+   A path that owns its text: what `Path` operations build, and what `push` and `pop` change in place. `asPath()` lends the
+   operations of `Path`; `PathBuf::current()` is the current folder of the process.
+*/
+pub class PathBuf {
+    text: String;
+
+    pub ctor create(this &out self);
+    pub ctor fromView(this &out self, view: StringView);
+    pub ctor ~From<StringView>(this &out self, view: StringView);
+    /// The current folder of the process.
+    pub static fn current() -> PathBuf!IoError;
+    /// Makes `path` the current folder of the process.
+    pub static fn setCurrent(path: StringView) -> void!IoError;
+    pub fn asView(this &const self) -> StringView;
+    pub fn asPath(this &const self) -> Path;
+    pub fn len(this &const self) -> usize;
+    pub fn isEmpty(this &const self) -> bool;
+    /// Adds `part` at the end, as `Path::join` does (an absolute `part` replaces the whole path).
+    pub fn push(this &self, part: StringView) -> &PathBuf;
+    /// Removes the last part (`Path::parent`); false when there was none.
+    pub fn pop(this &self) -> bool;
+    pub fn setExtension(this &self, ext: StringView);
+    pub fn join(this &const self, other: StringView) -> PathBuf;
+    pub fn toString(this &const self) -> String;
+    pub fn operator==(this &const self, other: StringView) -> bool;
+    pub fn operator!=(this &const self, other: StringView) -> bool;
+}
+
+/* How long the start of `text` is that names a drive or a share on Windows (`C:`, `\\server\share`); 0 elsewhere. */
+mod fn path_prefix_len(text: StringView) -> usize;
+/* The current folder, and `GetFullPathNameW` / the POSIX equivalent: in path@<platform>.fl. */
+fn sys_current_dir() -> PathBuf!IoError;
+fn sys_set_current_dir(path: StringView) -> void!IoError;
+fn sys_absolute(path: StringView) -> PathBuf!IoError;
+
+/// Whether `\` separates parts and drives and shares start paths (Windows); defined in path@<platform>.fl.
+fn windows_paths() -> bool;

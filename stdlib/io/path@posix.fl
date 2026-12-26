@@ -1,0 +1,44 @@
+#import @std:core;
+#import error;
+
+fn windows_paths() -> bool { return false; }
+
+@target(os = "posix")
+@extern("C", link_name = "getcwd")
+fn c_getcwd(buffer: *u8, size: usize) -> *u8;
+
+@target(os = "posix")
+@extern("C", link_name = "chdir")
+fn c_chdir(path: *const char8) -> i32;
+
+fn sys_current_dir() -> PathBuf!IoError {
+    var size: usize = 512;
+    var buffer: Vec<u8> = Vec<u8>::create();
+    while true {
+        buffer.resize(size, 0);
+        const got = c_getcwd(buffer.asPtr(), size);
+        if got as usize != 0 {
+            var n: usize = 0;
+            while buffer[n] != 0 { n = n + 1; }
+            return Result::Ok(PathBuf::fromView(StringView::fromRaw(@reinterpret_cast<*const char8>(buffer.asPtr()), n)));
+        }
+        const error = IoError::last();
+        if error.code != 34 { return Result::Err(error); }   // ERANGE (34 everywhere): the buffer is too small
+        size = size * 2;
+    }
+    return Result::Err(IoError::of(IoErrorKind::Other));
+}
+
+fn sys_set_current_dir(path: StringView) -> void!IoError {
+    var native: String = String::fromView(path);
+    if c_chdir(native.asCStr()) != 0 { return Result::Err(IoError::last()); }
+    return Result::Ok();
+}
+
+fn sys_absolute(path: StringView) -> PathBuf!IoError {
+    if path.length == 0 { return Result::Err(IoError::of(IoErrorKind::InvalidInput)); }
+    if Path::of(path).isAbsolute() { return Result::Ok(Path::of(path).normalize()); }
+    var cwd = try sys_current_dir();
+    cwd.push(path);
+    return Result::Ok(cwd.asPath().normalize());
+}

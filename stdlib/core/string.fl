@@ -4,6 +4,7 @@
 #import memory;
 #import panic;
 #import string_view;
+#import vec;
 
 impl String<A> {
     ctor create() {
@@ -180,5 +181,158 @@ impl String<A> {
 
     fn sameKey(this &const self, other: &const String<A>) -> bool {
         return self.equals(other.asView());
+    }
+}
+
+impl String<A> {
+    ctor join(parts: &const Vec<StringView>, separator: StringView) {
+        self = String<A>::create();
+        var total: usize = 0;
+        for (const part in parts) {
+            total = total + part.length;
+        }
+        if (parts.len() > 1) {
+            total = total + separator.length * (parts.len() - 1);
+        }
+        self.reserve(total);
+        var first: bool = true;
+        for (const part in parts) {
+            if (!first) {
+                self.append(separator);
+            }
+            self.append(part);
+            first = false;
+        }
+    }
+
+    fn appendChar(rune: char) -> &String<A> {
+        const c: u32 = rune as u32;
+        if (c < 0x80) {
+            return self.push(c as char8);
+        }
+        if (c < 0x800) {
+            self.push((0xC0 | (c >> 6)) as char8);
+        } else if (c < 0x10000) {
+            if (c >= 0xD800 && c <= 0xDFFF) {
+                Panic::abort("String::appendChar: a surrogate is not a character");
+            }
+            self.push((0xE0 | (c >> 12)) as char8);
+            self.push((0x80 | ((c >> 6) & 0x3F)) as char8);
+        } else {
+            if (c > 0x10FFFF) {
+                Panic::abort("String::appendChar: the value is past U+10FFFF");
+            }
+            self.push((0xF0 | (c >> 18)) as char8);
+            self.push((0x80 | ((c >> 12) & 0x3F)) as char8);
+            self.push((0x80 | ((c >> 6) & 0x3F)) as char8);
+        }
+        return self.push((0x80 | (c & 0x3F)) as char8);
+    }
+
+    fn appendRepeated(unit: char8, count: usize) -> &String<A> {
+        var needed: usize = self.length + count;
+        if (needed < self.length) {
+            Panic::abort("String::appendRepeated: the length overflows");
+        }
+        if (needed > self.capacity) {
+            var grown: usize = self.capacity * 2;
+            if (grown < needed) { grown = needed; }
+            if (grown < 16) { grown = 16; }
+            self.reserve(grown);
+        }
+        var i: usize = self.length;
+        while (i < needed) {
+            self.data[i] = unit;
+            i = i + 1;
+        }
+        self.length = needed;
+        return self;
+    }
+
+    fn insertRepeated(at: usize, unit: char8, count: usize) {
+        if (at > self.length) {
+            Panic::abort("String::insertRepeated: the offset is past the end");
+        }
+        const old_length: usize = self.length;
+        self.appendRepeated(unit, count);
+        var k: usize = old_length;
+        while (k > at) {   /* move the tail up, from the back */
+            k = k - 1;
+            self.data[k + count] = self.data[k];
+        }
+        var i: usize = at;
+        while (i < at + count) {
+            self.data[i] = unit;
+            i = i + 1;
+        }
+    }
+
+    fn compare(other: &const String<A>) -> i32 {
+        const mine = self.asView();
+        const theirs = other.asView();
+        return mine.compare(&theirs);
+    }
+
+    fn replace(from: StringView, to: StringView) -> usize {
+        if (from.length == 0 || from.length > self.length) {
+            return 0;
+        }
+        /* in place, in one buffer: when the text grows it first moves to the end of the larger buffer, so the pass that writes the
+           new text from the front never overtakes what it still has to read */
+        var count: usize = 0;
+        var probe: usize? = self.asView().findFrom(from, 0);
+        if (probe == null) {
+            return 0;
+        }
+        var shift: usize = 0;
+        if (to.length > from.length) {
+            while (probe != null) {
+                const found: usize = probe;
+                count = count + 1;
+                probe = self.asView().findFrom(from, found + from.length);
+            }
+            shift = count * (to.length - from.length);
+            const grown: usize = self.length + shift;   /* read before `self` is borrowed for the call */
+            self.reserve(grown);
+            var k: usize = self.length;
+            while (k > 0) {
+                k = k - 1;
+                self.data[k + shift] = self.data[k];
+            }
+            count = 0;
+        }
+        const old_length: usize = self.length;
+        const text = StringView::fromRaw(self.data + shift, old_length);   /* the old text, where it is now */
+        var read: usize = 0;
+        var write: usize = 0;
+        var next: usize? = text.findFrom(from, 0);
+        while (next != null) {
+            const found: usize = next;
+            while (read < found) {
+                self.data[write] = self.data[shift + read];
+                write = write + 1;
+                read = read + 1;
+            }
+            for (var i: usize = 0; i < to.length; i = i + 1) {
+                self.data[write + i] = to.bytes[i];
+            }
+            write = write + to.length;
+            read = read + from.length;
+            count = count + 1;
+            next = text.findFrom(from, read);
+        }
+        while (read < old_length) {
+            self.data[write] = self.data[shift + read];
+            write = write + 1;
+            read = read + 1;
+        }
+        self.length = write;
+        return count;
+    }
+
+    fn truncate(length: usize) {
+        if (length < self.length) {
+            self.length = length;
+        }
     }
 }
