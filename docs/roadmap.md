@@ -506,6 +506,15 @@ follow later, since the self-hosted compiler is built on enums and `match`, not 
   `tests/negative/spawn_blocking`), the Linux reactor (epoll, file I/O through an io_uring, submissions sent once per wait) and
   the kqueue one, each with a wake-up for finished jobs, and `await join(...)` destructured into typed names
   (`tests/run/async_join_bindings`). Linux is tested under WSL; macOS is checked in CI. Next: sockets and the thread pool.
+- **Build speed** (2026-12-26, after an outside benchmark on a generated 40-module program): `--release` compiles each module in
+  its own clang run, `-j` at a time, like a debug build (it used to run one clang over all modules in turn, which never inlined
+  across them either); the object cache works for release builds too, in `obj/debug`, `obj/release` and `obj/lto` with the flags
+  in the key; `--lto` adds ThinLTO (inlining across modules at link time, with lld). The front end answers "which `fool.toml`
+  and package does this folder belong to" once per folder instead of several times per file (each answer walked up to the root
+  of the drive). On the benchmark (12 cores, Windows): check 1.92 s to 0.77 s, `--release` 15.1 s to 4.4 s (10.3 s with `-j 2`),
+  a warm release cache 1.7 s. Next: skip unchanged modules in the front end (each module records which generic and async
+  bodies of other modules were compiled into it), leaner IR (scalars in registers rather than stack slots), the cache on by
+  default, and inlining across modules in Fool itself.
 - **P2** HIR for reflection intrinsics, and generic functions used as values.
 - **P2** Dynamic linking: `--shared`, `[link] kind = "shared"`, `@export` with a C ABI, loading libraries at run time.
 - **P3** Hot reloading on top of dynamic linking.

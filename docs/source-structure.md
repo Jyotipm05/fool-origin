@@ -44,7 +44,7 @@ src/
 ├── Driver/
 │   ├── Options.ixx / .cpp    module fool.driver.options: Options, parse_options, --help, host_target, parse_target
 │   ├── Check.ixx / .cpp      module fool.driver.check: check_module_group, check_single_file, the dumps, HIR/MIR/LLVM per module
-│   ├── Build.ixx / .cpp      module fool.driver.build: [build.steps], reachability from main, clang (parallel debug objects, --release), link
+│   ├── Build.ixx / .cpp      module fool.driver.build: [build.steps], reachability from main, clang (one parallel run per module in every mode, the object cache per mode, --lto), link
 │   └── Expect.ixx / .cpp     module fool.driver.expect: `// expect-error:` / `// expect-warning:` test mode
 ├── Common/
 │   ├── Common.ixx            module fool.common: SourceLocation/Span, FileRole, Arena, StringInterner/SymbolID
