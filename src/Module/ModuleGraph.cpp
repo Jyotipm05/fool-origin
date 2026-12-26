@@ -289,6 +289,14 @@ bool ModuleGraphPass1::has_main_unit(const std::filesystem::path& part_file, con
 }
 
 std::filesystem::path ModuleGraphPass1::find_manifest_dir(const std::filesystem::path& start) const {
+    // every file of a folder asks the same question, and each answer costs a file-system query per folder up to the root:
+    // answered once per folder (as written: the answer is written the same way)
+    const std::string key = start.generic_string();
+    if (const auto known = m_manifest_dirs.find(key); known != m_manifest_dirs.end()) return known->second;
+    return m_manifest_dirs.emplace(key, find_manifest_dir_uncached(start)).first->second;
+}
+
+std::filesystem::path ModuleGraphPass1::find_manifest_dir_uncached(const std::filesystem::path& start) const {
     namespace fs = std::filesystem;
     std::error_code ec;
     auto trimmed = [](fs::path p) {
@@ -360,6 +368,13 @@ std::optional<std::filesystem::path> inside(const std::filesystem::path& dir, co
 } // namespace
 
 ModulePackage ModuleGraphPass1::package_of(const std::filesystem::path& file) const {
+    // the same for every file of a folder
+    const std::string key = file.parent_path().generic_string();
+    if (const auto known = m_folder_packages.find(key); known != m_folder_packages.end()) return known->second;
+    return m_folder_packages.emplace(key, package_of_uncached(file)).first->second;
+}
+
+ModulePackage ModuleGraphPass1::package_of_uncached(const std::filesystem::path& file) const {
     namespace fs = std::filesystem;
     const fs::path dir = absolute_normal(file).parent_path();
     std::error_code ec;

@@ -61,7 +61,8 @@ struct Options {
     bool m_dump_mir{false};
     bool m_emit_llvm{false};               ///< --emit-llvm: print the LLVM IR
     bool m_build{false};                   ///< --build: write the IR, let clang produce the executable
-    bool m_release{false};                 ///< --release: one optimizing clang run over all modules (-O1); else debug: -O0, one parallel clang run per module
+    bool m_release{false};                 ///< --release: -O1; else debug: -O0 (either way one clang run per module, in parallel)
+    bool m_lto{false};                     ///< --lto: --release with ThinLTO (inlining across modules at link time; needs lld)
     bool m_keep_ll{false};                 ///< --keep-ll: keep `<output>.ll` after a build
     bool m_no_steps{false};                ///< --no-build-steps: do not run the `[build.steps]` of fool.toml before a build
     bool m_allow_all_steps{false};         ///< --allow-build-steps: run the steps of the project and of every package

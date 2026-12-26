@@ -138,21 +138,58 @@ std::optional<int> run_command(const std::vector<std::string>& arguments, std::s
 #endif
 }
 
+/// Whether lld, which ThinLTO links with, is beside `clang` or on the PATH.
+bool has_lld(const std::string& clang) {
+#ifdef _WIN32
+    const char* const names[] = {"lld-link.exe", "ld.lld.exe"};
+    const char separator = ';';
+#else
+    const char* const names[] = {"ld.lld", "lld"};
+    const char separator = ':';
+#endif
+    std::vector<fs::path> folders;
+    if (const fs::path given(clang); given.has_parent_path()) folders.push_back(given.parent_path());
+    std::string path;
+#ifdef _MSC_VER
+    char* env = nullptr;
+    size_t env_size = 0;
+    if (_dupenv_s(&env, &env_size, "PATH") == 0 && env != nullptr) path = env;
+    std::free(env);
+#else
+    if (const char* env = std::getenv("PATH"); env != nullptr) path = env;
+#endif
+    for (size_t start = 0; start <= path.size();) {
+        const size_t end = std::min(path.find(separator, start), path.size());
+        if (end > start) folders.emplace_back(path.substr(start, end - start));
+        start = end + 1;
+    }
+    std::error_code ignored;
+    for (const fs::path& folder : folders) {
+        for (const char* name : names) {
+            if (fs::exists(folder / name, ignored)) return true;
+        }
+    }
+    return false;
+}
+
 /// 64-bit FNV-1a, for the names of cached objects.
 std::uint64_t fnv1a(std::string_view text, std::uint64_t hash = 14695981039346656037ull) {
     for (const char c : text) hash = (hash ^ static_cast<unsigned char>(c)) * 1099511628211ull;
     return hash;
 }
 
-/// Debug build: every module's IR becomes an object file with `clang -O0 -c`, the modules at the same time (at most `jobs` of them),
-/// then the objects are linked. With the disk cache on (`--cache`), an object is kept under the hash of its IR, so a module whose IR
-/// did not change is not compiled again. Returns the objects, or an empty list after reporting the failure.
-std::vector<fs::path> compile_modules_debug(const Options& options, const std::string& clang, const std::vector<ModuleIR>& modules,
-                                            const std::vector<fs::path>& ll_paths, std::vector<fs::path>& temporary,
-                                            fool::DiagnosticEngine& diag) {
+/// Every module's IR becomes an object file with `clang <flags> -c`, the modules at the same time (at most `jobs` of them); the
+/// objects are linked afterwards. With the disk cache on (`--cache`), an object is kept under the hash of its IR and the flags, in a
+/// folder of its mode (obj/debug, obj/release, obj/lto), so a module whose IR did not change is not compiled again. Returns the
+/// objects, or an empty list after reporting the failure.
+std::vector<fs::path> compile_modules(const Options& options, const std::string& clang, const std::vector<std::string>& flags,
+                                      std::string_view mode, const std::vector<ModuleIR>& modules, const std::vector<fs::path>& ll_paths,
+                                      std::vector<fs::path>& temporary, fool::DiagnosticEngine& diag) {
+    std::string flag_text;
+    for (const std::string& flag : flags) flag_text += flag + " ";
     fs::path object_dir;
     if (options.m_cache->uses_disk()) {
-        object_dir = options.m_cache->directory() / "obj";
+        object_dir = options.m_cache->directory() / "obj" / mode;
         std::error_code ignored;
         fs::create_directories(object_dir, ignored);
         if (ignored) object_dir.clear();
@@ -161,7 +198,7 @@ std::vector<fs::path> compile_modules_debug(const Options& options, const std::s
     std::vector<bool> cached(modules.size(), false);
     for (size_t i = 0; i < modules.size(); ++i) {
         if (!object_dir.empty()) {
-            const std::uint64_t key = fnv1a(modules[i].m_result.m_ir, fnv1a(clang));
+            const std::uint64_t key = fnv1a(modules[i].m_result.m_ir, fnv1a(flag_text, fnv1a(clang)));
             objects[i] = object_dir / std::format("{:016x}.o", key);
             std::error_code ignored;
             if (fs::exists(objects[i], ignored)) {
@@ -183,7 +220,9 @@ std::vector<fs::path> compile_modules_debug(const Options& options, const std::s
             if (cached[i]) continue;
             // Written under a temporary name and renamed, so that a build that is killed never leaves a half object in the cache.
             const fs::path partial = fs::path(objects[i]).concat(".part" + std::to_string(i));
-            const std::vector<std::string> arguments{clang, "-O0", "-Wno-override-module", "-c", "-x", "ir", ll_paths[i].string(), "-o", partial.string()};
+            std::vector<std::string> arguments{clang};
+            arguments.insert(arguments.end(), flags.begin(), flags.end());
+            arguments.insert(arguments.end(), {"-Wno-override-module", "-c", "-x", "ir", ll_paths[i].string(), "-o", partial.string()});
             std::string error;
             const std::optional<int> status = run_command(arguments, error);
             std::error_code ignored;
@@ -307,7 +346,7 @@ bool build_program(const Options& options, const fs::path& source, const std::ve
             return false;
         }
     }
-    std::vector<fs::path> temporary;   // the debug build's uncached objects
+    std::vector<fs::path> temporary;   // the objects of modules not kept in the cache
     auto clean_up = [&] {
         std::error_code ignored;
         for (const fs::path& file : temporary) fs::remove(file, ignored);
@@ -315,18 +354,25 @@ bool build_program(const Options& options, const fs::path& source, const std::ve
             for (const fs::path& ll_path : ll_paths) fs::remove(ll_path, ignored);
         }
     };
-    std::vector<std::string> arguments{clang, options.m_release ? "-O1" : "-O0", "-Wno-override-module"};
-    if (options.m_release) {
-        // One clang run over every module's IR: whole-program optimization, the modules compiled one after the other.
-        for (const fs::path& ll_path : ll_paths) arguments.insert(arguments.end(), {"-x", "ir", ll_path.string()});
-    } else {
-        const std::vector<fs::path> objects = compile_modules_debug(options, clang, modules, ll_paths, temporary, diag);
-        if (objects.empty()) {
+    // Each module on its own (a clang run of one module's IR does not inline across modules either: that is what --lto adds).
+    std::vector<std::string> flags{options.m_release ? "-O1" : "-O0"};
+    if (options.m_lto) {
+        if (!has_lld(clang)) {
+            diag.error(fool::SourceSpan{}, "cannot build: --lto needs the lld linker (ld.lld, or lld-link on Windows) beside clang or on the PATH");
             clean_up();
             return false;
         }
-        for (const fs::path& object : objects) arguments.push_back(object.string());
+        flags.push_back("-flto=thin");   // the objects are LLVM bitcode, optimized together by the linker
     }
+    const std::vector<fs::path> objects =
+        compile_modules(options, clang, flags, options.m_lto ? "lto" : options.m_release ? "release" : "debug", modules, ll_paths, temporary, diag);
+    if (objects.empty()) {
+        clean_up();
+        return false;
+    }
+    std::vector<std::string> arguments{clang, flags.front()};
+    if (options.m_lto) arguments.insert(arguments.end(), {"-flto=thin", "-fuse-ld=lld"});
+    for (const fs::path& object : objects) arguments.push_back(object.string());
     if (!link.m_c_sources.empty() || !link.m_objects.empty()) arguments.insert(arguments.end(), {"-x", "none"});   // the files below are typed by their extension
     arguments.insert(arguments.end(), link.m_c_sources.begin(), link.m_c_sources.end());
     arguments.insert(arguments.end(), link.m_objects.begin(), link.m_objects.end());
