@@ -1,4 +1,5 @@
 #import allocator;
+#import float_text;
 #import interfaces;
 #import panic;
 #import string;
@@ -152,26 +153,15 @@ fn digitUnit(digit: u64, upper: bool) -> char8 {
 
 /* Exactly `count` decimal digits of `value` (leading zeros included). */
 fn emitDigits<A: Allocator>(out: &String<A>, value: u64, count: i32) {
-    var div: u64 = 1;
-    var i: i32 = 1;
-    while (i < count) {
-        div = div * 10;
-        i = i + 1;
+    const own = digitCount(value);
+    if (count > own) {
+        out.appendRepeated('0', (count - own) as usize);
     }
-    while (div != 0) {
-        out.push((48 + (value / div) % 10) as char8);
-        div = div / 10;
-    }
+    out.appendU64(value);
 }
 
 fn digitCount(value: u64) -> i32 {
-    var count: i32 = 1;
-    var rest: u64 = value / 10;
-    while (rest != 0) {
-        count = count + 1;
-        rest = rest / 10;
-    }
-    return count;
+    return string::decimalDigits(value);
 }
 
 fn pow10u(n: i32) -> u64 {
@@ -182,98 +172,6 @@ fn pow10u(n: i32) -> u64 {
         i = i + 1;
     }
     return p;
-}
-
-/* `v * 10^k`. Exact (one rounding) when |k| <= 22; beyond that, in steps of 10^22 (10000000000000000000000.0). */
-fn scale10(v: f64, k: i32) -> f64 {
-    var x: f64 = v;
-    var e: i32 = k;
-    while (e > 22) {
-        x = x * 10000000000000000000000.0;
-        e = e - 22;
-    }
-    while (e < -22) {
-        x = x / 10000000000000000000000.0;
-        e = e + 22;
-    }
-    var a: i32 = e;
-    if (a < 0) { a = 0 - a; }
-    /* 10^a by squaring: 10, 10^2, 10^4, 10^8, 10^16 are exact, and so is every product of them up to 10^22 */
-    var p: f64 = 1.0;
-    var square: f64 = 10.0;
-    while (a != 0) {
-        if ((a & 1) != 0) {
-            p = p * square;
-        }
-        square = square * square;
-        a = a >> 1;
-    }
-    if (e >= 0) {
-        return x * p;
-    }
-    return x / p;
-}
-
-fn roundU64(x: f64) -> u64 {
-    var m: u64 = x as u64;
-    if (x - (m as f64) >= 0.5) {
-        m = m + 1;
-    }
-    return m;
-}
-
-/* The fewest significant digits (at most 17) that read back as `v` (finite, > 0): `v` is `digits * 10^(exponent - count + 1)`. */
-fn shortestDigits(v: f64, digits: &u64, count: &i32, exponent: &i32) {
-    var e: i32 = 0;
-    var w: f64 = v;
-    while (w >= 10000000000000000.0) { w = w / 10000000000000000.0; e = e + 16; }
-    while (w >= 10.0) { w = w / 10.0; e = e + 1; }
-    while (w < 0.0000000000000001) { w = w * 10000000000000000.0; e = e - 16; }
-    while (w < 1.0) { w = w * 10.0; e = e - 1; }
-    /* the estimate can be one off: settle it with 17 digits */
-    const m17 = roundU64(scale10(v, 16 - e));
-    if (m17 >= 100000000000000000) {
-        e = e + 1;
-    } else if (m17 < 10000000000000000) {
-        e = e - 1;
-    }
-    /* a binary search for the fewest digits: if `n` digits read back as `v`, so do `n + 1` */
-    var low: i32 = 1;
-    var high: i32 = 17;
-    while (low < high) {
-        const mid = (low + high) / 2;
-        var m: u64 = 0;
-        var ee: i32 = 0;
-        roundTo(v, mid, e, &m, &ee);
-        if (scale10(m as f64, ee - mid + 1) == v) {
-            high = mid;
-        } else {
-            low = mid + 1;
-        }
-    }
-    var m: u64 = 0;
-    var ee: i32 = 0;
-    roundTo(v, low, e, &m, &ee);
-    var c: i32 = low;
-    while (c > 1 && m % 10 == 0) {
-        m = m / 10;
-        c = c - 1;
-    }
-    *digits = m;
-    *count = c;
-    *exponent = ee;
-}
-
-/* `v` rounded to `sig` significant digits, `v` being about 10^e: the digits and the exponent of the first one. */
-fn roundTo(v: f64, sig: i32, e: i32, digits: &u64, exponent: &i32) {
-    var m = roundU64(scale10(v, sig - 1 - e));
-    var ee: i32 = e;
-    if (m >= pow10u(sig)) {   /* 9.99.. rounded up to 10 */
-        m = m / 10;
-        ee = ee + 1;
-    }
-    *digits = m;
-    *exponent = ee;
 }
 
 /* `digits` (of `count` digits) times 10^(exponent - count + 1), in scientific notation: `1.25e-7`; `places` >= 0 pads the
@@ -311,6 +209,108 @@ fn emitPlain<A: Allocator>(out: &String<A>, digits: u64, count: i32, exponent: i
         out.appendRepeated('0', (0 - exponent - 1) as usize);
         emitDigits(out, digits, count);
     }
+}
+
+/* `digits` (`count` of them, the first at 10^exponent) rounded to `keep` digits, half to even, for a fixed number of places: the
+   shortest digits round the same way as the exact value when at most 15 digits are kept (the exact value is within half a unit
+   of the 17th) and the dropped part is not exactly half; otherwise the exact digits decide (`float_text::exactDigits`). The
+   result is the kept digits as an integer (10^keep after 9.99.. rounds up, 0 when everything is dropped); `keep` <= 0 keeps none. */
+fn roundKept(bits: u64, digits: u64, count: i32, exponent: i32, keep: i32) -> u64 {
+    if (keep >= count && keep <= 15) {
+        return digits * pow10u(keep - count);
+    }
+    if (keep < 0) {
+        return 0;
+    }
+    if (keep <= 15) {
+        const unit = pow10u(count - keep);
+        const half = unit / 2;
+        const rest = digits % unit;
+        if (rest != half) {
+            var kept = digits / unit;
+            if (rest > half) { kept = kept + 1; }
+            return kept;
+        }
+    }
+    /* the exact digits: rare (a tie in the shortest digits, or 16 digits kept) */
+    var exact = String::create();
+    const first = float_text::exactDigits(bits, &exact);
+    const rounded = float_text::roundDigits(&exact, keep + first - exponent, first);
+    const view = exact.asView();
+    var kept: u64 = 0;
+    var i: usize = 0;
+    while (i < view.length) {
+        kept = kept * 10 + ((view.bytes[i] as u64) - 48);
+        i = i + 1;
+    }
+    /* scale to the last kept place, `exponent - keep + 1` */
+    var shift: i32 = (rounded - (view.length as i32) + 1) - (exponent - keep + 1);
+    while (shift > 0) {
+        kept = kept * 10;
+        shift = shift - 1;
+    }
+    return kept;
+}
+
+/* `kept` * 10^-places with every place written: `12.50`. `kept` has at most 17 digits. */
+fn emitPlaces<A: Allocator>(out: &String<A>, kept: u64, places: i32) {
+    if (places == 0) {
+        out.appendU64(kept);
+        return;
+    }
+    if (places > 18) {   /* then the value is below 1 */
+        out.append("0.");
+        out.appendRepeated('0', (places - 18) as usize);
+        emitDigits(out, kept, 18);
+        return;
+    }
+    const unit = pow10u(places);
+    out.appendU64(kept / unit);
+    out.push('.');
+    emitDigits(out, kept % unit, places);
+}
+
+/* The exact value rounded to `places` places, for more digits than the shortest form can decide: from the exact expansion. */
+fn emitExactPlaces<A: Allocator>(out: &String<A>, bits: u64, places: i32) {
+    var exact = String::create();
+    var first = float_text::exactDigits(bits, &exact);
+    first = float_text::roundDigits(&exact, first + 1 + places, first);
+    const view = exact.asView();
+    const n = view.length as i32;
+    if (first >= 0) {
+        var i: i32 = 0;
+        while (i <= first) {
+            if (i < n) { out.push(view.bytes[i as usize]); } else { out.push('0'); }
+            i = i + 1;
+        }
+    } else {
+        out.push('0');
+    }
+    if (places > 0) {
+        out.push('.');
+        var p: i32 = 1;
+        while (p <= places) {
+            const at = first + p;
+            if (at >= 0 && at < n) { out.push(view.bytes[at as usize]); } else { out.push('0'); }
+            p = p + 1;
+        }
+    }
+}
+
+/* The exact value in scientific notation with `places` digits after the point (rounded half to even). */
+fn emitExactScientific<A: Allocator>(out: &String<A>, bits: u64, places: i32, upper: bool) {
+    var exact = String::create();
+    var first = float_text::exactDigits(bits, &exact);
+    first = float_text::roundDigits(&exact, places + 1, first);
+    const view = exact.asView();
+    out.push(view.bytes[0]);
+    if (places > 0) {
+        out.push('.');
+        out.append(view.from(1));
+        out.appendRepeated('0', (places + 1 - (view.length as i32)) as usize);
+    }
+    if (upper) { out.push('E'); } else { out.push('e'); }
+    out.appendI64(first as i64);
 }
 
 fn appendInteger<A: Allocator>(out: &String<A>, negative: bool, magnitude: u64, spec: &const FormatSpec) {
@@ -374,47 +374,48 @@ fn appendFloat<A: Allocator>(out: &String<A>, value: f64, spec: &const FormatSpe
     }
     const scientific = spec.kind == 'e' || spec.kind == 'E';
     const upper = spec.kind == 'E';
+    var copy: f64 = v;
+    const bits = *@reinterpret_cast<*u64>(&copy);
     var digits: u64 = 0;
     var count: i32 = 1;
     var exponent: i32 = 0;
     if (v != 0.0) {
-        shortestDigits(v, &digits, &count, &exponent);
+        var last: i32 = 0;   /* digits * 10^last */
+        float_text::shortestDigits(bits, &digits, &last);
+        while (digits % 10 == 0) {
+            digits = digits / 10;
+            last = last + 1;
+        }
+        count = digitCount(digits);
+        exponent = last + count - 1;
     }
     if (scientific) {
-        if (spec.places >= 0 && spec.places + 1 < count && v != 0.0) {
+        if (spec.places >= 15 && spec.places + 1 > count) {
+            /* more digits than the shortest form has, past what it decides: the exact expansion */
+            emitExactScientific(out, bits, spec.places, upper);
+            alignTail(out, start, keep, spec, true);
+            return;
+        }
+        if (spec.places >= 0 && spec.places + 1 < count) {
             /* fewer digits than the shortest form: round to `places + 1` significant digits */
             const sig = spec.places + 1;
-            var m = roundU64(scale10(v, sig - 1 - exponent));
-            if (m >= pow10u(sig)) {
-                m = m / 10;
+            var kept = roundKept(bits, digits, count, exponent, sig);
+            if (kept >= pow10u(sig)) {
+                kept = kept / 10;
                 exponent = exponent + 1;
             }
-            digits = m;
+            digits = kept;
             count = sig;
         }
         emitScientific(out, digits, count, exponent, spec.places, upper);
     } else if (spec.places >= 0) {
-        var q: i32 = spec.places;
-        if (q > 17) { q = 17; }
-        const scaled = scale10(v, q);
-        if (scaled < 1000000000000000000.0) {
-            const m = roundU64(scaled);
-            const unit = pow10u(q);
-            out.appendU64(m / unit);
-            if (spec.places > 0) {
-                out.push('.');
-                emitDigits(out, m % unit, q);
-                if (spec.places > q) {
-                    out.appendRepeated('0', (spec.places - q) as usize);
-                }
-            }
+        const keep = exponent + 1 + spec.places;   /* the digits down to the last place */
+        if (v == 0.0) {
+            emitPlaces(out, 0, spec.places);
+        } else if (keep <= 15 || (keep == 16 && keep < count)) {
+            emitPlaces(out, roundKept(bits, digits, count, exponent, keep), spec.places);
         } else {
-            /* too large for the digits to fit 64 bits: the shortest digits, then zeros */
-            emitPlain(out, digits, count, exponent);
-            if (spec.places > 0) {
-                out.push('.');
-                out.appendRepeated('0', spec.places as usize);
-            }
+            emitExactPlaces(out, bits, spec.places);
         }
     } else if (exponent > -7 && exponent < 21) {
         emitPlain(out, digits, count, exponent);
@@ -471,8 +472,59 @@ fn appendText<A: Allocator>(out: &String<A>, text: StringView, spec: &const Form
     alignTail(out, start, 0, spec, false);
 }
 
+/* `appendInteger` for 128 bits. */
+fn appendWideInteger<A: Allocator>(out: &String<A>, negative: bool, magnitude: u128, spec: &const FormatSpec) {
+    if ((magnitude >> 64) == 0) {
+        appendInteger(out, negative, magnitude as u64, spec);
+        return;
+    }
+    const start = out.len();
+    if (negative) {
+        out.push('-');
+    } else if (spec.showPlus) {
+        out.push('+');
+    }
+    const k = spec.kind;
+    var shift: u32 = 0;   /* bits a digit: 0 for decimal */
+    if (k == 'x' || k == 'X') {
+        shift = 4;
+        if (spec.showPrefix) { out.append("0x"); }
+    } else if (k == 'b') {
+        shift = 1;
+        if (spec.showPrefix) { out.append("0b"); }
+    } else if (k == 'o') {
+        shift = 3;
+        if (spec.showPrefix) { out.append("0o"); }
+    }
+    const keep = out.len() - start;
+    if (shift == 0) {
+        out.appendU128(magnitude);
+    } else {
+        var top: u32 = 0;   /* the highest digit's position */
+        while (top + shift < 128 && (magnitude >> ((top + shift) as u128)) != 0) {   /* never a shift by 128 */
+            top = top + shift;
+        }
+        const mask: u128 = ((1 as u128) << (shift as u128)) - 1;
+        var at: i32 = top as i32;
+        while (at >= 0) {
+            out.push(digitUnit(((magnitude >> (at as u128)) & mask) as u64, k == 'X'));
+            at = at - (shift as i32);
+        }
+    }
+    alignTail(out, start, keep, spec, true);
+}
+
 fn appendFormatted<T: CanFormat, A: Allocator>(out: &String<A>, value: &const T, spec: &const FormatSpec) {
-    @if IsInteger<T> {
+    @if IsSame<T, u128> {
+        appendWideInteger(out, false, *value, spec);
+    } @elif IsSame<T, i128> {
+        const raw: i128 = *value;
+        if (raw < 0) {
+            appendWideInteger(out, true, (~(raw as u128)) + 1, spec);
+        } else {
+            appendWideInteger(out, false, raw as u128, spec);
+        }
+    } @elif IsInteger<T> {
         const raw: T = *value;
         if (raw < (0 as T)) {
             appendInteger(out, true, (~(raw as u64)) + 1, spec);

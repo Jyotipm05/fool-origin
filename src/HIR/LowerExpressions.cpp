@@ -71,9 +71,17 @@ ExprPtr Lowerer::lower_expr(const ExprNode* e, TypeId expected) {
             out->m_float = static_cast<double>(literal->m_value);
             return out;
         }
-        const bool fits_i32 = literal->m_value >= INT32_MIN && literal->m_value <= INT32_MAX;
-        ExprPtr out = node(ExprKind::IntLit, literal_type(expected, TypeKind::Int, prim(literal->m_is_char ? "char" : fits_i32 ? "i32" : "i64")), e->m_span);
+        // Without a type from its context a literal is the first of i32, i64, u64 and u128 that holds it (a literal is never negative:
+        // `m_value` below 0 is the bits of one above INT64_MAX), so `10000000000000000000 as u128` is not sign-extended.
+        const bool fits_i32 = literal->m_high == 0 && literal->m_value >= INT32_MIN && literal->m_value <= INT32_MAX;
+        const char* fallback = literal->m_is_char ? "char" : fits_i32 ? "i32" : literal->m_high != 0 ? "u128" : literal->m_value < 0 ? "u64" : "i64";
+        ExprPtr out = node(ExprKind::IntLit, literal_type(expected, TypeKind::Int, prim(fallback)), e->m_span);
         out->m_int = literal->m_value;
+        out->m_high = literal->m_high;
+        if (literal->m_high != 0 && ty(out->m_type).m_bits <= 64) {
+            fail("integer literal " + Wide128::words(literal->m_high, static_cast<uint64_t>(literal->m_value)).to_string(false) +
+                 " does not fit in '" + m_module.m_types.text(out->m_type) + "' (only 'i128' and 'u128' hold values above 2^64 - 1)", e->m_span);
+        }
         return out;
     }
     if (const auto* literal = fast_cast<const FloatLiteralExpr*>(e)) {
@@ -366,6 +374,7 @@ bool Lowerer::set_evaluated_value(GlobalInfo& info, const ConstValue& value, Typ
             if (value.m_kind != ConstValue::Kind::Int) return false;
             info.m_value_kind = ExprKind::IntLit;
             info.m_int = value.m_int;
+            info.m_high = value.wide().m_high;
             break;
         case TypeKind::Float:
             if (value.m_kind == ConstValue::Kind::Bool) return false;
@@ -414,6 +423,12 @@ void Lowerer::register_global(const VarDeclNode* global, SymbolID key, TypeId ty
                     info.m_value_type = value->m_type;
                     // Negate through unsigned so the smallest i64 wraps to itself instead of overflowing.
                     info.m_int = negate ? static_cast<int64_t>(0ULL - static_cast<uint64_t>(value->m_int)) : value->m_int;
+                    if (ty(value->m_type).m_kind == TypeKind::Int && ty(value->m_type).m_bits > 64) {   // 128 bits: negate both words
+                        const Wide128 whole = Wide128::words(value->m_high, static_cast<uint64_t>(value->m_int));
+                        const Wide128 result = negate ? -whole : whole;
+                        info.m_int = static_cast<int64_t>(result.m_low);
+                        info.m_high = result.m_high;
+                    }
                     info.m_float = negate ? -value->m_float : value->m_float;
                     info.m_text = value->m_text;
                     break;

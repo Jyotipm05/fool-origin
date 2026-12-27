@@ -36,6 +36,7 @@ import fool.sema;
 import fool.lexer;
 import fool.macros;
 import fool.manifest;
+import fool.platform;
 import fool.parser;
 import fool.resolve;
 
@@ -160,20 +161,12 @@ void ModuleGraphPass1::add_source_file(const std::filesystem::path& path) {
         }
     }
 
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
+    // one open and one read at the file's size (a stream costs about twice as much per file)
+    std::string source;
+    if (platform::read_file(path, source) != platform::ReadStatus::Ok) {
         m_diag.set_current_file(path.string());
         m_diag.error(SourceSpan{}, "cannot open file");
         return;
-    }
-    // read in one piece, at its size (no copy through a stream buffer)
-    std::string source;
-    in.seekg(0, std::ios::end);
-    if (const std::streamoff size = in.tellg(); size > 0) {
-        source.resize(static_cast<size_t>(size));
-        in.seekg(0, std::ios::beg);
-        in.read(source.data(), size);
-        source.resize(static_cast<size_t>(in.gcount()));
     }
 
     m_diag.set_current_file(path.string());

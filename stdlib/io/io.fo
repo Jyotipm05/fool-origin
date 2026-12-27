@@ -27,3 +27,16 @@ pub class IO {
     pub static fn printlnUtf8(text: Utf8View);
     pub static fn readLine(line: &String) -> bool;
 }
+
+/*
+   Formatted output, as C++23's std::print and std::println: the pattern and arguments of `format` (`{}` takes the next argument,
+   `{:spec}` formats it, see @std:core:format), written to the output (`print`, `println`) or the error output (`eprint`,
+   `eprintln`). `println` adds a line end. Each call formats into one text and hands it to the system in one write, so a line is
+   never cut by another thread's output, and a Windows console shows it as UTF-8 (docs/language.md, "Text on the console").
+       println("{} of {} done ({:.1}%)", done, total, percent);
+   They are unbuffered, like `IO::print`; for much output use an `Output` and its `print` and `println`.
+*/
+pub fn print<Ts: CanFormat...>(pattern: StringView, args: Ts...);
+pub fn println<Ts: CanFormat...>(pattern: StringView, args: Ts...);
+pub fn eprint<Ts: CanFormat...>(pattern: StringView, args: Ts...);
+pub fn eprintln<Ts: CanFormat...>(pattern: StringView, args: Ts...);

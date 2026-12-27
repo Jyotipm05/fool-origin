@@ -140,6 +140,7 @@ struct Expr {
     TypeId m_type{NO_TYPE};
     SourceSpan m_span;
     int64_t m_int{0};
+    uint64_t m_high{0};                         ///< IntLit of a 128-bit type: bits 64..127 (m_int holds bits 0..63)
     double m_float{0.0};
     std::string m_text;                         ///< StrLit text, Call display name (`f`, `Type::method`)
     LocalId m_local{NO_LOCAL};
@@ -231,6 +232,7 @@ struct GlobalInfo {
     ExprKind m_value_kind{ExprKind::IntLit};     ///< IntLit, FloatLit, BoolLit, StrLit or NullLit
     TypeId m_value_type{NO_TYPE};
     int64_t m_int{0};
+    uint64_t m_high{0};                          ///< an IntLit value of a 128-bit type: bits 64..127
     double m_float{0.0};
     std::string m_text;
     bool m_runtime_init{false};                  ///< the initial value is computed before `main` (stored zeros until then)

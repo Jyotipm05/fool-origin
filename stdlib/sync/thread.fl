@@ -2,12 +2,8 @@
 #import @std:sync:sys:ffi;
 
 impl Thread {
-    ctor start(entry: @extern("C") fn(*u8), arg: *u8) {
-        const start = Heap<ThreadStart>::allocate(1);
-        @ptr_write(start, ThreadStart { .entry = entry, .arg = arg });
-        self.handle = start_thread(start);
-        if self.handle == 0 { Heap<ThreadStart>::release(start); }
-    }
+    ctor start(entry: @extern("C") fn(*u8), arg: *u8) { self.handle = spawn(0, entry, arg); }
+    ctor startWithStack(stackBytes: usize, entry: @extern("C") fn(*u8), arg: *u8) { self.handle = spawn(stackBytes, entry, arg); }
     fn isStarted(this &const self) -> bool { return self.handle != 0; }
     fn join(this &self) {
         if self.handle == 0 { return; }
@@ -21,6 +17,15 @@ impl Thread {
 
 fn waitOnAddress(address: *Atomic<u32>, expected: u32) { ffi::platform_wait(address, expected); }
 fn wakeAddress(address: *Atomic<u32>, count: i32) { ffi::platform_wake(address, count); }
+
+// Starts entry(arg) on a stack of stack_bytes (0: the system's default); 0 when the system refuses a thread.
+fn spawn(stack_bytes: usize, entry: @extern("C") fn(*u8), arg: *u8) -> u64 {
+    const start = Heap<ThreadStart>::allocate(1);
+    @ptr_write(start, ThreadStart { .entry = entry, .arg = arg });
+    const handle = start_thread(start, stack_bytes);
+    if handle == 0 { Heap<ThreadStart>::release(start); }
+    return handle;
+}
 
 // The first Fool code of a new thread: takes its start, frees it, runs it.
 fn run_start(start: *ThreadStart) {

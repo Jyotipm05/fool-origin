@@ -47,7 +47,7 @@ src/
 │   ├── Build.ixx / .cpp      module fool.driver.build: [build.steps], reachability from main, clang (one parallel run per module in every mode, the object cache per mode, --lto), link
 │   └── Expect.ixx / .cpp     module fool.driver.expect: `// expect-error:` / `// expect-warning:` test mode
 ├── Common/
-│   ├── Common.ixx            module fool.common: SourceLocation/Span, FileRole, Arena, StringInterner/SymbolID
+│   ├── Common.ixx            module fool.common: SourceLocation/Span, FileRole, Arena, StringInterner/SymbolID, Wide128
 │   ├── Diagnostics.ixx       module fool.diagnostics: Severity, Diagnostic, DiagnosticEngine
 │   ├── Platform.ixx / .cpp   module fool.platform: the compiler's large-stack thread; starting a program without a shell, with its own folder, environment and captured output (CreateProcessW / fork+execve)
 │   └── StringInterner.cpp
@@ -89,9 +89,10 @@ src/
 │   ├── MIR.cpp               the `--dump-mir` printer, the verifier, `--mir-selftest`
 │   └── Build.cpp             the Builder: HIR -> blocks (control flow, evaluation order, places)
 ├── Module/                   modules fool.bmi (the `.flbmi` cache), fool.toml, fool.manifest, fool.resolve, fool.buildscript
-│   ├── BMICache.ixx / .cpp   Sha256, BMICacheManager, key and file layout, BMI_FORMAT_VERSION
+│   ├── BMICache.ixx / .cpp   Sha256, Hash128, BMICacheManager, key and file layout, BMI_FORMAT_VERSION
 │   ├── BMICodec.cpp          lossless binary encoding of the AST (one case per node type)
 │   ├── BMISelfTest.cpp       `--bmi-selftest`
+│   ├── Hash128.cpp           the fast 128-bit hash of cache keys and payload checksums
 │   ├── Sha256.cpp
 │   ├── Toml.ixx / .cpp       module fool.toml: the TOML reader (tables, strings, numbers, arrays, inline tables), `merge`
 │   ├── TomlSelfTest.cpp      `--toml-selftest`
@@ -108,6 +109,7 @@ src/
 stdlib/       the standard library in Fool: core, io, sync, async, net, math, sys (.fo/.fl/.fex triads)
 examples/     small programs used as documentation and as part of the project-wide check
 tests/        regression tests (see §7)
+tools/        generators for stdlib code: float_text/ writes stdlib/core/float_text.fo (Ryu tables; ryu_model.py checks the method)
 editors/      VS Code extension and TextMate bundle (syntax highlighting)
 docs/         language.md, source-structure.md
 .agent/       rules and skills for AI agents working on the language and the compiler
@@ -135,7 +137,7 @@ The parser is recursive descent with a Pratt loop for binary operators (`Parser:
 one token. Nodes are allocated in an `Arena`.
 
 **`.flbmi` cache.** When enabled (`--cache`), a file whose content, target and compiler front end are unchanged is
-decoded from `BMICodec` instead of being lexed and parsed. The key is `SHA-256(format version ‖ front-end fingerprint ‖
+decoded from `BMICodec` instead of being lexed and parsed. The key is `Hash128(format version ‖ front-end fingerprint ‖
 source ‖ template args ‖ target)`. `--bmi-roundtrip` forces every parse through encode and decode, which is how the
 codec is tested against every other fixture.
 
@@ -201,7 +203,7 @@ projections. Blocks that nothing reaches (the code after a `return`) are removed
 
 | C++ module | Files | Exports |
 | :--- | :--- | :--- |
-| `fool.common` | `Common/Common.ixx` | `SourceLocation`, `SourceSpan`, `FileRole`, `Arena`, `StringInterner`, `SymbolID` |
+| `fool.common` | `Common/Common.ixx` | `SourceLocation`, `SourceSpan`, `FileRole`, `Arena`, `StringInterner`, `SymbolID`, `Wide128` (portable 128-bit integers for `i128`/`u128` constants) |
 | `fool.diagnostics` | `Common/Diagnostics.ixx` | `Severity`, `Diagnostic`, `DiagnosticEngine` |
 | `fool.platform` | `Common/Platform.*` | `run_with_stack`, `COMPILER_STACK_BYTES`, `run_process` (every system), `ProcessResult`, `EnvironmentChange` |
 | `fool.lexer` | `Lexer/` | `TokenKind`, `Token`, `Lexer` |
@@ -214,7 +216,7 @@ projections. Blocks that nothing reaches (the code after a `return`) are removed
 | `fool.hir` | `HIR/HIR.ixx` (partitions `:core`, `:lowerer`) + the `.cpp` files | `Type`, `TypeTable`, `Expr`, `Stmt`, `Function`, `Module`, `lower_module`, `dump` |
 | `fool.mir` | `MIR/` | `Place`, `Operand`, `Rvalue`, `Statement`, `Terminator`, `Block`, `Function`, `Module`, `lower`, `verify`, `dump` |
 | `fool.llvm` | `Codegen/LLVM/` | `EmitOptions`, `EmitResult`, `SkippedFunction`, `emit` |
-| `fool.bmi` | `Module/` | `Sha256`, `BMICacheManager`, the codec |
+| `fool.bmi` | `Module/` | `Sha256`, `Hash128`, `BMICacheManager`, the codec |
 | `fool.toml` | `Module/Toml.*` | `toml::Value`, `parse`, `merge` |
 | `fool.manifest` | `Module/Manifest.*` | `Manifest`, `BuildStep`, `LinkConfig`, `Version`, `VersionReq`, `parse_requirement`, `load_manifest`, `locate_package`, `version_matches` |
 | `fool.resolve` | `Module/Resolve.*` | `ResolveOptions`, `Resolution`, `ResolvedPackage`, `resolve_packages`, `git_commit_of` |

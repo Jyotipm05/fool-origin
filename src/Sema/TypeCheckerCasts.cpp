@@ -46,11 +46,13 @@ Primitive primitive_named(std::string_view name, unsigned pointer_width) {
     if (name == "i16") return {Kind::Int, 16, true};
     if (name == "i32") return {Kind::Int, 32, true};
     if (name == "i64") return {Kind::Int, 64, true};
+    if (name == "i128") return {Kind::Int, 128, true};
     if (name == "isize") return {Kind::Int, pointer_width, true};
     if (name == "u8") return {Kind::Int, 8, false};
     if (name == "u16") return {Kind::Int, 16, false};
     if (name == "u32") return {Kind::Int, 32, false};
     if (name == "u64") return {Kind::Int, 64, false};
+    if (name == "u128") return {Kind::Int, 128, false};
     if (name == "usize") return {Kind::Int, pointer_width, false};
     if (name == "char8") return {Kind::Int, 8, false, true};    // a UTF-8 code unit
     if (name == "char") return {Kind::Int, 32, false, true};    // a Unicode scalar value
@@ -216,6 +218,7 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
         type.m_kind = Kind::Int;
         type.m_literal = true;
         type.m_char = integer->m_is_char;   // `'x'` is a `char` (or a `char8` where it fits), never an integer
+        type.m_wide = integer->m_high != 0;
         return type;
     }
     if (fast_cast<const FloatLiteralExpr*>(expr) != nullptr) {
@@ -611,6 +614,9 @@ std::string TypeCheckerPass2::conversion_error(const StaticType& to, const Stati
                 }
                 return base + ": a character is not an integer; use 'as' (for example 'c as u32', 'n as char')";
             }
+            if (from.m_wide && !to.m_literal && to.m_bits <= 64) {
+                return "cannot convert an integer literal above 2^64 - 1 to '" + describe(to) + "' (only 'i128' and 'u128' hold one)";
+            }
             if (from.m_literal || to.m_literal) return {};
             if (from.m_signed == to.m_signed && from.m_bits <= to.m_bits) return {};
             if (!from.m_signed && to.m_signed && from.m_bits < to.m_bits) return {};
@@ -664,6 +670,26 @@ std::string TypeCheckerPass2::conversion_error(const StaticType& to, const Stati
     }
 }
 
+/// An integer literal (`300`, `-1`) that becomes an integer type must be in its range: `take(300)` for a `u8` parameter would
+/// otherwise keep only the low bits. A character literal is checked where it is typed (`char8`, `char`).
+void TypeCheckerPass2::check_literal_range(const StaticType& to, const ExprNode* value, std::string_view what) {
+    if (to.m_kind != StaticType::Kind::Int || to.m_literal || to.m_char || to.m_bits == 0) return;
+    bool negative = false;
+    const auto* literal = fast_cast<const IntegerLiteralExpr*>(value);
+    if (const auto* unary = fast_cast<const UnaryExpr*>(value); literal == nullptr && unary != nullptr && unary->m_op == TokenKind::Minus) {
+        literal = fast_cast<const IntegerLiteralExpr*>(unary->m_operand);
+        negative = true;
+    }
+    if (literal == nullptr || literal->m_is_char) return;
+    const Wide128 magnitude = Wide128::words(literal->m_high, static_cast<uint64_t>(literal->m_value));
+    // a negative value read as signed: past -2^127 it fits no type (and its two's complement would wrap)
+    const bool fits = negative ? !Wide128::of_unsigned(1).shl(127).less_unsigned(magnitude) && (-magnitude).fits(to.m_bits, true, to.m_signed)
+                               : magnitude.fits(to.m_bits, false, to.m_signed);
+    if (fits) return;
+    m_diag.error(value->m_span, "value " + std::string(negative ? "-" : "") + magnitude.to_string(false) + " does not fit in '" + describe(to) + "' in " +
+                                    std::string(what));
+}
+
 void TypeCheckerPass2::check_assignable(const StaticType& to, const ExprNode* value, std::string_view what) {
     if (value == nullptr) return;
     const StaticType* c_pointer = to.m_kind == StaticType::Kind::Function && to.m_const ? &to
@@ -695,7 +721,10 @@ void TypeCheckerPass2::check_assignable(const StaticType& to, const ExprNode* va
     if (!to.known()) return;
     const StaticType from = infer_type(value);
     const std::string reason = conversion_error(to, from);
-    if (reason.empty()) return;
+    if (reason.empty()) {
+        check_literal_range(to, value, what);
+        return;
+    }
     // `var s: String = "ann";`: one conversion `ctor ~From<T>` of the target type that takes the value (one hop, never ranked)
     if (to.m_kind == StaticType::Kind::Named) {
         if (const ClassDeclNode* cls = m_pass0.find_class(to.m_name, to.m_module)) {

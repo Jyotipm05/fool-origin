@@ -43,6 +43,7 @@ enum Tag : uint8_t {
     // expressions
     ExprNull = 0, ExprInt = 1, ExprFloat, ExprString, ExprBool, ExprIdent, ExprPath, ExprUnary, ExprBinary,
     ExprCast, ExprMember, ExprIndex, ExprCall, ExprIntrinsic, ExprStruct, ExprNullLiteral, ExprLambda, ExprMatch, ExprChar, ExprSpread,
+    ExprWideInt,   // an integer literal above 2^64 - 1: its low and high words
     // statements
     StmtReturn = 1, StmtExpr, StmtDecl, StmtBlock, StmtIf, StmtWhile, StmtFor, StmtBreak, StmtContinue, StmtConditional, StmtMatch, StmtPackFor,
     // declarations
@@ -242,7 +243,11 @@ private:
         DepthGuard guard(*this);
         if (guard.too_deep()) return;
         if (auto* n = fast_cast<const IntegerLiteralExpr*>(e)) {
-            u8(n->m_is_char ? ExprChar : ExprInt); span(n->m_span); u64(static_cast<uint64_t>(n->m_value));
+            if (n->m_high != 0) {
+                u8(ExprWideInt); span(n->m_span); u64(static_cast<uint64_t>(n->m_value)); u64(n->m_high);
+            } else {
+                u8(n->m_is_char ? ExprChar : ExprInt); span(n->m_span); u64(static_cast<uint64_t>(n->m_value));
+            }
         } else if (auto* n = fast_cast<const FloatLiteralExpr*>(e)) {
             u8(ExprFloat); span(n->m_span); u64(std::bit_cast<uint64_t>(n->m_value));
         } else if (auto* n = fast_cast<const StringLiteralExpr*>(e)) {
@@ -749,6 +754,13 @@ private:
         SourceSpan sp;
         switch (tag) {
         case ExprInt: { sp = span(); result = m_arena.create<IntegerLiteralExpr>(static_cast<int64_t>(u64())); break; }
+        case ExprWideInt: {
+            sp = span();
+            auto* literal = m_arena.create<IntegerLiteralExpr>(static_cast<int64_t>(u64()));
+            literal->m_high = u64();
+            result = literal;
+            break;
+        }
         case ExprChar: {
             sp = span();
             auto* literal = m_arena.create<IntegerLiteralExpr>(static_cast<int64_t>(u64()));

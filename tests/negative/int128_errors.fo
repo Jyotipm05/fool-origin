@@ -1,0 +1,19 @@
+/* i128 and u128: a literal above 2^64 - 1 fits only them, constants are checked in 128 bits, and f128 is a reserved name. */
+
+#import @std:core;
+
+constx OVER: u128 = (1 as u128) << 128;                                        // expect-error: shift amount out of range in constant expression
+constx PAST: i128 = (170141183460469231731687303715884105727 as i128) + 1;      // expect-error: integer overflow in constant expression
+constx DOUBLE: u128 = 340282366920938463463374607431768211455 * 2;              // expect-error: integer overflow in constant expression
+constx NARROW: u64 = 18446744073709551616;                                     // expect-error: value 18446744073709551616 does not fit in constant of type 'u64'
+constx LOW: i128 = -170141183460469231731687303715884105729;                     // expect-error: integer overflow in constant expression
+
+fn take(x: u64) -> u64 { return x; }
+
+fn main() -> i32 {
+    var small: u64 = 18446744073709551616;                                     // expect-error: value 18446744073709551616 does not fit in variable of type 'u64'
+    var top: i128 = 170141183460469231731687303715884105728;                   // expect-error: value 170141183460469231731687303715884105728 does not fit in variable of type 'i128'
+    var real: f128 = 1.0;                                                      // expect-error: 'f128' is reserved for a 128-bit float, which Fool does not have yet: use 'f64'
+    take(18446744073709551616);                                                // expect-error: cannot convert an integer literal above 2^64 - 1 to 'u64' (only 'i128' and 'u128' hold one) in argument 'x' of call to 'take'
+    return 0;
+}

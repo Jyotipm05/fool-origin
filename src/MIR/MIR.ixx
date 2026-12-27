@@ -91,6 +91,7 @@ struct Operand {
     OperandKind m_kind{OperandKind::Unit};
     TypeId m_type{NO_TYPE};
     int64_t m_int{0};
+    uint64_t m_high{0};      ///< Int of a 128-bit type: bits 64..127 (m_int holds bits 0..63)
     double m_float{0.0};
     std::string m_text;
     Place m_place;

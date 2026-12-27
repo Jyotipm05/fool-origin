@@ -4,13 +4,13 @@
 
 /**
  * @file BMICache.ixx
- * @brief Binary Module Interface (`.flbmi`) cache: SHA-256 content addressing, a lossless binary
+ * @brief Binary Module Interface (`.flbmi`) cache: content addressing by a fast 128-bit hash, a lossless binary
  *        encoding of the parse tree, and a best-effort on-disk cache that lets `foolc` skip lexing
  *        and parsing of files that did not change.
  *
  * Cache key (see instruction.md, "Deterministic cache salting"):
  *
- *     key = SHA256( format-version || frontend fingerprint || source text || template args || target triple )
+ *     key = Hash128( format-version || frontend fingerprint || source text || template args || target triple )
  *
  * `source text` is the base, un-instantiated source of the file; import template arguments are
  * resolved after parsing, so the driver currently passes an empty template-argument string and the
@@ -25,10 +25,10 @@
  *          0     8  magic        "FLBMI\x1a\0\0"
  *          8     2  major        BMI_VERSION_MAJOR
  *         10     2  minor        BMI_VERSION_MINOR
- *         12    32  key          the key this entry was stored under (self-check against renames)
- *         44    32  payload hash SHA-256 of the payload
- *         76     8  payload size
- *         84     n  payload      string table + module tree, see BMICodec.cpp
+ *         12    16  key          the key this entry was stored under (self-check against renames)
+ *         28    16  payload hash Hash128 of the payload
+ *         44     8  payload size
+ *         52     n  payload      string table + module tree, see BMICodec.cpp
  *
  * Every read is bounds-checked and the payload hash is verified before decoding, so a truncated,
  * corrupted or hand-edited file is rejected (counted as `m_rejected`) and simply rebuilt.
@@ -60,6 +60,36 @@ export namespace fool {
 /// 256-bit digest.
 using Digest = std::array<uint8_t, 32>;
 
+/// 128-bit hash: the key of a cache entry, and the checksum of its payload.
+using CacheKey = std::array<uint8_t, 16>;
+
+/**
+ * @class Hash128
+ * @brief Streaming fast 128-bit hash (not cryptographic): finds changed files and corrupted entries. See Hash128.cpp.
+ */
+class Hash128 {
+    // 1. Member variables
+    static constexpr size_t STRIPE = 32;
+    uint64_t m_a{0xa0761d6478bd642full};
+    uint64_t m_b{0xe7037ed1a0b428dbull};
+    uint64_t m_total{0};
+    uint8_t m_buffer[STRIPE];
+    size_t m_fill{0};
+
+public:
+    // 3. Member functions
+    void update(const void* data, size_t size);
+    void update(std::string_view text) { update(text.data(), text.size()); }
+    /// Finalizes and returns the hash. The object must not be updated afterwards.
+    [[nodiscard]] CacheKey finish();
+
+    [[nodiscard]] static CacheKey hash(const void* data, size_t size);
+    [[nodiscard]] static CacheKey hash(std::string_view text) { return hash(text.data(), text.size()); }
+
+private:
+    void stripe(const uint8_t* p);
+};
+
 /**
  * @class Sha256
  * @brief Streaming SHA-256 (FIPS 180-4). No external dependencies.
@@ -89,8 +119,8 @@ private:
     void process_block(const uint8_t* block);
 };
 
-/// Lower-case hexadecimal rendering of a digest (64 characters).
-[[nodiscard]] std::string to_hex(const Digest& digest);
+/// Lower-case hexadecimal rendering of a digest or key (two characters per byte).
+[[nodiscard]] std::string to_hex(std::span<const uint8_t> digest);
 
 /// Version of the entry format, `major.minor`. It stays 0.1 until the first release: the frontend fingerprint
 /// already gives every change of the layout new cache keys. After the release, a small change of the format
@@ -110,7 +140,7 @@ constexpr uint32_t BMI_FORMAT_VERSION = uint32_t{BMI_VERSION_MAJOR} | (uint32_t{
  * @param template_args canonical text of the import template arguments (empty for the base entry)
  * @param target_triple e.g. `linux-x86_64`
  */
-[[nodiscard]] Digest compute_cache_key(std::string_view source, std::string_view template_args,
+[[nodiscard]] CacheKey compute_cache_key(std::string_view source, std::string_view template_args,
                                        std::string_view target_triple);
 
 /// Serializes a parse tree. Returns nullopt when the tree contains something the format cannot
@@ -121,10 +151,10 @@ constexpr uint32_t BMI_FORMAT_VERSION = uint32_t{BMI_VERSION_MAJOR} | (uint32_t{
 [[nodiscard]] ModuleAST* decode_module(std::span<const uint8_t> payload, Arena& arena);
 
 /// Wraps a payload in the `.flbmi` header.
-[[nodiscard]] std::vector<uint8_t> pack_bmi(const Digest& key, std::span<const uint8_t> payload);
+[[nodiscard]] std::vector<uint8_t> pack_bmi(const CacheKey& key, std::span<const uint8_t> payload);
 
 /// Validates the header (magic, version, key, size, payload hash) and returns the payload bytes.
-[[nodiscard]] std::optional<std::span<const uint8_t>> unpack_bmi(std::span<const uint8_t> file, const Digest& expected_key);
+[[nodiscard]] std::optional<std::span<const uint8_t>> unpack_bmi(std::span<const uint8_t> file, const CacheKey& expected_key);
 
 /// Counters reported by `foolc` when the cache is enabled.
 struct BMIStats {
@@ -160,12 +190,12 @@ public:
     [[nodiscard]] bool uses_disk() const { return !m_directory.empty(); }
     [[nodiscard]] const std::filesystem::path& directory() const { return m_directory; }
     [[nodiscard]] const BMIStats& stats() const { return m_stats; }
-    [[nodiscard]] std::filesystem::path path_for(const Digest& key) const;
+    [[nodiscard]] std::filesystem::path path_for(const CacheKey& key) const;
 
     /// Loads the entry stored under `key`, or returns nullptr (miss / rejected).
-    [[nodiscard]] ModuleAST* load(const Digest& key, Arena& arena);
+    [[nodiscard]] ModuleAST* load(const CacheKey& key, Arena& arena);
     /// Stores `module` under `key`. Best effort and atomic (temp file + rename).
-    bool store(const Digest& key, const ModuleAST& module);
+    bool store(const CacheKey& key, const ModuleAST& module);
 
     /// Lexes and parses `source`, or loads the cached tree. Entries are only written for files that
     /// parsed without any diagnostics, so a hit never hides a message.
@@ -173,7 +203,7 @@ public:
                                           std::string_view target_triple, Arena& arena, DiagnosticEngine& diag);
 };
 
-/// Runs the built-in checks (SHA-256 test vectors, key sensitivity, codec round-trip, corruption
+/// Runs the built-in checks (SHA-256 and Hash128 test vectors, key sensitivity, codec round-trip, corruption
 /// resistance, on-disk cache behaviour) on an embedded sample plus every file in `samples`, and
 /// prints a report. Returns true when everything passed.
 bool run_bmi_selftest(std::ostream& out, const std::vector<std::filesystem::path>& samples = {});

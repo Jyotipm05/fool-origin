@@ -21,3 +21,15 @@ pub fn GetStdHandle(nStdHandle: u32) -> *void;
 @target(os = "windows")
 @extern("C", link_name = "DeleteFileW")
 pub fn DeleteFileW(name: *const u16) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "GetConsoleMode")   // succeeds only for a console: tells a console apart from a pipe or a file
+pub fn GetConsoleMode(h: *void, mode: *u32) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "WriteConsoleW")
+pub fn WriteConsoleW(h: *void, buf: *const u16, len: u32, written: *u32, reserved: *void) -> i32;
+
+@target(os = "windows")
+@extern("C", link_name = "ReadConsoleW")
+pub fn ReadConsoleW(h: *void, buf: *u16, len: u32, read: *u32, control: *void) -> i32;

@@ -1334,7 +1334,8 @@ FunctionDeclNode* Parser::parse_lambda_function_decl() {
 namespace {
 /// The suffixes a literal fn may not take: the names of the built-in number types (`10u8` stays free for them).
 bool is_number_type_name(std::string_view name) {
-    static constexpr std::string_view names[] = {"i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize", "f32", "f64"};
+    static constexpr std::string_view names[] = {"i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize",
+                                                  "f32", "f64", "f128"};
     for (const std::string_view type : names) {
         if (name == type) return true;
     }

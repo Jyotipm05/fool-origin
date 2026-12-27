@@ -1,0 +1,29 @@
+/*
+   Run test: print, println, eprint and eprintln (@std:io) format like `format` and write in one piece; an Output's print and println
+   format straight into its buffer and keep its buffering rules (LineBuffered hands over at a line end).
+*/
+// expect-exit: 0
+// expect-output: a=1 b=   hi|3.14|0xff|true\n
+// expect-output: no args\n
+// expect-output: {braces} 007 -3\n
+// expect-output: x1 y2\n
+// expect-output: é 日本 😀\n
+// expect-output: done 3 of 3
+
+#import @std:core;
+#import @std:io;
+
+fn main() -> i32 {
+    print("a={} ", 1);
+    println("b={:>5}|{:.2}|{:#x}|{}", "hi", 3.14159, 255, true);
+    println("no args");
+    println("{{braces}} {:03} {}", 7, -3);
+    eprintln("to the error output {}", 1);   // not in the expected output: only standard output is compared
+    var out = Output::stdout(OutputMode::LineBuffered);
+    out.print("x{}", 1).println(" y{}", 2);
+    out.println("é {} {}", "日本", "😀");
+    out.flush();
+    var buffered = Output::stdout(OutputMode::Buffered);
+    buffered.print("done {} of {}", 3, 3);
+    return 0;
+}

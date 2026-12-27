@@ -282,8 +282,8 @@ namespace fool {
 
         /// The built-in scalar type names (`void` included).
         bool is_primitive_type_name(const std::string_view name) {
-            constexpr std::array<std::string_view, 16> names{"bool", "void", "i8", "i16", "i32", "i64", "isize",
-                                                            "u8", "u16", "u32", "u64", "usize", "f32", "f64", "char8", "char"};
+            constexpr std::array<std::string_view, 18> names{"bool", "void", "i8", "i16", "i32", "i64", "i128", "isize",
+                                                            "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64", "char8", "char"};
             return std::ranges::find(names, name) != names.end();
         }
 
@@ -451,7 +451,9 @@ namespace fool {
                                           }));
                 if (decl != nullptr && !is_parameter) check_access(decl, span, "type", name_of(name));
                 // With every module loaded, a type that is nothing at all is an error (before, it surfaced as a failure to lower).
-                if (m_strict_types && decl == nullptr && !is_parameter && type->m_path.size() == 1 && !is_primitive_type_name(text_of(name)) &&
+                if (m_strict_types && decl == nullptr && !is_parameter && type->m_path.size() == 1 && text_of(name) == "f128") {
+                    m_diag.error(span, "'f128' is reserved for a 128-bit float, which Fool does not have yet: use 'f64'");
+                } else if (m_strict_types && decl == nullptr && !is_parameter && type->m_path.size() == 1 && !is_primitive_type_name(text_of(name)) &&
                     m_pass0.find_type_alias(name) == nullptr) {   // an alias that did not expand was reported where it was resolved
                     m_diag.error(span, "unknown type '" + name_of(name) + "'");
                 }
@@ -880,6 +882,9 @@ namespace fool {
         } else if (name == "i64") {
             bits = 64;
             is_signed = true;
+        } else if (name == "i128") {
+            bits = 128;
+            is_signed = true;
         } else if (name == "isize") {
             bits = m_pass0.target().m_pointer_width;
             is_signed = true;
@@ -887,6 +892,7 @@ namespace fool {
         else if (name == "u16") bits = 16;
         else if (name == "u32") bits = 32;
         else if (name == "u64") bits = 64;
+        else if (name == "u128") bits = 128;
         else if (name == "usize") bits = m_pass0.target().m_pointer_width;
         else if (name == "char8") bits = 8;
         else if (name == "char") bits = 32;

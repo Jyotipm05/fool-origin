@@ -40,6 +40,8 @@ pub class Input {
     pub fn readAll(this &self, out: &String) -> bool;
     pub fn readI64(this &self, out: &i64) -> bool;
     pub fn readU64(this &self, out: &u64) -> bool;
+    pub fn readI128(this &self, out: &i128) -> bool;
+    pub fn readU128(this &self, out: &u128) -> bool;
     pub fn readF64(this &self, out: &f64) -> bool;
     pub fn close(this &self);
 

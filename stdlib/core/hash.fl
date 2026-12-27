@@ -40,6 +40,12 @@ fn hashInto<K: Hashable, H: Hasher>(key: &const K, state: &H) {
             } else {
                 state.writeU64(0);
             }
+        } @elif IsSame<K, u128> {   /* both halves */
+            state.writeU64(*key as u64);
+            state.writeU64((*key >> 64) as u64);
+        } @elif IsSame<K, i128> {
+            state.writeU64(*key as u64);
+            state.writeU64((*key >> 64) as u64);
         } @else {
             state.writeU64(*key as u64);
         }

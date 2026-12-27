@@ -14,6 +14,7 @@ module;
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -120,7 +121,7 @@ Digest Sha256::hash(const void* data, size_t size) {
     return sha.finish();
 }
 
-std::string to_hex(const Digest& digest) {
+std::string to_hex(std::span<const uint8_t> digest) {
     static constexpr char digits[] = "0123456789abcdef";
     std::string out;
     out.reserve(digest.size() * 2);

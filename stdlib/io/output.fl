@@ -39,13 +39,52 @@ impl Output {
             self.emit(text);
             return self;
         }
+        const from = self.buffer.len();
         self.buffer.append(text);
+        self.appended(from);
+        return self;
+    }
+
+    fn print<Ts: CanFormat...>(pattern: StringView, args: Ts...) -> &Output {
+        if self.mode == OutputMode::Unbuffered {
+            var text = String::create();
+            text.reserve(pattern.length + 32);
+            formatInto(&text, pattern, args...);
+            self.emit(text.asView());
+            return self;
+        }
+        const from = self.buffer.len();
+        formatInto(&self.buffer, pattern, args...);
+        self.appended(from);
+        return self;
+    }
+
+    fn println<Ts: CanFormat...>(pattern: StringView, args: Ts...) -> &Output {
+        if self.mode == OutputMode::Unbuffered {
+            var text = String::create();
+            text.reserve(pattern.length + 32);
+            formatInto(&text, pattern, args...);
+            text.push('\n');
+            self.emit(text.asView());
+            return self;
+        }
+        const from = self.buffer.len();
+        formatInto(&self.buffer, pattern, args...);
+        self.buffer.push('\n');
+        self.appended(from);
+        return self;
+    }
+
+    /* The buffer grew from `from`: hand it over when it is full, or (LineBuffered) when the new text has a line end. */
+    fn appended(from: usize) {
         var hand_over: bool = self.buffer.len() >= BUFFER_LIMIT;
-        if self.mode == OutputMode::LineBuffered {
-            var index: usize = 0;
-            while (index < text.length) {
-                if text.bytes[index] == '\n' {
+        if !hand_over && self.mode == OutputMode::LineBuffered {
+            const view = self.buffer.asView();
+            var index: usize = from;
+            while (index < view.length) {
+                if view.bytes[index] == '\n' {
                     hand_over = true;
+                    break;
                 }
                 index = index + 1;
             }
@@ -53,7 +92,6 @@ impl Output {
         if hand_over {
             self.flush();
         }
-        return self;
     }
 
     fn writeUtf8(text: Utf8View) -> &Output {

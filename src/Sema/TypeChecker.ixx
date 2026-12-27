@@ -59,6 +59,7 @@ struct StaticType {
     bool m_signed{false};
     bool m_char{false};                     ///< Int that is a character (`char8`, `char`): not an integer for conversions and arithmetic
     bool m_literal{false};                  ///< Type of a literal: adapts to its context
+    bool m_wide{false};                     ///< Int literal above 2^64 - 1: adapts only to `i128` and `u128`
     bool m_const{false};                    ///< Pointer/Reference: the pointee is read-only; Function: a C function pointer (`@extern("C") fn`)
     std::shared_ptr<StaticType> m_pointee;  ///< Pointer/Reference target, the wrapped type of an Optional, the result of a Function (Void when none), the output of a Future (m_name: its async fn)
     std::vector<StaticType> m_params;       ///< Parameter types of a Function, the elements of a Tuple (m_const: `@c(...)`; m_literal: written `(a, b)` here)
@@ -378,6 +379,7 @@ private:
     [[nodiscard]] StaticType compute_type(const ExprNode* expr);
     /// Reason `from` cannot be implicitly converted to `to`, or an empty string when it can (or when either is unknown).
     [[nodiscard]] std::string conversion_error(const StaticType& to, const StaticType& from) const;
+    void check_literal_range(const StaticType& to, const ExprNode* value, std::string_view what);
     void check_assignable(const StaticType& to, const ExprNode* value, std::string_view what);
     void check_condition(const ExprNode* condition, std::string_view what);
     void check_operands(const BinaryExpr* binary);

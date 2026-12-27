@@ -1,0 +1,54 @@
+/*
+   Run test: i128 and u128. Literals up to 2^128 - 1, constants folded in 128 bits, arithmetic (division and the conversions to
+   and from f64 call LLVM's runtime routines, which foolc links), formatting, parsing, Input, hashing and the size of the types.
+*/
+// expect-exit: 0
+// expect-output: 340282366920938463463374607431768211455 -170141183460469231731687303715884105728\n
+// expect-output: 1267650600228229401496703205376 18446744073709551614\n
+// expect-output: 18446744073709551616 6148914691236517205 582344008 -92233720368547758080\n
+// expect-output: -6 -2 6 2\n
+// expect-output: true true false\n
+// expect-output: 18446744073709552000 18446744073709551616\n
+// expect-output: ffffffffffffffffffffffffffffffff 0x10000000000000000 1:0000000000000000000000000000001267650600228229401496703205376\n
+// expect-output: true 123456789012345678901234567890 false true -99999999999999999999999\n
+// expect-output: 2 16 16\n
+
+#import @std:core;
+#import @std:io;
+
+constx MAX: u128 = 340282366920938463463374607431768211455;
+constx MIN: i128 = -170141183460469231731687303715884105728;
+constx BIT100: u128 = (1 as u128) << 100;
+constx TWICE: u128 = (18446744073709551615 as u128) * 2 - 18446744073709551616;
+
+fn main() -> i32 {
+    println("{} {}", MAX, MIN);
+    println("{} {}", BIT100, TWICE);
+
+    var x: u128 = 18446744073709551615;
+    x = x + 1;                                           /* 2^64: past u64 at run time */
+    const signed: i128 = (x as i128) * -5;
+    println("{} {} {} {}", x, x / 3, x % 1000000007, signed);
+    const twenty: i128 = -20;
+    println("{} {} {} {}", twenty / 3, twenty % 3, twenty / -3, (20 as i128) % -3);
+    println("{} {} {}", MIN < (0 as i128), MAX > (x as u128), (x >> 64) == 0);
+
+    const f = x as f64;                                  /* 2^64 exactly, written as its shortest text */
+    println("{} {}", f, f as u128);
+    println("{:x} {:#x} {}:{:061}", MAX, x, BIT100 >> 100, BIT100);
+
+    var parsed: u128 = 0;
+    var negative: i128 = 0;
+    var input = Input::fromText("123456789012345678901234567890 340282366920938463463374607431768211456 -99999999999999999999999");
+    const ok = input.readU128(&parsed);
+    var unused: u128 = 0;
+    const too_big = input.readU128(&unused);
+    println("{} {} {} {} {}", ok, parsed, too_big, input.readI128(&negative), negative);
+
+    var seen = HashSet<u128>::create();
+    seen.insert(x);
+    seen.insert(x + 1);
+    seen.insert(x);
+    println("{} {} {}", seen.len(), @size_of<u128>(), @align_of<i128>());
+    return 0;
+}

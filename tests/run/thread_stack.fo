@@ -1,0 +1,73 @@
+/* Run test: Thread::startWithStack gives a thread a 64 MiB stack, and a recursion that needs ~20 MiB (far past the default
+   1 MiB on Windows and 8 MiB elsewhere) runs to the end on it. */
+// expect-exit: 0
+
+#import @std:core;
+#import @std:sync;
+
+struct Block {
+    w0: u64; w1: u64; w2: u64; w3: u64; w4: u64; w5: u64; w6: u64; w7: u64; w8: u64; w9: u64; w10: u64; w11: u64; w12: u64; w13: u64; w14: u64; w15: u64;
+}
+
+/* 1 KiB of u64s: each level of the recursion keeps one on its stack. */
+struct Frame {
+    b0: Block; b1: Block; b2: Block; b3: Block; b4: Block; b5: Block; b6: Block; b7: Block;
+}
+
+const WORDS: usize = 128;
+const DEPTH: u32 = 20000;
+
+fn zeroFrame() -> Frame {
+    const z = Block { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    return Frame { z, z, z, z, z, z, z, z };
+}
+
+/* Each frame is its parent's rotated by 7, plus 1. The child reads the parent's frame through the pointer, so every frame stays
+   on the stack until the recursion unwinds and none of it can become a loop. */
+fn dive(depth: u32, parent: *u64) -> u64 {
+    var frame = zeroFrame();
+    const p = @reinterpret_cast<*u64>(&frame as *Frame);
+    var i: usize = 0;
+    while i < WORDS {
+        *(p + i) = *(parent + (i + 7) % WORDS) + 1;
+        i = i + 1;
+    }
+    if depth == 0 {
+        var sum: u64 = 0;
+        i = 0;
+        while i < WORDS {
+            sum = sum + *(p + i);
+            i = i + 1;
+        }
+        return sum;
+    }
+    const below = dive(depth - 1, p);
+    return below + *p - *(parent + 7);   // + 1 per level
+}
+
+class Job {
+    pub result: u64;
+}
+
+fn work(arg: *u8) {
+    const job = @reinterpret_cast<*Job>(arg);
+    var root = zeroFrame();
+    const p = @reinterpret_cast<*u64>(&root as *Frame);
+    var i: usize = 0;
+    while i < WORDS {
+        *(p + i) = i as u64;
+        i = i + 1;
+    }
+    (*job).result = dive(DEPTH, p);
+}
+
+fn main() -> i32 {
+    var job = Job { .result = 0 };
+    var thread = Thread::startWithStack(64 * 1024 * 1024, work, @reinterpret_cast<*u8>(&job as *Job));
+    if !thread.isStarted() { return 1; }
+    thread.join();
+    // The leaf holds DEPTH + 1 steps from 0..127: their sum plus 128 per step, and each level above it adds 1.
+    const steps = (DEPTH as u64) + 1;
+    if job.result != 8128 + 128 * steps + (DEPTH as u64) { return 2; }
+    return 0;
+}

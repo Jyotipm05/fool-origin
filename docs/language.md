@@ -581,8 +581,8 @@ fn run() -> i32 { return geo::area(2, 3) + geo::inner::perimeter(1, 2); }
 
 | Type | Meaning |
 | :--- | :--- |
-| `i8 i16 i32 i64` | signed integers |
-| `u8 u16 u32 u64` | unsigned integers (`u8` is a byte: raw data, never text) |
+| `i8 i16 i32 i64 i128` | signed integers |
+| `u8 u16 u32 u64 u128` | unsigned integers (`u8` is a byte: raw data, never text) |
 | `char8` | one UTF-8 code unit: the element of text (`String`, `StringView`, C strings) |
 | `char` | one Unicode scalar value (U+0000..U+10FFFF without the surrogates), 32 bits wide |
 | `isize usize` | pointer-sized integers (width from `--target`) |
@@ -590,8 +590,19 @@ fn run() -> i32 { return geo::area(2, 3) + geo::inner::perimeter(1, 2); }
 | `bool` | `true` / `false` |
 | `void` | no value (a function that returns nothing) |
 
-An unannotated integer literal is `i32` (or `i64` when it does not fit), a float literal is `f64`; a literal adapts to
-the type its context asks for (`var byte: u8 = 7;`, `scale: f32 = 3`).
+An unannotated integer literal is the first of `i32`, `i64`, `u64` and `u128` that holds it, a float literal is `f64`; a literal
+adapts to the type its context asks for (`var byte: u8 = 7;`, `scale: f32 = 3`), and must be in its range there: `take(300)` for a
+`u8` parameter, `level = -129` for an `i8` and `-1` for any unsigned type are errors, as in a declaration
+(`tests/negative/literal_range.fo`).
+
+`i128` and `u128` are 16 bytes, aligned to 16 (as in C's `__int128` on clang and GCC). Literals go up to 2^128 - 1
+(`340282366920938463463374607431768211455`, or 32 hex digits), and one above 2^64 - 1 fits only them. Constants are computed in
+128 bits; a literal operand still takes the type of the other one, so write `(1 as u128) << 100`, not `1 << 100`. Most machines have
+no 128-bit division or conversion to and from floats, so those operations call LLVM's runtime routines (`__udivti3`, `__floattidf`,
+...); foolc links them (compiler-rt on Windows, the system's runtime elsewhere), and only the ones a program uses. They format,
+parse (`Parse::toU128`, `toI128`; `Input::readU128`, `readI128`), hash and compare like the other integers. C has no standard
+128-bit type and MSVC none at all, so do not pass them to C functions on Windows. `f128` is a reserved name for a 128-bit float,
+which Fool does not have yet.
 
 `char8` and `char` are types of their own, not integers, even though they have the size of `u8` and `u32`: text is not bytes, and a
 byte is not a character, so a function that wants one cannot be called with the other by accident. There is no implicit conversion
@@ -1182,6 +1193,10 @@ fn main() -> i32 {
   (checked, as `sendable`). A finished job wakes the reactor (a completion packet, an eventfd, a kqueue user event); a dropped
   one runs to its end, and `blockOn` waits for it.
 - Threads (`@std:sync:thread`): `var t = Thread::start(work, arg);` runs a C function pointer on a new thread, `t.join()` waits.
+  `Thread::startWithStack(stackBytes, work, arg)` gives the thread a stack of that size, for deep recursion (the self-hosted
+  compiler needs 512 MiB): reserved address space on Windows, committed as it grows; on POSIX rounded up to whole pages and to at
+  least 128 KiB. A size the system refuses gives the default stack (1 MiB on Windows, usually 8 MiB elsewhere)
+  (`tests/run/thread_stack.fo`).
   `Atomic<T>` (integers and pointers) compiles to LLVM's atomic instructions; `Mutex<T>::lock()` gives a guard that unlocks when
   it goes. `Channel<T>::create(capacity)` (`@std:sync:channel`) is a bounded channel between threads: `send(item)` waits while
   it is full (false once closed), `receive()` waits while it is empty (null once closed and empty), `tryReceive()` does not
@@ -1535,9 +1550,11 @@ formatInto(&out, "{} = {}", key, value);
   one; both are variadic generic functions, so the arguments are checked against the ruleset `CanFormat` when the call is compiled.
   `{}` takes the next argument, `{{` and `}}` are braces, and `{:spec}` is `[[fill]align][+][#][0][width][.precision][kind]`, as in
   Rust: align `<` `>` `^`, `+` for a plus sign, `#` for a `0x` / `0b` / `0o` prefix, `0` for zeros after the sign, a width in
-  characters, a precision (digits after the point of a float, rounded; the most characters of a text) and a kind (`x`, `X`, `b`,
+  characters, a precision (digits after the point of a float, rounded half to even from the exact value of the double, as C's printf and
+  Rust do: `{:.2}` of 1.005 is `1.00`, since 1.005 is 1.00499999999999989..., and `{:.0}` of 2.5 is `2`; the most characters of a
+  text) and a kind (`x`, `X`, `b`,
   `o`, `e`, `E`, and `?` for text in quotes with escapes). An argument is an integer, a float (`{}` is the shortest text that reads
-  back as the same value: `0.1`, `1e21`), `bool`, `char`, `char8`, `StringView`, `String`, `Utf8View`, a pointer (its address), or
+  back as the same value, by the Ryu algorithm: `0.1`, `1e21`), `bool`, `char`, `char8`, `StringView`, `String`, `Utf8View`, a pointer (its address), or
   a type that formats itself with `fn formatTo(this &const self, out: &String, spec: &const FormatSpec)` (the ruleset
   `Formattable`; width and alignment are applied around what it writes) or has `toString()`. A placeholder without an argument, an
   argument without a placeholder and a malformed spec stop the program with a message. Arguments are passed by value, so pass
@@ -1545,6 +1562,11 @@ formatInto(&out, "{} = {}", key, value);
   `FormatSpec::plain().width(8).zeros().hex()` (also `fill`, `left`, `right`, `center`, `precision`, `upperHex`, `binary`, `octal`,
   `scientific`, `quoted`, `plus`, `prefixed`) or `FormatSpec::parse(text, &spec)`; `appendInteger`, `appendFloat` and `appendText`
   are the pieces a `formatTo` can call.
+- **Printing** (`@std:io`). `print(pattern, args...)` and `println(pattern, args...)` write formatted text to the output, `eprint`
+  and `eprintln` to the error output, as C++23's `std::print` and `std::println`: `println("{} of {} done", done, total);`. Each call
+  formats into one text and makes one write (with the line end of `println`), so another thread's output never cuts a line, and a
+  Windows console shows it as UTF-8 ("Text on the console"). They are unbuffered like `IO::print`; an `Output` has `print` and
+  `println` too, which format straight into its buffer and chain like `write` (`tests/run/print.fo`).
 - **Text helpers.** `StringView` has `isEmpty`, `compare`, `startsWith`, `endsWith`, `contains`, `find` / `findFrom` / `rfind` /
   `findChar` (a `usize?` byte offset), `subview`, `from(offset)`, `trim` / `trimStart` / `trimEnd` (ASCII white space),
   `splitOnce(sep, &before, &after)`, `split(sep)` (a walk that allocates nothing: `for (part in line.split(","))`), `==` / `!=`, and
@@ -2536,6 +2558,33 @@ fn build(out_dir: StringView) -> void!IoError {
   folder.
 - **Platforms.** Windows, Linux, macOS and the BSDs. On WASI the file system is not reached yet: every operation returns an
   `Other` error. `tests/run/filesystem.fo` and `tests/run/paths.fo` show all of it.
+
+### Text on the console: UTF-8 everywhere
+
+Text in a Fool program is UTF-8, and it stays UTF-8 on the way in and out: no program sets a locale or a code page.
+
+- **Linux, macOS and the BSDs.** Standard input and output are bytes, and terminals use UTF-8, so nothing is converted.
+- **Windows, a console.** Output to a console goes through `WriteConsoleW` as UTF-16 and input comes through `ReadConsoleW`,
+  converted at that edge (`stdlib/io/sys/file@windows.fex`), so the console's code page never matters. A character split over
+  two writes (a buffered `Output` may cut one) is shown once, whole; a pair of UTF-16 halves split over two reads is joined.
+  Invalid UTF-8 shows as U+FFFD (�). Ctrl+Z at the start of a line ends console input, as in C and Rust. Rust's standard
+  library works the same way.
+- **Windows, a pipe or a file.** The bytes go through unchanged, invalid ones included.
+- **What stays outside a program's reach.**
+  - **C code called through FFI.** Its `printf` writes bytes that the console reads in its code page, so its non-ASCII text
+    shows wrongly, and its own buffer may change the order against Fool's output (`fflush(stdout)` in the C code helps).
+  - **PowerShell capturing output.** PowerShell decodes the output it captures or pipes on (`$x = ./prog`,
+    `./prog | Select-String`) with `[Console]::OutputEncoding`, which is the OEM code page by default even in PowerShell 7.
+    What a program shows on the screen is right; what PowerShell captures needs
+    `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8` in the PowerShell profile (or Windows' "Use Unicode UTF-8 for
+    worldwide language support"). PowerShell 7 sends UTF-8 to a program's input by default.
+  - **Fonts.** A console font without a glyph shows a box; Windows Terminal has them.
+- **Asynchronous standard input.** Reading standard input does not go through the async runtime. On Linux and macOS a terminal or
+  a pipe could be watched by epoll or kqueue, but a Windows console and a Windows anonymous pipe cannot be read asynchronously
+  without a thread, and the runtime never starts one the program did not ask for. Read standard input synchronously, or hand the
+  reading to `spawnBlocking` (`@std:async`), which runs it on a thread the program asks for by name.
+- **Tests.** `tests/console` runs programs in a pseudo console (ConPTY) on Windows, since every other test connects programs to
+  pipes.
 
 ## 10. What does not exist yet
 

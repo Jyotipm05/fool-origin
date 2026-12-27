@@ -8,6 +8,10 @@ pub class Thread {
     handle: u64;
     /// Starts `entry(arg)` on a new thread; check isStarted (the system may refuse one).
     pub ctor start(this &out self, entry: @extern("C") fn(*u8), arg: *u8);
+    /// As start, on a stack of `stackBytes` (the default is 1 MiB on Windows, usually 8 MiB elsewhere): for deep recursion.
+    /// Windows reserves that much address space and commits pages as the stack grows; POSIX rounds it up to the page size
+    /// and to the system's minimum. If the size is refused, the thread gets the default stack.
+    pub ctor startWithStack(this &out self, stackBytes: usize, entry: @extern("C") fn(*u8), arg: *u8);
     pub fn isStarted(this &const self) -> bool;
     /// Waits for the thread to end. Afterwards the Thread holds none.
     pub fn join(this &self);
@@ -32,6 +36,6 @@ class ThreadStart {
 }
 
 // The system part (thread@windows.fl, thread@posix.fl).
-fn start_thread(start: *ThreadStart) -> u64;   // 0: refused
+fn start_thread(start: *ThreadStart, stack_bytes: usize) -> u64;   // stack_bytes 0: the default; 0: refused
 fn join_thread(handle: u64);
 fn detach_thread(handle: u64);

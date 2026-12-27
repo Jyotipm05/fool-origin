@@ -34,8 +34,14 @@ fn thread_main(start: *u8) -> u32 {
     return 0;
 }
 
-fn start_thread(start: *ThreadStart) -> u64 {
-    const handle = c_CreateThread(0 as *u8, 0, thread_main, @reinterpret_cast<*u8>(start), 0, 0 as *u32);
+// STACK_SIZE_PARAM_IS_A_RESERVATION: the size is address space reserved, committed page by page as the stack grows
+// (without it, the size is committed up front and the reservation stays the executable's default).
+const STACK_SIZE_PARAM_IS_A_RESERVATION: u32 = 0x00010000;
+
+fn start_thread(start: *ThreadStart, stack_bytes: usize) -> u64 {
+    var flags: u32 = 0;
+    if stack_bytes != 0 { flags = STACK_SIZE_PARAM_IS_A_RESERVATION; }
+    const handle = c_CreateThread(0 as *u8, stack_bytes, thread_main, @reinterpret_cast<*u8>(start), flags, 0 as *u32);
     return @reinterpret_cast<usize>(handle) as u64;
 }
 

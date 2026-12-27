@@ -6,6 +6,44 @@
 #import string_view;
 #import vec;
 
+/* The count of decimal digits of `value` (1 for 0): a few comparisons, not a division per digit. */
+fn decimalDigits(value: u64) -> i32 {
+    if (value < 10000000000) {
+        if (value < 100000) {
+            if (value < 100) {
+                if (value < 10) { return 1; }
+                return 2;
+            }
+            if (value < 1000) { return 3; }
+            if (value < 10000) { return 4; }
+            return 5;
+        }
+        if (value < 10000000) {
+            if (value < 1000000) { return 6; }
+            return 7;
+        }
+        if (value < 100000000) { return 8; }
+        if (value < 1000000000) { return 9; }
+        return 10;
+    }
+    if (value < 1000000000000000) {
+        if (value < 1000000000000) {
+            if (value < 100000000000) { return 11; }
+            return 12;
+        }
+        if (value < 10000000000000) { return 13; }
+        if (value < 100000000000000) { return 14; }
+        return 15;
+    }
+    if (value < 100000000000000000) {
+        if (value < 10000000000000000) { return 16; }
+        return 17;
+    }
+    if (value < 1000000000000000000) { return 18; }
+    if (value < 10000000000000000000) { return 19; }
+    return 20;
+}
+
 impl String<A> {
     ctor create() {
         self = String<A>::withAllocator(A::default());
@@ -100,24 +138,63 @@ impl String<A> {
     }
 
     fn appendU64(value: u64) -> &String<A> {
-        var count: usize = 1;
-        var rest: u64 = value / 10;
-        while (rest != 0) {
-            count = count + 1;
-            rest = rest / 10;
+        /* the digit count first, so the text grows once and the digits go straight into place, two at a time from the back */
+        const count = decimalDigits(value) as usize;
+        const needed: usize = self.length + count;
+        if (needed > self.capacity) {
+            var grown: usize = self.capacity * 2;
+            if (grown < needed) { grown = needed; }
+            if (grown < 16) { grown = 16; }
+            self.reserve(grown);
         }
-        var start: usize = self.length;
-        var placed: usize = 0;
-        while (placed < count) {
-            self.push('0');
-            placed = placed + 1;
-        }
+        const pairs: StringView = "00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899";
         var current: u64 = value;
-        var position: usize = start + count;
-        while (position > start) {
-            position = position - 1;
-            self.data[position] = (48 + current % 10) as char8;
-            current = current / 10;
+        var position: usize = needed;
+        while (current >= 100) {
+            const at = ((current % 100) * 2) as usize;
+            current = current / 100;
+            position = position - 2;
+            self.data[position] = pairs.bytes[at];
+            self.data[position + 1] = pairs.bytes[at + 1];
+        }
+        if (current >= 10) {
+            const at = (current * 2) as usize;
+            self.data[position - 2] = pairs.bytes[at];
+            self.data[position - 1] = pairs.bytes[at + 1];
+        } else {
+            self.data[position - 1] = (48 + current) as char8;
+        }
+        self.length = needed;
+        return self;
+    }
+
+    fn appendU128(value: u128) -> &String<A> {
+        if ((value >> 64) == 0) {
+            return self.appendU64(value as u64);
+        }
+        /* in pieces of 19 digits (10^19 < 2^64): at most three, two divisions of the 128 bits */
+        const unit: u128 = 10000000000000000000 as u128;
+        const low = (value % unit) as u64;
+        const rest = value / unit;
+        if (rest < unit) {
+            self.appendU64(rest as u64);
+        } else {
+            self.appendU64((rest / unit) as u64);
+            const middle = (rest % unit) as u64;
+            self.appendRepeated('0', (19 - decimalDigits(middle)) as usize);
+            self.appendU64(middle);
+        }
+        self.appendRepeated('0', (19 - decimalDigits(low)) as usize);
+        self.appendU64(low);
+        return self;
+    }
+
+    fn appendI128(value: i128) -> &String<A> {
+        if (value < 0) {
+            self.push('-');
+            self.appendU128((~(value as u128)) + 1);   /* the most negative value too */
+        } else {
+            self.appendU128(value as u128);
         }
         return self;
     }

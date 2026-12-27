@@ -26,6 +26,8 @@ module;
 
 module fool.bmi;
 
+import fool.platform;
+
 #ifndef FOOL_FRONTEND_FINGERPRINT
 #define FOOL_FRONTEND_FINGERPRINT "dev"
 #endif
@@ -35,7 +37,10 @@ namespace fool {
 namespace {
 
 constexpr uint8_t BMI_MAGIC[8] = {'F', 'L', 'B', 'M', 'I', 0x1A, 0x00, 0x00};
-constexpr size_t HEADER_SIZE = 8 + 4 + 32 + 32 + 8;
+constexpr size_t KEY_AT = 12;                               // see the layout in BMICache.ixx
+constexpr size_t PAYLOAD_HASH_AT = KEY_AT + sizeof(CacheKey);
+constexpr size_t SIZE_AT = PAYLOAD_HASH_AT + sizeof(CacheKey);
+constexpr size_t HEADER_SIZE = SIZE_AT + 8;
 constexpr uintmax_t MAX_ENTRY_BYTES = 256ull * 1024 * 1024; ///< refuse absurd files instead of reading them
 
 void put_u32(std::vector<uint8_t>& out, uint32_t v) {
@@ -60,12 +65,12 @@ uint64_t get_u64(const uint8_t* p) {
 
 /// Hashes a field together with its length so that field boundaries cannot be shifted
 /// ("ab" + "c" must not collide with "a" + "bc").
-void hash_field(Sha256& sha, std::string_view field) {
+void hash_field(Hash128& hash, std::string_view field) {
     uint8_t length[8];
     uint64_t n = field.size();
     for (int i = 0; i < 8; ++i) length[i] = static_cast<uint8_t>(n >> (8 * i));
-    sha.update(length, sizeof(length));
-    sha.update(field);
+    hash.update(length, sizeof(length));
+    hash.update(field);
 }
 
 std::string random_suffix() {
@@ -77,73 +82,64 @@ std::string random_suffix() {
 
 std::string_view frontend_fingerprint() { return FOOL_FRONTEND_FINGERPRINT; }
 
-Digest compute_cache_key(std::string_view source, std::string_view template_args, std::string_view target_triple) {
-    Sha256 sha;
-    hash_field(sha, "foolc-flbmi-key");
+CacheKey compute_cache_key(std::string_view source, std::string_view template_args, std::string_view target_triple) {
+    Hash128 hash;
+    hash_field(hash, "foolc-flbmi-key");
     uint8_t version[4];
     for (int i = 0; i < 4; ++i) version[i] = static_cast<uint8_t>(BMI_FORMAT_VERSION >> (8 * i));
-    sha.update(version, sizeof(version));
-    hash_field(sha, frontend_fingerprint());
-    hash_field(sha, source);
-    hash_field(sha, template_args);
-    hash_field(sha, target_triple);
-    return sha.finish();
+    hash.update(version, sizeof(version));
+    hash_field(hash, frontend_fingerprint());
+    hash_field(hash, source);
+    hash_field(hash, template_args);
+    hash_field(hash, target_triple);
+    return hash.finish();
 }
 
-std::vector<uint8_t> pack_bmi(const Digest& key, std::span<const uint8_t> payload) {
+std::vector<uint8_t> pack_bmi(const CacheKey& key, std::span<const uint8_t> payload) {
     std::vector<uint8_t> out;
     out.reserve(HEADER_SIZE + payload.size());
     out.insert(out.end(), std::begin(BMI_MAGIC), std::end(BMI_MAGIC));
     put_u32(out, BMI_FORMAT_VERSION);
     out.insert(out.end(), key.begin(), key.end());
-    Digest payload_hash = Sha256::hash(payload.data(), payload.size());
+    const CacheKey payload_hash = Hash128::hash(payload.data(), payload.size());
     out.insert(out.end(), payload_hash.begin(), payload_hash.end());
     put_u64(out, payload.size());
     out.insert(out.end(), payload.begin(), payload.end());
     return out;
 }
 
-std::optional<std::span<const uint8_t>> unpack_bmi(std::span<const uint8_t> file, const Digest& expected_key) {
+std::optional<std::span<const uint8_t>> unpack_bmi(std::span<const uint8_t> file, const CacheKey& expected_key) {
     if (file.size() < HEADER_SIZE) return std::nullopt;
     const uint8_t* p = file.data();
     if (std::memcmp(p, BMI_MAGIC, sizeof(BMI_MAGIC)) != 0) return std::nullopt;
     if (get_u32(p + 8) != BMI_FORMAT_VERSION) return std::nullopt;
-    if (std::memcmp(p + 12, expected_key.data(), expected_key.size()) != 0) return std::nullopt;
-    uint64_t size = get_u64(p + 76);
+    if (std::memcmp(p + KEY_AT, expected_key.data(), expected_key.size()) != 0) return std::nullopt;
+    uint64_t size = get_u64(p + SIZE_AT);
     if (size != file.size() - HEADER_SIZE) return std::nullopt;
     std::span<const uint8_t> payload = file.subspan(HEADER_SIZE);
-    Digest actual = Sha256::hash(payload.data(), payload.size());
-    if (std::memcmp(p + 44, actual.data(), actual.size()) != 0) return std::nullopt;
+    const CacheKey actual = Hash128::hash(payload.data(), payload.size());
+    if (std::memcmp(p + PAYLOAD_HASH_AT, actual.data(), actual.size()) != 0) return std::nullopt;
     return payload;
 }
 
-std::filesystem::path BMICacheManager::path_for(const Digest& key) const {
+std::filesystem::path BMICacheManager::path_for(const CacheKey& key) const {
     return m_directory / (to_hex(key) + ".flbmi");
 }
 
-ModuleAST* BMICacheManager::load(const Digest& key, Arena& arena) {
+ModuleAST* BMICacheManager::load(const CacheKey& key, Arena& arena) {
     if (!uses_disk()) return nullptr;
     const std::filesystem::path path = path_for(key);
 
-    std::error_code ec;
-    if (!std::filesystem::is_regular_file(path, ec)) {
-        ++m_stats.m_misses;
-        return nullptr;
-    }
-    const uintmax_t size = std::filesystem::file_size(path, ec);
-    if (ec || size > MAX_ENTRY_BYTES) {
-        ++m_stats.m_rejected;
+    // one open that also tells a missing entry apart (no separate existence and size checks: each costs as much as the read)
+    std::string bytes;
+    const platform::ReadStatus status = platform::read_file(path, bytes, MAX_ENTRY_BYTES);
+    if (status != platform::ReadStatus::Ok) {
+        ++(status == platform::ReadStatus::Missing ? m_stats.m_misses : m_stats.m_rejected);
         return nullptr;
     }
 
-    std::vector<uint8_t> bytes(static_cast<size_t>(size));
-    std::ifstream in(path, std::ios::binary);
-    if (!in || (size != 0 && !in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size)))) {
-        ++m_stats.m_rejected;
-        return nullptr;
-    }
-
-    std::optional<std::span<const uint8_t>> payload = unpack_bmi(bytes, key);
+    const std::span<const uint8_t> file(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
+    std::optional<std::span<const uint8_t>> payload = unpack_bmi(file, key);
     ModuleAST* ast = payload ? decode_module(*payload, arena) : nullptr;
     if (ast == nullptr) {
         ++m_stats.m_rejected;
@@ -153,7 +149,7 @@ ModuleAST* BMICacheManager::load(const Digest& key, Arena& arena) {
     return ast;
 }
 
-bool BMICacheManager::store(const Digest& key, const ModuleAST& module) {
+bool BMICacheManager::store(const CacheKey& key, const ModuleAST& module) {
     if (!uses_disk()) return false;
     std::optional<std::vector<uint8_t>> payload = encode_module(module);
     if (!payload) {
@@ -197,7 +193,7 @@ bool BMICacheManager::store(const Digest& key, const ModuleAST& module) {
 ModuleAST* BMICacheManager::parse_cached(std::string_view source, const std::filesystem::path& file,
                                          std::string_view target_triple, Arena& arena, DiagnosticEngine& diag) {
     const bool caching = uses_disk() || m_verify_roundtrip;
-    Digest key{};
+    CacheKey key{};
     if (caching) {
         key = compute_cache_key(source, "", target_triple);
         if (ModuleAST* cached = load(key, arena)) return cached;

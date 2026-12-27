@@ -1,0 +1,24 @@
+/* An integer literal must fit the integer type it becomes: in an argument, an assignment, a field and a list, not only in a declaration. */
+
+#import @std:core;
+
+struct Pixel {
+    level: u8;
+    offset: i8;
+}
+
+fn take(x: u8) -> u8 { return x; }
+fn wide(x: u64) -> u64 { return x; }
+
+fn main() -> i32 {
+    take(300);                                  // expect-error: value 300 does not fit in 'u8' in argument 'x' of call to 'take'
+    take(-1);                                   // expect-error: value -1 does not fit in 'u8' in argument 'x' of call to 'take'
+    take(255);
+    wide(18446744073709551615);
+    var level: i8 = 0;
+    level = -129;                               // expect-error: value -129 does not fit in 'i8' in assignment to 'level'
+    level = -128;
+    const pixel = Pixel { .level = 256, .offset = -3 };     // expect-error: value 256 does not fit in 'u8' in initializer of field 'level'
+    var small = Vec<u8> { 1, 2, 0x100 };        // expect-error: value 256 does not fit in list element of type 'u8'
+    return 0;
+}

@@ -500,13 +500,13 @@ ExprNode* Parser::parse_number() {
         base = 2;
         digits = text.substr(2);
     }
-    errno = 0;
-    unsigned long long value = std::strtoull(digits.c_str(), nullptr, base);
-    if (errno == ERANGE) {
-        error(tok.m_span, "integer literal '" + std::string(tok.m_raw_lexeme) + "' is out of range");
-        value = 0;
+    Wide128 value;
+    if (!Wide128::parse(digits, static_cast<unsigned>(base), value)) {
+        error(tok.m_span, "integer literal '" + std::string(tok.m_raw_lexeme) + "' is out of range (the widest type, u128, holds up to 2^128 - 1)");
+        value = {};
     }
-    auto* lit = m_arena.create<IntegerLiteralExpr>(static_cast<int64_t>(value));
+    auto* lit = m_arena.create<IntegerLiteralExpr>(static_cast<int64_t>(value.m_low));
+    lit->m_high = value.m_high;
     lit->m_span = span_from(start);
     return literal_suffix_call(lit, tok);
 }
@@ -521,8 +521,8 @@ ExprNode* Parser::literal_suffix_call(ExprNode* literal, const Token& number) {
         error(SourceSpan{number.m_span.m_start, suffix.m_span.m_end}, "a literal suffix follows a decimal literal ('" + name + "' after '" + std::string(digits) + "')");
         return literal;
     }
-    if (name == "i8" || name == "i16" || name == "i32" || name == "i64" || name == "isize" || name == "u8" || name == "u16" || name == "u32" ||
-        name == "u64" || name == "usize" || name == "f32" || name == "f64") {
+    if (name == "i8" || name == "i16" || name == "i32" || name == "i64" || name == "i128" || name == "isize" || name == "u8" || name == "u16" ||
+        name == "u32" || name == "u64" || name == "u128" || name == "usize" || name == "f32" || name == "f64" || name == "f128") {
         error(SourceSpan{number.m_span.m_start, suffix.m_span.m_end}, "number literals take no type suffix: write '" + std::string(digits) + " as " + name + "', or give the variable a type");
         return literal;
     }

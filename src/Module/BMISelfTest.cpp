@@ -110,8 +110,34 @@ void test_sha256(Report& r) {
     }
 }
 
+std::string hash128_hex(std::string_view text) { return to_hex(Hash128::hash(text)); }
+
+void test_hash128(Report& r) {
+    // known answers: they pin the function, so a key stays the same on every host and between builds
+    r.check(hash128_hex("") == "2728f7246e1844a4fdeaa8b52c8e3484", "hash128(\"\")");
+    r.check(hash128_hex("abc") == "501fb446be9729afb81e53bd7bf1501f", "hash128(\"abc\")");
+    r.check(hash128_hex(std::string(1, '\0')) == "b7aaba7f8cbff4dfda0a7c2bf25edba5", "hash128(one zero byte) != hash128(\"\")");
+    r.check(hash128_hex(std::string(31, 'a')) == "0ca4e95c646bbd71f3b0aa90bc7cbeaa", "hash128(31 'a')");
+    r.check(hash128_hex(std::string(32, 'a')) == "a9a949e6750870b691caad996d3a3997", "hash128(32 'a')");
+    r.check(hash128_hex(std::string(33, 'a')) == "2a4f3002c82dcdcfe6ca661869b16152", "hash128(33 'a')");
+    {
+        Hash128 h;
+        const std::string chunk(1000, 'a');
+        for (int i = 0; i < 1000; ++i) h.update(chunk);
+        r.check(to_hex(h.finish()) == "3b92bbcf7ef67c42f06263325d598894", "hash128(one million 'a')");
+    }
+    // stripe-boundary lengths: byte-wise streaming must equal one-shot hashing
+    for (size_t length : {size_t{1}, size_t{31}, size_t{32}, size_t{33}, size_t{63}, size_t{64}, size_t{65}, size_t{100}}) {
+        std::string text(length, 'x');
+        for (size_t i = 0; i < length; ++i) text[i] = static_cast<char>('a' + (i % 23));
+        Hash128 streamed;
+        for (char c : text) streamed.update(&c, 1);
+        r.check(to_hex(streamed.finish()) == hash128_hex(text), "hash128 streaming == one-shot at length " + std::to_string(length));
+    }
+}
+
 void test_key(Report& r) {
-    const Digest base = compute_cache_key("fn f() {}", "", "linux-x86_64");
+    const CacheKey base = compute_cache_key("fn f() {}", "", "linux-x86_64");
     r.check(base == compute_cache_key("fn f() {}", "", "linux-x86_64"), "key is deterministic");
     r.check(base != compute_cache_key("fn g() {}", "", "linux-x86_64"), "key depends on the source");
     r.check(base != compute_cache_key("fn f() {}", "SIMD=1", "linux-x86_64"), "key depends on the template arguments");
@@ -153,7 +179,7 @@ void test_codec(Report& r, std::string_view source, const std::string& name, siz
     r.check(decoded->m_declarations.size() == parsed.m_ast->m_declarations.size(), name + ": declaration count preserved");
 
     // Container: pack/unpack, and every single-byte change anywhere in the file must be rejected.
-    const Digest key = compute_cache_key(source, "", "linux-x86_64");
+    const CacheKey key = compute_cache_key(source, "", "linux-x86_64");
     std::vector<uint8_t> file = pack_bmi(key, *payload);
     r.check(unpack_bmi(file, key).has_value(), name + ": pack/unpack");
     r.check(!unpack_bmi(file, compute_cache_key(source, "other", "linux-x86_64")).has_value(),
@@ -237,7 +263,7 @@ void test_disk(Report& r) {
         r.check(cache.stats().m_hits == 1 && cache.stats().m_stores == 3, "disk: another target misses and stores a new entry");
     }
 
-    const Digest key = compute_cache_key(source, "", "linux-x86_64");
+    const CacheKey key = compute_cache_key(source, "", "linux-x86_64");
     const fs::path entry = BMICacheManager(dir).path_for(key);
     r.check(fs::is_regular_file(entry), "disk: entry file exists under its hex key");
 
@@ -314,6 +340,7 @@ void test_disk(Report& r) {
 bool run_bmi_selftest(std::ostream& out, const std::vector<std::filesystem::path>& samples) {
     Report report(out);
     test_sha256(report);
+    test_hash128(report);
     test_key(report);
     test_codec(report, EMBEDDED_SAMPLE, "embedded sample", 2500);
     for (const fs::path& sample : samples) {

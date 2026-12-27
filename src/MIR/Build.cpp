@@ -409,6 +409,7 @@ private:
             case hir::ExprKind::IntLit:
                 operand.m_kind = OperandKind::Int;
                 operand.m_int = e.m_int;
+                operand.m_high = e.m_high;
                 return operand;
             case hir::ExprKind::FloatLit:
                 operand.m_kind = OperandKind::Float;

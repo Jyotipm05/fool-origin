@@ -498,4 +498,68 @@ ProcessResult run_process(const std::vector<std::string>& argv, const std::files
 
 #endif
 
+#ifdef _WIN32
+
+ReadStatus read_file(const std::filesystem::path& path, std::string& out, std::size_t max_bytes) {
+    // share delete: the BMI cache may rename a new entry over this file while it is read
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                              FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        const DWORD error = GetLastError();
+        return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? ReadStatus::Missing : ReadStatus::Failed;
+    }
+    ReadStatus status = ReadStatus::Ok;
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(file, &size) || size.QuadPart < 0) {
+        status = ReadStatus::Failed;
+    } else if (static_cast<unsigned long long>(size.QuadPart) > max_bytes) {
+        status = ReadStatus::TooLarge;
+    } else {
+        out.resize(static_cast<std::size_t>(size.QuadPart));
+        std::size_t done = 0;
+        while (done < out.size()) {   // ReadFile takes at most 4 GiB minus one at a time
+            const DWORD want = static_cast<DWORD>(std::min<std::size_t>(out.size() - done, 1u << 30));
+            DWORD got = 0;
+            if (!ReadFile(file, out.data() + done, want, &got, nullptr)) { status = ReadStatus::Failed; break; }
+            if (got == 0) break;   // the file got shorter while it was read
+            done += got;
+        }
+        out.resize(done);
+    }
+    CloseHandle(file);
+    return status;
+}
+
+#else
+
+ReadStatus read_file(const std::filesystem::path& path, std::string& out, std::size_t max_bytes) {
+    int fd = -1;
+    do {
+        fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    } while (fd < 0 && errno == EINTR);
+    if (fd < 0) return errno == ENOENT || errno == ENOTDIR ? ReadStatus::Missing : ReadStatus::Failed;
+    ReadStatus status = ReadStatus::Ok;
+    struct stat info{};
+    if (::fstat(fd, &info) != 0 || !S_ISREG(info.st_mode)) {
+        status = ReadStatus::Failed;
+    } else if (static_cast<unsigned long long>(info.st_size) > max_bytes) {
+        status = ReadStatus::TooLarge;
+    } else {
+        out.resize(static_cast<std::size_t>(info.st_size));
+        std::size_t done = 0;
+        while (done < out.size()) {
+            const ssize_t got = ::read(fd, out.data() + done, out.size() - done);
+            if (got < 0 && errno == EINTR) continue;
+            if (got < 0) { status = ReadStatus::Failed; break; }
+            if (got == 0) break;   // the file got shorter while it was read
+            done += static_cast<std::size_t>(got);
+        }
+        out.resize(done);
+    }
+    ::close(fd);
+    return status;
+}
+
+#endif
+
 } // namespace fool::platform

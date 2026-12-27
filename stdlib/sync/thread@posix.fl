@@ -18,6 +18,18 @@ fn c_pthread_detach(thread: u64) -> i32;
 fn c_pthread_self() -> u64;
 
 @target(os = "posix")
+@extern("C", link_name = "pthread_attr_init")
+fn c_pthread_attr_init(attr: *u8) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "pthread_attr_setstacksize")
+fn c_pthread_attr_setstacksize(attr: *u8, size: usize) -> i32;
+
+@target(os = "posix")
+@extern("C", link_name = "pthread_attr_destroy")
+fn c_pthread_attr_destroy(attr: *u8) -> i32;
+
+@target(os = "posix")
 @extern("C", link_name = "sysconf")
 fn c_sysconf(name: i32) -> i64;
 
@@ -28,6 +40,23 @@ const SC_NPROCESSORS_ONLN: i32 = 84;
 const SC_NPROCESSORS_ONLN: i32 = 58;
 @target(os = "freebsd")
 const SC_NPROCESSORS_ONLN: i32 = 58;
+
+// _SC_PAGESIZE
+@target(os = "linux")
+const SC_PAGESIZE: i32 = 30;
+@target(os = "darwin")
+const SC_PAGESIZE: i32 = 29;
+@target(os = "freebsd")
+const SC_PAGESIZE: i32 = 47;
+
+/* Room for any system's pthread_attr_t, 8-byte aligned: 56 bytes on Linux x86_64 (glibc and musl), 64 on Linux aarch64
+   (glibc) and on macOS, a pointer on FreeBSD. */
+struct ThreadAttributes {
+    w0: u64; w1: u64; w2: u64; w3: u64; w4: u64; w5: u64; w6: u64; w7: u64;
+}
+
+// The largest PTHREAD_STACK_MIN in use (glibc on aarch64; 16 KiB on x86_64 and macOS): a requested stack is at least this.
+const STACK_MIN: usize = 131072;
 
 fn currentThreadId() -> u64 { return c_pthread_self(); }
 
@@ -43,8 +72,29 @@ fn thread_main(start: *u8) -> *u8 {
     return 0 as *u8;
 }
 
-fn start_thread(start: *ThreadStart) -> u64 {
+fn start_thread(start: *ThreadStart, stack_bytes: usize) -> u64 {
     var thread: u64 = 0;
+    if stack_bytes != 0 {
+        var attributes = ThreadAttributes { 0, 0, 0, 0, 0, 0, 0, 0 };
+        const attr = @reinterpret_cast<*u8>(&attributes as *ThreadAttributes);
+        if c_pthread_attr_init(attr) == 0 {
+            // macOS refuses a size that is not a whole number of pages.
+            var size = stack_bytes;
+            if size < STACK_MIN { size = STACK_MIN; }
+            const page = c_sysconf(SC_PAGESIZE);
+            if page > 0 {
+                const p = page as usize;
+                size = (size + p - 1) / p * p;
+            }
+            var created = false;
+            if c_pthread_attr_setstacksize(attr, size) == 0 {
+                created = c_pthread_create(&thread, attr, thread_main, @reinterpret_cast<*u8>(start)) == 0;
+            }
+            c_pthread_attr_destroy(attr);
+            if created { return thread; }
+        }
+        // the size was refused: the default stack below
+    }
     if c_pthread_create(&thread, 0 as *u8, thread_main, @reinterpret_cast<*u8>(start)) != 0 { return 0; }
     return thread;
 }

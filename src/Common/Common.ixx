@@ -271,4 +271,134 @@ private:
     StringInterner();
 };
 
+/**
+ * @struct Wide128
+ * @brief A 128-bit two's complement integer from two 64-bit words, for constants of the types `i128` and `u128`.
+ * @details Portable on purpose: MSVC, one of foolc's compilers, has no `__int128`. Whether the bits are read as signed is the
+ *          caller's choice, as in the machine: `less` and `less_unsigned`, `shr` and `shr_unsigned`, `to_string(is_signed)`.
+ *          Speed does not matter here (constants are folded once), so division is the plain shift-and-subtract.
+ */
+struct Wide128 {
+    // 1. Member variables
+    uint64_t m_low{0};
+    uint64_t m_high{0};
+
+    // 2. Constructors
+    static constexpr Wide128 of(int64_t value) { return {static_cast<uint64_t>(value), value < 0 ? ~uint64_t{0} : 0}; }
+    static constexpr Wide128 of_unsigned(uint64_t value) { return {value, 0}; }
+    static constexpr Wide128 words(uint64_t high, uint64_t low) { return {low, high}; }
+
+    // 3. Member functions
+    [[nodiscard]] constexpr bool negative() const { return (m_high >> 63) != 0; }
+    [[nodiscard]] constexpr bool is_zero() const { return m_low == 0 && m_high == 0; }
+    [[nodiscard]] constexpr bool operator==(const Wide128&) const = default;
+    [[nodiscard]] constexpr Wide128 operator~() const { return {~m_low, ~m_high}; }
+    [[nodiscard]] constexpr Wide128 operator&(const Wide128& o) const { return {m_low & o.m_low, m_high & o.m_high}; }
+    [[nodiscard]] constexpr Wide128 operator|(const Wide128& o) const { return {m_low | o.m_low, m_high | o.m_high}; }
+    [[nodiscard]] constexpr Wide128 operator^(const Wide128& o) const { return {m_low ^ o.m_low, m_high ^ o.m_high}; }
+    [[nodiscard]] constexpr Wide128 operator+(const Wide128& o) const {
+        const uint64_t low = m_low + o.m_low;
+        return {low, m_high + o.m_high + (low < m_low ? 1 : 0)};
+    }
+    [[nodiscard]] constexpr Wide128 operator-() const { return (~*this) + Wide128{1, 0}; }
+    [[nodiscard]] constexpr Wide128 operator-(const Wide128& o) const { return *this + (-o); }
+    /// The low 128 bits of the product (the same bits whether the operands are read as signed or not).
+    [[nodiscard]] constexpr Wide128 operator*(const Wide128& o) const {
+        uint64_t high = 0;
+        const uint64_t low = multiply_64(m_low, o.m_low, high);
+        return {low, high + m_low * o.m_high + m_high * o.m_low};
+    }
+    [[nodiscard]] constexpr Wide128 shl(unsigned n) const {
+        if (n == 0) return *this;
+        if (n >= 128) return {};
+        if (n >= 64) return {0, m_low << (n - 64)};
+        return {m_low << n, (m_high << n) | (m_low >> (64 - n))};
+    }
+    [[nodiscard]] constexpr Wide128 shr_unsigned(unsigned n) const {
+        if (n == 0) return *this;
+        if (n >= 128) return {};
+        if (n >= 64) return {m_high >> (n - 64), 0};
+        return {(m_low >> n) | (m_high << (64 - n)), m_high >> n};
+    }
+    [[nodiscard]] constexpr Wide128 shr(unsigned n) const {   ///< arithmetic: the sign bit fills
+        if (!negative()) return shr_unsigned(n);
+        return ~((~*this).shr_unsigned(n));
+    }
+    [[nodiscard]] constexpr bool less_unsigned(const Wide128& o) const { return m_high != o.m_high ? m_high < o.m_high : m_low < o.m_low; }
+    [[nodiscard]] constexpr bool less(const Wide128& o) const {
+        if (negative() != o.negative()) return negative();
+        return less_unsigned(o);
+    }
+    /// Unsigned quotient and remainder; `divisor` is not zero.
+    constexpr void divide_unsigned(const Wide128& divisor, Wide128& quotient, Wide128& remainder) const {
+        quotient = {};
+        remainder = {};
+        for (int bit = 127; bit >= 0; --bit) {
+            remainder = remainder.shl(1);
+            remainder.m_low |= shr_unsigned(static_cast<unsigned>(bit)).m_low & 1;
+            if (!remainder.less_unsigned(divisor)) {
+                remainder = remainder - divisor;
+                if (bit >= 64) quotient.m_high |= uint64_t{1} << (bit - 64);
+                else quotient.m_low |= uint64_t{1} << bit;
+            }
+        }
+    }
+    /// Whether the value, read as signed (`value_signed`) or not, is in the range of an integer type `bits` wide (at most 128).
+    [[nodiscard]] constexpr bool fits(unsigned bits, bool value_signed, bool type_signed) const {
+        if (value_signed && negative()) {
+            if (!type_signed) return false;
+            return !less(-(Wide128{1, 0}.shl(bits - 1)));   // at least -2^(bits - 1)
+        }
+        // a non-negative value: below 2^bits, or 2^(bits - 1) for a signed type
+        const unsigned limit = type_signed ? bits - 1 : bits;
+        return limit >= 128 || less_unsigned(Wide128{1, 0}.shl(limit));
+    }
+    /// The decimal text, the bits read as signed or not.
+    [[nodiscard]] std::string to_string(bool is_signed) const {
+        Wide128 magnitude = *this;
+        const bool minus = is_signed && negative();
+        if (minus) magnitude = -magnitude;
+        if (magnitude.m_high == 0) return (minus ? "-" : "") + std::to_string(magnitude.m_low);
+        std::string digits;
+        const Wide128 ten{10, 0};
+        while (!magnitude.is_zero()) {
+            Wide128 quotient, remainder;
+            magnitude.divide_unsigned(ten, quotient, remainder);
+            digits.insert(digits.begin(), static_cast<char>('0' + remainder.m_low));
+            magnitude = quotient;
+        }
+        return (minus ? "-" : "") + digits;
+    }
+    /// The value of `digits` (no prefix, no sign) in `base` 2, 10 or 16; false when it has more than 128 bits or a stray character.
+    static constexpr bool parse(std::string_view digits, unsigned base, Wide128& out) {
+        out = {};
+        if (digits.empty()) return false;
+        for (const char c : digits) {
+            unsigned digit = 0;
+            if (c >= '0' && c <= '9') digit = static_cast<unsigned>(c - '0');
+            else if (c >= 'a' && c <= 'f') digit = static_cast<unsigned>(c - 'a' + 10);
+            else if (c >= 'A' && c <= 'F') digit = static_cast<unsigned>(c - 'A' + 10);
+            else return false;
+            if (digit >= base) return false;
+            const Wide128 scaled = out * Wide128{base, 0};
+            Wide128 back, rest;
+            scaled.divide_unsigned(Wide128{base, 0}, back, rest);
+            if (!(back == out)) return false;   // the multiplication overflowed
+            const Wide128 next = scaled + Wide128{digit, 0};
+            if (next.less_unsigned(scaled)) return false;
+            out = next;
+        }
+        return true;
+    }
+
+private:
+    static constexpr uint64_t multiply_64(uint64_t a, uint64_t b, uint64_t& high) {
+        const uint64_t a_low = a & 0xFFFFFFFFu, a_high = a >> 32, b_low = b & 0xFFFFFFFFu, b_high = b >> 32;
+        const uint64_t p0 = a_low * b_low, p1 = a_low * b_high, p2 = a_high * b_low, p3 = a_high * b_high;
+        const uint64_t middle = (p0 >> 32) + (p1 & 0xFFFFFFFFu) + (p2 & 0xFFFFFFFFu);
+        high = p3 + (p1 >> 32) + (p2 >> 32) + (middle >> 32);
+        return (middle << 32) | (p0 & 0xFFFFFFFFu);
+    }
+};
+
 } // namespace fool

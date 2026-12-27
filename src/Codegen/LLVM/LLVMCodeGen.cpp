@@ -27,6 +27,7 @@ module;
 
 module fool.llvm;
 
+import fool.common;
 import fool.ast;
 import fool.hir;
 import fool.lexer;
@@ -819,6 +820,7 @@ private:
                 mir::Operand operand;
                 operand.m_type = info.m_value_type;
                 operand.m_int = info.m_int;
+                operand.m_high = info.m_high;
                 operand.m_float = info.m_float;
                 operand.m_text = info.m_text;
                 switch (info.m_value_kind) {
@@ -898,7 +900,9 @@ private:
     /// The value of an operand as an LLVM value text (a constant, or a temporary holding a load).
     std::string value(const mir::Operand& operand) {
         switch (operand.m_kind) {
-            case mir::OperandKind::Int: return std::to_string(operand.m_int);
+            case mir::OperandKind::Int:
+                if (info(operand.m_type).m_bits > 64) return Wide128::words(operand.m_high, static_cast<uint64_t>(operand.m_int)).to_string(true);
+                return std::to_string(operand.m_int);
             case mir::OperandKind::Bool: return operand.m_int != 0 ? "true" : "false";
             case mir::OperandKind::Float: return float_constant(operand.m_float, info(operand.m_type).m_bits);
             case mir::OperandKind::Read: {

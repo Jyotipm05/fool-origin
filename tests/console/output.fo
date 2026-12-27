@@ -1,0 +1,20 @@
+/*
+   Console test (tests/console/console_utf8.cmake): UTF-8 text reaches a Windows console as the same characters, whatever the
+   console's code page. A character split over two writes is shown once, whole, and invalid bytes show as U+FFFD.
+*/
+#import @std:core;
+#import @std:io;
+
+fn main() -> i32 {
+    IO::println("héllo wörld — 日本語 ✓ 😀");
+    var out = Output::stdout(OutputMode::Buffered);
+    var euro: StringView = "€";
+    out.write("split: ");
+    out.write(StringView::fromRaw(euro.bytes, 1));   // the first byte of three
+    out.flush();
+    out.write(StringView::fromRaw(@reinterpret_cast<*const char8>(@reinterpret_cast<*const u8>(euro.bytes) + 1), 2));
+    out.writeLine(" ok");
+    out.flush();
+    IO::println("bad: a\xFFb\xE2\x82c");
+    return 0;
+}

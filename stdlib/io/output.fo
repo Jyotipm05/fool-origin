@@ -44,6 +44,9 @@ pub class Output {
     pub fn writeUtf8(this &self, text: Utf8View) -> &Output;
     pub fn writeI64(this &self, value: i64) -> &Output;
     pub fn writeU64(this &self, value: u64) -> &Output;
+    /// `format`'s pattern and arguments, formatted straight into the buffer (no text in between); `println` adds a line end.
+    pub fn print<Ts: CanFormat...>(this &self, pattern: StringView, args: Ts...) -> &Output;
+    pub fn println<Ts: CanFormat...>(this &self, pattern: StringView, args: Ts...) -> &Output;
     pub fn operator<<(this &self, text: StringView) -> &Output;
     pub fn operator+=(this &self, text: StringView);
     pub fn flush(this &self);
@@ -51,4 +54,5 @@ pub class Output {
     dtor(this &self);
 
     fn emit(this &self, text: StringView);
+    fn appended(this &self, from: usize);
 }

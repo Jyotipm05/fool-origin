@@ -1,0 +1,42 @@
+/*
+   Run test: the text of doubles. `{}` is the shortest text that reads back as the same double (Ryu, core:float_text), and a fixed
+   number of places rounds the exact value half to even, as C's printf and Rust do: 1.005 is 1.00499999999999989..., so `{:.2}` is
+   1.00, and 2.5 is exactly half, so `{:.0}` is 2. The exit status is the number of the first check that fails.
+*/
+// expect-exit: 0
+
+#import @std:core;
+
+var checks: i32 = 0;
+var failures: i32 = 0;
+
+fn expect(got: String, want: StringView) {
+    checks = checks + 1;
+    if (!got.equals(want) && failures == 0) {
+        failures = checks;
+    }
+}
+
+fn fromBits(bits: u64) -> f64 {
+    var copy: u64 = bits;
+    return *@reinterpret_cast<*f64>(&copy);
+}
+
+fn main() -> i32 {
+    /* shortest */
+    expect(format("{} {}", 0.1 + 0.2, 0.1 * 3.0), "0.30000000000000004 0.30000000000000004");
+    expect(format("{} {}", fromBits(0x44B52D02C7E14AF6), fromBits(0x4480F0CF064DD592)), "1e23 1e22");
+    expect(format("{} {}", fromBits(1), fromBits(0x7FEFFFFFFFFFFFFF)), "5e-324 1.7976931348623157e308");
+    expect(format("{} {}", fromBits(0x0010000000000000), 9007199254740994.0), "2.2250738585072014e-308 9007199254740994");
+    expect(format("{} {} {}", 1.0 / 3.0, 2.0 / 3.0, 100.0 / 7.0), "0.3333333333333333 0.6666666666666666 14.285714285714286");
+    /* fixed places: the exact value, half to even */
+    expect(format("{:.2} {:.2} {:.1} {:.1}", 1.005, 2.675, 0.25, 0.35), "1.00 2.67 0.2 0.3");
+    expect(format("{:.0} {:.0} {:.0} {:.0}", 0.5, 1.5, 2.5, 3.5), "0 2 2 4");
+    expect(format("{:.3} {:.3} {:.3}", 0.0000000001, 0.0005, 0.0015), "0.000 0.001 0.002");
+    expect(format("{:.20}", 0.1), "0.10000000000000000555");
+    expect(format("{:.2} {:.1}", 100000000000000000.0, fromBits(0x44B52D02C7E14AF6)), "100000000000000000.00 99999999999999991611392.0");
+    /* scientific with places */
+    expect(format("{:.3e} {:.0e} {:.15e}", 123456.0, 2.5, 0.1), "1.235e5 2e0 1.000000000000000e-1");
+    expect(format("{:.17e}", 1.0 / 3.0), "3.33333333333333315e-1");
+    return failures;
+}

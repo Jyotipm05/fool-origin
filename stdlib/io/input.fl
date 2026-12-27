@@ -161,6 +161,16 @@ impl Input {
         return ok;
     }
 
+    fn readI128(out: &i128) -> bool {
+        var word: String = String::create();
+        return self.readWord(&word) && Parse::toI128(word.asView(), out);
+    }
+
+    fn readU128(out: &u128) -> bool {
+        var word: String = String::create();
+        return self.readWord(&word) && Parse::toU128(word.asView(), out);
+    }
+
     fn readF64(out: &f64) -> bool {
         var word: String = String::create();
         var ok: bool = self.readWord(&word) && Parse::toF64(word.asView(), out);

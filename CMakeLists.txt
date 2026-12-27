@@ -56,6 +56,7 @@ add_executable(foolc
         src/MIR/Build.cpp
         src/Codegen/LLVM/LLVMCodeGen.cpp
         src/Module/Sha256.cpp
+        src/Module/Hash128.cpp
         src/Module/Toml.cpp
         src/Module/TomlSelfTest.cpp
         src/Module/Manifest.cpp
@@ -534,6 +535,12 @@ if (BUILD_TESTING)
             fool_case(run ok "run/${RUN_NAME}" @CMAKE@ -DFOOLC=@FOOLC@ -DINPUT=${RUN_FILE} -DCLANG=${FOOL_CLANG}
                       -DWORK=@BINARY@/tests_run -P @SOURCE@/tests/run_program.cmake)
         endforeach()
+        # Windows only: UTF-8 through a real console (a ConPTY), which no pipe-connected test reaches (tests/console).
+        if(WIN32)
+            add_executable(conpty_run tests/console/conpty_run.cpp)
+            fool_case(run ok "console UTF-8 (ConPTY)" @CMAKE@ -DFOOLC=@FOOLC@ -DCONPTY=@BINARY@/bin/conpty_run.exe -DSOURCE_DIR=@SOURCE@
+                      -DWORK_DIR=@BINARY@/console-test -P @SOURCE@/tests/console/console_utf8.cmake)
+        endif()
         fool_group_test(run llvm run)
         # Programs of several modules: tests/programs/<name>/main.fo is the entry, the other files are found through its imports.
         file(GLOB FOOL_PROGRAM_ENTRIES LIST_DIRECTORIES false CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tests/programs/*/main.fo")

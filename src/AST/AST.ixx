@@ -179,7 +179,8 @@ class ExprNode : public ASTNode {};
 class IntegerLiteralExpr : public ExprNode {
 public:
     // 1. Member variables
-    int64_t m_value{0};
+    int64_t m_value{0};      ///< the value, or its low 64 bits (read as unsigned) when `m_high` is not 0
+    uint64_t m_high{0};      ///< bits 64..127 of a literal above 2^64 - 1, which only `i128` and `u128` hold
     bool m_is_char{false};   ///< written `'x'`: the Unicode scalar value, `u32` unless its context asks for another integer type
 
     // 2. Constructors

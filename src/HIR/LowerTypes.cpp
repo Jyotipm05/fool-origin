@@ -114,11 +114,13 @@ std::optional<TypeId> Lowerer::primitive(std::string_view name) {
     if (name == "i16") return integer(16, true);
     if (name == "i32") return integer(32, true);
     if (name == "i64") return integer(64, true);
+    if (name == "i128") return integer(128, true);
     if (name == "isize") return integer(pointer_bits, true);
     if (name == "u8") return integer(8, false);
     if (name == "u16") return integer(16, false);
     if (name == "u32") return integer(32, false);
     if (name == "u64") return integer(64, false);
+    if (name == "u128") return integer(128, false);
     if (name == "usize") return integer(pointer_bits, false);
     if (name == "char8") return integer(8, false);    // a UTF-8 code unit: an 8-bit unsigned integer that is a distinct type
     if (name == "char") return integer(32, false);    // a Unicode scalar value

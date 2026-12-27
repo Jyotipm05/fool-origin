@@ -1,22 +1,192 @@
+#import @std:core;
 #import ffi;
+#import wide;
+
+// Standard streams. A pipe or a file gets the bytes as they are (UTF-8 for text). A console gets UTF-16 through WriteConsoleW and
+// gives UTF-16 through ReadConsoleW, converted at this edge: the console's code page never matters, and no locale is set. This is
+// what Rust's standard library does. An invalid UTF-8 sequence shows as U+FFFD on a console; a pipe or a file still gets its bytes.
+
+/* Per output stream: 0 not asked yet, 1 a console, 2 something else. The handle of a stream is asked once. */
+var STDOUT_KIND: u32 = 0;
+var STDERR_KIND: u32 = 0;
+/* The first bytes of a character a write ended inside of (at most 3, packed low byte first), and how many: the next write completes it. */
+var STDOUT_CARRY: u32 = 0;
+var STDOUT_CARRY_COUNT: u32 = 0;
+var STDERR_CARRY: u32 = 0;
+var STDERR_CARRY_COUNT: u32 = 0;
+
+/* How many bytes the UTF-8 sequence that starts with `lead` takes: 1 to 4, or 0 when it cannot start one. */
+@target(os = "windows")
+fn sequence_len(lead: u8) -> u32 {
+    if lead < 0x80 { return 1; }
+    if lead >= 0xC2 && lead <= 0xDF { return 2; }
+    if lead >= 0xE0 && lead <= 0xEF { return 3; }
+    if lead >= 0xF0 && lead <= 0xF4 { return 4; }
+    return 0;
+}
+
+@target(os = "windows")
+fn is_console(h: *void, kind: &u32) -> bool {
+    if *kind == 0 {
+        var mode: u32 = 0;
+        *kind = 2;
+        if GetConsoleMode(h, &mode) != 0 { *kind = 1; }
+    }
+    return *kind == 1;
+}
+
+/* `bytes[0..len]` (whole characters, or invalid bytes) to the console as UTF-16, in pieces; each piece is written to the end. */
+@target(os = "windows")
+fn console_text(h: *void, bytes: *const char8, len: usize, units: &Vec<u16>) {
+    const PIECE: usize = 8192;
+    var start: usize = 0;
+    while start < len {
+        var end: usize = len;
+        if len - start > PIECE { end = start + PIECE; }
+        if end < len {
+            // end on a character: step back over continuation bytes (at most 3), unless the piece would be empty
+            var back: usize = end;
+            while back > start + 1 && back + 3 > end && ((bytes[back] as u8) & 0xC0) == 0x80 { back = back - 1; }
+            if ((bytes[back] as u8) & 0xC0) != 0x80 { end = back; }
+        }
+        const count: usize = end - start;
+        if units.len() < count { units.resize(count, 0); }   // a UTF-8 text never has more UTF-16 units than bytes
+        const n = MultiByteToWideChar(65001, 0, @reinterpret_cast<*const char8>(@reinterpret_cast<*const u8>(bytes) + start), count as i32,
+                                      units.asPtr(), count as i32);
+        var done: u32 = 0;
+        while (n as u32) > done {
+            var written: u32 = 0;
+            if WriteConsoleW(h, @reinterpret_cast<*const u16>(units.asPtr()) + done, (n as u32) - done, &written, 0 as *void) == 0 || written == 0 {
+                return;   // the console went away: nothing more can be shown
+            }
+            done = done + written;
+        }
+        start = end;
+    }
+}
+
+/* A write to a console: complete the character the last write ended inside of, write the whole characters, keep an unfinished one. */
+@target(os = "windows")
+fn console_write(h: *void, buf: *const char8, len: usize, carry: &u32, carry_count: &u32) {
+    var units: Vec<u16> = Vec<u16>::create();
+    var i: usize = 0;
+    if *carry_count != 0 {
+        const need: u32 = sequence_len((*carry & 0xFF) as u8);
+        while i < len && *carry_count < need && ((buf[i] as u8) & 0xC0) == 0x80 {
+            *carry = *carry | (((buf[i] as u8) as u32) << (8 * *carry_count));
+            *carry_count = *carry_count + 1;
+            i = i + 1;
+        }
+        if *carry_count < need && i == len { return; }   // still unfinished: wait for the next write
+        // finished, or cut short by a byte that cannot continue it (then the console shows U+FFFD for it)
+        var held: u32 = *carry;
+        console_text(h, @reinterpret_cast<*const char8>(&held), *carry_count as usize, &units);
+        *carry = 0;
+        *carry_count = 0;
+    }
+    // an unfinished character at the end waits for the next write
+    var end: usize = len;
+    var back: usize = len;
+    while back > i && back + 4 > len {
+        back = back - 1;
+        const b: u8 = buf[back] as u8;
+        if (b & 0xC0) != 0x80 {
+            const need: u32 = sequence_len(b);
+            if need > 1 && (len - back) < (need as usize) {
+                end = back;
+                var k: usize = back;
+                while k < len {
+                    *carry = *carry | (((buf[k] as u8) as u32) << (8 * *carry_count));
+                    *carry_count = *carry_count + 1;
+                    k = k + 1;
+                }
+            }
+            break;
+        }
+    }
+    if end > i { console_text(h, @reinterpret_cast<*const char8>(@reinterpret_cast<*const u8>(buf) + i), end - i, &units); }
+}
+
+@target(os = "windows")
+fn stream_write(h: *void, buf: *const char8, len: usize, kind: &u32, carry: &u32, carry_count: &u32) {
+    if is_console(h, kind) {
+        console_write(h, buf, len, carry, carry_count);
+        return;
+    }
+    var done: usize = 0;
+    while done < len {
+        var want: u32 = 0x40000000;
+        if len - done < 0x40000000 { want = (len - done) as u32; }
+        var written: u32 = 0;
+        if WriteFile(h, @reinterpret_cast<*const u8>(buf) + done, want, &written, 0 as *void) == 0 || written == 0 { return; }
+        done = done + (written as usize);
+    }
+}
 
 @target(os = "windows")
 pub fn stdout_write(buf: *const char8, len: usize) {
-    var out_h = GetStdHandle(0xFFFFFFF5); // STD_OUTPUT_HANDLE
-    var written: u32 = 0;
-    WriteFile(out_h, @reinterpret_cast<*const u8>(buf), len as u32, &written, 0 as*void);
+    stream_write(GetStdHandle(0xFFFFFFF5), buf, len, &STDOUT_KIND, &STDOUT_CARRY, &STDOUT_CARRY_COUNT);   // STD_OUTPUT_HANDLE
 }
 
 @target(os = "windows")
 pub fn stderr_write(buf: *const char8, len: usize) {
-    var err_h = GetStdHandle(0xFFFFFFF4); // STD_ERROR_HANDLE
-    var written: u32 = 0;
-    WriteFile(err_h, @reinterpret_cast<*const u8>(buf), len as u32, &written, 0 as*void);
+    stream_write(GetStdHandle(0xFFFFFFF4), buf, len, &STDERR_KIND, &STDERR_CARRY, &STDERR_CARRY_COUNT);   // STD_ERROR_HANDLE
+}
+
+/* Console input already converted to UTF-8 and not yet handed out, from STDIN_TAKEN on; and a high surrogate a read ended with. */
+var STDIN_KIND: u32 = 0;
+var STDIN_PENDING: Vec<u8> = Vec<u8>::create();
+var STDIN_TAKEN: usize = 0;
+var STDIN_HIGH: u16 = 0;
+
+/* One read from the console: UTF-16 units as UTF-8 in STDIN_PENDING. False at the end of input (Ctrl+Z at the start of a read) or on an error. */
+@target(os = "windows")
+fn console_fill(h: *void) -> bool {
+    const ROOM: u32 = 4096;
+    var units: Vec<u16> = Vec<u16>::create();
+    units.resize((ROOM + 1) as usize, 0);
+    var first: u32 = 0;
+    if STDIN_HIGH != 0 {   // the half of a pair the last read ended with goes first
+        units.set(0, STDIN_HIGH);
+        STDIN_HIGH = 0;
+        first = 1;
+    }
+    var got: u32 = 0;
+    if ReadConsoleW(h, @reinterpret_cast<*u16>(units.asPtr()) + first, ROOM, &got, 0 as *void) == 0 { return false; }
+    var count: u32 = first + got;
+    if got == 0 && first == 0 { return false; }
+    if units.get(first as usize) == 0x1A { return false; }   // Ctrl+Z typed at the start: the end of input, as for a console in C and Rust
+    const last: u16 = units.get((count - 1) as usize);
+    if last >= 0xD800 && last <= 0xDBFF && got != 0 {   // a pair cut in two: keep its first half for the next read
+        STDIN_HIGH = last;
+        count = count - 1;
+        if count == 0 { return console_fill(h); }
+    }
+    // at most 3 bytes per unit; an unpaired surrogate becomes U+FFFD
+    STDIN_PENDING.resize((count * 3) as usize, 0);
+    var n = WideCharToMultiByte(65001, 0, units.asPtr(), count as i32, STDIN_PENDING.asPtr(), (count * 3) as i32, 0 as *const u8, 0 as *i32);
+    if n < 0 { n = 0; }
+    STDIN_PENDING.truncate(n as usize);
+    STDIN_TAKEN = 0;
+    return true;
 }
 
 @target(os = "windows")
 pub fn stdin_read(buf: *u8, len: usize) -> isize {
     var in_h = GetStdHandle(0xFFFFFFF6); // STD_INPUT_HANDLE
+    if is_console(in_h, &STDIN_KIND) {
+        if len == 0 { return 0; }
+        if STDIN_TAKEN >= STDIN_PENDING.len() && !console_fill(in_h) { return 0; }
+        var n: usize = STDIN_PENDING.len() - STDIN_TAKEN;
+        if n > len { n = len; }
+        var k: usize = 0;
+        while k < n {
+            buf[k] = STDIN_PENDING.get(STDIN_TAKEN + k);
+            k = k + 1;
+        }
+        STDIN_TAKEN = STDIN_TAKEN + n;
+        return n as isize;
+    }
     var read_bytes: u32 = 0;
     var ok = ReadFile(in_h, buf, len as u32, &read_bytes, 0 as*void);
     if ok == 0 { return -1; }

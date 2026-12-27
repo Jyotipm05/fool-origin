@@ -1,7 +1,7 @@
 /**
  * @file Platform.ixx
- * @brief Module fool.platform: the few things foolc needs from the operating system directly, a thread with a large stack and starting a
- *        program without a shell, with its own working folder and environment.
+ * @brief Module fool.platform: the few things foolc needs from the operating system directly, a thread with a large stack, starting a
+ *        program without a shell, with its own working folder and environment, and reading a whole file in one call.
  * @details <windows.h> is included only by the implementation unit (Platform.cpp), in its global module fragment, so none of its
  *          macros reach a unit that imports this module.
  */
@@ -27,6 +27,14 @@ inline constexpr std::size_t COMPILER_STACK_BYTES = sizeof(void*) >= 8 ? std::si
 /// Runs `body(context)` on a new thread whose stack reserves `stack_bytes`, waits for it, and returns its result. When no such
 /// thread can be created, runs it on the calling thread instead.
 int run_with_stack(std::size_t stack_bytes, int (*body)(void*), void* context);
+
+/// What `read_file` reports.
+enum class ReadStatus { Ok, Missing, TooLarge, Failed };
+
+/// Reads the whole file into `out` (replacing its content): one open, the size from the open file, one read. A file larger than
+/// `max_bytes` is not read. Windows: the path is opened by its UTF-16 name, so any file name works whatever the code page.
+/// Missing: there is no such file (or folder on the way); Failed: it exists but cannot be read (a folder, no access, an I/O error).
+ReadStatus read_file(const std::filesystem::path& path, std::string& out, std::size_t max_bytes = std::size_t{1} << 30);
 
 /// What `run_process` reports.
 struct ProcessResult {

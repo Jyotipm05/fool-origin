@@ -1,0 +1,13 @@
+/*
+   Console test (tests/console/console_utf8.cmake): a line typed into a Windows console arrives as UTF-8. It is printed back, and
+   the exit code is its length in bytes; Ctrl+Z at the start of a line is the end of input (exit 100).
+*/
+#import @std:core;
+#import @std:io;
+
+fn main() -> i32 {
+    var line: String = String::create();
+    if !IO::readLine(&line) { return 100; }
+    IO::println(line.asView());
+    return line.len() as i32;
+}

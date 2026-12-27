@@ -736,6 +736,9 @@ bool build_program(const Options& options, const fs::path& source, const std::ve
     std::vector<std::string> arguments{clang, flags.front()};
     if (options.m_lto) arguments.push_back("-flto=thin");
     if (lld_found && !system_linker) arguments.push_back("-fuse-ld=lld");
+    // LLVM's own runtime routines (128-bit division and conversions: __udivti3, __floattidf, ...), which the MSVC runtime lacks; the
+    // linker takes only the ones a program calls. Elsewhere clang's default runtime (libgcc, or compiler-rt on macOS) has them.
+    if (options.m_target.m_os == "windows") arguments.push_back("--rtlib=compiler-rt");
     for (const fs::path& object : objects) arguments.push_back(object.string());
     if (!link.m_c_sources.empty() || !link.m_objects.empty()) arguments.insert(arguments.end(), {"-x", "none"});   // the files below are typed by their extension
     arguments.insert(arguments.end(), link.m_c_sources.begin(), link.m_c_sources.end());
