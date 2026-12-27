@@ -1,0 +1,23 @@
+/* Raw strings (`r"..."`, `r#"..."#`, `u8r"..."`): the text as written, with no escapes, over several lines if need be. Each one equals
+   the plain literal written with escapes. */
+
+#import @std:core;
+#import @std:io;
+
+// expect-output: true true true true true\n
+// expect-output: true 12\n
+// expect-output: 5 {}\n
+
+fn main() -> i32 {
+    const path = r"C:\dir\new";
+    const quoted = r#"say "hi" \n"#;
+    const hashes = r##"a "# b"##;
+    const empty = r"";
+    const lines = r"one
+two";
+    const text: Utf8View = u8r"caf\u{e9} é";
+    println("{} {} {} {} {}", path == "C:\\dir\\new", quoted == "say \"hi\" \\n", hashes == "a \"# b", empty.length == 0, lines == "one\ntwo");
+    println("{} {}", text.asBytes() == "caf\\u{e9} \u{e9}", text.asBytes().length);
+    println(r"{} {{}}", 5);
+    return 0;
+}

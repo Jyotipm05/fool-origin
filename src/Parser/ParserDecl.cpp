@@ -1356,6 +1356,7 @@ void Parser::mark_literal_function(FunctionDeclNode* fn, bool is_pre) {
         if (!text) error(fn->m_span, "a 'pre' literal fn takes one 'StringView' parameter (for '" + suffix + "\"...\"'); numbers take a 'post' literal fn");
         if (is_number_type_name(suffix)) error(fn->m_span, "'" + suffix + "' is the name of a number type and cannot be a literal prefix");
         if (suffix == "u8") error(fn->m_span, "'u8\"...\"' is the built-in UTF-8 string literal and cannot be a literal prefix");
+        if (suffix == "r" || suffix == "u8r") error(fn->m_span, "'" + suffix + "\"...\"' is the built-in raw string literal and cannot be a literal prefix");
         if (fn->m_return_type == nullptr) error(fn->m_span, "a literal fn returns the value the literal stands for ('pre literal fn " + suffix + "(text: StringView) -> T')");
         fn->m_name = StringInterner::get().intern("literal pre " + suffix);
         return;

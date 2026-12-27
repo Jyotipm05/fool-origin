@@ -31,6 +31,11 @@
     "strings": {
       "patterns": [
         {
+          "name": "string.quoted.raw.fool",
+          "begin": "\\b(?:u8)?r(#*)\"",
+          "end": "\"\\1"
+        },
+        {
           "name": "string.quoted.double.fool",
           "begin": "\"",
           "end": "\"",

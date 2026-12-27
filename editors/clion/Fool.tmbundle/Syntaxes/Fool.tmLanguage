@@ -389,6 +389,14 @@
 			<array>
 				<dict>
 					<key>begin</key>
+					<string>\b(?:u8)?r(#*)"</string>
+					<key>end</key>
+					<string>"\1</string>
+					<key>name</key>
+					<string>string.quoted.raw.fool</string>
+				</dict>
+				<dict>
+					<key>begin</key>
 					<string>"</string>
 					<key>end</key>
 					<string>"</string>

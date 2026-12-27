@@ -46,13 +46,19 @@ old style `file_posix.fl` is a warning that names the new name: such a file is n
 - **Integer literals:** decimal (`4096`), hexadecimal (`0xFF`), binary (`0b1010`); `_` may separate digits (`5_000_000`).
 - **Float literals:** `2.5`, `1.0`.
 - **Literal suffixes and prefixes:** a name written right after a decimal literal, with no space, calls the `post literal fn` of that
-  name (`250ms`, `1.5s`); a name right before a string calls the `pre literal fn` of that name (`re"[a-z]+"`)
+  name (`250ms`, `1.5s`); a name right before a string calls the `pre literal fn` of that name (`re"[a-z]+"`; `u8`, `r` and `u8r` are
+  built in)
   ([Literal functions](#literal-functions)). Number type names are neither (`10u8` is an error: write `10 as u8`).
 - **Strings:** `"text"` is a `StringView` of any bytes (in a `*const u8` or `*const char8` context, the address of its bytes, which end in a zero).
   The escapes `\n \r \t \0 \\ \" \'` and `\xHH` stand for one byte each, and `\u{H...}` (one to six hex digits) for the UTF-8 bytes of a Unicode scalar
   value. The lexer checks them; an unknown escape or a `\u{...}` that is a surrogate or above U+10FFFF is an error.
 - **UTF-8 strings:** `u8"h\u{E9}llo €"` is a `Utf8View` (`@std:core`): text that is well-formed UTF-8, which the lexer checks once the escapes
   are decoded (`u8"\xFF"` is an error). Plain `"..."` literals are not checked, so they can hold C strings and binary data.
+- **Raw strings:** `r"C:\dir\new"` is the text as written, with no escapes, as in Rust: a backslash is a backslash. To put a `"` in one,
+  open it with `#` and close it with as many (`r#"say "hi""#`, `r##"a "# b"##`). A raw string may run over several lines; a line end
+  in it is `\n`, also in a file saved with `\r\n`. `u8r"..."` is a raw `Utf8View`. A raw string is the same value as the plain literal
+  of its bytes, so it works wherever one does, as a format pattern too (`println(r"{}\{}", a, b)`), and `r` and `u8r` cannot be
+  literal prefixes (`tests/run/raw_string.fo`).
 - **Characters:** `'a'`, `'é'`, `'\u{1F600}'`, `'\n'` is one Unicode scalar value, a `char`. An ASCII literal also fits a `char8` (one UTF-8
   code unit) when its context asks for one (`var unit: char8 = 'z'`). A character literal is never an integer (`var n: u32 = 'a'` is an error:
   write `'a' as u32`). The escapes are the ones of strings; exactly one character is allowed.

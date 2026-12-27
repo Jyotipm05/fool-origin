@@ -303,6 +303,9 @@ Token Lexer::make_identifier_or_keyword(SourceLocation start) {
         advance();
         return make_string(start);
     }
+    if ((lexeme == "r" || lexeme == "u8r") && (peek() == '"' || peek() == '#')) {   // `r"C:\dir"`, `r#"say "hi""#`: no escapes
+        return make_raw_string(start, lexeme == "u8r");
+    }
     TokenKind kind = classify_keyword(lexeme);
     SymbolID sym = StringInterner::get().intern(lexeme);
     return Token{kind, sym, lexeme, SourceSpan{start, m_loc}};
@@ -377,6 +380,58 @@ Token Lexer::make_string(SourceLocation start) {
     }
     m_diag.error(SourceSpan{start, m_loc}, "unterminated string literal");
     return make_token(TokenKind::Invalid, start);
+}
+
+/// `r"..."` / `r#"..."#` (any number of `#`, the same after the closing quote) and `u8r"..."`: the text as written, with no escapes,
+/// over as many lines as it takes (a line end is `\n`, also in a file saved with `\r\n`). The token is spelled as the plain literal
+/// of the same bytes (`"C:\\dir"`), so what reads string literals after the lexer reads this one too.
+Token Lexer::make_raw_string(SourceLocation start, bool utf8) {
+    size_t hashes = 0;
+    while (peek() == '#') {
+        advance();
+        ++hashes;
+    }
+    if (peek() != '"') {
+        m_diag.error(SourceSpan{start, m_loc}, "a raw string is r\"...\" or r#\"...\"# (as many '#' after it as before)");
+        Token token = make_token(TokenKind::StringLiteral, start);   // an empty string, so that one mistake is reported once
+        token.m_raw_lexeme = utf8 ? "u8\"\"" : "\"\"";
+        return token;
+    }
+    advance();
+    std::string spelled = utf8 ? "u8\"" : "\"";
+    std::string bytes;
+    while (true) {
+        if (m_cursor >= m_source.size()) {
+            m_diag.error(SourceSpan{start, m_loc}, "unterminated raw string literal: it ends with '\"'" +
+                                                   (hashes == 0 ? std::string() : " and " + std::string(hashes, '#')));
+            Token token = make_token(TokenKind::StringLiteral, start);
+            token.m_raw_lexeme = utf8 ? "u8\"\"" : "\"\"";
+            return token;
+        }
+        const char c = m_source[m_cursor];
+        if (c == '"') {
+            size_t closing = 0;
+            while (closing < hashes && m_cursor + 1 + closing < m_source.size() && m_source[m_cursor + 1 + closing] == '#') ++closing;
+            if (closing == hashes) {
+                for (size_t i = 0; i <= hashes; ++i) advance();
+                break;
+            }
+        }
+        advance();
+        if (c == '\r' && m_cursor < m_source.size() && m_source[m_cursor] == '\n') continue;   // `\r\n` is one line end, `\n`
+        bytes += c;
+        if (c == '\\' || c == '"') spelled += '\\';
+        if (c == '\n') spelled += "\\n";
+        else if (c == '\r') spelled += "\\r";
+        else if (c == '\t') spelled += "\\t";
+        else if (c == '\0') spelled += "\\0";
+        else spelled += c;
+    }
+    spelled += '"';
+    Token token = make_token(TokenKind::StringLiteral, start);
+    token.m_raw_lexeme = StringInterner::get().resolve(StringInterner::get().intern(spelled));
+    if (utf8 && !is_valid_utf8(bytes)) m_diag.error(token.m_span, "a u8 string literal must be valid UTF-8");
+    return token;
 }
 
 Token Lexer::make_char(SourceLocation start) {

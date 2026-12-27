@@ -250,6 +250,7 @@ private:
     Token make_directive(SourceLocation start);
     Token make_number(SourceLocation start);
     Token make_string(SourceLocation start);
+    Token make_raw_string(SourceLocation start, bool utf8);
     Token make_char(SourceLocation start);
     Token make_invalid(SourceLocation start, const char* message);
 

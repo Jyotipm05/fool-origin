@@ -1,0 +1,8 @@
+/* A raw string opens with r, some '#' and a quote, and ends with a quote and as many '#'. (An unterminated one takes the rest of the file, so it has no case here.) */
+
+#import @std:core;
+
+const NO_QUOTE = r#;                      // expect-error: a raw string is r"..." or r#"..."# (as many '#' after it as before)
+const PLAIN = r#"a "quoted" word"#;
+
+pre literal fn r(text: StringView) -> StringView { return text; }     // expect-error: 'r"..."' is the built-in raw string literal and cannot be a literal prefix
