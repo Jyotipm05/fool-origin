@@ -1670,12 +1670,15 @@ private:
         m_result.m_has_main = true;
         m_result.m_main_symbol = raw_symbol(fn.m_decl, fn.m_name);
         // Outside wasm the C `main` keeps argc and argv for @std:sys:process, which reads them through `__fool_argc()` and
-        // `__fool_argv()`; `__fool_environ()` gives it the C `environ`, which Fool cannot name. The text is the same on every
-        // system: `environ` is a weak reference, null where the C library has none (Windows, which never asks for it).
+        // `__fool_argv()`; `__fool_environ()` gives it the C `environ`, which Fool cannot name (a weak reference: null where the C
+        // library has none). Windows never asks for it (GetEnvironmentStringsW), and there the reference must not exist: with
+        // --lto, lld resolves `environ` through oldnames.lib to `_environ`, which is not linked.
         const bool keeps_args = !target_is_wasm();
+        const bool has_environ = !target_is_windows();
         std::string out;
         if (keeps_args) {
-            out += "@fool.argc = internal global i32 0\n@fool.argv = internal global ptr null\n@environ = extern_weak global ptr\n";
+            out += "@fool.argc = internal global i32 0\n@fool.argv = internal global ptr null\n";
+            if (has_environ) out += "@environ = extern_weak global ptr\n";
             out += "\ndefine i32 @main(i32 %argc, ptr %argv) {\nentry:\n  store i32 %argc, ptr @fool.argc\n  store ptr %argv, ptr @fool.argv\n";
         } else {
             out += "define i32 @main() {\nentry:\n";
@@ -1689,14 +1692,32 @@ private:
         if (keeps_args) {
             out += "define i32 @__fool_argc() {\nentry:\n  %v = load i32, ptr @fool.argc\n  ret i32 %v\n}\n\n";
             out += "define ptr @__fool_argv() {\nentry:\n  %v = load ptr, ptr @fool.argv\n  ret ptr %v\n}\n\n";
-            out += "define ptr @__fool_environ() {\nentry:\n  %set = icmp ne ptr @environ, null\n  br i1 %set, label %load, label %none\n"
-                   "load:\n  %v = load ptr, ptr @environ\n  ret ptr %v\nnone:\n  ret ptr null\n}\n\n";
+            if (has_environ) {
+                out += "define ptr @__fool_environ() {\nentry:\n  %set = icmp ne ptr @environ, null\n  br i1 %set, label %load, label %none\n"
+                       "load:\n  %v = load ptr, ptr @environ\n  ret ptr %v\nnone:\n  ret ptr null\n}\n\n";
+            } else {
+                out += "define ptr @__fool_environ() {\nentry:\n  ret ptr null\n}\n\n";
+            }
         }
         return out;
     }
 
     /// A wasm target, whose `main` takes no arguments (WASI hands them out through `args_get`); an empty triple is the host's.
     [[nodiscard]] bool target_is_wasm() const { return m_options.m_target_triple.starts_with("wasm"); }
+
+    /// A Windows target: the driver's target system, else the triple; with neither, the host.
+    [[nodiscard]] bool target_is_windows() const {
+        if (!m_options.m_target_os.empty()) return m_options.m_target_os == "windows";
+        const std::string& triple = m_options.m_target_triple;
+        if (triple.empty()) {
+#if defined(_WIN32)
+            return true;
+#else
+            return false;
+#endif
+        }
+        return triple.find("windows") != std::string::npos || triple.find("mingw") != std::string::npos;
+    }
 };
 
 }  // namespace

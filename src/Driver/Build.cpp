@@ -14,6 +14,7 @@ module;
 #include <functional>
 #include <atomic>
 #include <bit>
+#include <cctype>
 #include <charconv>
 #include <cstdint>
 #include <cstdlib>
@@ -27,6 +28,8 @@ module;
 #include <set>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <unordered_set>
 #include <system_error>
 #include <thread>
 #include <vector>
@@ -293,6 +296,118 @@ void gather_initializers(std::vector<ModuleIR>& modules) {
                                    " x { i32, ptr, ptr }] [" + entries + "]\n";
 }
 
+/// The symbol named at `text[at]` (just after an `@`): `"quoted"` (escapes kept) or an identifier; empty when there is none.
+std::string_view ir_symbol_at(std::string_view text, size_t at) {
+    if (at >= text.size()) return {};
+    if (text[at] == '"') {
+        size_t end = at + 1;
+        while (end < text.size() && text[end] != '"') end += text[end] == '\\' ? 2 : 1;
+        return end < text.size() ? text.substr(at + 1, end - at - 1) : std::string_view{};
+    }
+    size_t end = at;
+    while (end < text.size() && (std::isalnum(static_cast<unsigned char>(text[end])) != 0 || text[end] == '_' || text[end] == '.' ||
+                                 text[end] == '$' || text[end] == '-')) {
+        ++end;
+    }
+    return text.substr(at, end - at);
+}
+
+/// Calls `visit` with every symbol `@name` named in `text`.
+template <typename Visit>
+void for_each_ir_symbol(std::string_view text, Visit&& visit) {
+    for (size_t at = text.find('@'); at != std::string_view::npos; at = text.find('@', at + 1)) {
+        if (const std::string_view name = ir_symbol_at(text, at + 1); !name.empty()) visit(name);
+    }
+}
+
+/// Leaves out the functions nothing can reach, and the modules left with nothing to compile: a program importing `@std:core`
+/// uses a small part of it, and clang time grows with the IR it is given (`into_string` reaches 37 of 453 functions).
+/// Reachable is what `main` and every other C-named definition (what code outside Fool may call), the globals (their initial
+/// values, `@llvm.global_ctors`) and reachable functions name, by any use: a call, a function value, a thunk, a frame builder.
+/// A use missed here would show as an undefined symbol at link time, never as a wrong program.
+void prune_unreachable(std::vector<ModuleIR>& modules) {
+    struct Definition {
+        size_t m_module;
+        size_t m_begin;   // the `define` line
+        size_t m_end;     // after the closing `}` line
+    };
+    std::unordered_map<std::string_view, std::vector<Definition>> definitions;
+    std::vector<std::string_view> pending;
+    std::unordered_set<std::string_view> reached;
+    auto reach = [&](std::string_view name) {
+        if (reached.insert(name).second) pending.push_back(name);
+    };
+    for (size_t m = 0; m < modules.size(); ++m) {
+        const std::string_view ir = modules[m].m_result.m_ir;
+        for (size_t line = 0; line < ir.size();) {
+            size_t end = ir.find('\n', line);
+            end = end == std::string_view::npos ? ir.size() : end + 1;
+            const std::string_view text = ir.substr(line, end - line);
+            if (text.starts_with("define ")) {
+                size_t block_end = ir.find("\n}\n", line);
+                block_end = block_end == std::string_view::npos ? ir.size() : block_end + 3;
+                const size_t at = text.find('@');
+                const std::string_view name = at == std::string_view::npos ? std::string_view{} : ir_symbol_at(text, at + 1);
+                if (name.empty()) return;   // a definition this pass cannot read: compile everything
+                definitions[name].push_back({m, line, block_end});
+                if (name.find('.') == std::string_view::npos) reach(name);   // `main`, `__fool_argc`, C exports: called from outside
+                line = block_end;
+                continue;
+            }
+            if (text.starts_with("@")) for_each_ir_symbol(text.substr(1), reach);   // a global: what its value names is used
+            line = end;
+        }
+    }
+    while (!pending.empty()) {
+        const std::string_view name = pending.back();
+        pending.pop_back();
+        const auto found = definitions.find(name);
+        if (found == definitions.end()) continue;
+        for (const Definition& definition : found->second) {
+            const std::string_view ir = modules[definition.m_module].m_result.m_ir;
+            for_each_ir_symbol(ir.substr(definition.m_begin, definition.m_end - definition.m_begin), reach);
+        }
+    }
+    // Each module's unreached definitions, cut out back to front (the views above point into the texts until then).
+    std::vector<std::vector<std::pair<size_t, size_t>>> cuts(modules.size());
+    for (const auto& [name, list] : definitions) {
+        if (reached.contains(name)) continue;
+        for (const Definition& definition : list) cuts[definition.m_module].emplace_back(definition.m_begin, definition.m_end);
+    }
+    for (size_t m = 0; m < modules.size(); ++m) {
+        if (cuts[m].empty()) continue;
+        std::ranges::sort(cuts[m]);
+        const std::string& ir = modules[m].m_result.m_ir;
+        std::string kept;
+        kept.reserve(ir.size());
+        size_t from = 0;
+        for (const auto& [begin, end] : cuts[m]) {
+            kept.append(ir, from, begin - from);
+            from = end;
+        }
+        kept.append(ir, from, std::string::npos);
+        modules[m].m_result.m_ir = std::move(kept);
+    }
+    // A module left without definitions and without a global another module may name (only private or internal ones, or none)
+    // has nothing to compile.
+    std::erase_if(modules, [](const ModuleIR& module) {
+        const std::string_view ir = module.m_result.m_ir;
+        for (size_t line = 0; line < ir.size();) {
+            size_t end = ir.find('\n', line);
+            end = end == std::string_view::npos ? ir.size() : end + 1;
+            const std::string_view text = ir.substr(line, end - line);
+            if (text.starts_with("define ")) return false;
+            if (text.starts_with("@")) {
+                const size_t equals = text.find(" = ");
+                const std::string_view value = equals == std::string_view::npos ? std::string_view{} : text.substr(equals + 3);
+                if (!value.starts_with("private ") && !value.starts_with("internal ") && !value.starts_with("external ")) return false;
+            }
+            line = end;
+        }
+        return true;
+    });
+}
+
 /// 64-bit FNV-1a, for the names of cached objects.
 std::uint64_t fnv1a(std::string_view text, std::uint64_t hash = 14695981039346656037ull) {
     for (const char c : text) hash = (hash ^ static_cast<unsigned char>(c)) * 1099511628211ull;
@@ -356,7 +471,14 @@ std::vector<fs::path> compile_modules(const Options& options, const std::string&
     std::vector<size_t> load;
     if (object_dir.empty()) {
         std::ranges::stable_sort(order, std::ranges::greater{}, [&](size_t i) { return modules[i].m_result.m_ir.size(); });
-        chunks.resize(std::min<size_t>(jobs, modules.size()));
+        // As many chunks as the IR fills, at most one per job: a clang run costs more to start than a small chunk takes to
+        // compile, so a program of 70 KB of IR builds fastest as one run (1.3 s against 2.3 s as 12 on 12 cores, measured).
+        // About 256 KiB a run at -O0 and 192 KiB at -O3, where each byte costs more.
+        size_t total = 0;
+        for (const ModuleIR& module : modules) total += module.m_result.m_ir.size();
+        const size_t per_chunk = options.m_release ? 192 * 1024 : 256 * 1024;
+        const size_t wanted = std::max<size_t>(1, (total + per_chunk - 1) / per_chunk);
+        chunks.resize(std::min<size_t>({jobs, modules.size(), wanted}));
         load.assign(chunks.size(), 0);
         for (const size_t i : order) {
             const size_t lightest = static_cast<size_t>(std::ranges::min_element(load) - load.begin());
@@ -555,6 +677,7 @@ bool build_program(const Options& options, const fs::path& source, const std::ve
     std::vector<ModuleIR> shared(modules);   // each instantiation defined by one module only
     share_instances(shared);
     gather_initializers(shared);   // one ordered list: see there
+    prune_unreachable(shared);     // only what the program can reach goes to clang
 
     fs::path output = options.m_output;
     if (output.empty()) {
