@@ -1,0 +1,27 @@
+/* A literal pattern is handed to formatInto already read (its plan); the same text as a run-time pattern is read when it runs.
+   Both give the same output, for text runs, doubled braces, escapes, fills, escapes that decode to braces and every kind of spec. */
+
+#import @std:core;
+#import @std:io;
+
+// expect-output: [a{b}c] [a{b}c]\n
+// expect-output: <    42|+42|0x002a|101010|52> <    42|+42|0x002a|101010|52>\n
+// expect-output: [**3.14**|1.500e2|"hi"|ab   ] [**3.14**|1.500e2|"hi"|ab   ]\n
+// expect-output: [{é}|   7|é--] [{é}|   7|é--]\n
+// expect-output: [] []\n
+// expect-output: [plain] [plain]\n
+
+fn same<Ts: CanFormat...>(literal: String, pattern: StringView, args: Ts...) {
+    const runtime = format(FormatPattern::runtime(pattern), args...);
+    println("{} {}", literal.asView(), runtime.asView());
+}
+
+fn main() -> i32 {
+    same(format("[a{{b}}c]"), "[a{{b}}c]");
+    same(format("<{:>6}|{:+}|{:#06x}|{:b}|{:o}>", 42, 42, 42, 42, 42), "<{:>6}|{:+}|{:#06x}|{:b}|{:o}>", 42, 42, 42, 42, 42);
+    same(format("[{:*^8.2}|{:.3e}|{:?}|{:<5}]", 3.14159, 150.0, "hi", "ab"), "[{:*^8.2}|{:.3e}|{:?}|{:<5}]", 3.14159, 150.0, "hi", "ab");
+    same(format("[\u{7B}\u{7B}\u{e9}}}|{:>4}|{:-<3}]", 7, 'é'), "[\u{7B}\u{7B}\u{e9}}}|{:>4}|{:-<3}]", 7, 'é');
+    same(format("[{}]", ""), "[{}]", "");
+    same(format("[plain]"), "[plain]");
+    return 0;
+}

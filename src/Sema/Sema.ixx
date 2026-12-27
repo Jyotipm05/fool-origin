@@ -13,6 +13,7 @@ export module fool.sema;
 
 export import :base;
 export import :const_eval;
+export import :format_pattern;
 export import :symbols;
 export import :checker;
 

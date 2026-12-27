@@ -813,6 +813,9 @@ private:
     [[nodiscard]] ExprPtr lower_step(const UnaryExpr* unary);
     /// `Type::ctor(argument)` for a constructor of `type` that the lowering calls by itself.
     [[nodiscard]] ExprPtr construct_with(const FunctionDeclNode* ctor, TypeId type, ExprNode* argument, SourceSpan span);
+    [[nodiscard]] ExprPtr construct_with(const FunctionDeclNode* ctor, TypeId type, const std::vector<ExprNode*>& arguments, SourceSpan span);
+    [[nodiscard]] ExprNode* prelowered(ExprPtr value, SourceSpan span);
+    [[nodiscard]] ExprPtr compile_format_pattern(const ClassDeclNode* cls, ExprPtr& value, TypeId to, SourceSpan span);
     /// The value converted to `to` by the one `ctor ~From<T>` of `to` that takes it; null (and the value untouched) when there is none.
     [[nodiscard]] ExprPtr convert_from(ExprPtr& value, TypeId to, SourceSpan span);
     [[nodiscard]] ExprPtr late_operator(const ExprNode* lhs_node, ExprNode* rhs, const std::string& operator_name, SourceSpan span);

@@ -769,6 +769,103 @@ const ResolvedCall* TypeCheckerPass2::find_resolved_call(const CallExpr* call) c
     return it == m_resolved_call_index.end() ? nullptr : &m_resolved_calls[it->second];
 }
 
+namespace {
+    /// Why `spec` does not suit a value of `type`, or empty. Only the types the formatter knows are judged: a type that formats itself
+    /// (`formatTo`) reads the spec its own way.
+    std::string pattern_spec_misfit(const StaticType& type, const FormatHole& spec) {
+        using Kind = StaticType::Kind;
+        enum class Shape { Integer, Float, Text, Character, Pointer } shape;
+        const char* what = nullptr;
+        if (type.m_kind == Kind::Int && type.m_char) { shape = Shape::Character; what = "a character"; }
+        else if (type.m_kind == Kind::Int) { shape = Shape::Integer; what = "an integer"; }
+        else if (type.m_kind == Kind::Float) { shape = Shape::Float; what = "a float"; }
+        else if (type.m_kind == Kind::Bool) { shape = Shape::Text; what = "a bool"; }
+        else if (type.m_kind == Kind::Pointer) { shape = Shape::Pointer; what = "a pointer"; }
+        else if (type.m_kind == Kind::Named) {
+            const std::string_view name = text_of(type.m_name);
+            if (name != "StringView" && name != "Utf8View" && name != "String" && name != "Utf8String") return {};
+            shape = Shape::Text;
+            what = "text";
+        } else {
+            return {};
+        }
+        const std::string kind = spec.m_kind != 0 ? std::string(1, spec.m_kind) : std::string{};
+        const bool radix = kind == "x" || kind == "X" || kind == "b" || kind == "o";
+        switch (shape) {
+            case Shape::Integer:
+            case Shape::Pointer:
+                if (spec.m_places >= 0) return std::string(what) + " takes no precision ('.N')";
+                if (!kind.empty() && !radix) return "'" + kind + "' does not apply to " + what + " (it takes 'x', 'X', 'b' or 'o')";
+                return {};
+            case Shape::Float:
+                if (!kind.empty() && kind != "e" && kind != "E") return "'" + kind + "' does not apply to " + what + " (it takes 'e' or 'E')";
+                if (spec.m_prefix) return "'#' does not apply to " + std::string(what);
+                return {};
+            case Shape::Text:
+                if (!kind.empty() && kind != "?") return "'" + kind + "' does not apply to " + what + " (it takes '?')";
+                if (spec.m_plus || spec.m_prefix || spec.m_zero) return "'+', '#' and '0' do not apply to " + std::string(what);
+                return {};
+            case Shape::Character:
+                if (!kind.empty() || spec.m_places >= 0 || spec.m_plus || spec.m_prefix || spec.m_zero) {
+                    return std::string(what) + " takes only a width, a fill and an alignment";
+                }
+                return {};
+        }
+        return {};
+    }
+}
+
+/// A type marked `@format_pattern` (`FormatPattern` of `@std:core`): its values are format patterns.
+bool TypeCheckerPass2::is_pattern_type(const StaticType& type) const {
+    if (type.m_kind != StaticType::Kind::Named) return false;
+    const ClassDeclNode* cls = m_pass0.find_class(type.m_name, type.m_module);
+    return cls != nullptr && std::ranges::any_of(cls->m_attributes, [](const AttributeNode& attr) { return text_of(attr.m_name) == "format_pattern"; });
+}
+
+/// A value that becomes a pattern type is a string literal, checked here (against the values that follow it, when `pack_sources` names
+/// them), or a pattern already. Text built at run time is named as such, `FormatPattern::runtime(text)`, and is checked when it runs.
+void TypeCheckerPass2::check_pattern_value(const StaticType& to, const ExprNode* value, std::string_view what, const CallExpr* call,
+                                           const std::vector<size_t>* pack_sources) {
+    if (fast_cast<const StringLiteralExpr*>(value) != nullptr) {
+        check_format_pattern(call, value, pack_sources);
+        return;
+    }
+    const StaticType from = infer_type(value);
+    if (!from.known() || (is_pattern_type(from) && from.m_name == to.m_name)) return;
+    m_diag.error(value->m_span, "a '" + describe(to) + "' is made from a string literal, which is checked while compiling; write '" + describe(to) +
+                                    "::runtime(text)' for a pattern built at run time ('" + describe(from) + "' in " + std::string(what) + ")");
+}
+
+/// A literal pattern is read here as `format` reads it at run time: the braces, the number of placeholders and each spec, which must also
+/// suit the type of its value (the count and the types only when the values are known: `pack_sources`).
+void TypeCheckerPass2::check_format_pattern(const CallExpr* call, const ExprNode* pattern, const std::vector<size_t>* pack_sources) {
+    const auto* literal = fast_cast<const StringLiteralExpr*>(pattern);
+    if (literal == nullptr) return;
+    const FormatPatternParse parse = parse_format_pattern(literal->m_value);
+    if (parse.m_unreadable) return;
+    const auto fail = [&](const std::string& message) { m_diag.error(pattern->m_span, "format pattern: " + message); };
+    if (!parse.m_error.empty()) return fail(parse.m_error);
+    std::vector<const FormatHole*> holes;
+    for (const FormatPatternParse::Piece& piece : parse.m_pieces) {
+        if (piece.m_hole) holes.push_back(&piece.m_spec);
+    }
+    if (call == nullptr || pack_sources == nullptr) return;
+    if (holes.size() != pack_sources->size()) {
+        return fail("the pattern has " + std::to_string(holes.size()) + (holes.size() == 1 ? " placeholder" : " placeholders") + " but " +
+                    std::to_string(pack_sources->size()) + (pack_sources->size() == 1 ? " value is" : " values are") + " given");
+    }
+    for (size_t k = 0; k < holes.size(); ++k) {
+        const ExprNode* value = call->m_args[(*pack_sources)[k]].m_expr;
+        const StaticType type = infer_type(value);
+        if (!type.known()) continue;
+        const std::string why = pattern_spec_misfit(type, *holes[k]);
+        if (!why.empty()) {
+            m_diag.error(value->m_span, "format pattern: '{" + holes[k]->m_written + "}' of value " + std::to_string(k + 1) + " ('" + describe(type) +
+                                            "'): " + why);
+        }
+    }
+}
+
 void TypeCheckerPass2::bind_arguments(const FunctionDeclNode* fn, const CallExpr* call, std::string_view display_name,
                                       const ExprNode* receiver) {
     const auto& params = fn->m_params;
@@ -853,6 +950,19 @@ void TypeCheckerPass2::bind_arguments(const FunctionDeclNode* fn, const CallExpr
         m_diag.error(call->m_span, "'" + std::string(display_name) + "' is given " + std::to_string(pack_sources.size()) + " values for its pack; a pack holds at most " +
                                    std::to_string(MAX_PACK_SIZE));
     }
+    // `fn println<Ts: CanFormat...>(pattern: FormatPattern, args: Ts...)`: a pattern argument is a literal, checked against the values of
+    // the pack right after it, or a pattern already; generic callees too, since the parameter's type does not depend on the instance
+    std::vector<bool> pattern_param(params.size(), false);
+    if (m_diag.error_count() == errors_before) {
+        for (size_t i = 0; i < fixed; ++i) {
+            if (!filled[i]) continue;
+            const StaticType type = static_type_of(params[i].m_type);
+            if (!is_pattern_type(type)) continue;
+            pattern_param[i] = true;
+            check_pattern_value(type, call->m_args[source_of[i]].m_expr, "argument '" + name_of(params[i].m_name) + "' of call to '" + std::string(display_name) + "'",
+                                call, has_pack && i + 1 == fixed ? &pack_sources : nullptr);
+        }
+    }
     for (size_t i = 0; i < fixed; ++i) {
         if (!filled[i] && params[i].m_default_value == nullptr) {
             m_diag.error(call->m_span, "missing argument for parameter '" + name_of(params[i].m_name) +
@@ -869,7 +979,7 @@ void TypeCheckerPass2::bind_arguments(const FunctionDeclNode* fn, const CallExpr
         if (owner == nullptr && receiver != nullptr) owner = receiver_class(receiver);
         if (owner == nullptr || owner->m_type_params.empty()) {
             for (size_t i = 0; i < params.size(); ++i) {
-                if (!filled[i]) continue;
+                if (!filled[i] || pattern_param[i]) continue;
                 check_assignable(static_type_of(params[i].m_type), call->m_args[source_of[i]].m_expr,
                                  "argument '" + name_of(params[i].m_name) + "' of call to '" + std::string(display_name) + "'");
             }

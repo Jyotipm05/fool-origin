@@ -623,19 +623,77 @@ fn scanPattern<A: Allocator>(out: &String<A>, pattern: StringView, from: usize, 
     return n;
 }
 
-fn formatInto<A: Allocator, Ts: CanFormat...>(out: &String<A>, pattern: StringView, args: Ts...) {
-    var at: usize = 0;
-    var spec = FormatSpec::plain();
-    @for (arg in args) {
-        at = scanPattern(out, pattern, at, &spec, true);
-        appendFormatted(out, &arg, &spec);
+impl FormatPattern {
+    ctor ~From<StringView>(view: StringView) {
+        self.source = view;
+        self.plan = "";
     }
-    scanPattern(out, pattern, at, &spec, false);
+
+    ctor compiled(source: StringView, plan: StringView) {
+        self.source = source;
+        self.plan = plan;
+    }
+
+    fn runtime(text: StringView) -> FormatPattern {
+        return FormatPattern { .source = text, .plan = "" };
+    }
+
+    fn text() -> StringView {
+        return self.source;
+    }
 }
 
-fn format<Ts: CanFormat...>(pattern: StringView, args: Ts...) -> String {
+/* A u32 of a plan, little-endian. */
+fn planWord(plan: StringView, at: usize) -> u32 {
+    return (plan.bytes[at] as u32) | ((plan.bytes[at + 1] as u32) << 8) | ((plan.bytes[at + 2] as u32) << 16) | ((plan.bytes[at + 3] as u32) << 24);
+}
+
+/* Follows the plan of a literal pattern from `from`: copies its text runs on to `out`, and stops after the next value's spec, returning
+   where it stopped (at the end: the plan's length). `T` offset length: a run of `source`; `P`: the plain spec; `H` fill align flags kind
+   width places: a spec. The compiler checked the pattern against the values, so nothing here can be missing. */
+fn followPlan<A: Allocator>(out: &String<A>, source: StringView, plan: StringView, from: usize, spec: &FormatSpec) -> usize {
+    var at: usize = from;
+    while (at < plan.length) {
+        const step = plan.bytes[at];
+        if (step == 'T') {
+            out.append(source.subview(planWord(plan, at + 1) as usize, planWord(plan, at + 5) as usize));
+            at = at + 9;
+        } else if (step == 'P') {
+            *spec = FormatSpec::plain();
+            return at + 1;
+        } else {
+            const flags = plan.bytes[at + 3] as u32;
+            *spec = FormatSpec { .fillUnit = plan.bytes[at + 1], .align = plan.bytes[at + 2], .minWidth = planWord(plan, at + 5) as usize,
+                                 .places = planWord(plan, at + 9) as i32, .kind = plan.bytes[at + 4], .showPlus = (flags & 1) != 0,
+                                 .showPrefix = (flags & 2) != 0, .zeroPad = (flags & 4) != 0 };
+            return at + 13;
+        }
+    }
+    return at;
+}
+
+fn formatInto<A: Allocator, Ts: CanFormat...>(out: &String<A>, pattern: FormatPattern, args: Ts...) {
+    const text = pattern.text();
+    var at: usize = 0;
+    var spec = FormatSpec::plain();
+    if (pattern.plan.length != 0) {
+        @for (arg in args) {
+            at = followPlan(out, text, pattern.plan, at, &spec);
+            appendFormatted(out, &arg, &spec);
+        }
+        followPlan(out, text, pattern.plan, at, &spec);
+        return;
+    }
+    @for (arg in args) {
+        at = scanPattern(out, text, at, &spec, true);
+        appendFormatted(out, &arg, &spec);
+    }
+    scanPattern(out, text, at, &spec, false);
+}
+
+fn format<Ts: CanFormat...>(pattern: FormatPattern, args: Ts...) -> String {
     var out = String::create();
-    out.reserve(pattern.length + 16);
+    out.reserve(pattern.text().length + 16);
     formatInto(&out, pattern, args...);
     return out;
 }

@@ -45,10 +45,10 @@ impl Output {
         return self;
     }
 
-    fn print<Ts: CanFormat...>(pattern: StringView, args: Ts...) -> &Output {
+    fn print<Ts: CanFormat...>(pattern: FormatPattern, args: Ts...) -> &Output {
         if self.mode == OutputMode::Unbuffered {
             var text = String::create();
-            text.reserve(pattern.length + 32);
+            text.reserve(pattern.text().length + 32);
             formatInto(&text, pattern, args...);
             self.emit(text.asView());
             return self;
@@ -59,10 +59,10 @@ impl Output {
         return self;
     }
 
-    fn println<Ts: CanFormat...>(pattern: StringView, args: Ts...) -> &Output {
+    fn println<Ts: CanFormat...>(pattern: FormatPattern, args: Ts...) -> &Output {
         if self.mode == OutputMode::Unbuffered {
             var text = String::create();
-            text.reserve(pattern.length + 32);
+            text.reserve(pattern.text().length + 32);
             formatInto(&text, pattern, args...);
             text.push('\n');
             self.emit(text.asView());

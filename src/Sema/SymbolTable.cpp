@@ -380,9 +380,14 @@ void SymbolTablePass0::validate_attributes(const DeclNode* decl) {
             // `@unsafe_sendable class Handle { ... }`: the programmer vouches that a Handle (and a `*Handle`) may move to another thread
             if (fast_cast<const ClassDeclNode*>(decl) == nullptr) m_diag.error(attr.m_span, "'@unsafe_sendable' applies to classes and structs");
             if (!attr.m_args.empty()) m_diag.error(attr.m_span, "'@unsafe_sendable' takes no arguments");
+        } else if (name == "format_pattern") {
+            // `@format_pattern struct FormatPattern { ... }`: a value of the type is a format pattern, made from a string literal (checked
+            // while compiling, against the values that follow it in a call) or from text named as a run-time pattern
+            if (fast_cast<const ClassDeclNode*>(decl) == nullptr) m_diag.error(attr.m_span, "'@format_pattern' applies to classes and structs");
+            if (!attr.m_args.empty()) m_diag.error(attr.m_span, "'@format_pattern' takes no arguments");
         } else if (name != "inline" && name != "align_as") {
             m_diag.error(attr.m_span, "unknown attribute '@" + std::string(name) +
-                                      "' (expected target, extern, inline, align_as, pinned, no_copy or unsafe_sendable)");
+                                      "' (expected target, extern, inline, align_as, pinned, no_copy, unsafe_sendable or format_pattern)");
         }
     }
 }

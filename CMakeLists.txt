@@ -83,6 +83,7 @@ target_sources(foolc
         src/Macro/Macro.ixx
         src/Sema/SemaBase.ixx
         src/Sema/ConstEval.ixx
+        src/Sema/FormatPattern.ixx
         src/Sema/SymbolTable.ixx
         src/Sema/TypeChecker.ixx
         src/Sema/Sema.ixx

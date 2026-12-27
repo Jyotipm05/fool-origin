@@ -1,0 +1,40 @@
+/* A FormatPattern (the pattern of format, formatInto, print, println, Output.print, ...) is a string literal, checked while compiling:
+   its braces, the number of values and each spec, which must suit the type of its value. Text built at run time is written
+   FormatPattern::runtime(text), and only that is checked when it runs. */
+
+#import @std:core;
+#import @std:io;
+
+fn log<Ts: CanFormat...>(level: i32, pattern: FormatPattern, args: Ts...) {
+    eprintln(pattern, args...);                     // a pattern passed on: its callers' literals were checked
+}
+
+@format_pattern                                     // expect-error: '@format_pattern' applies to classes and structs
+fn plain(pattern: StringView) {}
+
+fn main() -> i32 {
+    const name: StringView = "ann";
+    const ratio: f64 = 0.5;
+    println("{} of {}", 1);                         // expect-error: format pattern: the pattern has 2 placeholders but 1 value is given
+    println("{}", 1, 2);                            // expect-error: format pattern: the pattern has 1 placeholder but 2 values are given
+    println("{} {", 1);                             // expect-error: format pattern: a '{' without its '}' (write '{{' for a brace)
+    println("} {}", 1);                             // expect-error: format pattern: a '}' without its '{' (write '}}' for a brace)
+    println("{x}", 1);                              // expect-error: format pattern: a placeholder is '{}' or '{:spec}', found '{x}'
+    println("{:.}", ratio);                         // expect-error: format pattern: '{:.}' is not a valid spec
+    println("{:.2}", 7);                            // expect-error: an integer takes no precision ('.N')
+    println("{:x}", ratio);                         // expect-error: 'x' does not apply to a float (it takes 'e' or 'E')
+    println("{:+}", name);                          // expect-error: '+', '#' and '0' do not apply to text
+    println("{:x}", 'a');                           // expect-error: a character takes only a width, a fill and an alignment
+    println("{:b}", true);                          // expect-error: 'b' does not apply to a bool (it takes '?')
+    const text = format("{:?}", 3);                 // expect-error: '?' does not apply to an integer (it takes 'x', 'X', 'b' or 'o')
+    log(1, "{} of {}", 3);                          // expect-error: format pattern: the pattern has 2 placeholders but 1 value is given
+    var out = Output::stdout();
+    out.println("{:#x} {:>8.3} {:?} {:e} {:^5} {{}}", 255, ratio, name, 1.0, 'a');
+    const built: StringView = "{} {}";
+    println(built, 1);                              // expect-error: a 'FormatPattern' is made from a string literal, which is checked while compiling; write 'FormatPattern::runtime(text)'
+    println(FormatPattern::runtime(built), 1, 2);
+    const saved: FormatPattern = "{:>8}|";
+    println(saved, 3);
+    const broken: FormatPattern = "{:.}";           // expect-error: format pattern: '{:.}' is not a valid spec
+    return 0;
+}

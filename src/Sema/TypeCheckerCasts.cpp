@@ -719,6 +719,10 @@ void TypeCheckerPass2::check_assignable(const StaticType& to, const ExprNode* va
     }
     if (!to.is_view()) check_pinned_move(value, what);
     if (!to.known()) return;
+    if (is_pattern_type(to)) {
+        check_pattern_value(to, value, what, nullptr, nullptr);   // `var p: FormatPattern = "{} of {}";`: the literal alone is checked
+        return;
+    }
     const StaticType from = infer_type(value);
     const std::string reason = conversion_error(to, from);
     if (reason.empty()) {

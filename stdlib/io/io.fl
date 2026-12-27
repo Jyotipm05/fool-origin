@@ -1,31 +1,31 @@
 #import @std:core;
 #import @std:io:sys:file;
 
-fn print<Ts: CanFormat...>(pattern: StringView, args: Ts...) {
+fn print<Ts: CanFormat...>(pattern: FormatPattern, args: Ts...) {
     var text = String::create();
-    text.reserve(pattern.length + 32);
+    text.reserve(pattern.text().length + 32);
     formatInto(&text, pattern, args...);
     file::stdout_write(text.asView().bytes, text.len());
 }
 
-fn println<Ts: CanFormat...>(pattern: StringView, args: Ts...) {
+fn println<Ts: CanFormat...>(pattern: FormatPattern, args: Ts...) {
     var text = String::create();
-    text.reserve(pattern.length + 32);
+    text.reserve(pattern.text().length + 32);
     formatInto(&text, pattern, args...);
     text.push('\n');   // the line end in the same write
     file::stdout_write(text.asView().bytes, text.len());
 }
 
-fn eprint<Ts: CanFormat...>(pattern: StringView, args: Ts...) {
+fn eprint<Ts: CanFormat...>(pattern: FormatPattern, args: Ts...) {
     var text = String::create();
-    text.reserve(pattern.length + 32);
+    text.reserve(pattern.text().length + 32);
     formatInto(&text, pattern, args...);
     file::stderr_write(text.asView().bytes, text.len());
 }
 
-fn eprintln<Ts: CanFormat...>(pattern: StringView, args: Ts...) {
+fn eprintln<Ts: CanFormat...>(pattern: FormatPattern, args: Ts...) {
     var text = String::create();
-    text.reserve(pattern.length + 32);
+    text.reserve(pattern.text().length + 32);
     formatInto(&text, pattern, args...);
     text.push('\n');
     file::stderr_write(text.asView().bytes, text.len());

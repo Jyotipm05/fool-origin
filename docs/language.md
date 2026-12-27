@@ -1556,8 +1556,29 @@ formatInto(&out, "{} = {}", key, value);
   `o`, `e`, `E`, and `?` for text in quotes with escapes). An argument is an integer, a float (`{}` is the shortest text that reads
   back as the same value, by the Ryu algorithm: `0.1`, `1e21`), `bool`, `char`, `char8`, `StringView`, `String`, `Utf8View`, a pointer (its address), or
   a type that formats itself with `fn formatTo(this &const self, out: &String, spec: &const FormatSpec)` (the ruleset
-  `Formattable`; width and alignment are applied around what it writes) or has `toString()`. A placeholder without an argument, an
-  argument without a placeholder and a malformed spec stop the program with a message. Arguments are passed by value, so pass
+  `Formattable`; width and alignment are applied around what it writes) or has `toString()`.
+  **A literal pattern is checked while compiling**: a placeholder without an argument, an argument without a placeholder, a lone brace,
+  a malformed spec, and a spec that does not suit its argument's type are errors (an integer takes no precision and only the kinds
+  `x` `X` `b` `o`; a float only `e` `E` and no `#`; text and `bool` only `?` and no `+` `#` `0`; a character only a width, a fill and an
+  alignment; a type with its own `formatTo` any well-formed spec). The pattern parameter of `format`, `formatInto`, `print`,
+  `println`, `eprint`, `eprintln` and `Output.print`/`println` is a `FormatPattern` (`@std:core`), not a `StringView`: a string
+  literal converts to one by itself and is checked against the values that follow it, and nothing else converts silently. Text built
+  at run time is written `FormatPattern::runtime(text)`; it is checked when it runs, and the same mistakes stop the program with a
+  message. A function of your own takes `pattern: FormatPattern` before its values and passes it on; the literals of its callers
+  are checked the same way (`tests/negative/format_pattern.fo`):
+
+  ```fool
+  fn log<Ts: CanFormat...>(level: Level, pattern: FormatPattern, args: Ts...) {
+      eprintln(pattern, args...);       // a FormatPattern passed on: checked where it was made
+  }
+  log(Level::Warn, "{} of {}", done);   // error: the pattern has 2 placeholders but 1 value is given
+  log(Level::Info, FormatPattern::runtime(line.asView()), done);   // built at run time: checked when it runs
+  ```
+
+  A literal is also read only once, while compiling: the compiler hands `formatInto` a *plan* of its text runs and decoded specs
+  (through `FormatPattern`'s `ctor compiled`), so the program neither looks for braces nor parses a spec when it runs; a
+  `runtime(text)` pattern is read each time (`tests/run/format_plan.fo` compares the two). `@format_pattern` on a struct is what makes
+  it a pattern type. Arguments are passed by value, so pass
   `s.asView()` to keep a `String`. Without a pattern: `appendFormatted(&out, &value, &spec)` with
   `FormatSpec::plain().width(8).zeros().hex()` (also `fill`, `left`, `right`, `center`, `precision`, `upperHex`, `binary`, `octal`,
   `scientific`, `quoted`, `plus`, `prefixed`) or `FormatSpec::parse(text, &spec)`; `appendInteger`, `appendFloat` and `appendText`
@@ -2295,6 +2316,7 @@ peek(&a);           // error: use of moved value 'a'
 | `@align_as(N)` | alignment of a type |
 | `@pinned` | a class or struct whose values stay where they were built ([Pinned types](#pinned-types)) |
 | `@no_copy` | a class or struct whose values are moved, never copied, though it has no destructor ([Move-only types](#move-only-types-no_copy)) |
+| `@format_pattern` | a struct that is a format pattern (`FormatPattern`): only a string literal, checked while compiling, or a value of the type converts to it (see Formatting) |
 | `@if` / `@elif` / `@else` | compile-time conditional, at top level or inside a function |
 | `$serialize(format = "json")` | make a class, struct or enum serializable; `format` is `json` (default), `binary` or `text` |
 

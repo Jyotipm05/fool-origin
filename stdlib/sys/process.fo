@@ -11,7 +11,7 @@
        var cmd = Command::create("git");
        cmd.arg("status").arg("--short").cwd("D:/src");
        const out = cmd.output();                                       // ProcessOutput?
-       if (out) { print(out.stdout.asView()); }
+       if (out) { IO::print(out.stdout.asView()); }
 
    An exit code is the program's own number; on POSIX a program ended by a signal gives 128 + the signal, as a shell reports it.
 */

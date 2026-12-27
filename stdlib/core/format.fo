@@ -12,8 +12,8 @@
    The arguments are numbers (`{}` of a float is the shortest text that reads back as the same value), `bool`, `char` and `char8`,
    `StringView`, `String`, `Utf8View`, pointers (their address), and any type that formats itself: one with
    `fn formatTo(this &const self, out: &String, spec: &const FormatSpec)` (the ruleset `Formattable`; width, fill and alignment are
-   applied around what it writes) or with `toString()`. The pattern and the arguments must agree: a placeholder without an argument,
-   or an argument without a placeholder, stops the program with a message.
+   applied around what it writes) or with `toString()`. The pattern and the arguments must agree: a literal pattern (a `FormatPattern`)
+   is checked while compiling, and a pattern built at run time (`FormatPattern::runtime(text)`) stops the program with a message.
    An argument is passed by value, so a `String` moves into the call: pass `s.asView()` to keep it.
 
    The same pieces work without a pattern: `FormatSpec::plain().width(8).zeros().hex()` builds a spec, and `appendFormatted(&out,
@@ -72,8 +72,25 @@ pub ruleset HasTextView<T> {
 pub ruleset CanFormat<T> = IsInteger<T> || IsFloat<T> || IsBool<T> || IsChar<T> || IsSame<T, StringView> || IsSame<T, Utf8View> ||
                            HasTextView<T> || Formattable<T> || IntoString<T> || IsPointer<T>;
 
-pub fn format<Ts: CanFormat...>(pattern: StringView, args: Ts...) -> String;
-pub fn formatInto<A: Allocator, Ts: CanFormat...>(out: &String<A>, pattern: StringView, args: Ts...);
+/* The pattern of `format`, `formatInto` and `print`/`println`. A string literal converts to one by itself and is checked while
+   compiling, against the values that follow it in the call: its braces, the number of values, and each spec, which must suit its
+   value's type. Text built at run time is not converted silently: write `FormatPattern::runtime(text)`, which is checked when it runs.
+   A function of your own takes `pattern: FormatPattern` before its values (`args: Ts...`) and passes it on; the literals of its
+   callers are checked the same way. A literal also comes already read: the compiler makes it with `compiled`, giving a plan of its
+   text runs and decoded specs, so `formatInto` neither looks for braces nor parses a spec when it runs. */
+@format_pattern
+pub struct FormatPattern {
+    source: StringView;
+    plan: StringView;       /* empty for a pattern read when it runs; else steps (src/Sema/FormatPattern.ixx describes them) */
+
+    pub ctor ~From<StringView>(this &out self, view: StringView);   /* a literal: checked while compiling */
+    ctor compiled(this &out self, source: StringView, plan: StringView);   /* a literal, made by the compiler with its plan */
+    pub static fn runtime(text: StringView) -> FormatPattern;       /* a pattern built at run time: checked when it runs */
+    pub fn text(this &const self) -> StringView;
+}
+
+pub fn format<Ts: CanFormat...>(pattern: FormatPattern, args: Ts...) -> String;
+pub fn formatInto<A: Allocator, Ts: CanFormat...>(out: &String<A>, pattern: FormatPattern, args: Ts...);
 pub fn appendFormatted<T: CanFormat, A: Allocator>(out: &String<A>, value: &const T, spec: &const FormatSpec);
 
 /* The pieces, for a `formatTo` of a program's own type or anyone who builds text by hand. */

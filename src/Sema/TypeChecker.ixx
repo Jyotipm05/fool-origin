@@ -443,6 +443,9 @@ private:
     /// `Type { a, b }`, written by the parser as `Type::list({}(a, b))`: the type must have a list constructor and the values must fit
     /// its elements. False: reported, and the call is not checked further.
     [[nodiscard]] bool check_list(const PathExpr* path, const IntrinsicCallExpr* items);
+    [[nodiscard]] bool is_pattern_type(const StaticType& type) const;
+    void check_pattern_value(const StaticType& to, const ExprNode* value, std::string_view what, const CallExpr* call, const std::vector<size_t>* pack_sources);
+    void check_format_pattern(const CallExpr* call, const ExprNode* pattern, const std::vector<size_t>* pack_sources);
     void bind_arguments(const FunctionDeclNode* fn, const CallExpr* call, std::string_view display_name,
                         const ExprNode* receiver);
     [[nodiscard]] const SymbolBinding* root_binding(const ExprNode* expr);

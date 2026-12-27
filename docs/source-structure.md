@@ -61,6 +61,7 @@ src/
 ├── Sema/                     module fool.sema (+ fool.borrow); Sema.ixx re-exports its partitions
 │   ├── SemaBase.ixx          partition :base: TargetConfig, source file names and units, type/expression text
 │   ├── ConstEval.ixx         partition :const_eval: ConstValue, ConstEvaluator, ConstEnvironment, enum values
+│   ├── FormatPattern.ixx     partition :format_pattern: a literal format pattern read while compiling (checks, the plan)
 │   ├── SymbolTable.ixx       partition :symbols: SymbolTablePass0, ImportedModule
 │   ├── TypeChecker.ixx       partition :checker: TypeCheckerPass2 and what it records (StaticType, ResolvedCall, ...)
 │   ├── SymbolTable.cpp       Pass 0: target pruning, @if, declaration collection, imports
@@ -210,7 +211,7 @@ projections. Blocks that nothing reaches (the code after a `return`) are removed
 | `fool.ast` | `AST/AST.ixx` | the node classes (`ExprNode`, `StmtNode`, `DeclNode`, `TypeNode` hierarchies) |
 | `fool.parser` | `Parser/` | `Parser` |
 | `fool.macros` | `Macro/` | `MacroExpander`, `parse_with_local_macros`, `render_tokens` |
-| `fool.sema` | `Sema/Sema.ixx` (partitions `:base`, `:const_eval`, `:symbols`, `:checker`) + the `.cpp` files | `SymbolTablePass0`, `TypeCheckerPass2`, `ConstEvaluator`, `TargetConfig` |
+| `fool.sema` | `Sema/Sema.ixx` (partitions `:base`, `:const_eval`, `:format_pattern`, `:symbols`, `:checker`) + the `.cpp` files | `SymbolTablePass0`, `TypeCheckerPass2`, `ConstEvaluator`, `TargetConfig` |
 | `fool.modgraph` | `Module/ModuleGraph.*` | `ModuleGraphPass1`, `ModuleNode`, `ModuleFile`, `ResolvedImport`, `ModuleInstantiation` |
 | `fool.borrow` | `Sema/BorrowChecker.ixx` | `BorrowCheckerPass` |
 | `fool.hir` | `HIR/HIR.ixx` (partitions `:core`, `:lowerer`) + the `.cpp` files | `Type`, `TypeTable`, `Expr`, `Stmt`, `Function`, `Module`, `lower_module`, `dump` |

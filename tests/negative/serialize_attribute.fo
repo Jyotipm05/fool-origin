@@ -20,7 +20,7 @@ fn not_a_type() {
     return;
 }
 
-@serialise // expect-error: unknown attribute '@serialise' (expected target, extern, inline, align_as, pinned, no_copy or unsafe_sendable)
+@serialise // expect-error: unknown attribute '@serialise' (expected target, extern, inline, align_as, pinned, no_copy, unsafe_sendable or format_pattern)
 struct D {
     id: i32;
 }

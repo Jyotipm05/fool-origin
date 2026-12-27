@@ -1607,15 +1607,21 @@ ExprPtr Lowerer::lower_list_items(const IntrinsicCallExpr* items, TypeId type) {
 }
 
 ExprPtr Lowerer::construct_with(const FunctionDeclNode* ctor, TypeId type, ExprNode* argument, SourceSpan span) {
+    return construct_with(ctor, type, std::vector<ExprNode*>{argument}, span);
+}
+
+ExprPtr Lowerer::construct_with(const FunctionDeclNode* ctor, TypeId type, const std::vector<ExprNode*>& arguments, SourceSpan span) {
     auto callee = std::make_unique<PathExpr>();
     callee->m_segments.push_back(ctor->m_name);
     callee->m_span = span;
     auto call = std::make_unique<CallExpr>();
     call->m_callee = callee.get();
-    CallArg arg;
-    arg.m_expr = argument;
-    arg.m_span = span;
-    call->m_args.push_back(arg);
+    for (ExprNode* argument : arguments) {
+        CallArg arg;
+        arg.m_expr = argument;
+        arg.m_span = span;
+        call->m_args.push_back(arg);
+    }
     call->m_span = span;
     const CallExpr* made = call.get();
     m_call_owner[made] = ForcedCall{type, ctor};
@@ -1644,13 +1650,38 @@ ExprPtr Lowerer::convert_from(ExprPtr& value, TypeId to, SourceSpan span) {
         chosen = ctor;
     }
     if (chosen == nullptr) return nullptr;
+    if (ExprPtr compiled = compile_format_pattern(cls->m_decl, value, to, span)) return compiled;
+    return construct_with(chosen, to, prelowered(std::move(value), span), span);
+}
+
+/// A value already lowered, standing as an argument of a call the lowering makes.
+ExprNode* Lowerer::prelowered(ExprPtr value, SourceSpan span) {
     auto holder = std::make_unique<IntrinsicCallExpr>();
     holder->m_name = StringInterner::get().intern("<value>");
     holder->m_span = span;
     m_prelowered[holder.get()] = std::move(value);
     ExprNode* argument = holder.get();
     m_synthetic.push_back(std::move(holder));
-    return construct_with(chosen, to, argument, span);
+    return argument;
+}
+
+/// `println("{} of {:>5}", a, b)`: a string literal that becomes a `@format_pattern` type is handed over already read, through the
+/// type's `ctor compiled(this &out self, source: StringView, plan: StringView)`, so `formatInto` neither looks for braces nor parses a
+/// spec when it runs (the plan: fool.sema:format_pattern). The type checker has checked the literal; one it could not read keeps `~From`.
+ExprPtr Lowerer::compile_format_pattern(const ClassDeclNode* cls, ExprPtr& value, TypeId to, SourceSpan span) {
+    if (value == nullptr || value->m_kind != ExprKind::StrLit) return nullptr;
+    if (!std::ranges::any_of(cls->m_attributes, [](const AttributeNode& attr) { return name_of(attr.m_name) == "format_pattern"; })) return nullptr;
+    const auto compiled = std::ranges::find_if(cls->m_methods, [](const FunctionDeclNode* method) {
+        return method->m_is_ctor && method->m_params.size() == 2 && name_of(method->m_name) == "compiled";
+    });
+    if (compiled == cls->m_methods.end()) return nullptr;
+    const FormatPatternParse parse = parse_format_pattern(value->m_text);
+    if (parse.m_unreadable || !parse.m_error.empty()) return nullptr;
+    ExprPtr plan = node(ExprKind::StrLit, value->m_type, span);
+    plan->m_text = quote_bytes(encode_format_plan(parse));
+    ExprNode* source = prelowered(std::move(value), span);
+    ExprNode* steps = prelowered(std::move(plan), span);
+    return construct_with(*compiled, to, std::vector<ExprNode*>{source, steps}, span);
 }
 
 ExprPtr Lowerer::lower_struct_literal(const StructLiteralExpr* literal, TypeId expected) {

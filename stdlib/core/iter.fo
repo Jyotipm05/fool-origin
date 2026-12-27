@@ -14,7 +14,7 @@
    `==` / `!=` compare positions. `rbegin()` .. `rend()` walk backwards (`RevIter`); the `c` forms (`cbegin`, `crbegin`, ...)
    are read-only. `Vec<T>` and `Span<T>` have all of them; `HashMap` has `begin`/`end` and `cbegin`/`cend` (no backwards walk).
        for (var it = v.begin(); it != v.end(); ++it) { *it = *it * 2; }
-       for (var it = v.crbegin(); it != v.crend(); ++it) { print(*it); }
+       for (var it = v.crbegin(); it != v.crend(); ++it) { println("{}", *it); }
 */
 
 /* The default walk: `next()` is a reference to the element that can change it. */

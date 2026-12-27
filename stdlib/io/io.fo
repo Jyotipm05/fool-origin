@@ -36,7 +36,7 @@ pub class IO {
        println("{} of {} done ({:.1}%)", done, total, percent);
    They are unbuffered, like `IO::print`; for much output use an `Output` and its `print` and `println`.
 */
-pub fn print<Ts: CanFormat...>(pattern: StringView, args: Ts...);
-pub fn println<Ts: CanFormat...>(pattern: StringView, args: Ts...);
-pub fn eprint<Ts: CanFormat...>(pattern: StringView, args: Ts...);
-pub fn eprintln<Ts: CanFormat...>(pattern: StringView, args: Ts...);
+pub fn print<Ts: CanFormat...>(pattern: FormatPattern, args: Ts...);
+pub fn println<Ts: CanFormat...>(pattern: FormatPattern, args: Ts...);
+pub fn eprint<Ts: CanFormat...>(pattern: FormatPattern, args: Ts...);
+pub fn eprintln<Ts: CanFormat...>(pattern: FormatPattern, args: Ts...);
