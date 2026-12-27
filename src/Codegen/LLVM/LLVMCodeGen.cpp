@@ -284,7 +284,7 @@ private:
             case hir::TypeKind::Optional: return is_nullable_pointer(id) ? pointer : abi_align(t.m_inner);
             case hir::TypeKind::Frame: {
                 size_t largest = 4;   // the state
-                if (const mir::Function* fn = frame_function(t.m_name)) {
+                if (const mir::Function* fn = frame_function(t)) {
                     for (const mir::LocalId local : frame_locals(*fn)) largest = std::max(largest, abi_align(fn->m_locals[local].m_type));
                 }
                 return largest;
@@ -355,10 +355,15 @@ private:
     // ---- async frames ----------------------------------------------------------------------------
 
     /// The MIR function (the poll) of the async fn whose frame is named `name`, when this module lowered it.
-    [[nodiscard]] const mir::Function* frame_function(SymbolID name) {
-        const std::string wanted = name_of(name);
+    /// Is `fn` the async fn of this frame type? Its name and its module: two modules may each have an async fn `run`.
+    [[nodiscard]] static bool frame_of(const hir::Type& frame, const mir::Function& fn) {
+        const SymbolID module = fn.m_decl != nullptr ? fn.m_decl->m_module : INVALID_SYMBOL_ID;
+        return module == frame.m_module && fn.m_name == name_of(frame.m_name);
+    }
+
+    [[nodiscard]] const mir::Function* frame_function(const hir::Type& frame) {
         for (const mir::Function& fn : m_module.m_functions) {
-            if (fn.m_async && fn.m_lowered && fn.m_name == wanted) return &fn;
+            if (fn.m_async && fn.m_lowered && frame_of(frame, fn)) return &fn;
         }
         return nullptr;
     }
@@ -380,7 +385,7 @@ private:
     /// `%"frame.<module>.<fn>"`: a struct of the frame's locals (the state among them). Defined from the async fn's MIR.
     [[nodiscard]] std::string frame_type(TypeId id) {
         const hir::Type& t = m_module.m_types.get(id);
-        const mir::Function* fn = frame_function(t.m_name);
+        const mir::Function* fn = frame_function(t);
         if (fn == nullptr) {
             // here but not lowered (a failed lowering may not have learned it is async): name its reason
             const std::string shown = name_of(t.m_name);
@@ -418,7 +423,7 @@ private:
         TypeId frame_id = hir::NO_TYPE;
         for (size_t i = 0; i < m_module.m_types.size(); ++i) {
             const hir::Type& t = m_module.m_types.get(static_cast<TypeId>(i));
-            if (t.m_kind == hir::TypeKind::Frame && name_of(t.m_name) == fn.m_name) frame_id = static_cast<TypeId>(i);
+            if (t.m_kind == hir::TypeKind::Frame && frame_of(t, fn)) frame_id = static_cast<TypeId>(i);
         }
         if (frame_id == hir::NO_TYPE) return {};   // never called in this module: no frame type was made for it
         const std::string frame = type(frame_id);
@@ -1182,7 +1187,9 @@ private:
         }
         if (rv.m_op == TokenKind::KwAsync) {
             // the drop of an async fn's frame: `<fn>#drop(ptr frame)`
-            const mir::Function* owner = frame_function(StringInterner::get().intern(rv.m_text));
+            const hir::Type& address_type = m_module.m_types.get(rv.m_operands[0].m_type);   // `&frame`
+            const mir::Function* owner = address_type.m_kind == hir::TypeKind::Frame ? frame_function(address_type)
+                                       : frame_function(m_module.m_types.get(address_type.m_inner));
             if (owner == nullptr) throw Unsupported("dropping the future of '" + rv.m_text + "', an async fn of another module");
             const std::string address = value(rv.m_operands[0]);
             m_calls.insert(raw_symbol(owner->m_decl, rv.m_text + "#drop"));

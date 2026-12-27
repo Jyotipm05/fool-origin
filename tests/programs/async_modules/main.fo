@@ -1,0 +1,22 @@
+/*
+   Program test: async fns of one name in two modules. `left::both` and `right::both` have frames of their own, and a generic
+   instance over each (`Join2<future<left::both>, ...>`) is its own instance. All three modules use one `Join2` of two sleeps.
+*/
+// expect-exit: 9
+
+#import @std:core;
+#import @std:async;
+#import @std:time;
+#import left;
+#import right;
+
+async fn app() -> i32 {
+    await join(sleep(Duration::ms(1)), sleep(Duration::ms(1)));
+    var a = await join(left::both(), left::both());     /* (1, 1) */
+    var b = await join(right::both(), right::both());   /* (2, 2) */
+    return a.0 + a.1 + b.0 + b.1 + await left::both() + await right::both();   /* 6 + 1 + 2 */
+}
+
+fn main() -> i32 {
+    return blockOn(app());
+}

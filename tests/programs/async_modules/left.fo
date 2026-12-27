@@ -1,0 +1,5 @@
+#prefix left;                      // `left::both` and `right::both` are two async fns of one name
+
+#import @std:async;
+
+pub async fn both() -> i32;

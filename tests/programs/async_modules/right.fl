@@ -1,0 +1,8 @@
+#import @std:core;
+#import @std:async;
+#import @std:time;
+
+pub async fn both() -> i32 {
+    await join(sleep(Duration::ms(3)), sleep(Duration::ms(1)));
+    return 2;
+}

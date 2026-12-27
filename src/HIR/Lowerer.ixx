@@ -188,7 +188,7 @@ class Lowerer final : public DropHost {
     size_t m_lambda_count{0};                        ///< lambdas met so far in the function being lowered (they are numbered)
     std::unordered_map<const FunctionDeclNode*, const ClassDeclNode*> m_method_owner;   ///< methods declared inside a class body -> that class
     std::unordered_set<SymbolID> m_registering;      ///< enums whose payload types are being lowered right now
-    std::unordered_map<SymbolID, const FunctionDeclNode*> m_frames;   ///< the async fn of each frame type made so far (by frame name)
+    std::unordered_map<TypeId, const FunctionDeclNode*> m_frames;   ///< the async fn of each frame type made so far
     size_t m_await_count{0};                         ///< numbers the hidden locals that hold awaited futures
     std::unordered_set<SymbolID> m_registering_classes;   ///< classes whose field types are being lowered right now
     const FunctionDeclNode* m_signature{nullptr};    ///< the function whose parameter or result types are being lowered: `@type_of` sees its parameters

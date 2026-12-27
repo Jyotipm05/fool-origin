@@ -1230,7 +1230,7 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
                 if (const Type& held = ty(object->m_type); held.m_kind != TypeKind::Reference && held.m_kind != TypeKind::Pointer) {
                     object = wrap_one(ExprKind::AddrOf, view(TypeKind::Reference, false, frame), std::move(object));
                 }
-                const auto decl = m_frames.find(ty(frame).m_name);
+                const auto decl = m_frames.find(frame);
                 ExprPtr poll = node(ExprKind::Call, poll_type(ty(frame).m_inner, call->m_span), call->m_span);
                 poll->m_callee = decl != m_frames.end() ? decl->second : nullptr;
                 poll->m_text = name_of(ty(frame).m_name);
@@ -1755,9 +1755,11 @@ TypeId Lowerer::frame_type(const std::string& name, TypeId output, const Functio
     Type frame;
     frame.m_kind = TypeKind::Frame;
     frame.m_name = StringInterner::get().intern(name);
+    frame.m_module = decl != nullptr ? decl->m_module : INVALID_SYMBOL_ID;   // `left::run` and `right::run` are two frames
     frame.m_inner = output;
-    m_frames[frame.m_name] = decl;
-    return intern(std::move(frame));
+    const TypeId id = intern(std::move(frame));
+    m_frames[id] = decl;
+    return id;
 }
 
 TypeId Lowerer::poll_type(TypeId output, SourceSpan span) {
@@ -1783,7 +1785,7 @@ ExprPtr Lowerer::lower_await(const UnaryExpr* unary) {
     if (shape.m_kind == TypeKind::Frame) {
         // the async fn's own poll: `<name>#poll(&frame, cx)`
         output = shape.m_inner;
-        const auto decl = m_frames.find(shape.m_name);
+        const auto decl = m_frames.find(future_type);
         poll = node(ExprKind::Call, poll_type(output, unary->m_span), unary->m_span);
         poll->m_callee = decl != m_frames.end() ? decl->second : nullptr;
         poll->m_text = name_of(shape.m_name);

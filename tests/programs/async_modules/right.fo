@@ -1,0 +1,5 @@
+#prefix right;
+
+#import @std:async;
+
+pub async fn both() -> i32;
