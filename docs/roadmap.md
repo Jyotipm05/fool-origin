@@ -48,7 +48,6 @@ An index only: the details are in the sections it links to.
 | Iteration leftovers: `Iterable`, adaptors | [2.5](#25-control-flow-and-patterns) |
 | Code generation for optionals everywhere, `$serialize`, reflection, `deserialize` | [2.7](#27-code-generation) |
 | CI: a first green run; sanitizer presets: a first green run | [3](#correctness-and-safety) |
-| Debug information (CodeView, DWARF) | [3](#developer-tools) |
 | Own program start-up; allocator in Fool | [4](#replace-the-defaults) |
 
 ### Done, by date
@@ -590,7 +589,8 @@ follow later, since the self-hosted compiler is built on enums and `match`, not 
 
 ### Developer tools
 - **P1** Debug information (CodeView on Windows, DWARF elsewhere), so programs and later the self-hosted compiler can be
-  debugged, and LLDB support for Fool (agreed 2026-12-24: its types and values shown the Fool way, e.g. formatters for `String`,
+  debugged. Done 2026-12-28: source lines, functions, locals and parameters with their types (structs, enums with their tag and
+  payloads, optionals, tuples), on in debug builds (`-g` / `--no-debug-info`), a `.pdb` on Windows. Still to do: LLDB support for Fool (agreed 2026-12-24: its types and values shown the Fool way, e.g. formatters for `String`,
   `Vec`, `HashMap`, optionals and enums).
 - **P2** A language server (diagnostics, go to definition, completion) shared by the VS Code and CLion plugins.
 - **P2** A formatter (`foolc fmt`) and a doc generator from `.fo` files.
@@ -679,11 +679,12 @@ Steps 1–2 first (they make "hello world" independent of the C runtime), then 8
   the generated `main`), tests `process_args`, `process_env`. `.env` files: `@std:sys:dotenv` (`DotEnv::parse`/`load`/
   `loadDefault`/`apply`), test `dotenv`.
 - Threads and a large-stack thread (the compiler runs on 512 MiB today), and later a thread pool.
-- SHA-256 (the BMI cache key) and a fast hash for maps.
+- SHA-256 (the BMI cache key) and a fast hash for maps. Done 2026-12-28: `@std:crypto:sha256` (test `sha256`). A TOML reader:
+  `@std:toml`, a port of `src/Module/Toml.cpp` with its subset and messages (test `toml`).
 - Time, for build stamps.
 
 ### What the compiler needs first
-- Debug info, so the Fool-written compiler can be debugged.
+- Debug info, so the Fool-written compiler can be debugged. Done 2026-12-28 (see Developer tools).
 - Reasonable speed: at least `-O1` through LLVM, or the self-hosted compiler will be slow to build itself.
 - Stable diagnostics output, so the existing negative tests (`// expect-error:`) can check both compilers.
 

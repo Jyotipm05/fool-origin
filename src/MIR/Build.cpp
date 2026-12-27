@@ -262,6 +262,24 @@ private:
                 return place;
             }
             case hir::ExprKind::Index: {
+                if (m_hir.m_types.get(e.m_operands[0]->m_type).m_kind == hir::TypeKind::Array) {
+                    // an element of the array itself (not a copy of it): `a[i] = x` writes into `a`
+                    const hir::Expr& at = *e.m_operands[1];
+                    Place place = place_of(*e.m_operands[0]);
+                    Operand index = lower_value(at);
+                    Projection projection;
+                    projection.m_kind = ProjectionKind::Element;
+                    projection.m_type = e.m_type;
+                    projection.m_index = static_cast<size_t>(m_hir.m_types.get(e.m_operands[0]->m_type).m_length);
+                    // a constant index was checked against the length while lowering
+                    const hir::Expr* constant = &at;
+                    while (constant->m_kind == hir::ExprKind::Cast && !constant->m_operands.empty()) constant = constant->m_operands[0].get();
+                    projection.m_checked = constant->m_kind != hir::ExprKind::IntLit;
+                    projection.m_span = at.m_span;
+                    projection.m_local = index_local(std::move(index), e.m_span);
+                    place.m_projections.push_back(projection);
+                    return place;
+                }
                 Operand pointer = lower_value(*e.m_operands[0]);
                 if (has_call(*e.m_operands[1]) && needs_copy(pointer)) pointer = spill(std::move(pointer), e.m_span);
                 Operand index = lower_value(*e.m_operands[1]);

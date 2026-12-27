@@ -732,6 +732,31 @@ var pairs: Vec<(i32, StringView)> = {};
   structured binding (`var (s, n) = pair;`), not by `var s = pair.0;`.
 - Not yet: the empty tuple `()`, `==` / `<` / hashing of tuples, `f(t...)` and `(a..., b...)`, `(a, b) = f();`.
 
+### Arrays: `[T; N]`
+
+An array is `N` values of one type `T`, side by side in memory, as in C: `[u8; 64]`, `[[i32; 4]; 3]` (3 rows of 4). `N` is a
+constant: a literal, a `constx`, or arithmetic on them, and at least 1. The array is a value: assigning or passing it copies all of it,
+so pass `&a` or `&const a` to share one.
+
+```fool
+var a: [i32; 4] = { 1, 2, 3, 4 };     // braces give every element, in order
+var zeros: [u8; 16] = {};             // `{}`: all zeros
+var buf: [u8; 4096];                  // no value: not initialized (no cost), like a C array
+var grid: [[i32; 4]; 3] = { { 1, 2, 3, 4 }, { 5, 6, 7, 8 }, { 9, 10, 11, 12 } };
+grid[1][2] = 70;
+```
+
+`a[i]` is always checked: a constant index past the end is a compile error, any other is checked when the program runs, which
+stops with `file:line:column: index out of bounds (the array holds N)`. The optimizer drops the check where it can prove the index
+fits (a loop to `a.len()`, `i & 15` on 16 elements). `a.len()` is `N`; `a.asSpan()` is a `Span<T>` over the elements; `a.iter()` and
+`a.constIter()` walk them, so `for (x in a)` works. An array converts to no other type: a different length, a different element
+(`[u8; N]` and `[char8; N]` are apart) or a pointer (take `&a[0]` or `a.asSpan()`). Elements that need a destructor are not
+supported yet.
+
+A module-level `const` array or tuple whose elements are literals (nested arrays and tuples too) is program data, like a string
+literal: `const ROUND: [u32; 64] = { 0x428a2f98, ... };` costs nothing at start-up. With other values it is computed before
+`main`.
+
 ### Classes, structs and enums
 
 ```fool
@@ -2002,6 +2027,8 @@ const code: i32 = match mode { Mode::Read => 1, Mode::Write => 2, _ => 3 };
 
 `break` and `continue` apply to the innermost loop and are errors outside one. `return value;` / `return;` must match
 the function's result type, and the checker verifies that every path returns.
+A loop that cannot end on its own (`while (true)`, `for (;;)`, a condition that is a constant `true`) and has no `break` of
+its own (one in a nested loop or a lambda does not count) never completes, so nothing after it is needed or runs, as with Rust's `loop`.
 
 ### Compile-time `@if`
 

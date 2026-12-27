@@ -6,6 +6,7 @@
 
 module;
 
+#include <algorithm>
 #include <charconv>
 #include <cstddef>
 #include <optional>
@@ -74,8 +75,36 @@ std::pair<size_t, size_t> first_symbol(std::string_view line) {
     return found;
 }
 
-/// `line` with the symbols of `renames` renamed (always quoted), and a newline.
-void append_renamed(std::string& out, std::string_view line, const Renames& renames) {
+/// `line` with every metadata number `!N` (outside string literals) raised by `offset`, so the nodes of each module keep apart.
+void append_shifted(std::string& out, std::string_view line, size_t offset) {
+    size_t copied = 0;
+    for (size_t i = 0; i < line.size(); ++i) {
+        if (line[i] == '"') {
+            i = skip_string(line, i) - 1;
+            continue;
+        }
+        if (line[i] != '!' || i + 1 >= line.size() || line[i + 1] < '0' || line[i + 1] > '9') continue;
+        size_t end = i + 1;
+        size_t number = 0;
+        while (end < line.size() && line[end] >= '0' && line[end] <= '9') number = number * 10 + static_cast<size_t>(line[end++] - '0');
+        out.append(line.substr(copied, i + 1 - copied));
+        out += std::to_string(number + offset);
+        copied = end;
+        i = end - 1;
+    }
+    out.append(line.substr(copied));
+}
+
+/// `line` with the symbols of `renames` renamed (always quoted) and its metadata numbers raised by `md_offset`, and a newline.
+void append_renamed(std::string& out, std::string_view line, const Renames& renames, size_t md_offset = 0) {
+    if (md_offset != 0 && line.find('!') != std::string_view::npos) {
+        std::string renamed;
+        append_renamed(renamed, line, renames);
+        renamed.pop_back();
+        append_shifted(out, renamed, md_offset);
+        out += '\n';
+        return;
+    }
     if (!renames.empty() && line.find('@') != std::string_view::npos) {
         size_t copied = 0;
         for_each_symbol(line, [&](size_t begin, size_t end) {
@@ -111,6 +140,11 @@ struct Parsed {
     std::vector<std::string_view> m_lines;
     std::vector<Entry> m_entries;
     std::string_view m_triple;
+    // debug info: the `!N = ...` lines, how many numbers they use, the compile units (`!0, !7`) and the module flags line
+    std::vector<std::string_view> m_metadata;
+    size_t m_md_count = 0;
+    std::string_view m_units;
+    std::string_view m_flags;
 };
 
 bool is_local(std::string_view linkage) { return linkage.starts_with("private ") || linkage.starts_with("internal "); }
@@ -132,6 +166,20 @@ std::optional<Parsed> parse(std::string_view text) {
         if (line.empty() || line.front() == ';' || line.starts_with("source_filename") || line.starts_with("target datalayout")) continue;
         if (line.starts_with("target triple")) {
             out.m_triple = line;
+            continue;
+        }
+        if (line.front() == '!') {
+            if (line.starts_with("!llvm.dbg.cu = !{") && line.ends_with("}")) {
+                out.m_units = line.substr(17, line.size() - 18);
+            } else if (line.starts_with("!llvm.module.flags = ")) {
+                out.m_flags = line;
+            } else {
+                size_t number = 0;
+                const auto [end, error] = std::from_chars(line.data() + 1, line.data() + line.size(), number);
+                if (error != std::errc{} || !std::string_view(end, line.data() + line.size()).starts_with(" = ")) return std::nullopt;
+                out.m_metadata.push_back(line);
+                out.m_md_count = std::max(out.m_md_count, number + 1);
+            }
             continue;
         }
         Entry entry;
@@ -212,6 +260,10 @@ std::optional<std::string> merge_ir(const std::vector<std::string_view>& modules
         return it == renames[k].end() ? name : std::string_view(it->second);
     };
 
+    // each module's metadata numbers start after the previous modules' ones
+    std::vector<size_t> md_offset(parsed.size(), 0);
+    for (size_t k = 1; k < parsed.size(); ++k) md_offset[k] = md_offset[k - 1] + parsed[k - 1].m_md_count;
+
     std::string_view triple;
     std::vector<std::string_view> types;   // the line of each type, in first-seen order
     std::unordered_map<std::string_view, size_t> type_at;
@@ -245,7 +297,7 @@ std::optional<std::string> merge_ir(const std::vector<std::string_view>& modules
                         return std::nullopt;      // two definitions: compiled apart, the linker reports them
                     }
                     std::string& out = entry.m_kind == Kind::Global ? globals : functions;
-                    for (size_t i = entry.m_first; i <= entry.m_last; ++i) append_renamed(out, module.m_lines[i], renames[k]);
+                    for (size_t i = entry.m_first; i <= entry.m_last; ++i) append_renamed(out, module.m_lines[i], renames[k], md_offset[k]);
                     if (entry.m_kind == Kind::Define) functions += '\n';
                     break;
                 }
@@ -295,6 +347,26 @@ std::optional<std::string> merge_ir(const std::vector<std::string_view>& modules
     }
     out += '\n';
     out += functions;
+    // debug info: every module's compile unit, the first module's flags (all modules write the same), every node
+    std::string units;
+    std::string_view flags;
+    size_t flags_module = 0;
+    for (size_t k = 0; k < parsed.size(); ++k) {
+        if (parsed[k].m_units.empty()) continue;
+        if (!units.empty()) units += ", ";
+        append_shifted(units, parsed[k].m_units, md_offset[k]);
+        if (flags.empty()) {
+            flags = parsed[k].m_flags;
+            flags_module = k;
+        }
+    }
+    if (!units.empty()) {
+        out += "\n!llvm.dbg.cu = !{" + units + "}\n";
+        if (!flags.empty()) append_renamed(out, flags, {}, md_offset[flags_module]);
+        for (size_t k = 0; k < parsed.size(); ++k) {
+            for (const std::string_view line : parsed[k].m_metadata) append_renamed(out, line, {}, md_offset[k]);
+        }
+    }
     return out;
 }
 

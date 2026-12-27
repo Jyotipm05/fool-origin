@@ -94,6 +94,8 @@ void print_usage() {
         "  --release              --build: optimize (-O3); default is a debug build (-O0). Either way each module is compiled by\n"
         "                         its own clang run, -j of them at once; with --cache a module whose IR is unchanged is not compiled\n"
         "                         again (debug and release objects are kept apart)\n"
+        "  -g, --debug-info       debug info (CodeView on Windows with a .pdb, DWARF elsewhere): source lines, functions, locals\n"
+        "                         and their types; a debug build has it unless --no-debug-info, --emit-llvm and --release only with -g\n"
         "  --lto                  --build: --release with ThinLTO: functions are inlined across modules when linking (needs lld)\n"
         "  --system-linker        --build: link with the platform's default linker (link.exe, ld, ld64) instead of lld, which is\n"
         "                         used when it is beside clang or on the PATH\n"
@@ -183,6 +185,10 @@ std::optional<int> parse_options(const int argc, char** argv, Options& options) 
             options.m_output = argv[++i];
         } else if (arg == "--release") {
             options.m_release = true;
+        } else if (arg == "-g" || arg == "--debug-info") {
+            options.m_debug_info = 1;
+        } else if (arg == "--no-debug-info") {
+            options.m_debug_info = 0;
         } else if (arg == "--system-linker") {
             options.m_system_linker = true;
         } else if (arg == "--lto") {

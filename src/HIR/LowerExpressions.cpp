@@ -387,6 +387,25 @@ bool Lowerer::set_evaluated_value(GlobalInfo& info, const ConstValue& value, Typ
     return true;
 }
 
+bool Lowerer::is_constant_table(const Expr& value) const {
+    switch (value.m_kind) {
+        case ExprKind::IntLit:
+        case ExprKind::FloatLit:
+        case ExprKind::BoolLit:
+        case ExprKind::StrLit:
+        case ExprKind::NullLit: return true;
+        case ExprKind::Unary:   // `-3`, `-1.5`
+            return value.m_op == TokenKind::Minus && (value.m_operands[0]->m_kind == ExprKind::IntLit || value.m_operands[0]->m_kind == ExprKind::FloatLit) &&
+                   value.m_operands[0]->m_type == value.m_type;
+        case ExprKind::StructLit: {
+            const TypeKind kind = ty(value.m_type).m_kind;
+            if (kind != TypeKind::Array && kind != TypeKind::Tuple) return false;
+            return std::ranges::all_of(value.m_operands, [&](const ExprPtr& element) { return is_constant_table(*element); });
+        }
+        default: return false;
+    }
+}
+
 void Lowerer::register_global(const VarDeclNode* global, SymbolID key, TypeId type) {
     if (m_module.find_global(key) != nullptr) return;
     GlobalInfo info;
@@ -394,7 +413,17 @@ void Lowerer::register_global(const VarDeclNode* global, SymbolID key, TypeId ty
     info.m_decl = global;
     info.m_type = type;
     info.m_constant = global->m_kind != BindingKind::Mutable;
-    if (global->m_initializer != nullptr && !is_literal_text(global->m_initializer)) {
+    const TypeKind shape = type != NO_TYPE ? ty(type).m_kind : TypeKind::Void;
+    if (global->m_initializer != nullptr && (shape == TypeKind::Array || shape == TypeKind::Tuple)) {
+        // a table (`const ROUND: [u32; 64] = { ... };`): program data when every element is a literal, else computed before `main`
+        try {
+            ExprPtr value = lower_expr(global->m_initializer, type);
+            if (is_constant_table(*value)) info.m_table = std::shared_ptr<const Expr>(std::move(value));
+            else info.m_runtime_init = true;
+        } catch (const NotLowerable&) {
+            info.m_runtime_init = true;   // said again, with its reason, where `__init_globals` lowers it
+        }
+    } else if (global->m_initializer != nullptr && !is_literal_text(global->m_initializer)) {
         // A `constx` has its value from the compile-time evaluator (`constx LIMIT: i32 = SIZE * 2;`): that is what is stored.
         const auto evaluated = global->m_kind == BindingKind::Constx ? m_pass0->definitions().find(key) : m_pass0->definitions().end();
         if (evaluated == m_pass0->definitions().end() || !set_evaluated_value(info, evaluated->second, type)) {
@@ -1087,6 +1116,27 @@ ExprPtr Lowerer::lower_index(const IndexExpr* index) {
         const TypeId inner = ty(base->m_type).m_inner;
         base = wrap_one(ExprKind::Unwrap, inner, std::move(base));
     }
+    if (ty(base->m_type).m_kind == TypeKind::Reference && ty(ty(base->m_type).m_inner).m_kind == TypeKind::Array) {
+        const TypeId array = ty(base->m_type).m_inner;   // `r[i]` of `r: &[T; N]`: the array it refers to
+        base = wrap_one(ExprKind::Deref, array, std::move(base));
+    }
+    if (ty(base->m_type).m_kind == TypeKind::Array) {
+        // an element of the array: checked against the length when the program runs, unless the index is a constant (checked here)
+        const TypeId element = ty(base->m_type).m_inner;
+        const uint64_t length = ty(base->m_type).m_length;
+        ExprPtr position = lower_operand(index->m_index, prim("usize"), steps[1]);
+        if (ty(position->m_type).m_kind != TypeKind::Int) fail("an index must be an integer", index->m_index->m_span);
+        if (position->m_kind == ExprKind::IntLit && (position->m_int < 0 || static_cast<uint64_t>(position->m_int) >= length)) {
+            fail("index " + std::to_string(position->m_int) + " is past the end of '" + m_module.m_types.text(base->m_type) + "' (indexes go from 0 to " +
+                 std::to_string(length - 1) + ")", index->m_index->m_span);
+        }
+        position = widen_index(std::move(position));
+        run_in_order({&base, &position}, steps);
+        ExprPtr out = node(ExprKind::Index, element, index->m_span);
+        out->m_operands.push_back(std::move(base));
+        out->m_operands.push_back(std::move(position));
+        return out;
+    }
     const TypeKind base_kind = ty(base->m_type).m_kind;
     if (base_kind != TypeKind::Pointer && base_kind != TypeKind::Reference) {
         fail("indexing a value of type '" + m_module.m_types.text(base->m_type) + "' (only pointers and references can be indexed)", index->m_span);
@@ -1212,6 +1262,9 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
     // a constructor call the lowering made itself (a conversion, a list in braces without a type): its owner type is known
     const auto forced = m_call_owner.find(call);
     const bool forced_owner = forced != m_call_owner.end();
+    if (!forced_owner) {
+        if (ExprPtr array_call = lower_array_method(call)) return array_call;
+    }
     if (const auto* path = fast_cast<const PathExpr*>(call->m_callee); path != nullptr && !forced_owner) {
         size_t index = 0;
         if (const EnumDeclNode* en = variant_path(path, index)) return lower_enum_value(en, index, call->m_args, call->m_span, path, expected);
@@ -1584,6 +1637,14 @@ TypeId Lowerer::c_promoted(TypeId type, SourceSpan span) {
 }
 
 ExprPtr Lowerer::lower_list_items(const IntrinsicCallExpr* items, TypeId type) {
+    if (type != NO_TYPE && ty(type).m_kind == TypeKind::Optional && ty(ty(type).m_inner).m_kind == TypeKind::Array) type = ty(type).m_inner;
+    if (type != NO_TYPE && ty(type).m_kind == TypeKind::Array) {
+        // `{ 1, 2, 3 }` or `{}` going to an array: its elements in order (`{}`: zeros)
+        StructLiteralExpr braces;
+        braces.m_values = items->m_args;
+        braces.m_span = items->m_span;
+        return lower_array_literal(&braces, type);
+    }
     if (type == NO_TYPE) fail("the type of the list's values is not known here: write it before the braces, e.g. 'Vec<i32> { 1, 2 }'", items->m_span);
     const ClassView list = class_view(type, items->m_span);
     if (name_of(list.m_decl->m_name) != "InitList" || list.m_args.size() != 1 || list.m_decl->m_fields.size() != 3) {
@@ -1684,7 +1745,72 @@ ExprPtr Lowerer::compile_format_pattern(const ClassDeclNode* cls, ExprPtr& value
     return construct_with(*compiled, to, std::vector<ExprNode*>{source, steps}, span);
 }
 
+ExprPtr Lowerer::lower_array_literal(const StructLiteralExpr* literal, TypeId type) {
+    const TypeId element = ty(type).m_inner;   // copied: interning below may move the type table
+    const uint64_t length = ty(type).m_length;
+    if (!literal->m_fields.empty()) fail("an array is filled with values in braces ('{ 1, 2, 3 }'), not named fields", literal->m_span);
+    if (!literal->m_values.empty() && literal->m_values.size() != length) {
+        fail("'" + m_module.m_types.text(type) + "' holds " + std::to_string(length) + " values, and the braces give " + std::to_string(literal->m_values.size()) +
+             " (write all of them, or '{}' for zeros)", literal->m_span);
+    }
+    // `{}`: every element zero (an aggregate with no operands)
+    ExprPtr out = node(ExprKind::StructLit, type, literal->m_span);
+    std::vector<Steps> steps(literal->m_values.size());
+    for (size_t i = 0; i < literal->m_values.size(); ++i) {
+        out->m_operands.push_back(coerce(lower_operand(literal->m_values[i], element, steps[i]), element, literal->m_values[i]->m_span));
+    }
+    run_in_order(operand_list(*out), steps);
+    return out;
+}
+
+ExprPtr Lowerer::lower_array_method(const CallExpr* call) {
+    const auto* member = fast_cast<const MemberExpr*>(call->m_callee);
+    if (member == nullptr || m_checker->find_resolved_call(call) != nullptr) return nullptr;
+    const std::string method = name_of(member->m_member);
+    if (method != "len" && method != "asSpan" && method != "iter" && method != "constIter") return nullptr;
+    // only an array: the type the checker found for the object when it checked the call
+    const StaticType* held = m_checker->type_of(member->m_object);
+    if (held == nullptr) return nullptr;
+    while (held->m_kind == StaticType::Kind::Reference && held->m_pointee) held = held->m_pointee.get();
+    if (held->m_kind != StaticType::Kind::Array) return nullptr;
+    if (!call->m_args.empty()) fail("'" + method + "' of an array takes no arguments", call->m_span);
+    ExprPtr object = lower_expr(member->m_object, NO_TYPE);
+    if (ty(object->m_type).m_kind == TypeKind::Reference) {
+        const TypeId array = ty(object->m_type).m_inner;
+        object = wrap_one(ExprKind::Deref, array, std::move(object));
+    }
+    if (ty(object->m_type).m_kind != TypeKind::Array) fail("'" + method + "' of '" + m_module.m_types.text(object->m_type) + "', which is not an array", call->m_span);
+    const TypeId element = ty(object->m_type).m_inner;
+    const uint64_t length = ty(object->m_type).m_length;
+    const auto count = [&] {
+        ExprPtr n = node(ExprKind::IntLit, prim("usize"), call->m_span);
+        n->m_int = static_cast<int64_t>(length);
+        return n;
+    };
+    if (method == "len") return count();
+    // the address of the first element
+    ExprPtr first = node(ExprKind::Index, element, call->m_span);
+    first->m_operands.push_back(std::move(object));
+    first->m_operands.push_back(widen_index(node(ExprKind::IntLit, prim("usize"), call->m_span)));
+    const bool read_only = method == "constIter";
+    ExprPtr data = wrap_one(ExprKind::AddrOf, view(TypeKind::Pointer, read_only, element), std::move(first));
+    const char* class_name = method == "asSpan" ? "Span" : method == "iter" ? "Iter" : "ConstIter";
+    const ClassDeclNode* cls = m_pass0->find_class(StringInterner::get().intern(class_name));
+    if (cls == nullptr) fail("'" + method + "' of an array makes a '" + class_name + "', which needs '#import @std:core;'", call->m_span);
+    const TypeId made = instance_of(cls, {element});
+    const char* maker = method == "asSpan" ? "fromParts" : "over";
+    const auto found = std::ranges::find_if(cls->m_methods, [&](const FunctionDeclNode* fn) { return name_of(fn->m_name) == maker; });
+    if (found == cls->m_methods.end()) fail(std::string("'") + class_name + "' has no '" + maker + "'", call->m_span);
+    ExprNode* data_arg = prelowered(std::move(data), call->m_span);
+    ExprNode* count_arg = prelowered(count(), call->m_span);
+    return construct_with(*found, made, std::vector<ExprNode*>{data_arg, count_arg}, call->m_span);
+}
+
 ExprPtr Lowerer::lower_struct_literal(const StructLiteralExpr* literal, TypeId expected) {
+    if (literal->m_type == nullptr && expected != NO_TYPE) {
+        const TypeId target = ty(expected).m_kind == TypeKind::Optional ? ty(expected).m_inner : expected;
+        if (ty(target).m_kind == TypeKind::Array) return lower_array_literal(literal, target);
+    }
     TypeId type = NO_TYPE;
     if (literal->m_type != nullptr) {
         type = lower_type(literal->m_type);

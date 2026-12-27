@@ -1,0 +1,16 @@
+/*
+   Run test: an index past the end of an array, known only when the program runs, stops it with the place and the length.
+*/
+// expect-output: 3\n
+// expect-abort: index out of bounds (the array holds 3)
+#import @std:io;
+
+fn at(i: usize) -> i32 {
+    var a: [i32; 3] = { 1, 2, 3 };
+    return a[i];
+}
+
+fn main() {
+    println("{}", at(2));
+    println("{}", at(3));
+}

@@ -1,0 +1,91 @@
+/*
+   A small TOML reader, the one foolc uses for `fool.toml` and `overwrite.toml` (a port of src/Module/Toml.cpp: same subset, same
+   messages, same lines and columns).
+
+       var doc = try Toml::parse(text);                  // TomlValue!TomlError
+       var name = doc.findPath("package.name");          // *const TomlValue?, null when missing
+       if (name && (*name).isString()) { println("{}", (*name).asString()); }
+       for (i in 0..doc.len()) { doc.keyAt(i); doc.at(i); }   // a table's members, in file order
+
+   Supported: comments, `[table]` and `[a.b]` headers, `key = value` with bare, quoted and dotted keys, basic (`"..."`, with the
+   escapes \b \t \n \f \r \" \\ \uXXXX \UXXXXXXXX) and literal (`'...'`) strings, integers (with `_` between digits), floats,
+   booleans, arrays (possibly spanning lines, with comments and a trailing comma) and inline tables. A leading byte-order mark is
+   skipped and CRLF line ends are fine. Not supported, and reported as errors: `[[arrays of tables]]`, multi-line strings and
+   date-times.
+
+   The first error ends the parse: `TomlError` keeps its message and where it is (line and column from 1; the column counts bytes).
+   Repeated keys, a `[table]` named twice and a dotted key through a value that is not a table are errors.
+*/
+#import @std:core;
+
+pub enum TomlKind { String, Integer, Float, Boolean, Array, Table }
+
+/*
+   One parsed value. Only the fields of its `kind` mean something: `text` (String), `integer` (Integer), `number` (Float), `boolean`
+   (Boolean), `items` (the elements of an Array, or the values of a Table) and `keys` (a Table's keys: `keys[i]` names `items[i]`,
+   in file order). `line` and `column` say where the value starts; `origin` is free for the caller (foolc: which file it came from).
+*/
+pub class TomlValue {
+    pub kind: TomlKind;
+    pub text: String;
+    pub integer: i64;
+    pub number: f64;
+    pub boolean: bool;
+    pub items: Vec<TomlValue>;
+    pub keys: Vec<String>;
+    pub line: u32;
+    pub column: u32;
+    pub origin: u8;
+
+    /* An empty value of `kind` (an empty table by default). */
+    pub ctor create(this &out self, kind: TomlKind = TomlKind::Table);
+    /* A deep copy. */
+    pub fn copy(this &const self) -> TomlValue;
+
+    pub fn isTable(this &const self) -> bool;
+    pub fn isArray(this &const self) -> bool;
+    pub fn isString(this &const self) -> bool;
+    pub fn isInteger(this &const self) -> bool;
+    pub fn isFloat(this &const self) -> bool;
+    pub fn isBoolean(this &const self) -> bool;
+    /* The value as its kind; what a value of another kind gives is its unused field ("", 0, 0.0, false). */
+    pub fn asString(this &const self) -> StringView;
+    pub fn asInt(this &const self) -> i64;
+    pub fn asFloat(this &const self) -> f64;
+    pub fn asBool(this &const self) -> bool;
+    /* The number of elements of an array or members of a table. */
+    pub fn len(this &const self) -> usize;
+    /* The element `index` of an array, or the value of a table's member `index` (checked). */
+    pub fn at(this &const self, index: usize) -> &const TomlValue;
+    /* The key of a table's member `index` (checked). */
+    pub fn keyAt(this &const self, index: usize) -> StringView;
+    /* The member `key` of a table, or null (also when this is not a table). */
+    pub fn find(this &const self, key: StringView) -> *const TomlValue?;
+    /* The member at a dotted path (`a.b.c`) below this table, or null. The parts are bare: no quoting. */
+    pub fn findPath(this &const self, path: StringView) -> *const TomlValue?;
+    /* Sets `origin` on this value and everything below it. */
+    pub fn setOrigin(this &self, origin: u8);
+    /* Names a kind for messages: "a string", "an integer", "a number", "a boolean", "an array", "a table". */
+    pub static fn describe(kind: TomlKind) -> StringView;
+}
+
+/* Why a document did not parse: the message, and the line and column (from 1) it points at. */
+pub class TomlError {
+    text: String;
+    pub line: u32;
+    pub column: u32;
+
+    pub ctor create(this &out self, message: StringView, line: u32, column: u32);
+    pub fn message(this &const self) -> StringView;
+    /* `line:column: message`. */
+    pub fn toString(this &const self) -> String;
+}
+
+pub class Toml {
+    /* The document `text` as its root table. */
+    pub static fn parse(text: StringView) -> TomlValue!TomlError;
+    /* The file at `path` parsed; a file that cannot be read gives an error on line 0 naming the path and the reason. */
+    pub static fn parseFile(path: StringView) -> TomlValue!TomlError;
+    /* Lays `overlay` over `base`: tables merge key by key, anything else in `overlay` replaces what `base` has. */
+    pub static fn merge(base: &TomlValue, overlay: &const TomlValue);
+}

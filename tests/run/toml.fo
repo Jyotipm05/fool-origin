@@ -1,0 +1,287 @@
+/*
+   Run test: `@std:toml`, the TOML reader foolc uses for `fool.toml` (a port of src/Module/Toml.cpp). A fool.toml-like document
+   (tables, dotted and quoted keys, inline tables, arrays over several lines, comments, basic and literal strings with escapes,
+   integers, floats, booleans) is parsed and walked in file order; values know their line and column; `findPath` finds members;
+   `merge` lays one document over another; `parseFile` reads a file; `try` turns a `TomlError` into an `Error`. Malformed documents
+   give the C++ reader's messages, lines and columns, `[[arrays of tables]]` included (not supported there either).
+*/
+// expect-exit: 0
+// expect-output: package.name = "geometry-app"\n
+// expect-output: package.version = "0.3.0"\n
+// expect-output: package.prefix = "geo"\n
+// expect-output: package.export = ["solid", "geo/*"]\n
+// expect-output: package.build.jobs = 4\n
+// expect-output: package.build.opt level = 25\n
+// expect-output: dependencies.shapes = "1"\n
+// expect-output: dependencies.tools.version = "1"\n
+// expect-output: dependencies.tools.prefix = "tl"\n
+// expect-output: dependencies.mathx.version = "2"\n
+// expect-output: dependencies.mathx.path = "../mathx"\n
+// expect-output: dependencies.mathx.features = ["fast", "simd"]\n
+// expect-output: settings.quote = "say "hi" café 😀"\n
+// expect-output: settings.escapes = "a<bs>b<tab>c<nl>"\n
+// expect-output: settings.literal = "C:<bs>path<bs>n"\n
+// expect-output: settings.big = 1000000\n
+// expect-output: settings.negative = -42\n
+// expect-output: settings.ratio = -0.5\n
+// expect-output: settings.huge = 6.02e23\n
+// expect-output: settings.on = true\n
+// expect-output: settings.off = false\n
+// expect-output: settings.nested = [[1, 2], [3], []]\n
+// expect-output: settings.points = [{x = 1, y = 2}, {x = 3, y = 4}]\n
+// expect-output: settings.deep.answer = 42\n
+// expect-output: kinds: a table, an array, a string, an integer, a number, a boolean\n
+// expect-output: name at 3:11, tools.prefix at 13:36, answer at 30:10\n
+// expect-output: findPath: 4 true true\n
+// expect-output: p.x = 1\n
+// expect-output: p.y = 3\n
+// expect-output: p.w = 4\n
+// expect-output: q.z = 1\n
+// expect-output: q.list = [9]\n
+// expect-output: from a file: 7\n
+// expect-output: missing file: line 0, cannot read 'toml_missing.toml': true\n
+// expect-output: try: geometry-app / unterminated string\n
+// expect-output: a = 1<nl>a = 2 => 2:1: key 'a' is defined twice\n
+// expect-output: <nl><nl>a = "x => 3:5: unterminated string\n
+// expect-output: a = 1.2.3 => 1:5: invalid value '1.2.3'\n
+// expect-output: a = 0x10 => 1:5: invalid value '0x10'\n
+// expect-output: a = tru => 1:5: expected a value\n
+// expect-output: [package]<nl>[[bin]]<nl>name = "x" => 2:1: arrays of tables ('[[name]]') are not supported\n
+// expect-output: [t]<nl>x = 1<nl>[t] => 3:1: table 't' is defined twice\n
+// expect-output: a = 1<nl>a.b = 2 => 2:1: 'a' is an integer, not a table\n
+// expect-output: a = 99999999999999999999 => 1:5: integer is out of range\n
+// expect-output: a = 1979-05-27 => 1:5: date-times are not supported\n
+// expect-output: a = """x""" => 1:5: multi-line strings are not supported\n
+// expect-output: a = "x<bs>q" => 1:8: invalid escape sequence in string\n
+// expect-output: a = "<bs>uD800" => 1:12: invalid unicode escape\n
+// expect-output: a = [1, 2 3 => 1:11: expected ',' or ']' in the array\n
+// expect-output: a = { b = 1 c = 2 } => 1:13: expected ',' or '}' in the inline table\n
+// expect-output: a = 1 b = 2 => 1:7: expected the end of the line\n
+// expect-output: [t => 1:3: expected ']' after the table name\n
+// expect-output: = 3 => 1:1: expected a key\n
+// expect-output: a b = 1 => 1:3: expected '=' after the key\n
+// expect-output: empty documents: 0 0 1\n
+
+#import @std:core;
+#import @std:io;
+#import @std:toml;
+
+/* Text with its backslashes, tabs and line ends made visible, so the expected output has none. */
+fn visible(text: StringView, out: &String) {
+    for (i in 0..text.length) {
+        const c = text.bytes[i];
+        if (c == '\\') {
+            out.append("<bs>");
+        } else if (c == '\t') {
+            out.append("<tab>");
+        } else if (c == '\n') {
+            out.append("<nl>");
+        } else {
+            out.push(c);
+        }
+    }
+}
+
+fn show(v: &const TomlValue, out: &String) {
+    match v.kind {
+        TomlKind::String => {
+            out.append("\"");
+            visible(v.asString(), out);
+            out.append("\"");
+        }
+        TomlKind::Integer => { out.appendI64(v.asInt()); }
+        TomlKind::Float => { formatInto(out, "{}", v.asFloat()); }
+        TomlKind::Boolean => { formatInto(out, "{}", v.asBool()); }
+        TomlKind::Array => {
+            out.append("[");
+            for (i in 0..v.len()) {
+                if (i > 0) { out.append(", "); }
+                show(v.at(i), out);
+            }
+            out.append("]");
+        }
+        TomlKind::Table => {
+            out.append("{");
+            for (i in 0..v.len()) {
+                if (i > 0) { out.append(", "); }
+                out.append(v.keyAt(i)).append(" = ");
+                show(v.at(i), out);
+            }
+            out.append("}");
+        }
+    }
+}
+
+/* Every member below `table`, in file order: tables open into dotted paths, anything else is printed. */
+fn walk(table: &const TomlValue, prefix: StringView) {
+    for (i in 0..table.len()) {
+        var path = String::fromView(prefix);
+        if (!path.isEmpty()) { path.append("."); }
+        path.append(table.keyAt(i));
+        const member: &const TomlValue = table.at(i);
+        if (member.isTable()) {
+            walk(member, path.asView());
+        } else {
+            var line = String::create();
+            show(member, &line);
+            println("{} = {}", path.asView(), line.asView());
+        }
+    }
+}
+
+fn report(text: StringView) {
+    match Toml::parse(text) {
+        Result::Ok(_) => { println("parsed, but should not have: {}", text); }
+        Result::Err(error) => {
+            var line = String::create();
+            visible(text, &line);
+            const where = error.toString();
+            line << " => " << where.asView();
+            println("{}", line.asView());
+        }
+    }
+}
+
+fn packageName(text: StringView) -> String! {
+    var doc = try Toml::parse(text);
+    const name: *const TomlValue? = doc.findPath("package.name");
+    if (!name) { return Result::Err(Error::new("no package name")); }
+    return Result::Ok(String::fromView((*name).asString()));
+}
+
+fn parsed(text: StringView) -> TomlValue {
+    match Toml::parse(text) {
+        Result::Ok(value) => { return value; }
+        Result::Err(error) => {
+            const line = error.toString();
+            println("unexpected error {}", line.asView());
+            return TomlValue::create();
+        }
+    }
+}
+
+fn main() -> i32 {
+    const document = r#"# fool.toml-like
+[package]
+name    = "geometry-app"     # a trailing comment
+version = "0.3.0"
+prefix  = 'geo'
+export  = ["solid", "geo/*"]
+build.jobs = 4
+build."opt level" = 2.5e1
+
+[dependencies]
+# inline tables
+shapes = "1"
+tools  = { version = "1", prefix = "tl" }
+mathx  = { version = "2", path = "../mathx", features = ["fast", "simd",] }
+
+[settings]
+quote = "say \"hi\" caf\u00e9 \U0001F600"
+escapes = "a\\b\tc\n"
+literal = 'C:\path\n'
+big = 1_000_000
+negative = -42
+ratio = -0.5
+huge = 6.02e23
+on = true
+off = false
+nested = [[1, 2], [3], []]
+points = [ { x = 1, y = 2 },   # one
+           { x = 3, y = 4 } ]  # two
+[settings.deep]
+answer = 42
+"#;
+    var root = parsed(document);
+    walk(&root, "");
+
+    var kinds = String::create();
+    kinds << TomlValue::describe(TomlKind::Table) << ", " << TomlValue::describe(TomlKind::Array) << ", "
+          << TomlValue::describe(TomlKind::String) << ", " << TomlValue::describe(TomlKind::Integer) << ", "
+          << TomlValue::describe(TomlKind::Float) << ", " << TomlValue::describe(TomlKind::Boolean);
+    println("kinds: {}", kinds.asView());
+
+    const name: *const TomlValue? = root.findPath("package.name");
+    const prefix: *const TomlValue? = root.findPath("dependencies.tools.prefix");
+    const answer: *const TomlValue? = root.findPath("settings.deep.answer");
+    if (name && prefix && answer) {
+        println("name at {}:{}, tools.prefix at {}:{}, answer at {}:{}", (*name).line, (*name).column, (*prefix).line,
+                (*prefix).column, (*answer).line, (*answer).column);
+    }
+    const jobs: *const TomlValue? = root.findPath("package.build.jobs");
+    var jobs_value: i64 = -1;
+    if (jobs) { jobs_value = (*jobs).asInt(); }
+    const missing: *const TomlValue? = root.findPath("package.nothing");
+    const deeper: *const TomlValue? = root.findPath("package.name.more");
+    println("findPath: {} {} {}", jobs_value, !missing, !deeper);
+
+    /* overwrite.toml over fool.toml: tables merge key by key, anything else is replaced */
+    var base = parsed("[p]\nx = 1\ny = 2\n[q]\nz = 1\nlist = [1, 2]\n");
+    const overlay = parsed("[p]\ny = 3\nw = 4\n[q]\nlist = [9]\n");
+    Toml::merge(&base, &overlay);
+    walk(&base, "");
+
+    /* files */
+    match Fs::write("toml_test.toml", "[a]\nb = 7\n") {
+        Result::Ok() => { }
+        Result::Err(_) => { println("cannot write the test file"); }
+    }
+    match Toml::parseFile("toml_test.toml") {
+        Result::Ok(doc) => {
+            const b: *const TomlValue? = doc.findPath("a.b");
+            if (b) { println("from a file: {}", (*b).asInt()); }
+        }
+        Result::Err(error) => { println("unexpected error {}", error.message()); }
+    }
+    match Fs::remove("toml_test.toml") {
+        Result::Ok() => { }
+        Result::Err(_) => { }
+    }
+    match Toml::parseFile("toml_missing.toml") {
+        Result::Ok(_) => { println("a missing file parsed"); }
+        Result::Err(error) => {
+            println("missing file: line {}, cannot read 'toml_missing.toml': {}", error.line,
+                    error.message().startsWith("cannot read 'toml_missing.toml': "));
+        }
+    }
+
+    /* `try` turns a TomlError into an Error that keeps the message */
+    var good = String::create();
+    match packageName(document) {
+        Result::Ok(text) => { good.append(text.asView()); }
+        Result::Err(_) => { good.append("?"); }
+    }
+    var bad = String::create();
+    match packageName("[package]\nname = \"open") {
+        Result::Ok(_) => { bad.append("?"); }
+        Result::Err(error) => { bad.append(error.message()); }
+    }
+    println("try: {} / {}", good.asView(), bad.asView());
+
+    /* malformed documents: the C++ reader's messages and positions */
+    report("a = 1\na = 2");
+    report("\n\na = \"x");
+    report("a = 1.2.3");
+    report("a = 0x10");
+    report("a = tru");
+    report("[package]\n[[bin]]\nname = \"x\"");
+    report("[t]\nx = 1\n[t]");
+    report("a = 1\na.b = 2");
+    report("a = 99999999999999999999");
+    report("a = 1979-05-27");
+    report("a = \"\"\"x\"\"\"");
+    report("a = \"x\\q\"");
+    report("a = \"\\uD800\"");
+    report("a = [1, 2 3");
+    report("a = { b = 1 c = 2 }");
+    report("a = 1 b = 2");
+    report("[t");
+    report("= 3");
+    report("a b = 1");
+
+    const empty = parsed("");
+    const comments = parsed("\n# only a comment\r\n\r\n");
+    const bom = parsed("\xEF\xBB\xBFa = 1");
+    println("empty documents: {} {} {}", empty.len(), comments.len(), bom.len());
+    return 0;
+}

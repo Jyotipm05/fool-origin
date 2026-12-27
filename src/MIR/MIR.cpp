@@ -113,7 +113,8 @@ private:
             switch (projection.m_kind) {
                 case ProjectionKind::Deref: text = "(*" + text + ")"; break;
                 case ProjectionKind::Field: text += "." + name_of(projection.m_name); break;
-                case ProjectionKind::Index: text += "[" + local_text(projection.m_local) + "]"; break;
+                case ProjectionKind::Index:
+                case ProjectionKind::Element: text += "[" + local_text(projection.m_local) + "]"; break;
                 case ProjectionKind::Unwrap: text += "!"; break;
                 case ProjectionKind::Payload: {
                     const hir::Type& enum_type = m_module.m_types.get(current);
@@ -279,6 +280,13 @@ private:
         for (const Projection& projection : place.m_projections) {
             if (projection.m_kind == ProjectionKind::Field) {
                 if (!is_kind(current, hir::TypeKind::Named) && !is_kind(current, hir::TypeKind::Tuple)) error("a field is read from a value that is not a class or a tuple");
+            } else if (projection.m_kind == ProjectionKind::Element) {
+                if (!is_kind(current, hir::TypeKind::Array)) {
+                    error("an element of '" + m_module.m_types.text(current) + "', which is not an array");
+                } else if (m_module.m_types.get(current).m_inner != projection.m_type) {
+                    error("an element projection of '" + m_module.m_types.text(current) + "' records the wrong type");
+                }
+                if (projection.m_local >= m_fn->m_locals.size() || !is_kind(m_fn->m_locals[projection.m_local].m_type, hir::TypeKind::Int)) error("an index is not an integer local");
             } else if (projection.m_kind == ProjectionKind::Unwrap) {
                 if (!is_kind(current, hir::TypeKind::Optional)) {
                     error("an unwrap projection of '" + m_module.m_types.text(current) + "', which is not an optional");

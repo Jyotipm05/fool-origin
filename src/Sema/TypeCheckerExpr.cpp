@@ -37,6 +37,7 @@ SymbolID nominal_name(const TypeNode* type) {
         case TypeNodeKind::Never:
         case TypeNodeKind::Function:
         case TypeNodeKind::Tuple:
+        case TypeNodeKind::Array:
         case TypeNodeKind::TypeOf:
         case TypeNodeKind::Intrinsic: return INVALID_SYMBOL_ID;
     }
@@ -291,6 +292,27 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
             }
         }
         check_expression(index->m_index);
+        StaticType held = infer_type(index->m_base);
+        while (held.m_kind == StaticType::Kind::Reference && held.m_pointee) held = StaticType(*held.m_pointee);
+        if (held.m_kind == StaticType::Kind::Array) {
+            // an array index is an integer; a constant one is checked here, any other when the program runs
+            const StaticType position = infer_type(index->m_index);
+            if (position.known() && position.m_kind != StaticType::Kind::Int) {
+                m_diag.error(index->m_index->m_span, "an array index is an integer, found '" + describe(position) + "'");
+            } else if (held.m_length != 0 && may_be_constant(index->m_index)) {
+                const ConstTable constants = visible_constants();
+                const ConstEvaluator evaluator(constants, m_diag, m_pass0.target().m_pointer_width, m_namespace, &m_pass0.const_functions());
+                if (const auto value = evaluator.evaluate(index->m_index, /*report=*/false); value && value->m_kind == ConstValue::Kind::Int) {
+                    const bool negative = !value->m_unsigned && value->m_int < 0;
+                    if (negative || value->m_wide || static_cast<uint64_t>(value->m_int) >= held.m_length) {
+                        m_diag.error(index->m_index->m_span, "index " + (value->m_wide ? std::string("(128-bit)") : negative ? std::to_string(value->m_int)
+                                                                       : std::to_string(static_cast<uint64_t>(value->m_int))) + " is past the end of '" + describe(held) +
+                                                                 "' (indexes go from 0 to " + std::to_string(held.m_length - 1) + ")");
+                    }
+                }
+            }
+            return;
+        }
         require_non_null(index->m_base, index->m_span);
     } else if (const auto* call = fast_cast<const CallExpr*>(expr)) {
         const bool awaited = m_awaited == call;   // read first: the arguments may hold awaits of their own
@@ -1576,6 +1598,7 @@ std::string TypeCheckerPass2::unsendable_in(const StaticType& type, const std::s
             if (type.m_pointee && type.m_pointee->m_kind == StaticType::Kind::Named && marked_unsafe_sendable(m_pass0.find_class(type.m_pointee->m_name))) return {};
             return "'" + path + "' (" + describe(type) + "), a raw pointer" + why + ", or mark the pointee class @unsafe_sendable)";
         case StaticType::Kind::Optional: return type.m_pointee ? unsendable_in(*type.m_pointee, path, depth + 1) : std::string();
+        case StaticType::Kind::Array: return type.m_pointee ? unsendable_in(*type.m_pointee, path + "[]", depth + 1) : std::string();
         case StaticType::Kind::Tuple:
             for (size_t i = 0; i < type.m_params.size(); ++i) {
                 if (std::string found = unsendable_in(type.m_params[i], path + "." + std::to_string(i), depth + 1); !found.empty()) return found;
@@ -1632,6 +1655,7 @@ std::string TypeCheckerPass2::unsendable_in_type(const TypeNode* node, const std
                    ", or mark the pointee class @unsafe_sendable)";
         }
         case TypeNodeKind::Optional: return unsendable_in_type(node->m_inner, path, depth + 1, args);
+        case TypeNodeKind::Array: return unsendable_in_type(node->m_inner, path + "[]", depth + 1, args);
         case TypeNodeKind::Tuple:
             for (size_t i = 0; i < node->m_param_types.size(); ++i) {
                 if (std::string found = unsendable_in_type(node->m_param_types[i], path + "." + std::to_string(i), depth + 1, args); !found.empty()) return found;
@@ -1740,6 +1764,7 @@ std::string TypeCheckerPass2::borrow_in(const StaticType& type, const std::strin
             if (type.m_pointee && type.m_pointee->m_kind == StaticType::Kind::Named && marked_unsafe_sendable(m_pass0.find_class(type.m_pointee->m_name))) return {};
             return "'" + path + "' is a raw pointer, which says nothing about how long its target lives";
         case StaticType::Kind::Optional: return type.m_pointee ? borrow_in(*type.m_pointee, path, depth + 1) : std::string();
+        case StaticType::Kind::Array: return type.m_pointee ? borrow_in(*type.m_pointee, path + "[]", depth + 1) : std::string();
         case StaticType::Kind::Tuple:
             for (size_t i = 0; i < type.m_params.size(); ++i) {
                 if (std::string found = borrow_in(type.m_params[i], path + "." + std::to_string(i), depth + 1); !found.empty()) return found;

@@ -170,6 +170,7 @@ public:
     /// Records in each `Path` type of this module's files the module that declares the class, struct or enum it names, looked
     /// up here. Call it once the imports are added; importers then read the type's module instead of resolving its name again.
     void resolve_type_paths() const;
+    void resolve_array_length(TypeNode* type) const;
     /// `class Dog: Shape, Animal`: the one class of the header is the base (field `super`), the rest are interfaces.
     void sort_class_header(ClassDeclNode* cls) const;
     /// Removes the import prefix from an expression path that names a type of that import (`kit::Stack<i32>::of`), keeping

@@ -1,0 +1,113 @@
+/*
+   Run test: a loop that can only be left by `return` never ends normally, like Rust's `loop`. `while (true)`, `for (;;)`,
+   `for (init; ; step)` and `while (C)` with a constant C that is true need no `return` after them, as long as no `break` of
+   their own is in the body: the `break` of a nested loop or of a lambda belongs to that loop.
+*/
+// expect-output: 4 5 6 7 8 9 10 11 12 13 14
+
+#import @std:core;
+#import @std:io;
+
+constx FOREVER: bool = true;
+
+fn find(v: i32) -> i32 {
+    var n = v;
+    while (true) {
+        if (n > 3) { return n; }
+        n = n + 1;
+    }
+}
+
+fn first_at_least(limit: i32) -> i32 {
+    for (;;) {
+        return limit + 1;
+    }
+}
+
+fn counted(limit: i32) -> i32 {
+    for (var i = 0; ; i = i + 1) {
+        if (i == limit) { return i; }
+    }
+}
+
+fn constant_condition(start: i32) -> i32 {
+    var n = start;
+    while (FOREVER) {
+        n = n + 1;
+        if (n % 7 == 0) { return n; }
+    }
+}
+
+fn nested(limit: i32) -> i32 {
+    var rounds = 0;
+    while (true) {
+        // this `break` leaves the inner loop only: the outer one still never ends
+        for (var i = 0; i < 100; i = i + 1) {
+            if (i == 3) { break; }
+        }
+        rounds = rounds + 1;
+        if (rounds == limit) { return rounds; }
+        continue;
+    }
+}
+
+fn with_match(k: i32) -> i32 {
+    var n = 0;
+    while (true) {
+        n = n + 1;
+        match n {
+            9 => { return n + k; }
+            _ => { continue; }
+        }
+    }
+}
+
+fn broken_then_return(limit: i32) -> i32 {
+    var n = 0;
+    var x: i32 = 0;
+    while (true) {
+        n = n + 1;
+        x = n;
+        if (n == limit) { break; }
+    }
+    return x;   // a loop with a `break` ends, so a `return` is still needed after it
+}
+
+// a constructor left only by `return` inside an endless loop: each `return` has all fields set, and the loop's end never comes
+struct Pair {
+    a: i32;
+    b: i32;
+    pub ctor make(this &out self, n: i32) {
+        self.a = n;
+        while (true) {
+            if (n > 0) { self.b = n + 1; return; }
+        }
+    }
+}
+
+fn main() -> i32 {
+    const pair = Pair::make(3);
+    if (pair.b != 4) { return 1; }
+    var x: i32 = 0;
+    while (true) { x = 5; break; }   // with a `break` the code after the loop runs
+    if (x != 5) { return 2; }
+    var step = 2;
+    const twice = (a: i32) -> i32 capture=[step] {
+        var total = a;
+        while (true) {
+            total = total + step;
+            if (total >= 10) { return total; }
+        }
+    };
+    const loops_in_lambda = (a: i32) -> i32 {
+        for (;;) {
+            // the lambda's own loop: its `break` does not leave the outer `for (;;)`
+            while (true) { break; }
+            return a + 1;
+        }
+    };
+    const text = format("{} {} {} {} {} {} {} {} {} {} {}", find(1), first_at_least(4), counted(6), constant_condition(1), nested(8),
+                        with_match(0), broken_then_return(10), twice(9), loops_in_lambda(11), find(13), counted(14));
+    IO::print(text.asView());
+    return 0;
+}

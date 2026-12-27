@@ -581,6 +581,7 @@ bool Lowerer::mentions_unbound(const TypeNode* node, const std::unordered_set<Sy
             return false;
         case TypeNodeKind::Pointer:
         case TypeNodeKind::Reference:
+        case TypeNodeKind::Array:
         case TypeNodeKind::Optional: return mentions_unbound(node->m_inner, generics, bindings);
         case TypeNodeKind::Function:
             for (const TypeNode* param : node->m_param_types) {
@@ -623,6 +624,9 @@ void Lowerer::infer(const TypeNode* pattern, TypeId actual, Bindings& bound, con
             if (type.m_kind == TypeKind::Pointer || type.m_kind == TypeKind::Reference) infer(pattern->m_inner, type.m_inner, bound, generics);
             return;
         case TypeNodeKind::Optional: infer(pattern->m_inner, type.m_kind == TypeKind::Optional ? type.m_inner : actual, bound, generics); return;
+        case TypeNodeKind::Array:
+            if (type.m_kind == TypeKind::Array) infer(pattern->m_inner, type.m_inner, bound, generics);
+            return;
         case TypeNodeKind::TypeOf:
         case TypeNodeKind::Intrinsic: return;   // nothing to read type arguments from: they come from the other arguments
         case TypeNodeKind::Function:

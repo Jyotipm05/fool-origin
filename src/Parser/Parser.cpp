@@ -1105,6 +1105,26 @@ TypeNode* Parser::parse_type_without_optional(bool allow_generic_args) {
         return nullptr;
     }
 
+    if (check(TokenKind::OpenBracket)) {
+        // `[T; N]`: N elements of T in a row; N is a constant expression, worked out where the type is written
+        advance();
+        auto* array = m_arena.create<TypeNode>(TypeNodeKind::Array);
+        array->m_inner = parse_type(allow_generic_args);
+        if (array->m_inner == nullptr) return nullptr;
+        consume(TokenKind::Semicolon, "Expected ';' and the length after the element type of an array, e.g. [u8; 16]");
+        const bool saved_angle = m_in_angle_list;
+        const bool saved_no_struct = m_no_struct_literal;
+        m_in_angle_list = false;
+        m_no_struct_literal = false;
+        array->m_expr = parse_expression();
+        m_in_angle_list = saved_angle;
+        m_no_struct_literal = saved_no_struct;
+        if (array->m_expr == nullptr) return nullptr;
+        consume(TokenKind::CloseBracket, "Expected ']' to close the array type");
+        array->m_span = span_from(start);
+        if (m_current_module != nullptr) m_current_module->m_type_paths.push_back(array);   // its length is worked out with the paths
+        return array;
+    }
     if (!check(TokenKind::Identifier)) {
         error_here("Expected type, found '" + std::string(current().m_raw_lexeme.empty()
                    ? token_kind_to_str(current().m_kind) : current().m_raw_lexeme) + "'");

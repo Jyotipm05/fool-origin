@@ -208,6 +208,9 @@ std::string type_to_string(const TypeNode* type) {
             return "!";
         case TypeNodeKind::Optional:
             return type_to_string(type->m_inner) + "?";
+        case TypeNodeKind::Array:
+            return "[" + type_to_string(type->m_inner) + "; " +
+                   (type->m_array_length != 0 ? std::to_string(type->m_array_length) : expression_to_string(type->m_expr)) + "]";
         case TypeNodeKind::Tuple:
             return std::string(type->m_is_const ? "@c(" : "(") + join(type->m_param_types, ", ", [](const TypeNode* element) { return type_to_string(element); }) +
                    (type->m_param_types.size() == 1 ? ",)" : ")");
@@ -1181,11 +1184,30 @@ void SymbolTablePass0::resolve_expr_path(PathExpr* path) const {
     }
 }
 
+/// The N of `[T; N]`: a constant expression of this module (a literal, a `constx`, arithmetic on them), at least 1.
+void SymbolTablePass0::resolve_array_length(TypeNode* type) const {
+    if (type->m_array_length != 0 || type->m_expr == nullptr) return;
+    const ConstEvaluator evaluator(m_definitions, m_diag, m_target.m_pointer_width);
+    const std::optional<ConstValue> value = evaluator.evaluate(type->m_expr, false);
+    if (!value || value->m_kind != ConstValue::Kind::Int || value->m_wide) {
+        m_diag.error(type->m_expr->m_span, "the length of an array is a constant integer: a literal, a 'constx' or arithmetic on them, as in [u8; 16]");
+        return;
+    }
+    if ((!value->m_unsigned && value->m_int <= 0) || (value->m_unsigned && value->m_int == 0)) {
+        m_diag.error(type->m_expr->m_span, "an array holds at least one element");
+        return;
+    }
+    type->m_array_length = static_cast<uint64_t>(value->m_int);
+}
+
 void SymbolTablePass0::resolve_type_paths() const {
     for (const ModuleAST* file : m_files) {
         const std::string path = file->m_declarations.empty() ? std::string() : std::string(file->m_declarations.front()->m_file);
         if (!path.empty()) m_diag.set_current_file(path);
-        for (TypeNode* type : file->m_type_paths) expand_and_resolve(type, path, 0);
+        for (TypeNode* type : file->m_type_paths) {
+            if (type->m_kind == TypeNodeKind::Array) resolve_array_length(type);
+            else expand_and_resolve(type, path, 0);
+        }
         for (PathExpr* expr : file->m_expr_paths) resolve_expr_path(expr);
     }
     for (DeclNode* decl : m_active_decls) {

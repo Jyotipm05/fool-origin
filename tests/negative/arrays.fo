@@ -1,0 +1,24 @@
+// Fixed-size arrays: the braces give every element, a constant index is checked here, and an array converts to no other type.
+
+constx N: usize = 2;
+
+fn main() {
+    // expect-error: holds 3 values, and the braces give 2
+    var a: [i32; 3] = { 1, 2 };
+    var b: [i32; 3] = { 1, 2, 3 };
+    // expect-error: index 3 is past the end
+    var c = b[3];
+    // expect-error: index 3 is past the end
+    var c2 = b[N + 1];
+    // expect-error: an array holds at least one element
+    var d: [i32; 0];
+    // expect-error: cannot convert
+    var e: [u8; 2] = b;
+    var f: [char8; 2] = { 'a', 'b' };
+    // expect-error: cannot convert
+    var g: [u8; 2] = f;
+    // expect-error: an array index is an integer
+    var h = b[1.5];
+    // expect-error: not named fields
+    var k: [i32; 1] = { .x = 1 };
+}

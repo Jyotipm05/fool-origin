@@ -1,0 +1,80 @@
+/*
+   Run test: SHA-256 of `@std:crypto:sha256` against the NIST vectors (FIPS 180-4 examples): the empty message, "abc", the
+   448-bit message (the padding needs a second block), the 896-bit one, and one million 'a' fed in odd-sized pieces so that the
+   buffering of an incomplete block is crossed in every way. Pieces, one call and a reused hasher must agree.
+*/
+// expect-output: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n
+// expect-output: ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n
+// expect-output: 248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1\n
+// expect-output: cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1\n
+// expect-output: cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0\n
+// expect-output: pieces ok\n
+
+#import @std:core;
+#import @std:io;
+#import @std:crypto:sha256;
+
+fn show(digest: &const Sha256Digest) {
+    var hex = digest.toHex();
+    IO::println(hex.asView());
+}
+
+fn main() -> i32 {
+    var empty = Sha256::hexText("");
+    IO::println(empty.asView());
+    show(&Sha256::digestText("abc"));
+    const msg448: StringView = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+    show(&Sha256::digestText(msg448));
+    const msg896: StringView = "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu";
+    show(&Sha256::digestText(msg896));
+
+    /* one million 'a' in pieces of 1, 7, 63, 64, 65, 129 and 997 bytes, in turn */
+    var run = String::create();
+    run.appendRepeated('a', 997);
+    var sizes = Vec<usize> { 1, 7, 63, 64, 65, 129, 997 };
+    var hasher = Sha256::new();
+    var done: usize = 0;
+    var turn: usize = 0;
+    while (done < 1000000) {
+        var size = sizes[turn % sizes.len()];
+        if (size > 1000000 - done) {
+            size = 1000000 - done;
+        }
+        hasher.updateText(run.asView().subview(0, size));
+        done = done + size;
+        turn = turn + 1;
+    }
+    const million = hasher.finish();
+    show(&million);
+
+    /* the same message in pieces and in one call, as bytes and as text */
+    var bytes = Vec<u8>::create();
+    var i: usize = 0;
+    while (i < 1000) {
+        bytes.push((i * 31 + 7) as u8);
+        i = i + 1;
+    }
+    const whole = Sha256::digest(&bytes.asSpan());
+    hasher.reset();
+    var at: usize = 0;
+    turn = 0;
+    while (at < 1000) {
+        var size = sizes[turn % sizes.len()];
+        if (size > 1000 - at) {
+            size = 1000 - at;
+        }
+        hasher.updateRaw(bytes.asSpan().ptr + at, size);
+        at = at + size;
+        turn = turn + 1;
+    }
+    const pieces = hasher.finish();
+    if (whole != pieces) { return 1; }
+    if (whole == Sha256::digestText("abc")) { return 2; }
+    hasher.reset();
+    hasher.updateRaw(@reinterpret_cast<*const u8>(msg448.bytes), msg448.length);
+    if (hasher.finish() != Sha256::digestText(msg448)) { return 3; }
+    const abc = Sha256::digestText("abc");
+    if (abc.byte(0) != 0xba || abc.byte(31) != 0xad || Sha256Digest::len() != 32) { return 4; }
+    IO::println("pieces ok");
+    return 0;
+}

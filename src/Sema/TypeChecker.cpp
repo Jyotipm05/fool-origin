@@ -299,6 +299,7 @@ namespace fool {
                     return nominal_name(type->m_inner);
                 case TypeNodeKind::Never:
                 case TypeNodeKind::Function:
+                case TypeNodeKind::Array:
                 case TypeNodeKind::Tuple:
                 case TypeNodeKind::TypeOf:
                 case TypeNodeKind::Intrinsic:
@@ -378,6 +379,8 @@ namespace fool {
                     for (size_t k = 0; k < type->m_param_types.size(); ++k) out += (k == 0 ? "" : ", ") + render_type(type->m_param_types[k], substitution);
                     return out + ") -> " + render_type(type->m_inner, substitution);
                 }
+                case TypeNodeKind::Array:
+                    return "[" + render_type(type->m_inner, substitution) + "; " + std::to_string(type->m_array_length) + "]";
                 case TypeNodeKind::Tuple: {
                     out = type->m_is_const ? "@c(" : "(";
                     for (size_t k = 0; k < type->m_param_types.size(); ++k) out += (k == 0 ? "" : ", ") + render_type(type->m_param_types[k], substitution);
@@ -494,6 +497,9 @@ namespace fool {
                 return;
             case TypeNodeKind::Tuple:
                 for (const TypeNode *element: type->m_param_types) check_type_access(element, span, generics_of);
+                return;
+            case TypeNodeKind::Array:
+                check_type_access(type->m_inner, span, generics_of);
                 return;
             case TypeNodeKind::Never:
             case TypeNodeKind::TypeOf:   // its expression is checked with the names in scope (check_type_expressions)
@@ -1717,6 +1723,7 @@ namespace fool {
             check_block_scoped(while_stmt->m_body);
             --m_loop_depth;
             unnarrow_to(mark);
+            note_endless_loop(while_stmt, while_stmt->m_condition, while_stmt->m_body);
         } else if (const auto *for_stmt = fast_cast<const ForStmt *>(stmt)) {
             if (for_stmt->m_each == ForEachForm::Range && !check_range_loop(for_stmt)) return;   // the rest would repeat the error
             kill_assigned_in(for_stmt->m_body); // later iterations see what the earlier ones assigned
@@ -1738,6 +1745,7 @@ namespace fool {
             --m_loop_depth;
             unnarrow_to(mark);
             if (for_stmt->m_step != nullptr) check_expression(for_stmt->m_step);
+            note_endless_loop(for_stmt, for_stmt->m_condition, for_stmt->m_body);   // before pop_scope: the loop variable may hide a constant
             pop_scope();
         } else if (fast_cast<const BreakStmt *>(stmt) != nullptr) {
             if (m_loop_depth == 0) m_diag.error(stmt->m_span, "'break' outside of a loop");
@@ -2380,6 +2388,64 @@ namespace fool {
         if (const auto *expr_stmt = fast_cast<const ExprStmt *>(stmt)) {
             return never_returns(expr_stmt->m_expr);
         }
+        // `while (true) { ... return x; ... }`: nothing after the loop runs, as after Rust's `loop` without a `break`
+        return m_endless_loops.contains(stmt);
+    }
+
+    namespace {
+        /// Does `stmt` hold a `break` that leaves the loop whose body it is part of? The `break` of a nested loop belongs to
+        /// that loop, and a lambda's body is an expression, never walked here, so its `break` cannot leave the loop either.
+        bool breaks_out(const StmtNode *stmt) {
+            if (stmt == nullptr) return false;
+            if (fast_cast<const BreakStmt *>(stmt) != nullptr) return true;
+            if (fast_cast<const WhileStmt *>(stmt) != nullptr || fast_cast<const ForStmt *>(stmt) != nullptr) return false;
+            if (const auto *block = fast_cast<const BlockStmt *>(stmt)) {   // `@for` too: it is not a loop, `break` passes through it
+                return std::ranges::any_of(block->m_statements, [](const StmtNode *inner) { return breaks_out(inner); });
+            }
+            if (const auto *if_stmt = fast_cast<const IfStmt *>(stmt)) return breaks_out(if_stmt->m_then) || breaks_out(if_stmt->m_else);
+            if (const auto *match = fast_cast<const MatchStmt *>(stmt)) {
+                return std::ranges::any_of(match->m_arms, [](const MatchArm &arm) { return breaks_out(arm.m_body); });
+            }
+            if (const auto *conditional = fast_cast<const ConditionalStmt *>(stmt)) {
+                // every branch, also those `@if` drops: a `break` that an instance of a generic may keep ends the loop
+                return std::ranges::any_of(conditional->m_branches, [](const ConditionalBranch &branch) {
+                    return std::ranges::any_of(branch.m_body, [](const StmtNode *inner) { return breaks_out(inner); });
+                });
+            }
+            return false;
+        }
+    } // namespace
+
+    bool TypeCheckerPass2::may_be_constant(const ExprNode *expr) {
+        if (expr == nullptr) return false;
+        if (fast_cast<const IntegerLiteralExpr *>(expr) != nullptr || fast_cast<const BooleanLiteralExpr *>(expr) != nullptr ||
+            fast_cast<const FloatLiteralExpr *>(expr) != nullptr || fast_cast<const PathExpr *>(expr) != nullptr) {
+            return true;   // (a path `ns::LIMIT`: the evaluator decides)
+        }
+        if (const auto *id = fast_cast<const IdentifierExpr *>(expr)) {
+            if (const SymbolBinding *binding = lookup(id->m_identifier)) return binding->m_constant.has_value();
+            return m_pass0.definitions().contains(id->m_identifier);
+        }
+        if (const auto *unary = fast_cast<const UnaryExpr *>(expr)) return unary->m_op != TokenKind::Star && unary->m_op != TokenKind::Ampersand && may_be_constant(unary->m_operand);
+        if (const auto *binary = fast_cast<const BinaryExpr *>(expr)) return binary->m_op != TokenKind::Equal && may_be_constant(binary->m_lhs) && may_be_constant(binary->m_rhs);
+        if (const auto *cast = fast_cast<const CastExpr *>(expr)) return may_be_constant(cast->m_operand);
         return false;
+    }
+
+    void TypeCheckerPass2::note_endless_loop(const StmtNode *loop, const ExprNode *condition, const BlockStmt *body) {
+        if (breaks_out(body)) return;
+        if (condition != nullptr) {
+            if (const auto *literal = fast_cast<const BooleanLiteralExpr *>(condition)) {
+                if (!literal->m_value) return;
+            } else {
+                // `while (RUNNING)` with `constx RUNNING = true;`: the names in scope decide, a local hides a constant
+                if (!may_be_constant(condition)) return;   // `i < n`: most loops stop here, without copying the constants
+                const ConstTable constants = visible_constants(); // must outlive the evaluator, which keeps a reference
+                const ConstEvaluator evaluator(constants, m_diag, m_pass0.target().m_pointer_width, m_namespace, &m_pass0.const_functions());
+                const auto value = evaluator.evaluate(condition, /*report=*/false);
+                if (!value || !value->truthy()) return;
+            }
+        }
+        m_endless_loops.insert(loop);
     }
 } // namespace fool

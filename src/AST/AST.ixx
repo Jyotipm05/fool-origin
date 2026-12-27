@@ -135,7 +135,8 @@ enum class TypeNodeKind : uint8_t {
     Function,  ///< fn(A, B) -> R (m_param_types, m_inner = R; nullptr means void): a function or lambda value
     TypeOf,    ///< @type_of(expr) / @ref_type_of(expr) (m_expr, m_keep_ref): the type of an expression that is never evaluated
     Intrinsic, ///< @remove_ref<T>, @remove_const<T>, @pointee<T>, @result_of<F, A...>, @if_type<(cond), A, B>: m_path = {name}, m_generic_args
-    Tuple      ///< (A, B) / (A,): m_param_types are the elements; m_is_const marks `@c(A, B)`, the tuple laid out in C order
+    Tuple,     ///< (A, B) / (A,): m_param_types are the elements; m_is_const marks `@c(A, B)`, the tuple laid out in C order
+    Array      ///< [T; N]: m_inner is the element type, m_expr the length (a constant expression, worked out into m_array_length)
 };
 
 /**
@@ -154,6 +155,7 @@ public:
     std::vector<TypeNode*> m_param_types; ///< Parameter types (Function only)
     ExprNode* m_expr{nullptr};           ///< TypeOf: the expression whose type this is
     bool m_keep_ref{false};              ///< TypeOf: `@ref_type_of`, the exact type (a place is `&T` / `&const T`); else references are removed
+    uint64_t m_array_length{0};          ///< Array: N, once the module the type is written in has evaluated m_expr (resolve_type_paths); 0 before
     SymbolID m_decl_module{INVALID_SYMBOL_ID}; ///< Path naming a class, struct or enum: the module that declares it, resolved in the
                                                ///< module the type is written in (resolve_type_paths), so an importer never re-resolves it
 

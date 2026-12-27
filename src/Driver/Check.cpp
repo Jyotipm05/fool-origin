@@ -124,7 +124,7 @@ std::string build_mir(const fool::TypeCheckerPass2& checker, const fool::SymbolT
 /// HIR -> MIR -> LLVM IR for the checked module. A verifier failure is a compiler bug and is reported as an error.
 fool::llvm::EmitResult emit_llvm(const fool::TypeCheckerPass2& checker, const fool::SymbolTablePass0& pass0, fool::DiagnosticEngine& diag,
                                  const std::string& module_name, std::span<const fool::hir::ModuleContext> imported = {},
-                                 int init_priority = 1000, bool release = false, std::string_view target_os = {}) {
+                                 int init_priority = 1000, bool release = false, std::string_view target_os = {}, bool debug_info = false) {
     const fool::mir::Module module = fool::mir::lower(lower_checked(checker, pass0, diag, imported));
     for (const std::string& problem : fool::mir::verify(module)) diag.error(fool::SourceSpan{}, "internal error: invalid MIR: " + problem);
     fool::llvm::EmitOptions emit_options;
@@ -132,6 +132,11 @@ fool::llvm::EmitResult emit_llvm(const fool::TypeCheckerPass2& checker, const fo
     emit_options.m_init_priority = init_priority;
     emit_options.m_release = release;
     emit_options.m_target_os = target_os;
+    emit_options.m_debug_info = debug_info;
+    if (debug_info) {
+        std::error_code ignored;
+        emit_options.m_compile_dir = std::filesystem::current_path(ignored).string();
+    }
     return fool::llvm::emit(module, emit_options);
 }
 
@@ -329,11 +334,13 @@ std::unique_ptr<CheckedModule> check_module_group(const fool::ModuleGraphPass1& 
     if (options.m_ir_sink != nullptr && !diag.has_errors()) {
         std::string name(fool::StringInterner::get().resolve(node.m_name));
         // Modules arrive in build order, so a module's global initializers run after those of the modules it imports.
-        fool::llvm::EmitResult result = emit_llvm(checker, *table, diag, name, imported, 1000 + static_cast<int>(options.m_ir_sink->size()), options.m_release, options.m_target.m_os);
+        fool::llvm::EmitResult result = emit_llvm(checker, *table, diag, name, imported, 1000 + static_cast<int>(options.m_ir_sink->size()), options.m_release, options.m_target.m_os,
+                                                        options.wants_debug_info(true));
         if (!diag.has_errors()) options.m_ir_sink->push_back({std::move(name), std::move(result)});
     }
     if (options.m_emit_llvm && !diag.has_errors()) {
-        const fool::llvm::EmitResult result = emit_llvm(checker, *table, diag, std::string(fool::StringInterner::get().resolve(node.m_name)), imported, 1000, options.m_release, options.m_target.m_os);
+        const fool::llvm::EmitResult result = emit_llvm(checker, *table, diag, std::string(fool::StringInterner::get().resolve(node.m_name)), imported, 1000, options.m_release, options.m_target.m_os,
+                                                        options.wants_debug_info(false));
         if (!diag.has_errors()) {
             std::cout << "module " << fool::StringInterner::get().resolve(node.m_name) << " llvm:\n" << result.m_ir;
         }
@@ -402,7 +409,8 @@ void check_single_file(const fs::path& path, const std::string& source, const fo
     if (!diag.has_errors() && !options.m_dump_hir && !options.m_dump_mir && !options.m_emit_llvm) (void)lower_checked(checker, pass0, diag);
     if (options.m_dump_mir && !diag.has_errors()) std::cout << build_mir(checker, pass0, diag);
     if (options.m_emit_llvm && !diag.has_errors()) {
-        const fool::llvm::EmitResult result = emit_llvm(checker, pass0, diag, std::string(fool::StringInterner::get().resolve(module->m_module_name)), {}, 1000, options.m_release, options.m_target.m_os);
+        const fool::llvm::EmitResult result = emit_llvm(checker, pass0, diag, std::string(fool::StringInterner::get().resolve(module->m_module_name)), {}, 1000, options.m_release, options.m_target.m_os,
+                                                        options.wants_debug_info(false));
         if (!diag.has_errors()) std::cout << result.m_ir;
     }
 }

@@ -724,7 +724,7 @@ private:
         if (guard.too_deep()) return nullptr;
         auto* t = m_arena.create<TypeNode>();
         t->m_span = span();
-        t->m_kind = enum8<TypeNodeKind>(static_cast<uint8_t>(TypeNodeKind::Tuple));
+        t->m_kind = enum8<TypeNodeKind>(static_cast<uint8_t>(TypeNodeKind::Array));
         t->m_is_const = boolean();
         t->m_is_auto = boolean();
         t->m_path = syms();
@@ -734,7 +734,7 @@ private:
         for (uint32_t i = 0; i < params && m_ok; ++i) t->m_param_types.push_back(type());
         t->m_expr = expr();
         t->m_keep_ref = boolean();
-        if (t->m_kind == TypeNodeKind::Path) m_type_paths.push_back(t);
+        if (t->m_kind == TypeNodeKind::Path || t->m_kind == TypeNodeKind::Array) m_type_paths.push_back(t);   // resolved again: names, an array's length
         return m_ok ? t : nullptr;
     }
 

@@ -1,0 +1,605 @@
+#import @std:core;
+#import @std:io:fs;
+
+impl TomlValue {
+    ctor create(kind: TomlKind) {
+        self.kind = kind;
+        self.text = String::create();
+        self.integer = 0;
+        self.number = 0.0;
+        self.boolean = false;
+        self.items = Vec<TomlValue>::create();
+        self.keys = Vec<String>::create();
+        self.line = 0;
+        self.column = 0;
+        self.origin = 0;
+    }
+
+    fn copy() -> TomlValue {
+        var out = TomlValue::create(self.kind);
+        out.text.append(self.text.asView());
+        out.integer = self.integer;
+        out.number = self.number;
+        out.boolean = self.boolean;
+        out.items.reserve(self.items.len());
+        for (i in 0..self.items.len()) {
+            const item: &const TomlValue = &self.items[i];
+            out.items.push(item.copy());
+        }
+        out.keys.reserve(self.keys.len());
+        for (i in 0..self.keys.len()) { out.keys.push(String::fromView(self.keys[i].asView())); }
+        out.line = self.line;
+        out.column = self.column;
+        out.origin = self.origin;
+        return out;
+    }
+
+    fn isTable() -> bool { return self.kind == TomlKind::Table; }
+    fn isArray() -> bool { return self.kind == TomlKind::Array; }
+    fn isString() -> bool { return self.kind == TomlKind::String; }
+    fn isInteger() -> bool { return self.kind == TomlKind::Integer; }
+    fn isFloat() -> bool { return self.kind == TomlKind::Float; }
+    fn isBoolean() -> bool { return self.kind == TomlKind::Boolean; }
+
+    fn asString() -> StringView { return self.text.asView(); }
+    fn asInt() -> i64 { return self.integer; }
+    fn asFloat() -> f64 { return self.number; }
+    fn asBool() -> bool { return self.boolean; }
+
+    fn len() -> usize { return self.items.len(); }
+    fn at(index: usize) -> &const TomlValue { return &self.items[index]; }
+    fn keyAt(index: usize) -> StringView { return self.keys[index].asView(); }
+
+    fn find(key: StringView) -> *const TomlValue? {
+        if (self.kind != TomlKind::Table) { return null; }
+        for (i in 0..self.keys.len()) {
+            if (self.keys[i].equals(key)) { return &self.items[i]; }
+        }
+        return null;
+    }
+
+    fn findPath(path: StringView) -> *const TomlValue? {
+        var current: *const TomlValue? = &self;
+        var rest = path;
+        while (current && !rest.isEmpty()) {
+            const here: *const TomlValue = current;
+            const dot: usize? = rest.findChar('.' as char8);
+            if (!dot) {
+                current = (*here).find(rest);
+                break;
+            }
+            current = (*here).find(rest.subview(0, dot));
+            rest = rest.from(dot + 1);
+        }
+        return current;
+    }
+
+    fn setOrigin(origin: u8) {
+        self.origin = origin;
+        for (i in 0..self.items.len()) {
+            var item: &TomlValue = &self.items[i];
+            item.setOrigin(origin);
+        }
+    }
+
+    fn describe(kind: TomlKind) -> StringView {
+        return match kind {
+            TomlKind::String => "a string",
+            TomlKind::Integer => "an integer",
+            TomlKind::Float => "a number",
+            TomlKind::Boolean => "a boolean",
+            TomlKind::Array => "an array",
+            TomlKind::Table => "a table",
+        };
+    }
+}
+
+impl TomlError {
+    ctor create(message: StringView, line: u32, column: u32) {
+        self.text = String::fromView(message);
+        self.line = line;
+        self.column = column;
+    }
+
+    fn message() -> StringView { return self.text.asView(); }
+
+    fn toString() -> String {
+        var out = String::create();
+        out.appendU64(self.line as u64).append(":").appendU64(self.column as u64).append(": ").append(self.text.asView());
+        return out;
+    }
+}
+
+impl Toml {
+    fn parse(text: StringView) -> TomlValue!TomlError {
+        var body = text;
+        /* a leading byte-order mark is ignored */
+        if (body.length >= 3 && body.bytes[0] as u8 == 0xEF && body.bytes[1] as u8 == 0xBB && body.bytes[2] as u8 == 0xBF) {
+            body = body.from(3);
+        }
+        var root = TomlValue::create(TomlKind::Table);
+        var r = Reader {
+            .text = body, .pos = 0, .ok = true, .message = String::create(), .line = 0, .column = 0,
+            .defined = HashSet<String>::create(), .root = &root, .table = &root, .mark = 0, .mark_line = 1, .mark_column = 1,
+        };
+        run(&r);
+        if (!r.ok) { return Result::Err(TomlError::create(r.message.asView(), r.line, r.column)); }
+        return Result::Ok(root);
+    }
+
+    fn parseFile(path: StringView) -> TomlValue!TomlError {
+        match Fs::readString(path) {
+            Result::Ok(text) => { return Toml::parse(text.asView()); }
+            Result::Err(error) => {
+                var message = String::create();
+                message << "cannot read '" << path << "': " << error.message();
+                return Result::Err(TomlError::create(message.asView(), 0, 0));
+            }
+        }
+    }
+
+    fn merge(base: &TomlValue, overlay: &const TomlValue) {
+        if (base.kind != TomlKind::Table || overlay.kind != TomlKind::Table) {
+            *base = overlay.copy();
+            return;
+        }
+        for (i in 0..overlay.keys.len()) {
+            const key = overlay.keys[i].asView();
+            var merged = false;
+            for (j in 0..base.keys.len()) {
+                if (!base.keys[j].equals(key)) { continue; }
+                Toml::merge(&base.items[j], &overlay.items[i]);
+                merged = true;
+                break;
+            }
+            if (!merged) {
+                const item: &const TomlValue = &overlay.items[i];
+                base.keys.push(String::fromView(key));
+                base.items.push(item.copy());
+            }
+        }
+    }
+}
+
+/* ---- the reader: every `parse_*` returns false after recording the first error ---- */
+
+class Reader {
+    text: StringView;
+    pos: usize;
+    ok: bool;
+    message: String;
+    line: u32;
+    column: u32;
+    defined: HashSet<String>;   /* tables named by a `[header]`, to catch repeats */
+    root: *TomlValue;
+    table: *TomlValue;          /* where `key = value` lines go */
+    mark: usize;                /* the last offset `position` counted to, and its line and column: counting goes on from there */
+    mark_line: u32;
+    mark_column: u32;
+}
+
+fn is_bare_key_char(c: char8) -> bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+}
+
+fn at_end(r: &const Reader) -> bool { return r.pos >= r.text.length; }
+
+fn peek(r: &const Reader, ahead: usize) -> char8 {
+    if (r.pos + ahead < r.text.length) { return r.text.bytes[r.pos + ahead]; }
+    return 0 as char8;
+}
+
+/* The line and column (from 1, in bytes) of offset `pos`. Offsets mostly grow, so counting starts at the last one asked for. */
+fn position(r: &Reader, pos: usize, line: &u32, column: &u32) {
+    var to = pos;
+    if (to > r.text.length) { to = r.text.length; }
+    if (to < r.mark) {
+        r.mark = 0;
+        r.mark_line = 1;
+        r.mark_column = 1;
+    }
+    var l = r.mark_line;
+    var c = r.mark_column;
+    for (i in r.mark..to) {
+        if (r.text.bytes[i] == '\n') {
+            l += 1;
+            c = 1;
+        } else {
+            c += 1;
+        }
+    }
+    r.mark = to;
+    r.mark_line = l;
+    r.mark_column = c;
+    *line = l;
+    *column = c;
+}
+
+fn fail(r: &Reader, pos: usize, message: StringView) -> bool {
+    if (!r.ok) { return false; }
+    r.ok = false;
+    r.message.append(message);
+    var line: u32 = 0;
+    var column: u32 = 0;
+    position(r, pos, &line, &column);
+    r.line = line;
+    r.column = column;
+    return false;
+}
+
+fn locate(r: &Reader, value: &TomlValue, pos: usize) {
+    var line: u32 = 0;
+    var column: u32 = 0;
+    position(r, pos, &line, &column);
+    value.line = line;
+    value.column = column;
+}
+
+fn skip_blanks(r: &Reader) {
+    while (peek(r, 0) == ' ' || peek(r, 0) == '\t') { r.pos += 1; }
+}
+
+fn skip_comment(r: &Reader) {
+    while (!at_end(r) && peek(r, 0) != '\n') { r.pos += 1; }
+}
+
+/* Whitespace, comments and line breaks (between array elements). */
+fn skip_space_and_lines(r: &Reader) {
+    while (true) {
+        const c = peek(r, 0);
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            r.pos += 1;
+        } else if (c == '#') {
+            skip_comment(r);
+        } else {
+            return;
+        }
+    }
+}
+
+fn end_of_line(r: &Reader) -> bool {
+    skip_blanks(r);
+    if (peek(r, 0) == '#') { skip_comment(r); }
+    if (at_end(r)) { return true; }
+    if (peek(r, 0) == '\r') { r.pos += 1; }
+    if (peek(r, 0) == '\n') {
+        r.pos += 1;
+        return true;
+    }
+    return fail(r, r.pos, "expected the end of the line");
+}
+
+fn hex_digit(c: char8) -> u32? {
+    if (c >= '0' && c <= '9') { return (c as u32) - ('0' as u32); }
+    if (c >= 'a' && c <= 'f') { return (c as u32) - ('a' as u32) + 10; }
+    if (c >= 'A' && c <= 'F') { return (c as u32) - ('A' as u32) + 10; }
+    return null;
+}
+
+fn parse_basic_string(r: &Reader, out: &String) -> bool {
+    const start = r.pos;
+    r.pos += 1;   /* opening quote */
+    while (true) {
+        if (at_end(r) || peek(r, 0) == '\n') { return fail(r, start, "unterminated string"); }
+        const c = r.text.bytes[r.pos];
+        r.pos += 1;
+        if (c == '"') { return true; }
+        if (c != '\\') {
+            out.push(c);
+            continue;
+        }
+        var e: char8 = 0 as char8;
+        if (r.pos < r.text.length) {
+            e = r.text.bytes[r.pos];
+            r.pos += 1;
+        }
+        if (e == 'b') {
+            out.push(8 as char8);
+        } else if (e == 't') {
+            out.push('\t');
+        } else if (e == 'n') {
+            out.push('\n');
+        } else if (e == 'f') {
+            out.push(12 as char8);
+        } else if (e == 'r') {
+            out.push('\r');
+        } else if (e == '"') {
+            out.push('"');
+        } else if (e == '\\') {
+            out.push('\\');
+        } else if (e == 'u' || e == 'U') {
+            var digits: usize = 4;
+            if (e == 'U') { digits = 8; }
+            var code: u32 = 0;
+            for (k in 0..digits) {
+                const v: u32? = hex_digit(peek(r, 0));
+                if (!v) { return fail(r, r.pos, "invalid unicode escape"); }
+                code = code * 16 + v;
+                r.pos += 1;
+            }
+            if (code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) { return fail(r, r.pos, "invalid unicode escape"); }
+            out.appendChar(code as char);
+        } else {
+            return fail(r, r.pos - 1, "invalid escape sequence in string");
+        }
+    }
+    @unreachable();   /* the loop only ends by `return` */
+}
+
+fn parse_literal_string(r: &Reader, out: &String) -> bool {
+    const start = r.pos;
+    r.pos += 1;
+    const from = r.pos;
+    while (!at_end(r) && peek(r, 0) != '\'' && peek(r, 0) != '\n') { r.pos += 1; }
+    if (peek(r, 0) != '\'') { return fail(r, start, "unterminated string"); }
+    out.append(r.text.subview(from, r.pos - from));
+    r.pos += 1;
+    return true;
+}
+
+fn parse_key(r: &Reader, out: &String) -> bool {
+    const c = peek(r, 0);
+    if (c == '"') { return parse_basic_string(r, out); }
+    if (c == '\'') { return parse_literal_string(r, out); }
+    const start = r.pos;
+    while (is_bare_key_char(peek(r, 0))) { r.pos += 1; }
+    if (r.pos == start) { return fail(r, r.pos, "expected a key"); }
+    out.append(r.text.subview(start, r.pos - start));
+    return true;
+}
+
+fn parse_key_path(r: &Reader, keys: &Vec<String>) -> bool {
+    while (true) {
+        skip_blanks(r);
+        var key = String::create();
+        if (!parse_key(r, &key)) { return false; }
+        keys.push(key);
+        skip_blanks(r);
+        if (peek(r, 0) != '.') { return true; }
+        r.pos += 1;
+    }
+    @unreachable();   /* the loop only ends by `return` */
+}
+
+/* The table member `key` of `table`, created when missing; null (after the error) when `key` names something else. */
+fn descend(r: &Reader, table: *TomlValue, key: StringView, pos: usize) -> *TomlValue? {
+    for (i in 0..(*table).keys.len()) {
+        if (!(*table).keys[i].equals(key)) { continue; }
+        const kind = (*table).items[i].kind;
+        if (kind != TomlKind::Table) {
+            var message = String::create();
+            message << "'" << key << "' is " << TomlValue::describe(kind) << ", not a table";
+            fail(r, pos, message.asView());
+            return null;
+        }
+        return &(*table).items[i];
+    }
+    var fresh = TomlValue::create(TomlKind::Table);
+    locate(r, &fresh, pos);
+    (*table).keys.push(String::fromView(key));
+    (*table).items.push(fresh);
+    return &(*table).items[(*table).items.len() - 1];
+}
+
+fn parse_header(r: &Reader) {
+    const start = r.pos;
+    r.pos += 1;   /* [ */
+    if (peek(r, 0) == '[') {
+        fail(r, start, "arrays of tables ('[[name]]') are not supported");
+        return;
+    }
+    var keys = Vec<String>::create();
+    if (!parse_key_path(r, &keys)) { return; }
+    skip_blanks(r);
+    if (peek(r, 0) != ']') {
+        fail(r, r.pos, "expected ']' after the table name");
+        return;
+    }
+    r.pos += 1;
+    var table: *TomlValue = r.root;
+    var full = String::create();
+    for (i in 0..keys.len()) {
+        const key = keys[i].asView();
+        const next: *TomlValue? = descend(r, table, key, start);
+        if (!next) { return; }
+        table = next;
+        if (!full.isEmpty()) { full.push('.'); }
+        full.append(key);
+    }
+    if (r.defined.contains(&full)) {
+        var message = String::create();
+        message << "table '" << full.asView() << "' is defined twice";
+        fail(r, start, message.asView());
+        return;
+    }
+    r.defined.insert(full);
+    r.table = table;
+    end_of_line(r);
+}
+
+/* Adds `value` under the dotted `keys` inside `table`. */
+fn insert(r: &Reader, table: *TomlValue, keys: &const Vec<String>, value: TomlValue, pos: usize) -> bool {
+    var target: *TomlValue = table;
+    for (i in 0..keys.len() - 1) {
+        const next: *TomlValue? = descend(r, target, keys[i].asView(), pos);
+        if (!next) { return false; }
+        target = next;
+    }
+    const last = keys[keys.len() - 1].asView();
+    if ((*target).find(last)) {
+        var message = String::create();
+        message << "key '" << last << "' is defined twice";
+        return fail(r, pos, message.asView());
+    }
+    (*target).keys.push(String::fromView(last));
+    (*target).items.push(value);
+    return true;
+}
+
+fn parse_key_value(r: &Reader) -> bool {
+    const start = r.pos;
+    var keys = Vec<String>::create();
+    if (!parse_key_path(r, &keys)) { return false; }
+    skip_blanks(r);
+    if (peek(r, 0) != '=') { return fail(r, r.pos, "expected '=' after the key"); }
+    r.pos += 1;
+    skip_blanks(r);
+    var value = TomlValue::create(TomlKind::Table);
+    if (!parse_value(r, &value)) { return false; }
+    if (!insert(r, r.table, &keys, value, start)) { return false; }
+    return end_of_line(r);
+}
+
+/* The characters that end a number (or a bad bare value). */
+fn ends_number(c: char8) -> bool {
+    return c == ',' || c == ']' || c == '}' || c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '#';
+}
+
+fn parse_number(r: &Reader, out: &TomlValue) -> bool {
+    const start = r.pos;
+    while (!at_end(r) && !ends_number(peek(r, 0))) { r.pos += 1; }
+    var token = String::create();
+    for (k in start..r.pos) {
+        const c = r.text.bytes[k];
+        if (c != '_') { token.push(c); }
+    }
+    const t = token.asView();
+    var digits: usize = 0;
+    var i: usize = 0;
+    if (t.length > 0 && (t.bytes[0] == '+' || t.bytes[0] == '-')) { i = 1; }
+    const sign_end = i;
+    while (i < t.length && t.bytes[i] >= '0' && t.bytes[i] <= '9') {
+        i += 1;
+        digits += 1;
+    }
+    if (digits > 0 && i == t.length) {
+        out.kind = TomlKind::Integer;
+        var integer: i64 = 0;
+        if (!Parse::toI64(t, &integer)) { return fail(r, start, "integer is out of range"); }
+        out.integer = integer;
+        return true;
+    }
+    if (digits > 0 && i < t.length && (t.bytes[i] == '-' || t.bytes[i] == ':')) {
+        return fail(r, start, "date-times are not supported");
+    }
+    var has_float_mark = false;
+    for (k in 0..t.length) {
+        const c = t.bytes[k];
+        if (c == '.' || c == 'e' || c == 'E') { has_float_mark = true; }
+    }
+    if (has_float_mark && sign_end < t.length) {
+        var number: f64 = 0.0;
+        if (Parse::toF64(t, &number)) {
+            out.kind = TomlKind::Float;
+            out.number = number;
+            return true;
+        }
+    }
+    var message = String::create();
+    message << "invalid value '" << r.text.subview(start, r.pos - start) << "'";
+    return fail(r, start, message.asView());
+}
+
+fn parse_keyword(r: &Reader, out: &TomlValue, word: StringView, truth: bool) -> bool {
+    if (!r.text.from(r.pos).startsWith(word) || is_bare_key_char(peek(r, word.length))) {
+        return fail(r, r.pos, "expected a value");
+    }
+    r.pos += word.length;
+    out.kind = TomlKind::Boolean;
+    out.boolean = truth;
+    return true;
+}
+
+fn parse_array(r: &Reader, out: &TomlValue) -> bool {
+    out.kind = TomlKind::Array;
+    r.pos += 1;   /* [ */
+    while (true) {
+        skip_space_and_lines(r);
+        if (peek(r, 0) == ']') {
+            r.pos += 1;
+            return true;
+        }
+        var item = TomlValue::create(TomlKind::Table);
+        if (!parse_value(r, &item)) { return false; }
+        out.items.push(item);
+        skip_space_and_lines(r);
+        if (peek(r, 0) == ',') {
+            r.pos += 1;
+            continue;
+        }
+        if (peek(r, 0) == ']') {
+            r.pos += 1;
+            return true;
+        }
+        return fail(r, r.pos, "expected ',' or ']' in the array");
+    }
+    @unreachable();   /* the loop only ends by `return` */
+}
+
+fn parse_inline_table(r: &Reader, out: &TomlValue) -> bool {
+    out.kind = TomlKind::Table;
+    r.pos += 1;   /* { */
+    skip_blanks(r);
+    if (peek(r, 0) == '}') {
+        r.pos += 1;
+        return true;
+    }
+    while (true) {
+        const start = r.pos;
+        var keys = Vec<String>::create();
+        if (!parse_key_path(r, &keys)) { return false; }
+        skip_blanks(r);
+        if (peek(r, 0) != '=') { return fail(r, r.pos, "expected '=' after the key"); }
+        r.pos += 1;
+        skip_blanks(r);
+        var value = TomlValue::create(TomlKind::Table);
+        if (!parse_value(r, &value)) { return false; }
+        if (!insert(r, &out, &keys, value, start)) { return false; }
+        skip_blanks(r);
+        if (peek(r, 0) == ',') {
+            r.pos += 1;
+            skip_blanks(r);
+            continue;
+        }
+        if (peek(r, 0) == '}') {
+            r.pos += 1;
+            return true;
+        }
+        return fail(r, r.pos, "expected ',' or '}' in the inline table");
+    }
+    @unreachable();   /* the loop only ends by `return` */
+}
+
+fn parse_value(r: &Reader, out: &TomlValue) -> bool {
+    locate(r, out, r.pos);
+    const c = peek(r, 0);
+    if (c == '"' || c == '\'') {
+        if (peek(r, 1) == c && peek(r, 2) == c) { return fail(r, r.pos, "multi-line strings are not supported"); }
+        out.kind = TomlKind::String;
+        if (c == '"') { return parse_basic_string(r, &out.text); }
+        return parse_literal_string(r, &out.text);
+    }
+    if (c == '[') { return parse_array(r, out); }
+    if (c == '{') { return parse_inline_table(r, out); }
+    if (c == 't') { return parse_keyword(r, out, "true", true); }
+    if (c == 'f') { return parse_keyword(r, out, "false", false); }
+    if ((c >= '0' && c <= '9') || c == '+' || c == '-') { return parse_number(r, out); }
+    return fail(r, r.pos, "expected a value");
+}
+
+fn run(r: &Reader) {
+    while (r.ok && !at_end(r)) {
+        skip_blanks(r);
+        if (at_end(r)) { break; }
+        const c = peek(r, 0);
+        if (c == '\n' || c == '\r') {
+            r.pos += 1;
+        } else if (c == '#') {
+            skip_comment(r);
+        } else if (c == '[') {
+            parse_header(r);
+        } else {
+            parse_key_value(r);
+        }
+    }
+}

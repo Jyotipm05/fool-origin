@@ -112,6 +112,19 @@ class Emitter {
     std::map<std::string, std::string> m_foreign_globals;   ///< symbol -> `external` declaration of a variable another module defines
     std::set<std::string> m_calls;                      ///< the Fool functions the function being emitted calls
     std::map<std::string, std::string> m_thunks;        ///< symbol of a function used as a value -> the definition of its `.fv` thunk
+    bool m_index_check_used{false};                     ///< an array index is checked: the module defines `fool.index_failed`
+    unsigned m_next_check{0};                           ///< numbers the labels of the index checks
+
+    // Debug info (see "debug info" below)
+    std::vector<std::string> m_md;                          ///< the body of each metadata node `!N`
+    std::unordered_map<std::string, size_t> m_md_index;    ///< a uniqued node's body -> its number
+    std::string m_cu_file;                                  ///< the compile unit's file: the first function's
+    std::unordered_map<std::string, std::string> m_di_files;
+    std::unordered_map<TypeId, std::string> m_di_types;
+    std::string m_dbg_scope;   ///< the DISubprogram of the function being written (empty: it has no debug info)
+    std::string m_dbg_file;    ///< its DIFile
+    std::string m_dbg_start;   ///< the location of its first line
+    std::string m_dbg_loc;     ///< the `!dbg` of the instructions written next
 
     // State of the function being emitted
     const mir::Function* m_fn{nullptr};
@@ -149,6 +162,7 @@ public:
 
     // 3. Member functions
     EmitResult run() {
+        if (m_options.m_debug_info) m_md.emplace_back();   // !0: the compile unit, written at the end
         std::string functions;
         for (const mir::Function& fn : m_module.m_functions) {
             if (!fn.m_lowered) {
@@ -191,6 +205,7 @@ public:
         if (!m_externs.empty()) out += "\n";
         out += functions;
         out += m_frame_builders;
+        if (m_index_check_used) out += index_failed_definition();
         for (const auto& [symbol, definition] : m_thunks) out += definition;
         // The module's run-time global initializers run before `main`: a lower priority runs first, and the build gives each
         // module a priority after those of the modules it imports.
@@ -202,6 +217,7 @@ public:
                        std::to_string(m_options.m_init_priority) + ", ptr @" + quoted(m_result.m_init_symbol) + ", ptr null }]\n";
             }
         }
+        out += debug_metadata();
         m_result.m_ir = std::move(out);
         return std::move(m_result);
     }
@@ -212,6 +228,369 @@ private:
             if (c == '\n' || c == '\r') c = ' ';
         }
         return text;
+    }
+
+    // ---- debug info ---------------------------------------------------------------------------
+    // With m_options.m_debug_info the IR carries debug metadata (CodeView on Windows, DWARF elsewhere): a compile unit, a
+    // DISubprogram per function, a DILocation on every instruction (from the MIR spans) and a DILocalVariable for every named
+    // local, declared on its slot. The nodes are numbered in m_md (`!N`, the compile unit is !0); equal uniqued nodes share one.
+
+    /// The number of a metadata node: a uniqued one is shared with an equal node written before.
+    std::string md(std::string body, bool distinct = false) {
+        if (!distinct) {
+            if (const auto found = m_md_index.find(body); found != m_md_index.end()) return "!" + std::to_string(found->second);
+            m_md_index.emplace(body, m_md.size());
+        }
+        m_md.push_back(distinct ? "distinct " + body : std::move(body));
+        return "!" + std::to_string(m_md.size() - 1);
+    }
+
+    [[nodiscard]] size_t pointer_bytes() const {
+        const std::string& triple = m_options.m_target_triple;
+        return triple.starts_with("wasm32") || triple.starts_with("i386") || triple.starts_with("i686") || triple.starts_with("arm") ? 4 : 8;
+    }
+
+    /// The DIFile of a source path: an absolute one split into its folder and name, a relative one under the compiler's folder.
+    std::string di_file(std::string_view path) {
+        if (path.empty()) path = m_options.m_module_name;
+        if (const auto found = m_di_files.find(std::string(path)); found != m_di_files.end()) return found->second;
+        const bool absolute = path.starts_with('/') || path.starts_with('\\') || (path.size() > 2 && path[1] == ':');
+        const size_t slash = path.find_last_of("/\\");
+        const std::string_view name = absolute && slash != std::string_view::npos ? path.substr(slash + 1) : path;
+        const std::string_view folder = absolute ? (slash == std::string_view::npos ? std::string_view{} : path.substr(0, slash)) : std::string_view(m_options.m_compile_dir);
+        const std::string node = md("!DIFile(filename: " + quoted(name) + ", directory: " + quoted(folder) + ")");
+        m_di_files.emplace(std::string(path), node);
+        return node;
+    }
+
+    /// The size in bytes of a value of the type in memory, by the C layout rules that LLVM's non-packed structs follow.
+    [[nodiscard]] size_t abi_size(TypeId id) {
+        const hir::Type& t = m_module.m_types.get(id);
+        const size_t pointer = pointer_bytes();
+        const auto layout = [this](const std::vector<TypeId>& parts, size_t first_size = 0, size_t first_align = 1) {
+            size_t offset = first_size;
+            size_t largest = first_align;
+            for (const TypeId part : parts) {
+                const size_t align = abi_align(part);
+                offset = (offset + align - 1) / align * align + abi_size(part);
+                largest = std::max(largest, align);
+            }
+            return (offset + largest - 1) / largest * largest;
+        };
+        switch (t.m_kind) {
+            case hir::TypeKind::Void:
+            case hir::TypeKind::Never:
+            case hir::TypeKind::Frame: return 0;
+            case hir::TypeKind::Bool: return 1;
+            case hir::TypeKind::Int:
+            case hir::TypeKind::Float: return std::max<size_t>(1, t.m_bits / 8);
+            case hir::TypeKind::Pointer:
+            case hir::TypeKind::Reference: return pointer;
+            case hir::TypeKind::Function: return t.m_const ? pointer : 2 * pointer;
+            case hir::TypeKind::Optional: return is_nullable_pointer(id) ? pointer : layout({t.m_inner}, 1, 1);
+            case hir::TypeKind::Tuple: return layout(t.m_params);
+            case hir::TypeKind::Array: return static_cast<size_t>(t.m_length) * abi_size(t.m_inner);
+            case hir::TypeKind::Named:
+                if (const hir::EnumInfo* en = m_module.find_enum(t)) {
+                    const size_t tag = en->m_underlying != hir::NO_TYPE ? abi_size(en->m_underlying) : 4;
+                    if (en->is_plain()) return tag;
+                    std::vector<TypeId> payloads;
+                    for (const hir::EnumVariantInfo& variant : en->m_variants) payloads.insert(payloads.end(), variant.m_payload.begin(), variant.m_payload.end());
+                    return layout(payloads, tag, tag);
+                }
+                if (const hir::ClassInfo* cls = m_module.find_class(t)) {
+                    std::vector<TypeId> fields;
+                    for (const hir::ClassFieldInfo& field : cls->m_fields) fields.push_back(field.m_type);
+                    return layout(fields);
+                }
+                return name_of(t.m_name) == "StringView" ? 2 * pointer : 0;
+        }
+        return 0;
+    }
+
+    /// The debug type of a Fool type ("null" for nothing). Aggregates get a number before their members are described, so a
+    /// type that points to itself refers to its own node.
+    std::string di_type(TypeId id) {
+        if (const auto found = m_di_types.find(id); found != m_di_types.end()) return found->second;
+        const hir::Type& t = m_module.m_types.get(id);
+        std::string node;
+        switch (t.m_kind) {
+            case hir::TypeKind::Void:
+            case hir::TypeKind::Never: node = "null"; break;
+            case hir::TypeKind::Bool: node = md("!DIBasicType(name: \"bool\", size: 8, encoding: DW_ATE_boolean)"); break;
+            case hir::TypeKind::Int:
+            case hir::TypeKind::Float: {
+                const std::string name = t.m_name != INVALID_SYMBOL_ID ? name_of(t.m_name) : m_module.m_types.text(id);
+                const char* encoding = t.m_kind == hir::TypeKind::Float ? "DW_ATE_float" : t.m_signed ? "DW_ATE_signed" : "DW_ATE_unsigned";
+                node = md("!DIBasicType(name: " + quoted(name) + ", size: " + std::to_string(abi_size(id) * 8) + ", encoding: " + encoding + ")");
+                break;
+            }
+            case hir::TypeKind::Pointer:
+            case hir::TypeKind::Reference: {
+                std::string base = di_type(t.m_inner);
+                if (t.m_const && base != "null") base = md("!DIDerivedType(tag: DW_TAG_const_type, baseType: " + base + ")");
+                const char* tag = t.m_kind == hir::TypeKind::Pointer ? "DW_TAG_pointer_type" : "DW_TAG_reference_type";
+                node = md(std::string("!DIDerivedType(tag: ") + tag + ", baseType: " + base + ", size: " + std::to_string(pointer_bytes() * 8) + ")");
+                break;
+            }
+            case hir::TypeKind::Optional:
+                if (is_nullable_pointer(id)) {
+                    node = di_type(t.m_inner);
+                    break;
+                }
+                [[fallthrough]];
+            default: return di_aggregate(id);
+        }
+        m_di_types.emplace(id, node);
+        return node;
+    }
+
+    struct DiMember {
+        std::string m_name;
+        std::string m_type;
+        size_t m_size{0};
+        size_t m_align{1};
+    };
+
+    [[nodiscard]] DiMember di_member(std::string name, TypeId type) { return {std::move(name), di_type(type), abi_size(type), abi_align(type)}; }
+
+    /// A struct, an enum, an optional, a tuple or a closure value as a composite debug type, its members at their offsets.
+    std::string di_aggregate(TypeId id) {
+        const hir::Type& t = m_module.m_types.get(id);
+        const size_t slot = m_md.size();
+        m_md.emplace_back();
+        const std::string self = "!" + std::to_string(slot);
+        m_di_types.emplace(id, self);
+        std::string name = m_module.m_types.text(id);
+        std::string identifier = name;
+        std::vector<DiMember> members;
+        const auto fallback = [&] {
+            m_md[slot] = "!DICompositeType(tag: DW_TAG_structure_type, name: " + quoted(name) + ", flags: DIFlagFwdDecl, identifier: " + quoted(identifier) + ")";
+            return self;
+        };
+        const auto pointer_member = [&](std::string member) {
+            return DiMember{std::move(member), md("!DIDerivedType(tag: DW_TAG_pointer_type, baseType: null, size: " + std::to_string(pointer_bytes() * 8) + ")"), pointer_bytes(), pointer_bytes()};
+        };
+        try {
+            switch (t.m_kind) {
+                case hir::TypeKind::Array: {
+                    m_md[slot] = "!DICompositeType(tag: DW_TAG_array_type, baseType: " + di_type(t.m_inner) + ", size: " + std::to_string(abi_size(id) * 8) +
+                                 ", elements: !{" + md("!DISubrange(count: " + std::to_string(t.m_length) + ")") + "})";
+                    return self;
+                }
+                case hir::TypeKind::Optional:
+                    members.push_back({"has", md("!DIBasicType(name: \"bool\", size: 8, encoding: DW_ATE_boolean)"), 1, 1});
+                    members.push_back(di_member("value", t.m_inner));
+                    break;
+                case hir::TypeKind::Tuple: {
+                    const std::vector<size_t> order = tuple_order(id);
+                    for (const size_t element : order) members.push_back(di_member("_" + std::to_string(element), t.m_params[element]));
+                    break;
+                }
+                case hir::TypeKind::Function:
+                    if (t.m_const) {
+                        m_md[slot] = "!DIDerivedType(tag: DW_TAG_pointer_type, baseType: null, size: " + std::to_string(pointer_bytes() * 8) + ")";
+                        return self;
+                    }
+                    members.push_back(pointer_member("code"));
+                    members.push_back(pointer_member("env"));
+                    break;
+                case hir::TypeKind::Named:
+                    if (const hir::EnumInfo* en = m_module.find_enum(t)) {
+                        identifier = qualified(en->m_decl, en->m_name);
+                        // the tag: an enumeration of the variants
+                        std::string base = en->m_underlying != hir::NO_TYPE ? di_type(en->m_underlying) : md("!DIBasicType(name: \"i32\", size: 32, encoding: DW_ATE_signed)");
+                        std::string enumerators;
+                        for (const hir::EnumVariantInfo& variant : en->m_variants) {
+                            enumerators += (enumerators.empty() ? "" : ", ") + md("!DIEnumerator(name: " + quoted(name_of(variant.m_name)) + ", value: " + std::to_string(variant.m_value) + ")");
+                        }
+                        const size_t tag_size = en->m_underlying != hir::NO_TYPE ? abi_size(en->m_underlying) : 4;
+                        const std::string tag_name = en->is_plain() ? name : name + "::tag";
+                        const std::string tag_id = en->is_plain() ? identifier : identifier + "::tag";
+                        const std::string tag_body = "!DICompositeType(tag: DW_TAG_enumeration_type, name: " + quoted(tag_name) + ", baseType: " + base + ", size: " +
+                                                     std::to_string(tag_size * 8) + ", elements: !{" + enumerators + "}, identifier: " + quoted(tag_id) + ")";
+                        if (en->is_plain()) {
+                            m_md[slot] = tag_body;
+                            return self;
+                        }
+                        members.push_back({"tag", md(tag_body), tag_size, tag_size});
+                        for (const hir::EnumVariantInfo& variant : en->m_variants) {
+                            for (size_t i = 0; i < variant.m_payload.size(); ++i) {
+                                const std::string member = name_of(variant.m_name) + (variant.m_payload.size() == 1 ? "" : "." + std::to_string(i));
+                                members.push_back(di_member(member, variant.m_payload[i]));
+                            }
+                        }
+                        break;
+                    }
+                    if (const hir::ClassInfo* cls = m_module.find_class(t)) {
+                        if (!cls->m_problem.empty()) return fallback();
+                        identifier = qualified(cls->m_decl, cls->m_name);
+                        for (const hir::ClassFieldInfo& field : cls->m_fields) members.push_back(di_member(name_of(field.m_name), field.m_type));
+                        break;
+                    }
+                    if (name_of(t.m_name) == "StringView") {
+                        members.push_back(pointer_member("data"));
+                        members.push_back({"length", md("!DIBasicType(name: \"usize\", size: " + std::to_string(pointer_bytes() * 8) + ", encoding: DW_ATE_unsigned)"), pointer_bytes(), pointer_bytes()});
+                        break;
+                    }
+                    return fallback();
+                default: return fallback();
+            }
+        } catch (const Unsupported&) {
+            return fallback();
+        }
+        size_t offset = 0;
+        size_t largest = 1;
+        std::string elements;
+        for (const DiMember& member : members) {
+            offset = (offset + member.m_align - 1) / member.m_align * member.m_align;
+            elements += (elements.empty() ? "" : ", ") + md("!DIDerivedType(tag: DW_TAG_member, name: " + quoted(member.m_name) + ", scope: " + self + ", baseType: " + member.m_type +
+                                                            ", size: " + std::to_string(member.m_size * 8) + ", offset: " + std::to_string(offset * 8) + ")");
+            offset += member.m_size;
+            largest = std::max(largest, member.m_align);
+        }
+        const size_t size = (offset + largest - 1) / largest * largest;
+        m_md[slot] = "!DICompositeType(tag: DW_TAG_structure_type, name: " + quoted(name) + ", size: " + std::to_string(size * 8) + ", elements: !{" + elements +
+                     "}, identifier: " + quoted(identifier) + ")";
+        return self;
+    }
+
+    /// A span the front end filled in (a made-up one is line 1, column 1 at offset 0).
+    [[nodiscard]] static bool known(const SourceSpan& span) {
+        return span.m_start.m_line != 0 && !(span.m_start.m_line == 1 && span.m_start.m_column == 1 && span.m_start.m_offset == 0);
+    }
+
+    std::string di_location(uint32_t line_number, uint32_t column) {
+        return md("!DILocation(line: " + std::to_string(line_number) + ", column: " + std::to_string(column) + ", scope: " + m_dbg_scope + ")");
+    }
+
+    /// Where the instructions written next come from.
+    void set_location(const SourceSpan& span) {
+        if (!m_dbg_scope.empty() && known(span)) m_dbg_loc = di_location(span.m_start.m_line, span.m_start.m_column);
+    }
+
+    /// The DISubprogram of the function about to be written; its first line is where the instructions start.
+    void begin_debug(const mir::Function& fn, const std::string& display) {
+        m_dbg_scope.clear();
+        m_dbg_loc.clear();
+        if (!m_options.m_debug_info) return;
+        const std::string_view path = fn.m_decl != nullptr ? fn.m_decl->m_file : std::string_view{};
+        if (m_cu_file.empty() && !path.empty()) m_cu_file = path;
+        m_dbg_file = di_file(path);
+        uint32_t first = fn.m_decl != nullptr && known(fn.m_decl->m_span) ? fn.m_decl->m_span.m_start.m_line : 0;
+        for (const mir::Block& block : fn.m_blocks) {
+            for (const mir::Statement& s : block.m_statements) {
+                if (first == 0 && known(s.m_span)) first = s.m_span.m_start.m_line;
+            }
+        }
+        std::string types = fn.m_async ? "null" : is_void(fn.m_return) || m_builds_in_place ? "null" : di_type(fn.m_return);
+        if (!fn.m_async) {
+            for (size_t i = 0; i < fn.m_param_count; ++i) types += ", " + di_type(fn.m_locals[i].m_type);
+        }
+        const std::string signature = md("!DISubroutineType(types: !{" + types + "})");
+        const bool local = fn.m_is_lambda || fn.m_is_private_copy;
+        const std::string line_text = std::to_string(first);
+        m_dbg_scope = md("!DISubprogram(name: " + quoted(display) + ", linkageName: " + quoted(raw_symbol(fn.m_decl, display)) + ", scope: " + m_dbg_file +
+                             ", file: " + m_dbg_file + ", line: " + line_text + ", type: " + signature + ", scopeLine: " + line_text +
+                             ", flags: DIFlagPrototyped, spFlags: DISPFlagDefinition" + (local ? " | DISPFlagLocalToUnit" : "") +
+                             (m_options.m_release ? " | DISPFlagOptimized" : "") + ", unit: !0, retainedNodes: !{})",
+                         true);
+        m_dbg_start = di_location(first, 1);
+        m_dbg_loc = m_dbg_start;
+    }
+
+    /// `#dbg_declare` records for the named locals of the function being written, whose slots the entry block has made.
+    std::string declare_locals(const mir::Function& fn) {
+        if (m_dbg_scope.empty()) return {};
+        // a local's line: where it is first assigned as a whole (a parameter's: the function's)
+        std::vector<uint32_t> lines(fn.m_locals.size(), 0);
+        for (const mir::Block& block : fn.m_blocks) {
+            for (const mir::Statement& s : block.m_statements) {
+                const mir::Place& place = s.m_place;
+                if (s.m_kind == mir::StatementKind::Assign && !place.is_global() && place.m_projections.empty() && place.m_local < lines.size() &&
+                    lines[place.m_local] == 0 && known(s.m_span)) {
+                    lines[place.m_local] = s.m_span.m_start.m_line;
+                }
+            }
+        }
+        std::string out;
+        for (size_t i = 0; i < fn.m_locals.size(); ++i) {
+            const mir::Local& local = fn.m_locals[i];
+            const auto id = static_cast<mir::LocalId>(i);
+            if (local.m_name == INVALID_SYMBOL_ID || is_void(local.m_type) || promoted(id) || id == fn.m_cx || id == fn.m_state) continue;
+            const std::string name = name_of(local.m_name);
+            if (name.empty() || name.front() == '<' || name.find('#') != std::string::npos) continue;
+            bool parameter = !fn.m_async && !fn.m_is_lambda && !m_builds_in_place && i < fn.m_param_count;
+            if (parameter && target_is_windows()) {
+                // Win64 passes a value of another size than 1, 2, 4 or 8 bytes through a hidden pointer, and a debugger reading
+                // CodeView takes such a parameter to be that pointer: it is described as the local copy the function makes instead
+                const size_t size = abi_size(local.m_type);
+                parameter = size == 1 || size == 2 || size == 4 || size == 8;
+            }
+            const uint32_t at = parameter || lines[i] == 0 ? 0 : lines[i];
+            const std::string location = at == 0 ? m_dbg_start : di_location(at, 1);
+            const std::string variable = md("!DILocalVariable(name: " + quoted(name) + (parameter ? ", arg: " + std::to_string(i + 1) : "") + ", scope: " + m_dbg_scope +
+                                            ", file: " + m_dbg_file + (at == 0 ? "" : ", line: " + std::to_string(at)) + ", type: " + di_type(local.m_type) + ")");
+            out += "    #dbg_declare(ptr " + local_slot(id) + ", " + variable + ", !DIExpression(), " + location + ")\n";
+        }
+        return out;
+    }
+
+    /// The compile unit (!0), the module flags and every node, after the functions; nothing when no function has debug info.
+    std::string debug_metadata() {
+        if (!m_options.m_debug_info || m_md.size() <= 1) return {};
+        const std::string file = di_file(m_cu_file);
+        m_md[0] = "distinct !DICompileUnit(language: DW_LANG_C_plus_plus_14, file: " + file + ", producer: \"foolc\", isOptimized: " +
+                  (m_options.m_release ? "true" : "false") + ", runtimeVersion: 0, emissionKind: FullDebug, splitDebugInlining: false, nameTableKind: None)";
+        const std::string format = target_is_windows() ? md("!{i32 2, !\"CodeView\", i32 1}")
+                                                       : md(std::string("!{i32 7, !\"Dwarf Version\", i32 ") + (target_has_comdat() ? "5" : "4") + "}");
+        const std::string version = md("!{i32 2, !\"Debug Info Version\", i32 3}");
+        std::string out = "\n!llvm.dbg.cu = !{!0}\n!llvm.module.flags = !{" + format + ", " + version + "}\n";
+        for (size_t i = 0; i < m_md.size(); ++i) out += "!" + std::to_string(i) + " = " + m_md[i] + "\n";
+        return out;
+    }
+
+    // ---- array index checks ---------------------------------------------------------------------
+
+    /// `index < length`, else the program stops with "<file>:<line>:<column>: index out of bounds" on stderr.
+    void check_index(const std::string& index, const std::string& index_type, size_t length, const SourceSpan& span) {
+        if (!m_index_check_used) {
+            // what `fool.index_failed` calls; declared now, since the declarations are written before the functions
+            const std::string size_t_type = pointer_bytes() == 4 ? "i32" : "i64";
+            m_externs.emplace("abort", "declare void @abort()");
+            if (target_is_windows()) m_externs.emplace("_write", "declare i32 @_write(i32, ptr, i32)");
+            else m_externs.emplace("write", "declare " + size_t_type + " @write(i32, ptr, " + size_t_type + ")");
+        }
+        m_index_check_used = true;
+        const std::string number = std::to_string(m_next_check++);
+        const std::string ok = temp();
+        line(ok + " = icmp ult " + index_type + " " + index + ", " + std::to_string(length));
+        line("br i1 " + ok + ", label %in." + number + ", label %out." + number);
+        start_label("out." + number);
+        const std::string where = std::string(m_fn->m_decl != nullptr && !m_fn->m_decl->m_file.empty() ? m_fn->m_decl->m_file : std::string_view(m_options.m_module_name)) +
+                                  ":" + std::to_string(span.m_start.m_line) + ":" + std::to_string(span.m_start.m_column) + ": index out of bounds (the array holds " +
+                                  std::to_string(length) + ")\n";
+        const size_t text = string_global(where);
+        line("call void @fool.index_failed(ptr @.str." + std::to_string(text) + ", i64 " + std::to_string(where.size()) + ")");
+        line("unreachable");
+        start_label("in." + number);
+    }
+
+    /// The function the checks call: writes the message to stderr (fd 2) and aborts. Each module that checks has its copy; the linker keeps one.
+    std::string index_failed_definition() {
+        const bool windows = target_is_windows();
+        const std::string size_t_type = pointer_bytes() == 4 ? "i32" : "i64";
+        std::string out;
+        if (target_has_comdat()) out += "$fool.index_failed = comdat any\n";
+        out += std::string("define linkonce_odr void @fool.index_failed(ptr %text, i64 %length) cold noreturn nounwind") + (target_has_comdat() ? " comdat" : "") + " {\nentry:\n";
+        if (windows) {
+            out += "  %n = trunc i64 %length to i32\n  %w = call i32 @_write(i32 2, ptr %text, i32 %n)\n";
+        } else {
+            out += size_t_type == "i32" ? "  %n = trunc i64 %length to i32\n  %w = call i32 @write(i32 2, ptr %text, i32 %n)\n"
+                                        : "  %w = call i64 @write(i32 2, ptr %text, i64 %length)\n";
+        }
+        out += "  call void @abort()\n  unreachable\n}\n\n";
+        return out;
     }
 
     // ---- names ----------------------------------------------------------------------------------
@@ -257,6 +636,7 @@ private:
             case hir::TypeKind::Optional: return is_nullable_pointer(id) ? "ptr" : "{ i1, " + type(t.m_inner) + " }";
             case hir::TypeKind::Function: return t.m_const ? "ptr" : "{ ptr, ptr }";   // a C function pointer; else the code's address, then the environment's
             case hir::TypeKind::Frame: return frame_type(id);
+            case hir::TypeKind::Array: return "[" + std::to_string(t.m_length) + " x " + type(t.m_inner) + "]";
             case hir::TypeKind::Tuple: {
                 // a literal struct, so equal tuples are equal LLVM types in every module; the elements in layout order
                 std::string body = "{ ";
@@ -295,6 +675,7 @@ private:
                 for (const TypeId element : t.m_params) largest = std::max(largest, abi_align(element));
                 return largest;
             }
+            case hir::TypeKind::Array: return abi_align(t.m_inner);
             case hir::TypeKind::Named: {
                 size_t largest = 1;
                 if (const hir::EnumInfo* en = m_module.find_enum(t)) {
@@ -549,7 +930,7 @@ private:
         const hir::Type& t = m_module.m_types.get(id);
         if (t.m_kind == hir::TypeKind::Optional) return !is_nullable_pointer(id);
         if (t.m_kind == hir::TypeKind::Function) return !t.m_const;   // a C function pointer is one address
-        if (t.m_kind == hir::TypeKind::Tuple || t.m_kind == hir::TypeKind::Frame) return true;
+        if (t.m_kind == hir::TypeKind::Tuple || t.m_kind == hir::TypeKind::Frame || t.m_kind == hir::TypeKind::Array) return true;
         if (t.m_kind != hir::TypeKind::Named) return false;
         const hir::EnumInfo* en = m_module.find_enum(t);
         return en == nullptr || !en->is_plain();
@@ -586,7 +967,11 @@ private:
 
     std::string temp() { return "%t" + std::to_string(m_next_temp++); }
 
-    void line(const std::string& text) { m_body += "  " + text + "\n"; }
+    void line(const std::string& text) {
+        m_body += "  " + text;
+        if (!m_dbg_loc.empty()) m_body += ", !dbg " + m_dbg_loc;
+        m_body += '\n';
+    }
 
     void start_label(const std::string& name) {
         m_body += name + ":\n";
@@ -607,8 +992,10 @@ private:
         for (size_t i = 0; i < fn.m_locals.size(); ++i) {
             const mir::Local& local = fn.m_locals[i];
             const hir::Type& shape = m_module.m_types.get(local.m_type);
+            // with debug info a named local keeps a slot, so a debugger can show it wherever the program stops
             if (is_void(local.m_type) || local.m_capture >= 0 || static_cast<mir::LocalId>(i) == fn.m_ctor_self || static_cast<mir::LocalId>(i) == fn.m_cx ||
-                (shape.m_kind == hir::TypeKind::Named && is_pinned(local.m_type))) {
+                (shape.m_kind == hir::TypeKind::Named && is_pinned(local.m_type)) || shape.m_kind == hir::TypeKind::Array ||
+                (m_options.m_debug_info && local.m_name != INVALID_SYMBOL_ID)) {
                 m_promoted[i] = false;
             }
         }
@@ -817,25 +1204,62 @@ private:
             }
             std::string initial = "zeroinitializer";
             if (info.m_has_value) {
-                mir::Operand operand;
-                operand.m_type = info.m_value_type;
-                operand.m_int = info.m_int;
-                operand.m_high = info.m_high;
-                operand.m_float = info.m_float;
-                operand.m_text = info.m_text;
-                switch (info.m_value_kind) {
-                    case hir::ExprKind::IntLit: operand.m_kind = mir::OperandKind::Int; break;
-                    case hir::ExprKind::FloatLit: operand.m_kind = mir::OperandKind::Float; break;
-                    case hir::ExprKind::BoolLit: operand.m_kind = mir::OperandKind::Bool; break;
-                    case hir::ExprKind::StrLit: operand.m_kind = mir::OperandKind::Str; break;
-                    default: operand.m_kind = mir::OperandKind::Null; break;
-                }
-                initial = value(operand);
+                initial = literal_constant(info.m_value_kind, info.m_value_type, info.m_int, info.m_high, info.m_float, info.m_text);
+            } else if (info.m_table != nullptr) {
+                initial = table_constant(*info.m_table);
             }
             // A `const` computed before `main` is written once by `__init_globals`, so it cannot be an LLVM constant.
             out += "@" + quoted(qualified(info.m_decl, info.m_name)) + " = " + (info.m_constant && !info.m_runtime_init ? "constant " : "global ") + spelled + " " + initial + "\n";
         }
         return out;
+    }
+
+    /// A literal as an LLVM constant.
+    std::string literal_constant(hir::ExprKind kind, TypeId type, int64_t number, uint64_t high, double real, const std::string& text) {
+        mir::Operand operand;
+        operand.m_type = type;
+        operand.m_int = number;
+        operand.m_high = high;
+        operand.m_float = real;
+        operand.m_text = text;
+        switch (kind) {
+            case hir::ExprKind::IntLit: operand.m_kind = mir::OperandKind::Int; break;
+            case hir::ExprKind::FloatLit: operand.m_kind = mir::OperandKind::Float; break;
+            case hir::ExprKind::BoolLit: operand.m_kind = mir::OperandKind::Bool; break;
+            case hir::ExprKind::StrLit: operand.m_kind = mir::OperandKind::Str; break;
+            default: operand.m_kind = mir::OperandKind::Null; break;
+        }
+        return value(operand);
+    }
+
+    /// The constant of a table (HIR checked it: literals, negated numbers, arrays and tuples of them).
+    std::string table_constant(const hir::Expr& e) {
+        switch (e.m_kind) {
+            case hir::ExprKind::Unary: {
+                const hir::Expr& inner = *e.m_operands[0];
+                if (inner.m_kind == hir::ExprKind::FloatLit) return literal_constant(inner.m_kind, inner.m_type, 0, 0, -inner.m_float, {});
+                const Wide128 negated = -Wide128::words(inner.m_high, static_cast<uint64_t>(inner.m_int));   // through unsigned: the smallest wraps to itself
+                return literal_constant(inner.m_kind, inner.m_type, static_cast<int64_t>(negated.m_low), negated.m_high, 0.0, {});
+            }
+            case hir::ExprKind::StructLit: {
+                const hir::Type& t = m_module.m_types.get(e.m_type);
+                if (t.m_kind == hir::TypeKind::Array) {
+                    if (e.m_operands.empty()) return "zeroinitializer";
+                    const std::string element = type(t.m_inner);
+                    std::string out = "[";
+                    for (size_t i = 0; i < e.m_operands.size(); ++i) out += (i == 0 ? "" : ", ") + element + " " + table_constant(*e.m_operands[i]);
+                    return out + "]";
+                }
+                // a tuple: its elements in their slots
+                std::string out = "{ ";
+                const std::vector<size_t> order = tuple_order(e.m_type);
+                for (size_t slot = 0; slot < order.size(); ++slot) {
+                    out += (slot == 0 ? "" : ", ") + type(t.m_params[order[slot]]) + " " + table_constant(*e.m_operands[order[slot]]);
+                }
+                return out + " }";
+            }
+            default: return literal_constant(e.m_kind, e.m_type, e.m_int, e.m_high, e.m_float, e.m_text);
+        }
     }
 
     /// The address of a place: its local's slot, followed through the place's projections.
@@ -864,6 +1288,21 @@ private:
                     }
                     const std::string element = temp();
                     line(element + " = getelementptr " + type(projection.m_type) + ", ptr " + base + ", " + type(index_type) + " " + index);
+                    current = element;
+                    break;
+                }
+                case mir::ProjectionKind::Element: {
+                    const TypeId index_type = m_fn->m_locals[projection.m_local].m_type;
+                    std::string index;
+                    if (promoted(projection.m_local)) {
+                        index = read_local(projection.m_local, m_block);
+                    } else {
+                        index = temp();
+                        line(index + " = load " + type(index_type) + ", ptr " + local_slot(projection.m_local));
+                    }
+                    if (projection.m_checked) check_index(index, type(index_type), projection.m_index, projection.m_span);
+                    const std::string element = temp();
+                    line(element + " = getelementptr inbounds " + type(current_type) + ", ptr " + current + ", i64 0, " + type(index_type) + " " + index);
                     current = element;
                     break;
                 }
@@ -997,6 +1436,25 @@ private:
     /// `Point { x, y }`: an undefined struct with each field inserted in declaration order.
     Value aggregate(const mir::Rvalue& rv) {
         const std::string struct_type = type(rv.m_type);
+        if (m_module.m_types.get(rv.m_type).m_kind == hir::TypeKind::Array) {
+            if (rv.m_operands.empty()) return {"zeroinitializer"};   // `{}`: every element zero
+            // every element a constant (a table of numbers): one constant, not a chain of insertvalue
+            std::vector<std::string> values;
+            for (const mir::Operand& operand : rv.m_operands) values.push_back(value(operand));
+            const std::string element = type(m_module.m_types.get(rv.m_type).m_inner);
+            if (std::ranges::none_of(values, [](const std::string& v) { return v.starts_with('%'); })) {
+                std::string constant = "[";
+                for (size_t i = 0; i < values.size(); ++i) constant += (i == 0 ? "" : ", ") + element + " " + values[i];
+                return {constant + "]"};
+            }
+            std::string current = "undef";
+            for (size_t i = 0; i < values.size(); ++i) {
+                const std::string next = temp();
+                line(next + " = insertvalue " + struct_type + " " + current + ", " + element + " " + values[i] + ", " + std::to_string(i));
+                current = next;
+            }
+            return {current};
+        }
         std::string current = "undef";
         for (size_t i = 0; i < rv.m_operands.size(); ++i) {
             const std::string v = value(rv.m_operands[i]);
@@ -1484,12 +1942,22 @@ private:
     // ---- statements, terminators, functions -----------------------------------------------------
 
     void statement(const mir::Statement& s) {
+        set_location(s.m_span);
         if (s.m_kind == mir::StatementKind::Eval) {
             (void)rvalue(s.m_value);
             return;
         }
         if (s.m_value.m_kind == mir::RvalueKind::Call && is_pinned_ctor(s.m_value.m_callee, s.m_value.m_type)) {
             (void)call(s.m_value, address(s.m_place));   // built in its place
+            return;
+        }
+        // An array copied from another place: memcpy, so a large one does not become a load and a store of every element
+        if (s.m_value.m_kind == mir::RvalueKind::Use && s.m_value.m_operands.size() == 1 && s.m_value.m_operands[0].m_kind == mir::OperandKind::Read &&
+            m_module.m_types.get(s.m_place.type()).m_kind == hir::TypeKind::Array && abi_size(s.m_place.type()) > 16) {
+            const std::string from = address(s.m_value.m_operands[0].m_place);
+            const std::string to = address(s.m_place);
+            m_externs.emplace("llvm.memcpy.p0.p0.i64", "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)");
+            line("call void @llvm.memcpy.p0.p0.i64(ptr " + to + ", ptr " + from + ", i64 " + std::to_string(abi_size(s.m_place.type())) + ", i1 false)");
             return;
         }
         // Compute the value first, then the destination's address: both only read, and this keeps loads before the store.
@@ -1538,6 +2006,7 @@ private:
     }
 
     void terminator(const mir::Terminator& t) {
+        set_location(t.m_span);
         switch (t.m_kind) {
             case mir::TerminatorKind::Goto: line("br label %" + block_label(t.m_target)); break;
             case mir::TerminatorKind::Branch: {
@@ -1593,6 +2062,7 @@ private:
             m_frame_builders += builder;
         }
 
+        begin_debug(fn, fn.m_async ? fn.m_name + "#poll" : fn.m_name);
         prepare_ssa(fn);
         for (size_t b = 0; b < fn.m_blocks.size(); ++b) {
             m_block = static_cast<mir::BlockId>(b);
@@ -1609,6 +2079,7 @@ private:
         const std::string blocks = place_phis(std::move(m_body));
 
         // The entry block comes last: it holds what the blocks turned out to need (closure environments).
+        m_dbg_loc = m_dbg_start;
         m_body = "entry:\n";
         for (size_t i = 0; i < fn.m_locals.size(); ++i) {
             if (is_void(fn.m_locals[i].m_type)) continue;
@@ -1637,8 +2108,12 @@ private:
                 line("store " + type(fn.m_locals[i].m_type) + " %p" + std::to_string(i) + ", ptr " + local_slot(static_cast<mir::LocalId>(i)));
             }
         }
+        m_body += declare_locals(fn);
         line("br label %" + block_label(0));
         m_body += blocks;
+        const std::string subprogram = m_dbg_scope;
+        m_dbg_scope.clear();
+        m_dbg_loc.clear();
 
         const char* linkage = fn.m_is_lambda || fn.m_is_private_copy ? "internal " : fn.m_is_instance ? "linkonce_odr " : "";
         // An instantiation (`String<Global>::append`) is emitted by every module that uses it, and the linker keeps one copy. ELF does that for
@@ -1650,7 +2125,7 @@ private:
         // A forwarding function (`fn f(a: i32) = g(a, 1);`) is always inlined, at -O0 too: its callers call the target.
         const bool forward = fn.m_decl != nullptr && fn.m_decl->m_is_forward && !is_entry(fn);
         out += std::string("define ") + linkage + ret + " " + symbol + "(" + params + ")" + (forward ? " alwaysinline" : "") + (in_comdat ? " comdat" : "") +
-               " {\n" + m_body + "}\n\n";
+               (subprogram.empty() ? "" : " !dbg " + subprogram) + " {\n" + m_body + "}\n\n";
         if (is_entry(fn)) out += entry_wrapper(fn, symbol);
         return out;
     }

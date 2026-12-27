@@ -24,6 +24,7 @@ module;
 
 #include <cstddef>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -49,8 +50,8 @@ InitState join(InitState a, const InitState& b) {
 
 class CtorInit {
 public:
-    CtorInit(DiagnosticEngine& diag, const FunctionDeclNode* fn, const ClassDeclNode* owner)
-        : m_diag(diag), m_fn(fn), m_owner(owner), m_self(fn->m_ctor_self) {}
+    CtorInit(DiagnosticEngine& diag, const FunctionDeclNode* fn, const ClassDeclNode* owner, const std::unordered_set<const StmtNode*>& endless_loops)
+        : m_diag(diag), m_fn(fn), m_owner(owner), m_self(fn->m_ctor_self), m_endless_loops(endless_loops) {}
 
     void run() {
         InitState state;
@@ -66,6 +67,7 @@ private:
     const FunctionDeclNode* m_fn;
     const ClassDeclNode* m_owner;
     SymbolID m_self;
+    const std::unordered_set<const StmtNode*>& m_endless_loops;   ///< `while (true)` without a `break`: what follows never runs
 
     [[nodiscard]] int field_index(const SymbolID name) const {
         for (size_t i = 0; i < m_owner->m_fields.size(); ++i) {
@@ -233,12 +235,14 @@ private:
             expression(loop->m_condition, state);
             InitState body = state;   // what the body assigns does not count after the loop (it may run zero times)
             statement(loop->m_body, body);
+            if (m_endless_loops.contains(loop)) state.m_dead = true;   // left only by `return`, which checked the fields itself
         } else if (const auto* loop = fast_cast<const ForStmt*>(stmt)) {
             statement(loop->m_init, state);
             expression(loop->m_condition, state);
             InitState body = state;
             statement(loop->m_body, body);
             if (!body.m_dead) expression(loop->m_step, body);
+            if (m_endless_loops.contains(loop)) state.m_dead = true;
         } else if (const auto* match = fast_cast<const MatchStmt*>(stmt)) {
             expression(match->m_subject, state);
             InitState merged;
@@ -268,7 +272,7 @@ private:
 
 void TypeCheckerPass2::check_constructor_init(const FunctionDeclNode* fn, const ClassDeclNode* owner) {
     if (owner == nullptr || !fn->m_is_ctor) return;
-    CtorInit(m_diag, fn, owner).run();
+    CtorInit(m_diag, fn, owner, m_endless_loops).run();
 }
 
 } // namespace fool

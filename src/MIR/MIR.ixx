@@ -50,7 +50,8 @@ enum class ProjectionKind : uint8_t {
     Field,   ///< `place.name`: m_index in declaration order; the place holds a class value
     Index,   ///< `place[local]`: the place holds a pointer; the result is the element m_local steps away
     Payload, ///< `place.Variant.slot`: the place holds an enum value; m_variant and m_index (the slot) pick one payload value of that variant
-    Unwrap   ///< the value inside the optional the place holds (`T?` -> `T`, where it is stored); the checker proved it is there
+    Unwrap,  ///< the value inside the optional the place holds (`T?` -> `T`, where it is stored); the checker proved it is there
+    Element  ///< `place[local]` of an array the place holds: element m_local, checked against the length (m_index) unless m_checked is false
 };
 
 struct Projection {
@@ -60,7 +61,9 @@ struct Projection {
     size_t m_index{0};                       ///< Field: the field; Payload: the slot in the variant's payload
     size_t m_variant{0};                     ///< Payload
     SymbolID m_name{INVALID_SYMBOL_ID};      ///< Field
-    LocalId m_local{NO_LOCAL};               ///< Index: a local holding the index
+    LocalId m_local{NO_LOCAL};               ///< Index, Element: a local holding the index
+    bool m_checked{true};                    ///< Element: the index is compared with the length first (false: proven in range)
+    SourceSpan m_span;                       ///< Element: where the index is written, for the message when it is out of range
 };
 
 /// Somewhere a value can be read from or written to: a local or a global, and a chain of projections.

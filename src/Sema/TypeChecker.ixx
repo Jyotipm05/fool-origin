@@ -49,7 +49,7 @@ export namespace fool {
  * inferred (generics, calls into other modules, ...); checks that need it are skipped, never guessed.
  */
 struct StaticType {
-    enum class Kind : uint8_t { Unknown, Int, Float, Bool, Void, Pointer, Reference, Named, Optional, Null, Function, Tuple, Future };
+    enum class Kind : uint8_t { Unknown, Int, Float, Bool, Void, Pointer, Reference, Named, Optional, Null, Function, Tuple, Future, Array };
 
     // 1. Member variables
     Kind m_kind{Kind::Unknown};
@@ -63,6 +63,7 @@ struct StaticType {
     bool m_const{false};                    ///< Pointer/Reference: the pointee is read-only; Function: a C function pointer (`@extern("C") fn`)
     std::shared_ptr<StaticType> m_pointee;  ///< Pointer/Reference target, the wrapped type of an Optional, the result of a Function (Void when none), the output of a Future (m_name: its async fn)
     std::vector<StaticType> m_params;       ///< Parameter types of a Function, the elements of a Tuple (m_const: `@c(...)`; m_literal: written `(a, b)` here)
+    uint64_t m_length{0};                   ///< Array: N of `[T; N]` (the element is m_pointee); 0 when not known
 
     // 2. Member functions
     [[nodiscard]] bool known() const { return m_kind != Kind::Unknown; }
@@ -178,6 +179,7 @@ class TypeCheckerPass2 {
     std::deque<UnaryExpr> m_operator_references;                      ///< `&b` of an argument whose parameter is a reference
     std::unordered_map<const ExprNode*, const CallExpr*> m_operator_call_of;   ///< operator expression -> the call it means
     std::unordered_set<const CallExpr*> m_mutable_deduced_calls;      ///< calls of a `this &auto self` method on an object that can be modified
+    std::unordered_set<const StmtNode*> m_endless_loops;              ///< `while (true)` / `for (;;)` loops with no `break` of their own: they never end normally
 
 public:
     // 2. Constructors in the MIDDLE
@@ -328,6 +330,12 @@ private:
     /// Checks an expression where one that never returns may stand: a statement of its own, or the value of a match arm.
     void check_final_expression(const ExprNode* expr);
     [[nodiscard]] bool stmt_always_exits(const StmtNode* stmt) const;   ///< returns, breaks, continues or calls a `-> !` function
+    /// Records a `while` / `for` loop that can only be left by `return` (or a `-> !` call): its condition is missing or a constant
+    /// `true`, and no `break` of its own is in its body. Called where the loop is checked, while the names of its condition are in scope.
+    void note_endless_loop(const StmtNode* loop, const ExprNode* condition, const BlockStmt* body);
+    /// Could `expr` be a compile-time constant? Literals, constants and operators on them; a variable or a call says no. A cheap
+    /// test before the evaluator, whose table of the constants in scope is a copy of every constant of the program.
+    [[nodiscard]] bool may_be_constant(const ExprNode* expr);
 
     // Optional types: flow narrowing (TypeCheckerOptional.cpp)
     /// Names that are known to hold a value when `condition` evaluated to `when_true`.

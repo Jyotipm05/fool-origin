@@ -62,6 +62,10 @@ struct Options {
     bool m_emit_llvm{false};               ///< --emit-llvm: print the LLVM IR
     bool m_build{false};                   ///< --build: write the IR, let clang produce the executable
     bool m_release{false};                 ///< --release: -O1; else debug: -O0 (either way one clang run per module, in parallel)
+    int m_debug_info{-1};                  ///< -g / --debug-info: 1; --no-debug-info: 0; -1: a debug build has it, a release build not
+
+    /// Whether the IR carries debug info: a build's follows its mode unless a flag says otherwise; printed IR only with -g.
+    [[nodiscard]] bool wants_debug_info(bool building) const { return m_debug_info > 0 || (building && m_debug_info < 0 && !m_release); }
     bool m_system_linker{false};           ///< --system-linker: link with the platform's default linker instead of lld
     bool m_lto{false};                     ///< --lto: --release with ThinLTO (inlining across modules at link time; needs lld)
     bool m_keep_ll{false};                 ///< --keep-ll: keep `<output>.ll` after a build

@@ -165,6 +165,15 @@ TypeId Lowerer::lower_type(const TypeNode* node) {
             for (const TypeNode* element : node->m_param_types) type.m_params.push_back(lower_type(element));
             return intern(std::move(type));
         }
+        case TypeNodeKind::Array: {
+            if (node->m_array_length == 0) fail("the length of the array type '" + type_to_string(node) + "' is not a known constant", node->m_span);
+            Type type;
+            type.m_kind = TypeKind::Array;
+            type.m_inner = lower_type(node->m_inner);
+            type.m_length = node->m_array_length;
+            if (ty(type.m_inner).m_kind == TypeKind::Void || ty(type.m_inner).m_kind == TypeKind::Never) fail("an array of '" + m_module.m_types.text(type.m_inner) + "' holds nothing", node->m_span);
+            return intern(std::move(type));
+        }
         case TypeNodeKind::TypeOf: return lower_type_of(node);
         case TypeNodeKind::Intrinsic: return lower_type_function(node);
         case TypeNodeKind::Path: break;

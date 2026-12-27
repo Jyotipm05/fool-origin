@@ -1,0 +1,68 @@
+/* A loop that has a `break` of its own, or whose condition is not a constant `true`, can end: a function or lambda that
+   gives a value still needs a `return` after it. */
+
+constx NEVER: bool = false;
+
+fn breaks(v: i32) -> i32 {   // expect-error: function 'breaks' does not return a value on all paths
+    while (true) {
+        if (v > 3) { return v; }
+        break;
+    }
+}
+
+fn nested_break(v: i32) -> i32 {   // expect-error: function 'nested_break' does not return a value on all paths
+    for (;;) {
+        if (v > 3) {
+            if (v > 5) { break; }   // inside an `if`: still a `break` of this loop
+        }
+        return v;
+    }
+}
+
+fn not_constant(v: i32) -> i32 {   // expect-error: function 'not_constant' does not return a value on all paths
+    var running = true;
+    while (running) {
+        if (v > 3) { return v; }
+    }
+}
+
+fn false_constant(v: i32) -> i32 {   // expect-error: function 'false_constant' does not return a value on all paths
+    while (NEVER) {
+        return v;
+    }
+}
+
+fn condition_written(v: i32) -> i32 {   // expect-error: function 'condition_written' does not return a value on all paths
+    for (var i = 0; i < 10; i = i + 1) {
+        if (i == v) { return i; }
+    }
+}
+
+fn break_in_match(v: i32) -> i32 {   // expect-error: function 'break_in_match' does not return a value on all paths
+    while (true) {
+        match v {
+            1 => { break; }
+            _ => { return v; }
+        }
+    }
+}
+
+struct Pair {
+    a: i32;
+    b: i32;
+    pub ctor make(this &out self, n: i32) {   // expect-error: the constructor ends before the field(s) 'b' of 'Pair' are initialized
+        self.a = n;
+        while (true) {
+            if (n > 0) { break; }
+        }
+    }
+}
+
+fn main() -> i32 {
+    const f = (a: i32) -> i32 {   // expect-error: lambda does not return a value on all paths
+        while (true) {
+            if (a > 1) { break; }
+        }
+    };
+    return f(1);
+}

@@ -2232,7 +2232,8 @@ VarDeclNode* Parser::parse_var_decl() {
     var->m_name = name.m_symbol_id;
     if (match(TokenKind::Colon)) var->m_type = parse_type();
     if (match(TokenKind::Equal)) {
-        if (var->m_type != nullptr && check(TokenKind::OpenBrace) && m_current_module != nullptr) {
+        // (an array's braces are its elements, never a macro: `var a: [u8; 4] = { 1, 2, 3, 4 };`)
+        if (var->m_type != nullptr && var->m_type->m_kind != TypeNodeKind::Array && check(TokenKind::OpenBrace) && m_current_module != nullptr) {
             // `var x: Type = { ... };` is written by a macro (`macro m(init: nested) -> expr for Type`); the expansion replaces the braces
             // before the file is parsed for good, so here they are skipped like a macro call
             const size_t begin = m_cursor;

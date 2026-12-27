@@ -47,7 +47,7 @@ using LocalId = uint32_t;
 inline constexpr TypeId NO_TYPE = static_cast<TypeId>(-1);
 inline constexpr LocalId NO_LOCAL = static_cast<LocalId>(-1);
 
-enum class TypeKind : uint8_t { Void, Never, Bool, Int, Float, Pointer, Reference, Named, Optional, Function, Tuple, Frame };
+enum class TypeKind : uint8_t { Void, Never, Bool, Int, Float, Pointer, Reference, Named, Optional, Function, Tuple, Frame, Array };
 
 /// One structural type. Types are interned in a TypeTable, so equal types have equal ids.
 struct Type {
@@ -61,13 +61,14 @@ struct Type {
     TypeId m_inner{NO_TYPE};             ///< pointee, referent, wrapped type, the result of a Function, the output of a Frame (Void: none)
     // Frame: the state machine of the async fn m_name (its HIR function name, an instance's spelling included): a future of m_inner
     std::vector<TypeId> m_params;        ///< Function parameters, Tuple elements (in written order)
+    uint64_t m_length{0};                ///< Array: N of `[T; N]` (the element type is m_inner)
 
     // 2. Member functions
     [[nodiscard]] bool operator==(const Type&) const = default;
     [[nodiscard]] size_t hash() const {
         size_t h = static_cast<size_t>(m_kind) * 0x9E3779B97F4A7C15ull;
         const auto mix = [&h](size_t v) { h = (h ^ v) * 0x100000001B3ull; };
-        mix(m_bits); mix(m_signed); mix(m_const); mix(m_name); mix(m_module); mix(m_inner);
+        mix(m_bits); mix(m_signed); mix(m_const); mix(m_name); mix(m_module); mix(m_inner); mix(static_cast<size_t>(m_length));
         for (const TypeId param : m_params) mix(param);
         return h;
     }
@@ -221,7 +222,8 @@ struct ClassInfo {
 
 /// A module-level `var`, `const` or `constx` that some lowered code reads or writes. The backend defines it with its initial value,
 /// which HIR keeps when it is a literal (a number, a bool, a string, `null`, or a negated number) or folds to one. Any other initial
-/// value is computed at run time, before `main`, by the module's `__init_globals` function (m_runtime_init).
+/// value is computed at run time, before `main`, by the module's `__init_globals` function (m_runtime_init), except a table:
+/// an array or tuple of literals, which is program data (m_table).
 struct GlobalInfo {
     // 1. Member variables
     SymbolID m_name{INVALID_SYMBOL_ID};          ///< the key HIR expressions use: `LIMIT`, or `ns::LIMIT` inside a namespace
@@ -236,6 +238,7 @@ struct GlobalInfo {
     double m_float{0.0};
     std::string m_text;
     bool m_runtime_init{false};                  ///< the initial value is computed before `main` (stored zeros until then)
+    std::shared_ptr<const Expr> m_table;         ///< an array or tuple of literals (nested ones too): written as program data, like a string
     std::string m_problem;                       ///< why the global cannot be defined (empty when it can)
 };
 

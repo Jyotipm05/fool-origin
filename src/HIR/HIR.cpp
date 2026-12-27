@@ -352,6 +352,7 @@ std::string TypeTable::text(TypeId id) const {
         case TypeKind::Tuple:
             return std::string(type.m_const ? "@c(" : "(") + join(type.m_params, ", ", [this](TypeId element) { return text(element); }) +
                    (type.m_params.size() == 1 ? ",)" : ")");
+        case TypeKind::Array: return "[" + text(type.m_inner) + "; " + std::to_string(type.m_length) + "]";
         case TypeKind::Frame: {
             // with its module: generic instances are named by this text, and two modules may each have an async fn `run`
             const std::string module = type.m_module != INVALID_SYMBOL_ID ? name_of(type.m_module) + "::" : std::string();

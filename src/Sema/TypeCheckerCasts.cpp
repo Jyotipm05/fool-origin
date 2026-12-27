@@ -83,6 +83,9 @@ bool same_type(const StaticType& a, const StaticType& b) {
         case StaticType::Kind::Optional:
             return a.m_pointee && b.m_pointee && same_type(*a.m_pointee, *b.m_pointee);
         case StaticType::Kind::Future: return a.m_name == b.m_name;   // the frame of one async fn
+        case StaticType::Kind::Array:
+            if (a.m_length != 0 && b.m_length != 0 && a.m_length != b.m_length) return false;
+            return !a.m_pointee || !b.m_pointee || !a.m_pointee->known() || !b.m_pointee->known() || same_type(*a.m_pointee, *b.m_pointee);
         case StaticType::Kind::Tuple: {
             if (a.m_params.size() != b.m_params.size() || a.m_const != b.m_const) return false;
             for (const auto& [element_a, element_b] : std::views::zip(a.m_params, b.m_params)) {
@@ -143,6 +146,13 @@ StaticType TypeCheckerPass2::static_type_of(const TypeNode* node) const {
         }
         // @if_type<(cond), A, B>: the condition is a constant only known for certain after instantiation
         return {};
+    }
+    if (node->m_kind == TypeNodeKind::Array) {
+        StaticType array;
+        array.m_kind = StaticType::Kind::Array;
+        array.m_length = node->m_array_length;
+        array.m_pointee = std::make_shared<StaticType>(static_type_of(node->m_inner));
+        return array;
     }
     if (node->m_kind == TypeNodeKind::Tuple) {
         StaticType tuple;
@@ -345,6 +355,13 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
             default: return {};
         }
     }
+    if (const auto* index = fast_cast<const IndexExpr*>(expr)) {
+        // `a[i]` of an array (also through a reference to one): the element
+        StaticType base = infer_type(index->m_base);
+        while (base.m_kind == Kind::Reference && base.m_pointee) base = StaticType(*base.m_pointee);
+        if (base.m_kind == Kind::Array && base.m_pointee) return *base.m_pointee;
+        return {};
+    }
     if (const auto* member = fast_cast<const MemberExpr*>(expr)) {
         StaticType base = infer_type(member->m_object);
         while (base.is_view() && base.m_pointee) base = StaticType(*base.m_pointee);
@@ -517,6 +534,8 @@ std::string TypeCheckerPass2::describe(const StaticType& type) const {
         }
         case StaticType::Kind::Future:
             return "future of '" + std::string(text_of(type.m_name)) + "'" + (type.m_pointee && type.m_pointee->known() ? " (gives " + describe(*type.m_pointee) + ")" : "");
+        case StaticType::Kind::Array:
+            return "[" + (type.m_pointee ? describe(*type.m_pointee) : std::string("?")) + "; " + (type.m_length != 0 ? std::to_string(type.m_length) : std::string("?")) + "]";
         case StaticType::Kind::Tuple: {
             std::string text = type.m_const ? "@c(" : "(";
             text += join(type.m_params, ", ", [this](const StaticType& element) { return describe(element); });
@@ -571,6 +590,11 @@ std::string TypeCheckerPass2::conversion_error(const StaticType& to, const Stati
             return base;
         }
         return conversion_error(*to.m_pointee, from).empty() ? std::string{} : base;
+    }
+    if (to.m_kind == Kind::Array || from.m_kind == Kind::Array) {
+        // an array converts only to the same array type: no length or element changes, no decay to a pointer (`&a[0]`, `a.asSpan()`)
+        if (to.m_kind == Kind::Void) return {};
+        return to.m_kind == from.m_kind && same_type(to, from) ? std::string{} : base;
     }
     if (to.m_kind == Kind::Tuple || from.m_kind == Kind::Tuple) {
         // A tuple converts to the same tuple type. A tuple written here (`(1, 2.5)`) is built in place, so it becomes any tuple of
@@ -719,6 +743,28 @@ void TypeCheckerPass2::check_assignable(const StaticType& to, const ExprNode* va
     }
     if (!to.is_view()) check_pinned_move(value, what);
     if (!to.known()) return;
+    if (to.m_kind == StaticType::Kind::Array) {
+        const auto* braces = fast_cast<const StructLiteralExpr*>(value);
+        const auto* list = fast_cast<const IntrinsicCallExpr*>(value);
+        if (list != nullptr && (list->m_type != nullptr || text_of(list->m_name) != "{}")) list = nullptr;
+        if ((braces != nullptr && braces->m_type == nullptr) || list != nullptr) {
+            // `{ 1, 2, 3 }` fills the array in order, every element given; `{}` is all zeros
+            if (braces != nullptr && !braces->m_fields.empty()) {
+                m_diag.error(value->m_span, "an array is filled with values in braces ('{ 1, 2, 3 }'), not named fields, in " + std::string(what));
+                return;
+            }
+            const std::vector<ExprNode*>& values = braces != nullptr ? braces->m_values : list->m_args;
+            if (!values.empty() && to.m_length != 0 && values.size() != to.m_length) {
+                m_diag.error(value->m_span, "'" + describe(to) + "' holds " + std::to_string(to.m_length) + " values, and the braces give " +
+                                                std::to_string(values.size()) + " in " + std::string(what) + " (write all of them, or '{}' for zeros)");
+                return;
+            }
+            if (to.m_pointee) {
+                for (const ExprNode* element : values) check_assignable(*to.m_pointee, element, what);
+            }
+            return;
+        }
+    }
     if (is_pattern_type(to)) {
         check_pattern_value(to, value, what, nullptr, nullptr);   // `var p: FormatPattern = "{} of {}";`: the literal alone is checked
         return;

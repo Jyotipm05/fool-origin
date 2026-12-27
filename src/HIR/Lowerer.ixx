@@ -731,6 +731,8 @@ private:
 
     /// A number, bool, string or `null` as written, or a number with a sign: what a global's initial value may be.
     [[nodiscard]] static bool is_literal_text(const ExprNode* node);
+    /// A lowered value that is an array or tuple whose elements are literals or such arrays and tuples: program data, not code.
+    [[nodiscard]] bool is_constant_table(const Expr& value) const;
 
     /// Stores a compile-time value as the initial value of a global of the given type; false when the two do not fit together.
     [[nodiscard]] bool set_evaluated_value(GlobalInfo& info, const ConstValue& value, TypeId type);
@@ -792,6 +794,10 @@ private:
     [[nodiscard]] ExprPtr lower_member(const MemberExpr* member);
 
     [[nodiscard]] ExprPtr lower_index(const IndexExpr* index);
+    /// `a.len()`, `a.asSpan()`, `a.iter()`, `a.constIter()` of an array `a`; nullptr when the call is not one of them.
+    [[nodiscard]] ExprPtr lower_array_method(const CallExpr* call);
+    /// `{ a, b, c }` or `{}` going to an array of `type`.
+    [[nodiscard]] ExprPtr lower_array_literal(const StructLiteralExpr* literal, TypeId type);
 
     /// The function `name` of a type argument: a member of its class or of a base class of it. Null when it has none.
     [[nodiscard]] const FunctionDeclNode* bound_function(TypeId type, SymbolID name);

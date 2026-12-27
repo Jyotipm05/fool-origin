@@ -1,0 +1,50 @@
+/*
+   SHA-256 (FIPS 180-4): a 32-byte digest of any run of bytes.
+
+       var hasher = Sha256::new();
+       hasher.updateText("abc");
+       hasher.update(&bytes);                     // a Span<u8>; any number of calls, any sizes
+       const digest = hasher.finish();            // a Sha256Digest
+       IO::println(digest.toHex().asView());      // 64 lowercase hex digits
+
+       const once = Sha256::digestText("abc");    // the same in one call (`digest` takes a Span<u8>)
+
+   Whole 64-byte blocks are hashed straight from the caller's memory; only the bytes of a block that is not complete yet are kept
+   in the hasher. `finish` pads the message and gives the digest; after it the hasher holds a finished state, so call `reset`
+   before hashing another message with it. Not constant-time with respect to the length; the compression itself has no
+   data-dependent branches or table lookups.
+*/
+#import @std:core;
+
+/// The 32 bytes of a SHA-256 digest, most significant byte of the first word first (the order of the standard's hex form).
+pub struct Sha256Digest {
+    priv raw: [u8; 32];   /* the bytes in order */
+
+    pub static fn len() -> usize;                              /* 32 */
+    pub fn byte(this &const self, index: usize) -> u8;        /* byte `index` (0..31); past the end is a panic */
+    pub fn data(this &const self) -> *const u8;               /* the 32 bytes, valid as long as the digest */
+    pub fn toHex(this &const self) -> String;                 /* 64 lowercase hex digits */
+    pub fn appendHex(this &const self, out: &String);         /* ... added to the end of `out` */
+    pub fn operator==(this &const self, other: &const Sha256Digest) -> bool;
+    pub fn operator!=(this &const self, other: &const Sha256Digest) -> bool;
+}
+
+/// An incremental SHA-256 hasher: `update` any number of times, then `finish`.
+pub struct Sha256 {
+    priv state: [u32; 8];                                     /* H0..H7 */
+    priv block: [u8; 64];                                     /* the buffer of a block not complete yet */
+    priv fill: usize;                                         /* bytes in `block` */
+    priv total: u64;                                          /* bytes of the message so far */
+
+    pub static fn new() -> Sha256;
+    pub static fn default() -> Sha256;                        /* the same: `Default` */
+    pub fn reset(this &self);                                 /* back to the start, for another message */
+    pub fn update(this &self, data: &const Span<u8>);
+    pub fn updateText(this &self, text: StringView);          /* the UTF-8 code units of the text */
+    pub fn updateRaw(this &self, bytes: *const u8, length: usize);
+    pub fn finish(this &self) -> Sha256Digest;
+
+    pub static fn digest(data: &const Span<u8>) -> Sha256Digest;   /* one message in one call */
+    pub static fn digestText(text: StringView) -> Sha256Digest;
+    pub static fn hexText(text: StringView) -> String;              /* `digestText(text).toHex()` */
+}

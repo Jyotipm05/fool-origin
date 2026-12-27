@@ -113,6 +113,9 @@ struct DropPass::Impl {
             result = kind_of(shape.m_inner);   // `Token?` is dropped with its flag: the value only when there is one
         } else if (shape.m_kind == TypeKind::Frame) {
             result = DropKind::Needs;   // a frame is moved, never copied (it may point into itself once polled); dropping it runs nothing yet
+        } else if (shape.m_kind == TypeKind::Array) {
+            // an array of plain values needs nothing; dropping elements one by one is not built yet
+            if (kind_of(shape.m_inner) != DropKind::None) result = DropKind::Unsupported;
         } else if (shape.m_kind == TypeKind::Tuple) {
             for (const TypeId element : shape.m_params) {   // a tuple needs what any of its elements needs
                 const DropKind inner = kind_of(element);
