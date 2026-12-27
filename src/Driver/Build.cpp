@@ -14,6 +14,7 @@ module;
 #include <functional>
 #include <atomic>
 #include <bit>
+#include <charconv>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -251,6 +252,45 @@ void share_instances(std::vector<ModuleIR>& modules) {
         }
         module.m_result.m_ir = std::move(out);
     }
+}
+
+/// Moves every module's `@llvm.global_ctors` entry into one array, in the last module that has one, declaring the other modules'
+/// initializers there. Priorities order initializers across object files on ELF, but Mach-O only honours them within one object
+/// and otherwise follows the link order, which says nothing about imports once modules are spread over chunks.
+void gather_initializers(std::vector<ModuleIR>& modules) {
+    // `@llvm.global_ctors = appending global [N x { i32, ptr, ptr }] [<entries>]`, N read from the text. Codegen writes one entry,
+    // for the module's `__init_globals`, which is the function declared in the host; another function in an entry would need its
+    // own declaration there.
+    constexpr std::string_view head = "\n@llvm.global_ctors = appending global [";
+    size_t host = modules.size();
+    size_t count = 0;
+    std::string entries;
+    std::string declares;
+    std::string host_declare;   // of the previous host: needed once a later module takes its place
+    for (size_t i = 0; i < modules.size(); ++i) {
+        std::string& ir = modules[i].m_result.m_ir;
+        const size_t at = ir.rfind(head);
+        if (at == std::string::npos) continue;
+        const size_t line_end = std::min(ir.find('\n', at + 1), ir.size());
+        const size_t count_at = at + head.size();
+        const size_t list_at = ir.find("] [", count_at);
+        const size_t list_end = ir.rfind(']', line_end);
+        size_t entry_count = 0;
+        if (list_at >= line_end || list_end <= list_at + 3 ||
+            std::from_chars(ir.data() + count_at, ir.data() + list_at, entry_count).ec != std::errc{} || entry_count == 0) {
+            continue;   // not an array this function knows: left where it is
+        }
+        if (count != 0) entries += ", ";
+        entries.append(ir, list_at + 3, list_end - list_at - 3);
+        ir.erase(at, line_end - at);
+        declares += host_declare;
+        host_declare = "declare void @\"" + modules[i].m_result.m_init_symbol + "\"()\n";
+        host = i;
+        count += entry_count;
+    }
+    if (host == modules.size()) return;
+    modules[host].m_result.m_ir += "\n" + declares + "@llvm.global_ctors = appending global [" + std::to_string(count) +
+                                   " x { i32, ptr, ptr }] [" + entries + "]\n";
 }
 
 /// 64-bit FNV-1a, for the names of cached objects.
@@ -514,6 +554,7 @@ bool build_program(const Options& options, const fs::path& source, const std::ve
 
     std::vector<ModuleIR> shared(modules);   // each instantiation defined by one module only
     share_instances(shared);
+    gather_initializers(shared);   // one ordered list: see there
 
     fs::path output = options.m_output;
     if (output.empty()) {

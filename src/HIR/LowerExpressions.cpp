@@ -612,6 +612,12 @@ ExprPtr Lowerer::lower_unary(const UnaryExpr* unary, TypeId expected) {
         }
         case TokenKind::Ampersand: {
             ExprPtr operand = lower_expr(unary->m_operand, NO_TYPE);
+            // `&r` of a reference `r: &T` is the address of what it refers to (a `&T`, as in C++), not of the variable holding the
+            // reference: code reads the same whether a variable is `T` or `&T`, and `@reinterpret_cast<*u8>(&r)` reaches the object.
+            if (ty(operand->m_type).m_kind == TypeKind::Reference) {
+                operand->m_span = unary->m_span;
+                return operand;
+            }
             const TypeId ref_type = view(TypeKind::Reference, false, operand->m_type);
             ExprPtr out = wrap_one(ExprKind::AddrOf, ref_type, std::move(operand));
             out->m_span = unary->m_span;

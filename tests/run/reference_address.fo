@@ -1,0 +1,50 @@
+/*
+   Run test: `&r` of a reference `r: &T` is the address of the object it refers to, as for a plain `T` variable, not of the
+   variable holding the reference. A raw cast of it (`@reinterpret_cast<*i32>(&r)`, as a C call taking a buffer gets it), a typed
+   `const q: &T = &r` and an untyped `const q = &r` all reach the caller's object.
+*/
+// expect-exit: 0
+
+#import @std:core;
+
+class Pair {
+    a: i32;
+    b: i32;
+}
+
+fn fill_raw(p: &Pair) {
+    const raw = @reinterpret_cast<*i32>(&p);   // like `pipe(fds)` with `fds: &PipeFds`
+    raw[0] = 40;
+    raw[1] = 2;
+}
+
+fn fill_typed(p: &Pair) {
+    const q: &Pair = &p;
+    q.a = 30;
+    q.b = 12;
+}
+
+fn fill_untyped(p: &Pair) {
+    const q = &p;
+    q.a = 20;
+    q.b = 22;
+}
+
+fn forward(p: &Pair) { fill_raw(&p); }        // a reference passed on with `&`
+
+fn main() -> i32 {
+    var bad: i32 = 0;
+    var x = Pair { .a = 0, .b = 0 };
+    fill_raw(&x);
+    if (x.a != 40 || x.b != 2) { bad = bad + 1; }
+    var y = Pair { .a = 0, .b = 0 };
+    fill_typed(&y);
+    if (y.a + y.b != 42) { bad = bad + 2; }
+    var z = Pair { .a = 0, .b = 0 };
+    fill_untyped(&z);
+    if (z.a + z.b != 42) { bad = bad + 4; }
+    var w = Pair { .a = 0, .b = 0 };
+    forward(&w);
+    if (w.a != 40 || w.b != 2) { bad = bad + 8; }
+    return bad;
+}
