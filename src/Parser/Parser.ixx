@@ -230,6 +230,12 @@ private:
     StmtNode* parse_binding(SourceLocation start);   ///< `var (a, b) = e;` / `var { x, y } = p;`: the hidden variable; the named ones wait in m_extra_statements
     StmtNode* parse_if();
     StmtNode* parse_while();
+    /// `(var x = f(); ...)` after `if`, `while` or `match`: does the clause start with a declaration?
+    [[nodiscard]] bool at_init_clause() const;
+    /// `(var x = f(); x > 2)`: the declaration (it consumes its ';'), then the condition (or the value matched) up to the ')'.
+    bool parse_init_clause(DeclStmt*& init, ExprNode*& condition);
+    /// `{ first; second }`: the scope an init clause lives in, spanning `span`.
+    BlockStmt* scope_of(StmtNode* first, StmtNode* second, SourceSpan span);
     StmtNode* parse_for();
     /// The rest of `for (i in a..b)` / `for (i in a..=b)`, from the '..' on: written as a loop over a counter.
     StmtNode* parse_for_range(SourceLocation start, ForStmt* stmt, ExprNode* low, SymbolID name, SourceSpan name_span, bool read_only);

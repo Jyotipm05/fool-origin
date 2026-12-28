@@ -1,0 +1,110 @@
+/*
+   Run test: a declaration before the condition of `if`, `while` and `match`, as in `if (var x = f(); x > 2)`. The variable is
+   seen in every branch (`else` too) and ends with the statement. In `while` it is declared again before every test, so
+   `while (var item = next(); item != null)` reads until there is nothing left, and `continue` reads the next one.
+*/
+// expect-output: if 7 else 1 chain 35\n
+// expect-output: while 1 3 5 sum 9 skipped 2\n
+// expect-output: match area 12 other 0 count 3\n
+// expect-output: shadow 5 x 100\n
+#import @std:io;
+
+enum Shape {
+    Rect(i32, i32),
+    Empty
+}
+
+struct Queue {
+    left: i32;
+
+    fn next(this &self) -> i32?;
+}
+
+impl Queue {
+    fn next(this &self) -> i32? {
+        if (self.left == 0) {
+            return null;
+        }
+        self.left = self.left - 1;
+        return 5 - self.left * 2;   // 1, 3, 5
+    }
+}
+
+fn seven() -> i32 {
+    return 7;
+}
+
+fn make(wide: bool) -> Shape {
+    if (wide) {
+        return Shape::Rect(3, 4);
+    }
+    return Shape::Empty;
+}
+
+fn classify(n: i32) -> i32 {
+    if (const half = n / 2; half > 10) {
+        return half;
+    } else if (const third = n / 3; third > 5) {
+        return third + half;
+    } else {
+        return half;
+    }
+}
+
+fn main() {
+    var shown = 0;
+    if (var x = seven(); x > 2) {
+        shown = x;
+    }
+    var other = 0;
+    if (const y = seven() - 6; y > 2) {
+        other = 99;
+    } else {
+        other = y;   // seen in `else`
+    }
+    println("if {} else {} chain {}", shown, other, classify(40) + classify(18));
+
+    var q = Queue { .left = 3 };
+    var sum = 0;
+    print("while");
+    while (var item = q.next(); item != null) {
+        print(" {}", item);
+        sum = sum + item;
+    }
+    var r = Queue { .left = 3 };
+    var skipped = 0;
+    var kept = 0;
+    while (const item = r.next(); item) {
+        if (item != 3) {
+            skipped = skipped + 1;
+            continue;
+        }
+        kept = kept + item;
+    }
+    println(" sum {} skipped {}", sum, skipped);
+
+    var area = 0;
+    match (const s = make(true); s) {
+        Shape::Rect(w, h) => { area = w * h; }
+        Shape::Empty => { area = -1; }
+    }
+    var none = 7;
+    match (var s = make(false); s) {
+        Shape::Rect(w, h) => { none = w; }
+        Shape::Empty => { none = 0; }
+    }
+    var count = 0;
+    for (var i = 0; i < 3; i = i + 1) {
+        if (var odd = i % 2; odd == 0) {
+            count = count + 1;
+        }
+    }
+    count = count + kept / 3;
+    println("match area {} other {} count {}", area, none, count);
+
+    const x = 100;
+    if (const x = 5; x > 0) {   // a new scope: this x hides the outer one until the statement ends
+        print("shadow {}", x);
+    }
+    println(" x {}", x);
+}

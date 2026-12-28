@@ -1,0 +1,17 @@
+// An init clause in `if`, `while` and `match` declares a variable that ends with the statement.
+
+fn main() {
+    if (var a = 1; a > 0) {
+        a = 2;
+    }
+    // expect-error: a
+    a = 3;
+    while (var b = 0; b > 0) {
+        b = 1;
+    }
+    // expect-error: b
+    b = 4;
+    // expect-error: must be 'bool'
+    if (var c = 1; c) {
+    }
+}

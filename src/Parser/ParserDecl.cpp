@@ -11,6 +11,7 @@ module;
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
@@ -2324,6 +2325,36 @@ BlockStmt* Parser::parse_block() {
     return block;
 }
 
+bool Parser::at_init_clause() const {
+    if (!check(TokenKind::OpenParen)) return false;
+    const TokenKind next = peek().m_kind;
+    return next == TokenKind::KwVar || next == TokenKind::KwConst || next == TokenKind::KwConstx;
+}
+
+bool Parser::parse_init_clause(DeclStmt*& init, ExprNode*& condition) {
+    advance(); // '('
+    const SourceLocation init_start = current().m_span.m_start;
+    VarDeclNode* var = parse_var_decl();
+    if (var == nullptr) return false;
+    var->m_span = span_from(init_start);
+    init = m_arena.create<DeclStmt>(var);
+    init->m_span = var->m_span;
+    const bool saved = m_no_struct_literal;
+    m_no_struct_literal = true;
+    condition = parse_expression();
+    m_no_struct_literal = saved;
+    if (condition == nullptr) return false;
+    consume(TokenKind::CloseParen, "Expected ')' after the condition");
+    return true;
+}
+
+BlockStmt* Parser::scope_of(StmtNode* first, StmtNode* second, SourceSpan span) {
+    auto* block = m_arena.create<BlockStmt>();
+    block->m_statements = {first, second};
+    block->m_span = span;
+    return block;
+}
+
 StmtNode* Parser::parse_if() {
     const NestingScope nesting(*this);   // `else if` chains recurse here
     if (m_too_deep) return nullptr;
@@ -2331,10 +2362,16 @@ StmtNode* Parser::parse_if() {
     advance(); // 'if'
     auto* stmt = m_arena.create<IfStmt>();
 
+    // `if (var x = f(); x > 2) { ... } else { ... }` is `{ var x = f(); if (x > 2) { ... } else { ... } }`: x is seen in every branch
+    DeclStmt* init = nullptr;
     bool saved = m_no_struct_literal;
-    m_no_struct_literal = true;
-    stmt->m_condition = parse_expression();
-    m_no_struct_literal = saved;
+    if (at_init_clause()) {
+        if (!parse_init_clause(init, stmt->m_condition)) stmt->m_condition = nullptr;
+    } else {
+        m_no_struct_literal = true;
+        stmt->m_condition = parse_expression();
+        m_no_struct_literal = saved;
+    }
     if (stmt->m_condition == nullptr) {
         synchronize_statement();
         return nullptr;
@@ -2347,7 +2384,7 @@ StmtNode* Parser::parse_if() {
         stmt->m_else = check(TokenKind::KwIf) ? parse_if() : parse_block();
     }
     stmt->m_span = span_from(start);
-    return stmt;
+    return init != nullptr ? scope_of(init, stmt, stmt->m_span) : static_cast<StmtNode*>(stmt);
 }
 
 StmtNode* Parser::parse_while() {
@@ -2355,6 +2392,35 @@ StmtNode* Parser::parse_while() {
     advance(); // 'while'
     auto* stmt = m_arena.create<WhileStmt>();
 
+    if (at_init_clause()) {
+        // `while (var x = next(); x != null) { body }`: the declaration runs before every test, as
+        // `while (true) { var x = next(); if (x != null) { body } else { break; } }`; `continue` runs it again
+        DeclStmt* init = nullptr;
+        ExprNode* condition = nullptr;
+        if (!parse_init_clause(init, condition)) {
+            synchronize_statement();
+            return nullptr;
+        }
+        BlockStmt* body = parse_block();
+        if (body == nullptr) return nullptr;
+        const SourceSpan span = span_from(start);
+        auto* test = m_arena.create<IfStmt>();
+        test->m_condition = condition;
+        test->m_then = body;
+        auto* leave = m_arena.create<BlockStmt>();
+        auto* stop = m_arena.create<BreakStmt>();
+        stop->m_span = span;
+        leave->m_statements.push_back(stop);
+        leave->m_span = span;
+        test->m_else = leave;
+        test->m_span = span;
+        auto* always = m_arena.create<BooleanLiteralExpr>(true);
+        always->m_span = span;
+        stmt->m_condition = always;
+        stmt->m_body = scope_of(init, test, span);
+        stmt->m_span = span;
+        return stmt;
+    }
     bool saved = m_no_struct_literal;
     m_no_struct_literal = true;
     stmt->m_condition = parse_expression();
@@ -2530,10 +2596,16 @@ StmtNode* Parser::parse_match() {
     advance(); // 'match'
     auto* stmt = m_arena.create<MatchStmt>();
 
+    // `match (const r = parse(s); r) { ... }` is `{ const r = parse(s); match (r) { ... } }`
+    DeclStmt* init = nullptr;
     bool saved = m_no_struct_literal;
-    m_no_struct_literal = true;
-    stmt->m_subject = parse_expression();
-    m_no_struct_literal = saved;
+    if (at_init_clause()) {
+        if (!parse_init_clause(init, stmt->m_subject)) stmt->m_subject = nullptr;
+    } else {
+        m_no_struct_literal = true;
+        stmt->m_subject = parse_expression();
+        m_no_struct_literal = saved;
+    }
     if (stmt->m_subject == nullptr) {
         synchronize_statement();
         return nullptr;
@@ -2559,7 +2631,7 @@ StmtNode* Parser::parse_match() {
     consume(TokenKind::CloseBrace, "Expected '}' to close 'match'");
     if (stmt->m_arms.empty()) error(span_from(start), "A 'match' needs at least one arm");
     stmt->m_span = span_from(start);
-    return stmt;
+    return init != nullptr ? scope_of(init, stmt, stmt->m_span) : static_cast<StmtNode*>(stmt);
 }
 
 /// `for (i in a..b)` and, with b included, `for (i in a..=b)`. Written as the loop over a counter it stands for:

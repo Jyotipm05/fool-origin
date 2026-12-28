@@ -16,6 +16,7 @@ module;
 #include <cstdlib>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <ranges>
 #include <set>
 #include <span>

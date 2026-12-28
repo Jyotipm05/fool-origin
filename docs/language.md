@@ -1712,11 +1712,19 @@ if (x < 0) { return 0; } else if (x == 0) { return 1; } else { return 2; }
 
 The parentheses are optional. The condition must be `bool` or an optional (true when it holds a value).
 
+A declaration can come first, in the parentheses: `if (const half = n / 2; half > 10) { ... } else { ... }`. The variable is
+seen in every branch, an `else if` too, and ends with the statement. `match` takes one the same way:
+`match (const s = make(); s) { ... }`.
+
 ### `while`
 
 ```fool
 while (i < n) { i = i + 1; }
 ```
+
+`while` takes a declaration too, and makes it again before every test, so a loop can read until there is nothing left:
+`while (var item = queue.next(); item != null) { ... }`. `continue` goes to the next read; the variable ends with each round.
+(For a declaration made once, write `for (var i = 0; i < n;) { ... }`.)
 
 ### `for`
 

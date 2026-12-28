@@ -892,23 +892,29 @@ ExprPtr Lowerer::lower_binary(const BinaryExpr* binary, TypeId expected) {
     const bool rhs_untyped = is_untyped(binary->m_rhs);
     const TypeId hint = comparison ? NO_TYPE : expected;
     const bool equality = binary->m_op == TokenKind::EqualEqual || binary->m_op == TokenKind::ExclaimEqual;
-    // arithmetic or ordering on an optional the checker narrowed (`if x == null { return; } x + 1`): its value
-    const auto narrowed = [&](ExprPtr operand) {
-        if (equality || ty(operand->m_type).m_kind != TypeKind::Optional) return operand;
+    // arithmetic or ordering on an optional the checker narrowed (`if x == null { return; } x + 1`): its value. An equality too
+    // (`x != 3`), unless it tests for a value (`x == null`) or the checker saw an optional there
+    const bool against_null = fast_cast<const NullLiteralExpr*>(binary->m_lhs) != nullptr || fast_cast<const NullLiteralExpr*>(binary->m_rhs) != nullptr;
+    const auto narrowed = [&](ExprPtr operand, const ExprNode* written) {
+        if (ty(operand->m_type).m_kind != TypeKind::Optional) return operand;
+        if (equality) {
+            const StaticType* seen = m_checker->type_of(written);
+            if (against_null || seen == nullptr || !seen->known() || seen->is_optional()) return operand;
+        }
         const TypeId inner = ty(operand->m_type).m_inner;
         return wrap_one(ExprKind::Unwrap, inner, std::move(operand));
     };
     ExprPtr lhs;
     ExprPtr rhs;
     if (lhs_untyped && !rhs_untyped) {
-        rhs = narrowed(lower_operand(binary->m_rhs, NO_TYPE, steps[1]));
+        rhs = narrowed(lower_operand(binary->m_rhs, NO_TYPE, steps[1]), binary->m_rhs);
         lhs = lower_operand(binary->m_lhs, rhs->m_type, steps[0]);
     } else {
-        lhs = narrowed(lower_operand(binary->m_lhs, lhs_untyped ? hint : NO_TYPE, steps[0]));
+        lhs = narrowed(lower_operand(binary->m_lhs, lhs_untyped ? hint : NO_TYPE, steps[0]), binary->m_lhs);
         if (!comparison && ty(lhs->m_type).m_kind == TypeKind::Pointer && (binary->m_op == TokenKind::Plus || binary->m_op == TokenKind::Minus)) {
             return lower_pointer_arithmetic(binary->m_op, std::move(lhs), binary->m_rhs, steps, span);
         }
-        rhs = narrowed(lower_operand(binary->m_rhs, lhs->m_type, steps[1]));
+        rhs = narrowed(lower_operand(binary->m_rhs, lhs->m_type, steps[1]), binary->m_rhs);
     }
     unify(lhs, rhs, equality, span);
     const EnumInfo* enum_info = ty(lhs->m_type).m_kind == TypeKind::Named ? m_module.find_enum(ty(lhs->m_type).m_name) : nullptr;
@@ -1495,6 +1501,14 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
                 values[i] = lower_operand(slot.m_value, expected, steps[first_argument + i]);
             }
             m_isolated = saved_isolated;
+            if (unbound && ty(values[i]->m_type).m_kind == TypeKind::Optional && param_node != nullptr && param_node->m_kind != TypeNodeKind::Optional) {
+                // `if (x != null) { print("{}", x); }`: the checker narrowed x, so the type argument is its value's type, not `T?`
+                const StaticType* seen = m_checker->type_of(slot.m_value);
+                if (seen != nullptr && seen->known() && !seen->is_optional()) {
+                    const TypeId inner = ty(values[i]->m_type).m_inner;
+                    values[i] = wrap_one(ExprKind::Unwrap, inner, std::move(values[i]));
+                }
+            }
             if (unbound) infer(param_node, values[i]->m_type, bindings, generics);
         }
     }

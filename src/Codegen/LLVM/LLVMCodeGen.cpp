@@ -14,6 +14,7 @@ module;
 #include <cstdint>
 #include <format>
 #include <iterator>
+#include <memory>
 #include <string_view>
 #include <cstring>
 #include <map>
