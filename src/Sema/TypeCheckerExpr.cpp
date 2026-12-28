@@ -649,6 +649,13 @@ void TypeCheckerPass2::check_mutation_target(const ExprNode* target, SourceSpan 
             return;
         }
     }
+    if (const auto* index = fast_cast<const IndexExpr*>(target); index != nullptr && fast_cast<const CallExpr*>(index->m_base) != nullptr) {
+        // `a.data()[0] = x`: the pointer the call returns decides
+        if (const StaticType view = infer_type(index->m_base); view.m_kind == StaticType::Kind::Pointer && view.m_const) {
+            m_diag.error(span, "cannot assign through a const reference or pointer returned by a call");
+            return;
+        }
+    }
     const SymbolBinding* root = root_binding(target);
     if (root == nullptr) {
         // `*call() = x`: the reference or pointer the call returns decides (`&auto T` of a const object is `&const T`)

@@ -361,6 +361,18 @@ void SymbolTablePass0::validate_attributes(const DeclNode* decl) {
             if (attr.m_args.empty()) {
                 m_diag.error(attr.m_span, "@extern requires an ABI name, e.g. @extern(\"C\")");
             }
+            if (const auto* fn = fast_cast<const FunctionDeclNode*>(decl)) {
+                // C never passes an array by value: an `int a[16]` parameter is an `int*`, and a C function cannot return one
+                for (const ParameterDecl& param : fn->m_params) {
+                    if (param.m_type != nullptr && param.m_type->m_kind == TypeNodeKind::Array) {
+                        m_diag.error(param.m_type->m_span, "C takes an array as a pointer to its first element: declare '*" + type_to_string(param.m_type->m_inner) +
+                                                               "' (and the length if the function needs it), and pass 'a.data()'");
+                    }
+                }
+                if (fn->m_return_type != nullptr && fn->m_return_type->m_kind == TypeNodeKind::Array) {
+                    m_diag.error(fn->m_return_type->m_span, "a C function cannot return an array; return a pointer, or a struct that holds the array");
+                }
+            }
         } else if (name == "serialize") {
             if (fast_cast<const ClassDeclNode*>(decl) == nullptr && fast_cast<const EnumDeclNode*>(decl) == nullptr) {
                 m_diag.error(attr.m_span, "$serialize applies to classes, structs and enums");

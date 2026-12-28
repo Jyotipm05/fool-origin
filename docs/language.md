@@ -750,8 +750,13 @@ grid[1][2] = 70;
 stops with `file:line:column: index out of bounds (the array holds N)`. The optimizer drops the check where it can prove the index
 fits (a loop to `a.len()`, `i & 15` on 16 elements). `a.len()` is `N`; `a.asSpan()` is a `Span<T>` over the elements; `a.iter()` and
 `a.constIter()` walk them, so `for (x in a)` works. An array converts to no other type: a different length, a different element
-(`[u8; N]` and `[char8; N]` are apart) or a pointer (take `&a[0]` or `a.asSpan()`). Elements that need a destructor are not
+(`[u8; N]` and `[char8; N]` are apart) or a pointer (take `a.data()` or `a.asSpan()`). Elements that need a destructor are not
 supported yet.
+
+`a.data()` is the address of the first element: `*T`, or `*const T` for a read-only array (a `const` variable, or one reached
+through `&const`). That is how an array goes to C, which never passes one by value: an `int a[16]` parameter is an `int*`, so an
+`@extern("C")` function (or C function pointer) with an array parameter or result is an error that says so. Inside a struct an
+array keeps C's layout, so a C struct such as `struct { char name[14]; int id; }` is a Fool struct with a `[u8; 14]` field.
 
 A module-level `const` array or tuple whose elements are literals (nested arrays and tuples too) is program data, like a string
 literal: `const ROUND: [u32; 64] = { 0x428a2f98, ... };` costs nothing at start-up. With other values it is computed before

@@ -1,0 +1,45 @@
+/*
+   Run test: arrays and C. C takes an array as a pointer to its first element, which `a.data()` gives (`*const T` for a read-only
+   array): C sorts a Fool array (qsort), measures a C string held in one (strlen) and fills one (memset). An array inside a struct
+   has C's layout, so the bytes memcpy copies out are where C would put them.
+*/
+// expect-output: sorted 1 2 5 8 9\n
+// expect-output: strlen 5 memset 65 65 0\n
+// expect-output: layout 16 7 3 4\n
+#import @std:io;
+
+@extern("C", link_name = "qsort")
+fn c_qsort(base: *u8, count: usize, size: usize, compare: @extern("C") fn(*const u8, *const u8) -> i32);
+@extern("C", link_name = "strlen")
+fn c_strlen(text: *const u8) -> usize;
+@extern("C", link_name = "memset")
+fn c_memset(to: *u8, value: i32, count: usize) -> *u8;
+@extern("C", link_name = "memcpy")
+fn c_memcpy(to: *u8, from: *const u8, count: usize) -> *u8;
+
+fn by_value(a: *const u8, b: *const u8) -> i32 {
+    const x = *@reinterpret_cast<*const i32>(a);
+    const y = *@reinterpret_cast<*const i32>(b);
+    return x - y;
+}
+
+struct Record {
+    tag: u8;
+    values: [i32; 3];
+}
+
+fn main() {
+    var numbers: [i32; 5] = { 8, 2, 9, 1, 5 };
+    c_qsort(@reinterpret_cast<*u8>(numbers.data()), numbers.len(), 4, by_value);
+    println("sorted {} {} {} {} {}", numbers[0], numbers[1], numbers[2], numbers[3], numbers[4]);
+
+    const word: [u8; 8] = { 104, 101, 108, 108, 111, 0, 0, 0 };   // "hello" and its terminator
+    var buffer: [u8; 4] = {};
+    c_memset(buffer.data(), 65, 2);
+    println("strlen {} memset {} {} {}", c_strlen(word.data()), buffer[0], buffer[1], buffer[2]);
+
+    const record = Record { .tag = 7, .values = { 3, 4, 5 } };
+    var bytes: [u8; 16] = {};
+    c_memcpy(bytes.data(), @reinterpret_cast<*const u8>(&record), @size_of<Record>());
+    println("layout {} {} {} {}", @size_of<Record>(), bytes[0], bytes[4], bytes[8]);   // tag, then the i32s from offset 4
+}

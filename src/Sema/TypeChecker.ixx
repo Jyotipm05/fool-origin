@@ -336,6 +336,8 @@ private:
     /// Could `expr` be a compile-time constant? Literals, constants and operators on them; a variable or a call says no. A cheap
     /// test before the evaluator, whose table of the constants in scope is a copy of every constant of the program.
     [[nodiscard]] bool may_be_constant(const ExprNode* expr);
+    /// Is the array `object` (a variable, a field or element of one) read-only: a `const` binding, or reached through `&const`?
+    [[nodiscard]] bool array_is_read_only(const ExprNode* object);
 
     // Optional types: flow narrowing (TypeCheckerOptional.cpp)
     /// Names that are known to hold a value when `condition` evaluated to `when_true`.

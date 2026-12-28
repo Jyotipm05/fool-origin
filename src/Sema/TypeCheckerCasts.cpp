@@ -430,6 +430,33 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
                 return callee.m_pointee->m_kind == Kind::Void ? StaticType{} : *callee.m_pointee;
             }
         }
+        if (const auto* member = fast_cast<const MemberExpr*>(call->m_callee); member != nullptr && call->m_args.empty() && find_resolved_call(call) == nullptr) {
+            // `a.len()` and `a.data()` of an array (the methods every array has; `asSpan` and the walks are classes of @std:core)
+            StaticType base = infer_type(member->m_object);
+            bool read_only = false;
+            while (base.m_kind == Kind::Reference && base.m_pointee) {
+                read_only = read_only || base.m_const;
+                base = StaticType(*base.m_pointee);
+            }
+            if (base.m_kind == Kind::Array && base.m_pointee) {
+                const std::string method(text_of(member->m_member));
+                if (method == "len") {
+                    StaticType count;
+                    count.m_kind = Kind::Int;
+                    count.m_bits = m_pass0.target().m_pointer_width;
+                    count.m_name = StringInterner::get().intern("usize");
+                    return count;
+                }
+                if (method == "data") {
+                    if (!read_only) read_only = array_is_read_only(member->m_object);
+                    StaticType pointer;
+                    pointer.m_kind = Kind::Pointer;
+                    pointer.m_const = read_only;
+                    pointer.m_pointee = base.m_pointee;
+                    return pointer;
+                }
+            }
+        }
         const FunctionDeclNode* fn = resolve_callee(call);
         if (fn == nullptr) {
             // A method called on an expression: the call was bound when it was checked. A method of a generic class is left out

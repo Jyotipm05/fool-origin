@@ -1,0 +1,16 @@
+// C never passes an array by value: a C function takes a pointer to its first element, and returns no array.
+
+// expect-error: C takes an array as a pointer
+@extern("C") fn takes(buf: [u8; 4]) -> i32;
+
+// expect-error: a C function cannot return an array
+@extern("C") fn gives() -> [u8; 4];
+
+// expect-error: a C function pointer takes integers, floats and pointers
+fn call(f: @extern("C") fn([i32; 2]) -> i32) -> i32 { return 0; }
+
+fn main() {
+    const fixed: [u8; 2] = { 1, 2 };
+    // expect-error: cannot assign through
+    fixed.data()[0] = 3;
+}

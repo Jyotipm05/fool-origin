@@ -1781,7 +1781,7 @@ ExprPtr Lowerer::lower_array_method(const CallExpr* call) {
     const auto* member = fast_cast<const MemberExpr*>(call->m_callee);
     if (member == nullptr || m_checker->find_resolved_call(call) != nullptr) return nullptr;
     const std::string method = name_of(member->m_member);
-    if (method != "len" && method != "asSpan" && method != "iter" && method != "constIter") return nullptr;
+    if (method != "len" && method != "data" && method != "asSpan" && method != "iter" && method != "constIter") return nullptr;
     // only an array: the type the checker found for the object when it checked the call
     const StaticType* held = m_checker->type_of(member->m_object);
     if (held == nullptr) return nullptr;
@@ -1806,6 +1806,12 @@ ExprPtr Lowerer::lower_array_method(const CallExpr* call) {
     ExprPtr first = node(ExprKind::Index, element, call->m_span);
     first->m_operands.push_back(std::move(object));
     first->m_operands.push_back(widen_index(node(ExprKind::IntLit, prim("usize"), call->m_span)));
+    if (method == "data") {
+        // `*T`, or `*const T` where the checker found the array read-only (a `const` variable, through `&const`)
+        const StaticType* typed = m_checker->type_of(call);
+        const bool constant = typed != nullptr && typed->m_kind == StaticType::Kind::Pointer && typed->m_const;
+        return wrap_one(ExprKind::AddrOf, view(TypeKind::Pointer, constant, element), std::move(first));
+    }
     const bool read_only = method == "constIter";
     ExprPtr data = wrap_one(ExprKind::AddrOf, view(TypeKind::Pointer, read_only, element), std::move(first));
     const char* class_name = method == "asSpan" ? "Span" : method == "iter" ? "Iter" : "ConstIter";

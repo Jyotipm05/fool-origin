@@ -2432,6 +2432,23 @@ namespace fool {
         return false;
     }
 
+    bool TypeCheckerPass2::array_is_read_only(const ExprNode *object) {
+        while (object != nullptr) {
+            if (const auto *id = fast_cast<const IdentifierExpr *>(object)) {
+                const SymbolBinding *binding = lookup(id->m_identifier);
+                if (binding != nullptr) return binding->m_is_view ? binding->m_is_const_view : binding->m_binding_kind != BindingKind::Mutable;
+                const VarDeclNode *global = m_pass0.find_global_from(m_namespace, id->m_identifier);
+                return global != nullptr && global->m_kind != BindingKind::Mutable;
+            }
+            const StaticType seen = infer_type(object);
+            if ((seen.m_kind == StaticType::Kind::Reference || seen.m_kind == StaticType::Kind::Pointer) && seen.m_const) return true;
+            if (const auto *member = fast_cast<const MemberExpr *>(object)) object = member->m_object;
+            else if (const auto *index = fast_cast<const IndexExpr *>(object)) object = index->m_base;
+            else return false;   // a call's result, a temporary: the caller owns it
+        }
+        return false;
+    }
+
     void TypeCheckerPass2::note_endless_loop(const StmtNode *loop, const ExprNode *condition, const BlockStmt *body) {
         if (breaks_out(body)) return;
         if (condition != nullptr) {
