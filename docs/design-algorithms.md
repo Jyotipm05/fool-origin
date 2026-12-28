@@ -1,6 +1,6 @@
 # Design: algorithms, ranges and math (proposal)
 
-Status: **proposal, nothing built yet.** It lists what the standard library would offer, the shape of each part, and the
+Status: **accepted, every decision settled; `@std:math` (section 5) is built, the rest is not yet.** It lists what the standard library would offer, the shape of each part, and the
 decisions that change the language (marked **Decision**). Code starts only after those are settled.
 
 ## 1. What exists today
@@ -21,7 +21,7 @@ constraints, function values and lambdas, `T?`, fixed arrays and `@extern("C")`.
 
 ```
 @std:algo     eager algorithms over spans: find, count, fill, reverse, rotate, partition, merge, set operations, numeric
-@std:range    lazy sequences: sources (range, walk), adapters (map, filter, take, zip, ...), consumers (sum, collect, ...)
+@std:range    lazy sequences: sources (ranges, iter), adapters (map, filter, take, zip, ...), consumers (sum, collect, ...)
 @std:math     scalar math: min/max/clamp, abs, integer math, floating point functions, constants, overflow-aware arithmetic
 ```
 
@@ -30,83 +30,152 @@ Each is its own module, as `@std:crypto` and `@std:toml` are, so a program that 
 
 ## 3. `@std:algo`: eager algorithms
 
-### What they work on
+### Free functions, and members where the container knows better
 
-Algorithms take **spans**, as Rust's slice methods do and C++20's `std::ranges` do over contiguous ranges. A span is the common
-form of an array (`a.asSpan()`), a vector (`v.asSpan()`) and a part of either (`s.slice(2, 8)`), so one algorithm serves all.
-Pointer-and-length forms (like today's `sortWith`) stay for C-style code.
+Algorithms are **free functions** in `@std:algo`: `sort(&v)`, `reverse(&a)`, `find(&v, x)`, `merge(&a, &b, sink)`. One generic
+function serves every container whose elements lie side by side, through one ruleset:
 
-The single-span algorithms become **methods of `Span<T>`**, next to `sort` and `binarySearch` that are there already; the ones
-that take two spans or produce new data are **free functions** in `@std:algo`.
+```fool
+ruleset Contiguous<C, T> {                  // Span<T>, Vec<T>, String (T = char8), and every [T; N] (the compiler's own)
+    fn asSpan(this &self) -> Span<T>;
+}
+```
 
-**Decision 1: arrays and vectors forward span methods.** Writing `a.asSpan().reverse()` every time is noise. Two ways:
-- (a) the compiler lets an array call any `Span<T>` method directly (`a.reverse()` is `a.asSpan().reverse()`), and `Vec` and
-  `String` declare thin forwarding methods in the library; or
-- (b) no forwarding: write `asSpan()`.
+A user's own algorithm is written the same way, and looks the same at the call. The methods `Span` has today (`sort`,
+`binarySearch`, `lowerBound`, ...) stay, so nothing written now breaks; no new algorithm is added as a member of `Span`.
 
-Recommendation: (a). It is one rule for arrays (they have no declaration of their own to add methods to), and ordinary
-library code for `Vec`.
+**Containers keep the operations their structure makes faster.** A linear `find` is right for a vector and wrong for a
+`TreeMap` (O(log n)) or a `HashSet` (O(1)). So the lookups and changes that depend on how a container stores its elements are
+**members**, named by generic interfaces that every container implements its own way:
+
+```fool
+pub interface Searchable<T> {
+    fn contains(this &const self, x: &const T) -> bool;
+    fn count(this &const self, x: &const T) -> usize;
+}
+pub interface Growable<T> {
+    fn insert(this &self, x: T) -> bool;
+    fn remove(this &self, x: &const T) -> bool;
+}
+```
+
+`Vec`, `Span` and arrays implement `Searchable` with a linear scan, `TreeMap`/`TreeSet` with the tree, `HashMap`/`HashSet` with the
+hash (`find` itself stays a member with each container's own result: an index for a vector, the value for a map). Generic code
+asks for the interface and calls the member, which is specialized per type, so it is never the slow one:
+
+```fool
+fn hasAll<C: Searchable<i32>>(c: &const C, wanted: &const Span<i32>) -> bool {
+    return all(wanted, (x: &const i32) capture=[c] -> bool { return c.contains(x); });
+}
+```
+
+The free `find(c, x)` / `contains(c, x)` work on `Contiguous` containers only; there is nothing to forward, so `@if` needs no
+ruleset test.
+
+**Decision 1 (settled: interfaces).** Interfaces name the capability (a container opts in with `impl Searchable<T> for ...`)
+and generic code calls the member. C++ does it differently: `std::find` is always linear, `std::set::find` is the member, and the
+programmer picks; generic C++ code that wants the fast one tests with `if constexpr (requires { c.find(x); })`, or the library
+hides the choice in a "customization point object" (as `std::ranges::begin` prefers a member and falls back to a free function).
+The interface gives the same speed with no test.
+
+### Where results go: sinks (C++'s inserters)
+
+An algorithm that produces elements writes them into a **sink**, the counterpart of C++'s output iterators:
+
+```fool
+ruleset Sink<S, T> {
+    fn put(this &self, value: T);
+}
+```
+
+| Sink | Does | C++ |
+| --- | --- | --- |
+| `appendTo(&v)` | `v.push(x)` | `std::back_inserter` |
+| `prependTo(&d)` | at the front of a deque | `std::front_inserter` |
+| `insertInto(&c)` | `c.insert(x)`: a set, a map of pairs | `std::inserter` |
+| `writeTo(span)` | the next element of a span; stops the program past its end | a plain output iterator |
+| `countInto(&n)` | counts and drops the values | |
+
+So `copy(&from, appendTo(&v))`, `setUnion(&a, &b, insertInto(&set))`, `merge(&a, &b, writeTo(out))`. A sink is a small struct
+holding a reference; the call is inlined like the lambdas in section 4.
+
+### Spans: cutting from the start or the end
+
+`Span` has only `slice(start, end)` today. Added as members (they are what a view is, not algorithms), with one vocabulary,
+`front` and `back`:
+
+| Member | Gives | C++ / Rust |
+| --- | --- | --- |
+| `front()`, `back()` | `&T`: the first or last element | `span::front`, `back` |
+| `first(n)`, `last(n)` | a span of the first or last `n` | `span::first`, `last` |
+| `dropFront(n)`, `dropBack(n)` | a span of all but the first or last `n` | `subspan(n)`; Rust `&s[n..]` |
+| `cutFront(n)`, `cutBack(n)` | shrink this span in place | `string_view::remove_prefix` / `remove_suffix` |
+| `splitAt(i)` | `(Span<T>, Span<T>)` | Rust `split_at` |
+| `stripFront(p)`, `stripBack(p)` | the rest, or null when it does not start (end) with `p` | Rust `strip_prefix` |
+
+`slice(start, end)` stays. Past the end (`first(n)` with `n > len()`) stops the program with the place and the length, as an
+array index does.
 
 ### The list
 
-Names follow Fool's existing camelCase (`binarySearch`, `stableSort`). C++ names are in brackets where they differ.
-A predicate is `fn(&const T) -> bool`; "index" results are `usize?` (null when not found), like `binarySearch`.
+Names follow Fool's existing camelCase. A predicate is `fn(&const T) -> bool`; positions are `usize?` (null when not found).
+`c` is anything `Contiguous`; `m` marks the functions that forward to a container's member.
 
-**Queries (methods of `Span<T>`)**
+**Queries**
 
-| Method | Result | C++ / note |
+| Function | Result | C++ / note |
 | --- | --- | --- |
-| `contains(x)` | `bool` | requires `Equatable` or a scalar |
-| `find(x)`, `findIf(p)`, `findLast(x)`, `findLastIf(p)` | `usize?` | `find`, `find_if`, `find_last` |
-| `count(x)`, `countIf(p)` | `usize` | |
-| `all(p)`, `any(p)`, `none(p)` | `bool` | `all_of`, `any_of`, `none_of` |
-| `startsWith(s)`, `endsWith(s)` | `bool` | |
-| `search(s)`, `searchLast(s)` | `usize?` | a sub-span's position (`search`, `find_end`) |
-| `minIndex()`, `maxIndex()`, `minMaxIndex()` | `usize?`, `(usize, usize)?` | `min_element`, ...; requires `Ordered`; `...By(less)` forms too |
-| `equalRange(x)` | `(usize, usize)` | on sorted data, next to `lowerBound` / `upperBound` |
-| `isSortedUntil()` | `usize` | |
+| `find(c, x)` m, `findIf(c, p)`, `findLast(c, x)`, `findLastIf(c, p)` | `usize?` (a member's own result when forwarded) | `find`, `find_if`, `find_last` |
+| `contains(c, x)` m | `bool` | |
+| `count(c, x)` m, `countIf(c, p)` | `usize` | |
+| `all(c, p)`, `any(c, p)`, `none(c, p)` | `bool` | `all_of`, `any_of`, `none_of` |
+| `startsWith(c, s)`, `endsWith(c, s)` | `bool` | |
+| `search(c, s)`, `searchLast(c, s)` | `usize?` | a sub-sequence (`search`, `find_end`) |
+| `minIndex(c)`, `maxIndex(c)`, `minMaxIndex(c)` | `usize?`, `(usize, usize)?` | `min_element`, ...; `...By(c, less)` forms |
+| `lowerBound(c, x)` m, `upperBound(c, x)` m, `equalRange(c, x)`, `binarySearch(c, x)` | | sorted data |
+| `isSorted(c)`, `isSortedUntil(c)` | | |
+| `equal(a, b)`, `mismatch(a, b)` -> `usize?`, `lexCompare(a, b)` -> `i32` | | |
+| `includes(a, b)` | `bool` | sorted |
 
-**Changing the elements in place (methods of `Span<T>`)**
-
-| Method | C++ / note |
-| --- | --- |
-| `fill(x)`, `fillWith(f)` | `fill`, `generate` |
-| `reverse()` | |
-| `rotateLeft(n)`, `rotateRight(n)` | `rotate` (Rust's names: no iterator in the middle to pass) |
-| `swap(i, j)`, `swapWith(other)` | `swap_ranges` (same length, else the program stops) |
-| `replace(old, new)`, `replaceIf(p, new)` | |
-| `apply(f)` | `f(&T)` on each element: `for_each` / in-place `transform` |
-| `partition(p)` -> `usize`, `stablePartition(p)` -> `usize` | the split point |
-| `unique()` -> `usize` | moves the first of each run of equal elements to the front; returns how many (as C++) |
-| `partialSort(k)`, `nthElement(k)` | |
-| `sortByKey(key)` | `key: fn(&const T) -> K`, `K: Ordered` |
-| `nextPermutation()`, `prevPermutation()` -> `bool` | |
-| `shuffle(rng)` | needs a random source: see section 6 |
-
-Removal in the C++ sense (`remove_if` then `erase`) belongs to the owner of the storage, so it goes on `Vec`:
-`v.retain(p)`, `v.removeIf(p)`, `v.dedup()`, `v.truncate(n)` (`truncate` may exist; checked when built).
-
-**Two spans or new data (free functions)**
+**Changing the elements in place**
 
 | Function | C++ / note |
 | --- | --- |
-| `copy(from, to)` | lengths must match; overlapping spans are fine (memmove) |
-| `equal(a, b)`, `mismatch(a, b)` -> `usize?` | |
-| `lexCompare(a, b)` -> `i32` | `lexicographical_compare`, as `compare` returns |
-| `merge(a, b, out)` | sorted inputs; `out.len() == a.len() + b.len()` |
-| `includes(a, b)` | sorted |
-| `setUnion`, `setIntersection`, `setDifference`, `setSymmetricDifference` (a, b, alloc) -> `Vec<T>` | sorted; return a vector rather than writing through an output iterator |
+| `sort(c)`, `stableSort(c)`, `sortBy(c, less)`, `sortByKey(c, key)` | |
+| `partialSort(c, k)`, `nthElement(c, k)` | |
+| `fill(c, x)`, `fillWith(c, f)`, `iota(c, start)` | `fill`, `generate`, `iota` |
+| `reverse(c)`, `rotateLeft(c, n)`, `rotateRight(c, n)` | `rotate` |
+| `swapRanges(a, b)` | same length, else the program stops |
+| `replace(c, old, new)`, `replaceIf(c, p, new)`, `apply(c, f)` | `apply` is an in-place `transform` |
+| `partition(c, p)` -> `usize`, `stablePartition(c, p)` -> `usize` | the split point |
+| `unique(c)` -> `usize` | as C++: the kept elements move to the front |
+| `nextPermutation(c)`, `prevPermutation(c)` -> `bool` | |
+| `shuffle(c, rng)` | needs `@std:random` (section 6) |
 
-**Numeric (free functions, `<numeric>`)**
+**Inserting and removing** belong to the container (only it can grow or shrink its storage):
+`Vec` gets the members `insertAt(i, x)`, `removeAt(i)`, `removeRange(from, to)`, `retain(p)`, `removeIf(p)`, `dedup()`,
+`truncate(n)`, `extend(c)`; the free `insert(&c, x)` and `remove(&c, x)` forward to the container's member (m), as `find` does.
+
+**Producing elements (into a sink)**
+
+| Function | C++ / note |
+| --- | --- |
+| `copy(c, sink)`, `copyIf(c, p, sink)` | |
+| `transform(c, f, sink)` | |
+| `merge(a, b, sink)` | sorted inputs |
+| `setUnion`, `setIntersection`, `setDifference`, `setSymmetricDifference` (a, b, sink) | sorted |
+| `partitionCopy(c, p, yes, no)` | |
+| `uniqueCopy(c, sink)`, `reverseCopy(c, sink)`, `rotateCopy(c, n, sink)` | |
+
+**Numeric**
 
 | Function | Note |
 | --- | --- |
-| `sum(s)`, `product(s)` | integer overflow wraps as `+` does in release builds (section 5) |
-| `fold(s, init, f)` | `accumulate` / `reduce` |
-| `prefixSum(s, out)`, `inclusiveScan(s, out, f)`, `exclusiveScan(s, out, init, f)` | |
+| `sum(c)`, `product(c)` | integer overflow wraps as `+` does in release builds |
+| `fold(c, init, f)` | `accumulate` / `reduce` |
+| `prefixSum(c, sink)`, `inclusiveScan(c, f, sink)`, `exclusiveScan(c, init, f, sink)` | |
 | `dot(a, b)` | `inner_product`; uses `Math<SIMD>` for `f32` |
-| `iota(s, start)` | fills `start, start + 1, ...` |
-| `adjacentDifference(s, out)` | |
+| `adjacentDifference(c, sink)` | |
 
 Heaps (`make_heap` and the rest) are left out: a `BinaryHeap<T>` container in `@std:core` serves that need better.
 Parallel versions (C++ execution policies) are left for later, once `@std:async` has a thread pool to run them on.
@@ -123,42 +192,67 @@ ruleset Seq<S, T> {
 }
 ```
 
+A **view** (`View<S, T>`, as C++20's `std::views`) is the lazy object everything is applied to: it wraps a sequence, costs
+nothing to make, owns no elements, and has every adapter and consumer as a method. `walk()`, the ranges and every adapter give
+views. `Iter<T>` and `ConstIter<T>` are left exactly as they are (positions and the `hasNext`/`next` walk of `for`): views are a
+separate, simpler type, so neither design complicates the other.
+
 One call per element, as Rust's `Iterator` has. Today's `Iter<T>` uses two calls (`hasNext`, then `next` returning `&T`), which
 does not fit computed values: `map` makes new values, it has nothing to return a reference to. Borrowed elements are pointers,
 `*const T?` (a nullable pointer, so no extra flag), so walking a vector copies nothing.
 
 **Decision 2: `for (x in s)` accepts a `Seq`.** Today `for` calls `iter()` and walks with `hasNext`/`next`. Proposed: if the value
-has a `next() -> T?` method (or an `iter()` whose result has one), `for` uses it:
+is a view, or has a `next() -> T?` method, `for` uses it:
 `for (x in range(0, 10).filter(isOdd)) { ... }`. The old form stays, so nothing written today breaks.
+
+One object (`iter()`, C++20's ranges, Rust's iterators) rather than a `begin`/`end` pair for walking: it carries its own end, so
+two positions of different containers cannot be mixed up, it is one value to hand to an adapter, and its bounds are checked in
+one place. The `begin()`/`end()` positions stay for work that needs a position (insert here, the distance between two places,
+an algorithm on a sub-range): C++20 itself kept both.
 
 ### Sources
 
 | Source | Gives |
 | --- | --- |
 | `range(a, b)`, `rangeInclusive(a, b)`, `rangeStep(a, b, step)` | integers, `a` up to (not including) `b` |
-| `s.walk()` on a span, array or vector | `*const T`, the elements in order; `s.walkMut()` gives `*T` |
-| `s.walkBack()` | from the last element |
+| `s.walk()` on a span, array, vector or string | a view of `*T`, the elements in order (Fool is mutable by default) |
+| `s.walkConst()` | a view of `*const T`, read-only |
+| `.rev()` on those | from the last element (they know both ends) |
+| `view(x)` | a view of a user's own sequence (anything with `next() -> T?`) |
 | `repeat(x)`, `repeatN(x, n)` | |
 | `generate(f)` | `f()` each time; null ends it |
 | `s.windows(n)`, `s.chunks(n)` | spans of `n` elements (overlapping or not), from a span |
 | `text.chars()`, `text.lines()`, `text.split(sep)` | for `StringView` (some exist as methods; they would also be sequences) |
 
+### Ranges written as literals
+
+`..` is already an operator the parser reads (it has had no meaning since `for` stopped using it). Proposed:
+
+| Written | Is | Same as |
+| --- | --- | --- |
+| `a..b` | `a`, `a + 1`, ..., `b - 1` | `range(a, b)` |
+| `a..=b` | ... and `b` too | `rangeInclusive(a, b)` (`..=` is a new token) |
+| `(a..b).stepBy(k)` | every `k`-th | `rangeStep(a, b, k)` |
+
+So `for (i in 0..n)`, `(1..=100).filter(isPrime).count()`, `sum(&{ 3, 1, 4 })`... A value in braces gets its type from where it
+goes, so a literal list becomes a sequence through an array: `([i32; 3]){ 3, 1, 4 }` is too long, and `{ 3, 1, 4 }.walkConst()`
+has no type to start from. Proposed: `@list(3, 1, 4)` makes a `[T; N]` (T from the elements, N their count), so
+`@list(3, 1, 4).walkConst().max()` works. **Decision 7: `a..b` and `a..=b` as range literals** (a language change: the meaning
+of an operator), and `@list(...)` for an array from its elements.
+
 ### Adapters (methods every `Seq` has)
 
 `map(f)`, `filter(p)`, `filterMap(f)` (f returns `U?`), `take(n)`, `skip(n)`, `takeWhile(p)`, `skipWhile(p)`, `enumerate()`
-(gives `(usize, T)`), `zip(other)` (gives `(T, U)`, ends with the shorter), `chain(other)`, `stepBy(n)`, `inspect(f)`,
-`flatMap(f)` (later: needs a sequence of sequences).
+(gives `(usize, T)`), `chain(other)`, `stepBy(n)`, `inspect(f)`, `flatMap(f)` (later: needs a sequence of sequences).
 
-**Decision 3: how adapters reach every sequence.** A ruleset cannot carry method bodies today, so `map` cannot be written once for
-every type that has `next`. Options:
-- (a) **free functions plus a pipe:** `filter(map(range(0, 10), sq), isOdd)`. Works now, reads inside out.
-- (b) **a wrapper:** `seq(x)` wraps any sequence in `Seq<S, T>`, a struct that has all the adapters as methods and returns
-  wrapped results: `seq(range(0, 10)).map(sq).filter(isOdd).sum()`. Works now; `range`, `walk` and the others return the
-  wrapper already, so `seq(...)` is needed only around a user's own type.
-- (c) **default methods in rulesets** (a language feature, as Rust traits have them): every type with `next` gets `map` and
-  the rest.
+**`zip(a, b, ...)`**, as C++23's `std::views::zip`: a free function taking any number of containers or views (a pack), giving
+a view of tuples of their elements, as long as the shortest: `for ((x, y, z) in zip(&xs, &ys, &zs)) { ... }`. Its elements are
+pointers into the inputs, so writing `*x = ...` changes `xs` (read-only inputs give `*const` ones).
 
-Recommendation: (b) now. It needs no compiler change, and the chain reads left to right. (c) can come later without breaking (b).
+**Decision 3: how adapters reach every sequence: through the view (settled).** A ruleset cannot carry method bodies, so `map`
+is written once, on `View`. Every source gives a view, and `view(x)` makes one of a sequence type a user writes. If rulesets
+ever get default methods (as Rust traits have), a user's type could get the adapters without `view(...)`; nothing else would
+change.
 
 ### Consumers (end a chain)
 
@@ -178,17 +272,56 @@ fn sumOfOddSquares(limit: i64) -> i64 {
 }
 
 fn countLong(words: &const Vec<String>) -> usize {
-    return words.walk().filter((w: &const *const String) -> bool { return (*w).len() > 5; }).count();
+    return words.walkConst().filter((w: &const *const String) -> bool { return (*w).len() > 5; }).count();
 }
+```
+
+### More examples, on vectors and arrays
+
+```fool
+const passed = scores.walkConst().filter((s: &const *const i32) -> bool { return **s >= 50; }).count();
+
+// two (or more) sequences side by side, as C++23's views::zip
+for ((x, y) in zip(&xs, &ys)) { plot(*x, *y); }
+
+// the dot product has its own function in @std:algo
+const d = dot(&a, &b);
+
+// a moving average over 3 samples: windows are spans
+samples.asSpan().windows(3).map((w: Span<f64>) -> f64 { return sum(w) / 3.0; }).forEach(plot);
+
+// the position of the first negative number, and the last three readings, newest first
+const firstBad = readings.walkConst().position((r: &const *const i32) -> bool { return **r < 0; });
+for (r in readings.walkConst().rev().take(3)) { show(*r); }
+
+// a block at a time, as SHA-256 reads its input; the last block may be shorter
+data.asSpan().chunks(64).forEach((block: Span<u8>) capture=[hasher] { hasher.update(&block); });
+
+// double every element in place, then keep the large ones in a new vector
+values.walk().forEach((p: *i64) -> void { *p = *p * 2; });
+const large = values.walkConst().filter(isLarge).map(deref).collect(&HEAP);
+
+// numbered lines
+for ((i, line) in text.lines().enumerate()) { println("{}: {}", i + 1, line); }
 ```
 
 ### Cost and safety
 
-- **Speed target:** a chain like `sumOfOddSquares` must compile, in a release build, to the same loop as the hand-written one.
-  Adapters are generic structs, specialized for each use; a lambda is a `{ code, environment }` pair, and once the adapter's
-  `next` is inlined the code address is a constant, so LLVM calls it directly and inlines it. This is checked with a benchmark
-  (hand loop vs. chain) before the module is called done; if it misses, the adapters take the function's type as a type
-  parameter instead.
+- **Speed: consumers push, `for` pulls.** Measured (release build, clang `-O2`, x86-64, the sum of the odd squares below 10^9):
+
+  | Form | Time |
+  | --- | --- |
+  | hand-written loop (Fool, and C++: the same) | 0.57 s |
+  | Fool chain pulled through `next() -> T?` | 2.5 s |
+  | C++20 `views::iota \| views::filter \| views::transform` | 1.44 s |
+  | Fool chain pushed: the source runs a plain loop, each stage a lambda | **0.57 s** |
+
+  In both pulled forms every lambda is inlined (no call is left); the cost is the loop's shape: `filter`'s inner loop and the
+  `T?` handed back at each step keep LLVM from making one simple loop of it. So every adapter has two ways to run:
+  `next()` (pull: `for (x in s)`, `zip`, and anything that must stop and resume) and `forEachWhile(f)` (push: the source loops,
+  and each stage calls the next; `f` returns `false` to stop early, as Rust's `try_fold`). The consumers (`sum`, `count`, `fold`,
+  `find`, `any`, `all`, `collect`, ...) use the push form, which compiles to the hand loop; `take(n)` and `takeWhile` stop through
+  the `false`. The benchmark stays in the test suite as the acceptance check.
 - **Lifetimes:** a lambda refers to captured variables by address and must not outlive the function that wrote it (a known,
   unchecked rule today). A chain built and consumed in one function is fine; **returning** a chain that holds a capturing lambda
   is the danger. Proposed: the checker rejects returning a value whose type holds a lambda with captures (the same check that
@@ -257,17 +390,24 @@ in other `constx` and in array lengths.
 
 ## 7. Order of work
 
-1. `@std:math` (no dependencies, and the algorithms use `min`/`max`/`abs`), with Decision 4.
-2. `@std:algo` span methods and free functions, with Decision 1; tests against small hand-checked cases and against the C++
+1. `@std:math` and `@std:math:limits` (no dependencies, and the algorithms use `min`/`max`/`abs`), with `@intrinsic`
+   (Decision 4) and `constx` evaluation of the math functions with foolc's own implementation (Decision 5).
+2. `@std:algo` free functions, sinks and the new span and `Vec` members, with the interfaces; tests against small hand-checked cases and against the C++
    results for random inputs.
-3. `@std:range` with the wrapper (Decision 3b), then `for` over a `Seq` (Decision 2), then the speed check.
+3. `@std:range` with views (pushed consumers, pulled `for`), `zip`, then `for` over a view (Decision 2), the `a..b` / `a..=b`
+   literals and `@list(...)` (Decision 7), then the speed check against the hand loop.
 4. Docs: a section per module in `language.md`'s standard library part; README bullets.
 
-## 8. Decisions needed
+## 8. Decisions
 
-1. Arrays call span methods directly (`a.reverse()`), and `Vec` / `String` forward them: **yes / no**.
-2. `for (x in s)` accepts any value with `next() -> T?`: **yes / no**.
-3. Adapters through the `seq(...)` wrapper now, default methods in rulesets later: **yes / other**.
-4. `@intrinsic("llvm.x")` on declarations, for `@std` only: **yes / use the C library**.
-5. `constx` evaluation of every math function, `sin` and `exp` included, with foolc's own implementation: **settled, yes**.
-6. Module names `@std:algo`, `@std:range`, `@std:math` (with `@std:math:limits`): **keep / rename**.
+Settled: Decision 1 through interfaces (`Searchable`, `Growable`); lazy pipelines are methods (`range(1, n).filter(f).map(g).sum()`); eager algorithms are free functions over
+`Contiguous`, forwarding to a container's own member where it has one; results go into sinks; `constx` evaluates every math
+function (section 5); `@intrinsic` for `@std` only (section 5). Arrays no longer need to forward span methods (the old
+Decision 1): they meet `Contiguous` built in.
+
+2. `for (x in s)` accepts a view or any value with `next() -> T?`: **settled, yes**.
+3. Adapters as methods of a lazy `View`, made by `walk()` / `walkConst()` / `view(x)`, `iter()` left as it is: **settled**.
+6. Module names `@std:algo`, `@std:range`, `@std:math` (with `@std:math:limits`): **settled, keep**.
+7. `a..b` / `a..=b` range literals and `@list(...)`: **settled, yes**.
+
+(All settled; their numbers are kept so the sections above still match.)

@@ -1,0 +1,108 @@
+// Scalar math: ordering, sign, integer, bit, overflow and floating-point functions, and the constants of analysis. Each one
+// that can be is a `constx fn`, so a constant may call it (`constx ROOT_2: f64 = sqrt(2.0);`). The integer and bit functions are
+// exact at compile time; the floating-point ones are computed there by foolc's own portable code, never the host's C library, so
+// every machine builds the same constants (a folded value may differ in the last bit from the same call made at run time).
+#import limits;
+
+pub ruleset IsNumber<T> = IsInteger<T> || IsFloat<T>;
+
+pub constx PI: f64 = 3.141592653589793;
+pub constx TAU: f64 = 6.283185307179586;
+pub constx E: f64 = 2.718281828459045;
+pub constx SQRT_2: f64 = 1.4142135623730951;
+pub constx LN_2: f64 = 0.6931471805599453;
+pub constx LN_10: f64 = 2.302585092994046;
+pub constx F32_PI: f32 = PI as f32;
+pub constx F32_TAU: f32 = TAU as f32;
+pub constx F32_E: f32 = E as f32;
+pub constx F32_SQRT_2: f32 = SQRT_2 as f32;
+pub constx F32_LN_2: f32 = LN_2 as f32;
+pub constx F32_LN_10: f32 = LN_10 as f32;
+
+/* ordering: the smaller or larger of two values; `clamp` keeps `x` within [lo, hi] */
+pub constx fn min<T: IsNumber>(a: T, b: T) -> T;
+pub constx fn max<T: IsNumber>(a: T, b: T) -> T;
+pub constx fn clamp<T: IsNumber>(x: T, lo: T, hi: T) -> T;
+
+/* sign: the magnitude; -1, 0 or 1 (a float keeps -0.0, 0.0 and NaN); the magnitude of one float with the sign of another */
+pub constx fn abs<T: IsNumber>(x: T) -> T;
+pub constx fn signum<T: IsNumber>(x: T) -> T;
+@intrinsic("llvm.copysign") pub constx fn copySign<T: IsFloat>(magnitude: T, sign: T) -> T;
+
+/* integers. `pow` takes a float too. `divFloor` / `divCeil` round the quotient down / up (`/` rounds toward zero); `modFloor`
+   is `%` with the sign of the divisor (never negative for a positive one); `midpoint` cannot overflow and rounds down.
+   `nextPowerOfTwo` is the smallest power of two not below `x` (0 when it does not fit); `log2Floor` needs `x` > 0. */
+pub constx fn gcd<T: IsInteger>(a: T, b: T) -> T;
+pub constx fn lcm<T: IsInteger>(a: T, b: T) -> T;
+pub constx fn isPowerOfTwo<T: IsInteger>(x: T) -> bool;
+pub constx fn nextPowerOfTwo<T: IsInteger>(x: T) -> T;
+pub constx fn log2Floor<T: IsInteger>(x: T) -> u32;
+pub constx fn isqrt<T: IsInteger>(x: T) -> T;
+pub constx fn pow<T: IsNumber>(base: T, exponent: T) -> T;
+pub constx fn divFloor<T: IsInteger>(a: T, b: T) -> T;
+pub constx fn divCeil<T: IsInteger>(a: T, b: T) -> T;
+pub constx fn modFloor<T: IsInteger>(a: T, b: T) -> T;
+pub constx fn midpoint<T: IsNumber>(a: T, b: T) -> T;
+
+/* bits: one machine instruction each where the target has it */
+pub constx fn popCount<T: IsInteger>(x: T) -> u32;
+pub constx fn leadingZeros<T: IsInteger>(x: T) -> u32;
+pub constx fn trailingZeros<T: IsInteger>(x: T) -> u32;
+pub constx fn rotateLeft<T: IsInteger>(x: T, n: u32) -> T;
+pub constx fn rotateRight<T: IsInteger>(x: T, n: u32) -> T;
+@intrinsic("llvm.bswap") pub constx fn byteSwap<T: IsInteger>(x: T) -> T;
+@intrinsic("llvm.bitreverse") pub constx fn bitReverse<T: IsInteger>(x: T) -> T;
+
+/* overflow: `checked` gives null when the exact result does not fit, `wrapping` drops the bits above the type (what `+` does),
+   `saturating` stops at the type's limits, `overflowing` gives the wrapped result and whether it wrapped. At compile time the
+   wrapping forms of i128 and u128 report an overflow instead. */
+pub fn checkedAdd<T: IsInteger>(a: T, b: T) -> T?;
+pub fn checkedSub<T: IsInteger>(a: T, b: T) -> T?;
+pub fn checkedMul<T: IsInteger>(a: T, b: T) -> T?;
+pub constx fn wrappingAdd<T: IsInteger>(a: T, b: T) -> T;
+pub constx fn wrappingSub<T: IsInteger>(a: T, b: T) -> T;
+pub constx fn wrappingMul<T: IsInteger>(a: T, b: T) -> T;
+pub constx fn saturatingAdd<T: IsInteger>(a: T, b: T) -> T;
+pub constx fn saturatingSub<T: IsInteger>(a: T, b: T) -> T;
+pub constx fn saturatingMul<T: IsInteger>(a: T, b: T) -> T;
+pub fn overflowingAdd<T: IsInteger>(a: T, b: T) -> (T, bool);
+pub fn overflowingSub<T: IsInteger>(a: T, b: T) -> (T, bool);
+pub fn overflowingMul<T: IsInteger>(a: T, b: T) -> (T, bool);
+
+/* floating point: LLVM's own operations (one instruction for sqrt, floor, ceil, round, trunc and fma) and the C library's */
+@intrinsic("llvm.sqrt") pub constx fn sqrt<T: IsFloat>(x: T) -> T;
+@intrinsic("libm.cbrt") pub constx fn cbrt<T: IsFloat>(x: T) -> T;
+@intrinsic("libm.hypot") pub constx fn hypot<T: IsFloat>(x: T, y: T) -> T;
+@intrinsic("llvm.exp") pub constx fn exp<T: IsFloat>(x: T) -> T;
+@intrinsic("llvm.exp2") pub constx fn exp2<T: IsFloat>(x: T) -> T;
+@intrinsic("llvm.log") pub constx fn ln<T: IsFloat>(x: T) -> T;
+@intrinsic("llvm.log2") pub constx fn log2<T: IsFloat>(x: T) -> T;
+@intrinsic("llvm.log10") pub constx fn log10<T: IsFloat>(x: T) -> T;
+@intrinsic("llvm.sin") pub constx fn sin<T: IsFloat>(x: T) -> T;
+@intrinsic("llvm.cos") pub constx fn cos<T: IsFloat>(x: T) -> T;
+@intrinsic("libm.tan") pub constx fn tan<T: IsFloat>(x: T) -> T;
+@intrinsic("libm.asin") pub constx fn asin<T: IsFloat>(x: T) -> T;
+@intrinsic("libm.acos") pub constx fn acos<T: IsFloat>(x: T) -> T;
+@intrinsic("libm.atan") pub constx fn atan<T: IsFloat>(x: T) -> T;
+@intrinsic("libm.atan2") pub constx fn atan2<T: IsFloat>(y: T, x: T) -> T;
+@intrinsic("libm.sinh") pub constx fn sinh<T: IsFloat>(x: T) -> T;
+@intrinsic("libm.cosh") pub constx fn cosh<T: IsFloat>(x: T) -> T;
+@intrinsic("libm.tanh") pub constx fn tanh<T: IsFloat>(x: T) -> T;
+@intrinsic("llvm.floor") pub constx fn floor<T: IsFloat>(x: T) -> T;
+@intrinsic("llvm.ceil") pub constx fn ceil<T: IsFloat>(x: T) -> T;
+/* to the nearest whole number, halves away from zero */
+@intrinsic("llvm.round") pub constx fn round<T: IsFloat>(x: T) -> T;
+@intrinsic("llvm.trunc") pub constx fn trunc<T: IsFloat>(x: T) -> T;
+/* `x * y + z` rounded once */
+@intrinsic("llvm.fma") pub constx fn fma<T: IsFloat>(x: T, y: T, z: T) -> T;
+/* the part after the point, with the sign of `x` (`x - trunc(x)`) */
+pub constx fn fract<T: IsFloat>(x: T) -> T;
+/* `a` at t = 0, `b` at t = 1 */
+pub constx fn lerp<T: IsFloat>(a: T, b: T, t: T) -> T;
+pub constx fn isNan<T: IsFloat>(x: T) -> bool;
+pub constx fn isInfinite<T: IsFloat>(x: T) -> bool;
+pub constx fn isFinite<T: IsFloat>(x: T) -> bool;
+pub constx fn toRadians<T: IsFloat>(degrees: T) -> T;
+pub constx fn toDegrees<T: IsFloat>(radians: T) -> T;
+/* |a - b| <= tolerance */
+pub constx fn approxEqual<T: IsFloat>(a: T, b: T, tolerance: T) -> bool;

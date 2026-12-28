@@ -43,10 +43,12 @@ old style `file_posix.fl` is a warning that names the new name: such a file is n
 
 - **Comments:** `// to end of line` and `/* block */`.
 - **Identifiers:** letters, digits and `_`, not starting with a digit. Names are case-sensitive.
-- **Integer literals:** decimal (`4096`), hexadecimal (`0xFF`), binary (`0b1010`); `_` may separate digits (`5_000_000`).
-- **Float literals:** `2.5`, `1.0`.
+- **Integer literals:** decimal (`4096`), hexadecimal (`0xFF`), binary (`0b1010`); `_` between two digits separates them
+  (`5_000_000`). A literal may be as large as `u128` holds (`170141183460469231731687303715884105727` for an `i128`).
+- **Float literals:** `2.5`, `1.0`, and with an exponent as in C (`2e10`, `1.5e-3`, `6.02E+23`); an exponent always makes a float,
+  so `1e18` is an `f64` (write `1_000_000_000_000_000_000` for the integer).
 - **Literal suffixes and prefixes:** a name written right after a decimal literal, with no space, calls the `post literal fn` of that
-  name (`250ms`, `1.5s`); a name right before a string calls the `pre literal fn` of that name (`re"[a-z]+"`; `u8`, `r` and `u8r` are
+  name (`250ms`, `1.5s`; a suffix declared outside the standard library starts with `_`: `10_km`); a name right before a string calls the `pre literal fn` of that name (`re"[a-z]+"`; `u8`, `r` and `u8r` are
   built in)
   ([Literal functions](#literal-functions)). Number type names are neither (`10u8` is an error: write `10 as u8`).
 - **Strings:** `"text"` is a `StringView` of any bytes (in a `*const u8` or `*const char8` context, the address of its bytes, which end in a zero).
@@ -1111,7 +1113,10 @@ error); arithmetic, comparisons, casts between scalars and other `constx` names 
 A `constx fn` is a function the compiler can run: `constx fn square(x: i32) -> i32 { return x * x; }` is called at run time like any function,
 and `constx SQUARE: i32 = square(7);` runs it while the module is read (see "Step C" in `docs/macros.md` for what it may contain: integer, float,
 bool and char locals, `if`, `while`, `for`, recursion and calls of other `constx fn`, within step and depth limits). A constant evaluation may call the
-`constx fn` declared above it in the module. Inside a macro template, `$( expression )` runs a constant expression while the macro expands.
+`constx fn` declared above it in the module, and the public `constx fn` and `constx` constants of the modules it imports
+(`constx ROOT: f64 = sqrt(2.0);` with `@std:math`). A generic `constx fn` runs with its type parameters bound to the types written at the call
+(`maxValue<i8>()`) or else to those of the arguments (an `f32` value makes `T` an `f32`, a literal an `i32` or an `f64`), and an `@if IsFloat<T>`
+in its body is decided by them; an `f32` value is rounded to `f32` after each operation, as at run time. Inside a macro template, `$( expression )` runs a constant expression while the macro expands.
 A `const` / `constx` binding must have an initializer. A variable needs a type or an initializer.
 
 #### Literal functions
@@ -1119,17 +1124,18 @@ A `const` / `constx` binding must have an initializer. A variable needs a type o
 A literal fn gives a literal a meaning, and says where its name goes. `post literal fn` declares a suffix of numbers: `250ms`
 calls `ms` with `250`; its parameter is `i64` for integer literals or `f64` for float literals (`1.5s`), and a suffix may have both
 forms. `pre literal fn` declares a prefix of strings: `re"[a-z]+"` calls `re` with the text; its parameter is a `StringView`. A
-literal fn is a plain function of a module (no receiver, owner or type parameters) with a result. It lives apart from ordinary
-functions, so `fn ms(...)` may exist beside it. Literal fns are reached like any function: declared in the module or imported
+literal fn is a plain function of a module (no receiver, owner or type parameters) with a result. As in C++, a suffix the program
+declares starts with `_` (`10_km`); the names without one belong to the standard library, and `e` followed by digits is an exponent
+(`2e10`), never a suffix. A literal fn lives apart from ordinary functions, so `fn ms(...)` may exist beside it. Literal fns are reached like any function: declared in the module or imported
 (`#import @std:time;` brings the suffixes `ns us ms s min h`).
 
 ```fool
-post literal fn mm(n: i64) -> Length { return Length::mm(n); }
-post literal fn cm(n: i64) -> Length { return Length::mm(n * 10); }
-post literal fn cm(n: f64) -> Length { return Length::mm((n * 10.0) as i64); }
+post literal fn _mm(n: i64) -> Length { return Length::mm(n); }
+post literal fn _cm(n: i64) -> Length { return Length::mm(n * 10); }
+post literal fn _cm(n: f64) -> Length { return Length::mm((n * 10.0) as i64); }
 pre literal fn path(text: StringView) -> Path { return Path::from(text); }
 
-var gap = 25mm + 1.5cm;     // `3cm` and `1.5cm` pick the form; `2.5mm` is an error (mm has no f64 form)
+var gap = 25_mm + 1.5_cm;   // `3_cm` and `1.5_cm` pick the form; `2.5_mm` is an error (_mm has no f64 form)
 var assets = path"assets/textures";
 ```
 
@@ -2358,6 +2364,7 @@ peek(&a);           // error: use of moved value 'a'
 | :--- | :--- |
 | `@target(os = "windows", arch = "x86_64", pointer_width = 64)` | include the following declaration only on matching targets; several `@target`s are OR'd, keys inside one are AND'd; `os = "posix"` matches linux, darwin and the BSDs |
 | `@extern("C", link_name = "VirtualAlloc")` | declare a foreign function |
+| `@intrinsic("llvm.sqrt")` | standard library only: a function without a body that is LLVM's operation for its argument type (`llvm.sqrt.f64`), or with `libm.` the C math function (`atan2` / `atan2f`); a constant evaluation runs foolc's own portable version |
 | `@inline(...)` | inlining hint |
 | `@align_as(N)` | alignment of a type |
 | `@pinned` | a class or struct whose values stay where they were built ([Pinned types](#pinned-types)) |
@@ -2549,7 +2556,7 @@ The compiler converts implicitly only when no information can be lost:
 | Allowed implicitly | Needs an explicit cast |
 | :--- | :--- |
 | integer to a wider integer of the same signedness; unsigned to a strictly wider signed integer | narrowing, or changing signedness |
-| `f32` to `f64` | `f64` to `f32`; integer ⇄ float; `bool` ⇄ number |
+| `f32` to `f64`; an integer *literal* to a float type (`f(1)` for an `f64` parameter is `1.0`) | `f64` to `f32`; an integer value ⇄ float; `bool` ⇄ number |
 | `&T` ⇄ `*T`; adding `const` to a view | removing `const`; changing a primitive pointee; integer → pointer |
 | `T` to `T?` | `T?` to `T` (narrow it first) |
 | class `A` to class `A` | class `A` to an unrelated class `B` |
@@ -2653,6 +2660,32 @@ Text in a Fool program is UTF-8, and it stays UTF-8 on the way in and out: no pr
   reading to `spawnBlocking` (`@std:async`), which runs it on a thread the program asks for by name.
 - **Tests.** `tests/console` runs programs in a pseudo console (ConPTY) on Windows, since every other test connects programs to
   pipes.
+
+### Math: `@std:math`
+
+`#import @std:math;` brings the scalar functions and constants, and `@std:math:limits` (also importable alone). Every function
+that can be is a `constx fn`, so a constant may call it. The functions are generic over the number types (`T: IsNumber`, that
+is `IsInteger<T> || IsFloat<T>`, or one of the two):
+
+| Group | Functions |
+| --- | --- |
+| Ordering | `min(a, b)`, `max(a, b)`, `clamp(x, lo, hi)` |
+| Sign | `abs`, `signum` (-1, 0 or 1; a float keeps -0.0 and NaN), `copySign(magnitude, sign)` |
+| Integers | `gcd`, `lcm`, `isPowerOfTwo`, `nextPowerOfTwo` (0 when it does not fit), `log2Floor`, `isqrt`, `pow(base, exponent)` (floats too), `divFloor`, `divCeil`, `modFloor` (`%` with the sign of the divisor), `midpoint` (no overflow, rounds down) |
+| Bits | `popCount`, `leadingZeros`, `trailingZeros` (`u32`), `rotateLeft(x, n)`, `rotateRight`, `byteSwap`, `bitReverse` |
+| Overflow | `checkedAdd/Sub/Mul` (`T?`, null when the result does not fit), `wrappingAdd/Sub/Mul` (what `+` does), `saturatingAdd/Sub/Mul`, `overflowingAdd/Sub/Mul` (`(T, bool)`) |
+| Floating point | `sqrt`, `cbrt`, `hypot`, `exp`, `exp2`, `ln`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y, x)`, `sinh`, `cosh`, `tanh`, `floor`, `ceil`, `round` (halves away from zero), `trunc`, `fract`, `fma`, `lerp(a, b, t)`, `isNan`, `isInfinite`, `isFinite`, `toRadians`, `toDegrees`, `approxEqual(a, b, tolerance)` |
+| Constants | `PI`, `TAU`, `E`, `SQRT_2`, `LN_2`, `LN_10` (`f64`), and `F32_PI` and the rest as `f32` |
+| Limits | `I8_MIN` ... `I128_MAX`, `U8_MIN` ... `U128_MAX`, `ISIZE_MIN/MAX` and `USIZE_MIN/MAX` (of the target), `CHAR_MAX`, `F64_MAX`, `F64_MIN_POSITIVE`, `F64_EPSILON`, `F64_INFINITY`, `F64_NAN`, `F64_DIGITS` and the same for `F32`; `maxValue<T>()`, `minValue<T>()`, `epsilon<T>()` for generic code |
+
+At run time `sqrt`, `floor`, `ceil`, `round`, `trunc`, `fma`, `abs` and the bit functions are one instruction where the target
+has it, and the wrapping and saturating forms compile to the plain or saturating instruction. The other floating-point functions
+call the C library. At compile time the integer and bit functions are exact (an overflow is an error, except in the wrapping and
+saturating forms, which give what the program would; those two report an overflow for `i128` / `u128`), and the floating-point
+ones are computed by foolc's own portable code (FreeBSD msun's `exp`, `log`, `sin`, `cos` and `atan`, and functions built on
+them), never the host's C library: every machine builds the same constants. A folded value is within an ulp or two of the exact
+one, so it may differ in the last bit from the same call made at run time. `sin`, `cos` and `tan` fold only for an argument below
+1647099 (2^20 &middot; pi/2) in magnitude.
 
 ## 10. What does not exist yet
 

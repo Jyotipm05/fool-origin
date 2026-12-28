@@ -40,6 +40,7 @@ namespace {
 /// `@extern("llvm", ...)`: a function the backend emits itself (an atomic operation), never one that is linked.
 bool is_intrinsic_extern(const FunctionDeclNode* fn) {
     for (const AttributeNode& attribute : fn->m_attributes) {
+        if (StringInterner::get().resolve(attribute.m_name) == "intrinsic") return true;   // `@intrinsic("llvm.sqrt")`
         if (StringInterner::get().resolve(attribute.m_name) != "extern") continue;
         for (const AttributeArg& arg : attribute.m_args) {
             if (arg.m_key == INVALID_SYMBOL_ID) return arg.m_value == "llvm";

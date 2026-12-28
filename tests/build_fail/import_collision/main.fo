@@ -1,0 +1,5 @@
+// Two star imports that both give `f`: an unqualified call of `f` is an error, never a silent pick of the first import.
+#import * from first;
+#import * from second;
+
+fn main() -> i32 { return f(1); }

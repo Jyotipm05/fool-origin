@@ -323,8 +323,7 @@ namespace fool {
         /// Signature text used to compare an interface declaration with its definition.
         std::string signature_of(const FunctionDeclNode *fn) {
             std::string sig = fn->m_is_async ? "async " : "";
-            sig += receiver_text(fn->m_receiver.m_kind);
-            sig += "(";
+            sig += "(" + receiver_text(fn->m_receiver.m_kind);   // `(this &self, x: i32) -> void`
             for (size_t i = 0; i < fn->m_params.size(); ++i) {
                 if (i != 0 || fn->m_receiver.m_kind != ReceiverKind::None) sig += ", ";
                 sig += name_of(fn->m_params[i].m_name) + ": " + type_to_string(fn->m_params[i].m_type);
@@ -1266,10 +1265,15 @@ namespace fool {
     /// Interface (.fo) versus definition (.fl) agreement, redefinitions and owner checks.
     void TypeCheckerPass2::check_declaration_consistency() const {
         check_condition_names();
-        auto check_group = [&](const std::vector<FunctionDeclNode *> &group) {
+        auto check_group = [&](const std::vector<FunctionDeclNode *> &group, bool of_class = false) {
             std::vector<const FunctionDeclNode *> plain;
             for (const FunctionDeclNode *fn: group) {
                 if (fn->m_owner_args.empty()) plain.push_back(fn); // specializations are distinct entities
+            }
+            // Two declarations in one class are a "duplicate method" (reported where the class is read): comparing them, or a
+            // definition with either, only repeats that error in other words
+            if (of_class && std::ranges::count_if(plain, [](const FunctionDeclNode *fn) { return !fn->m_has_body; }) > 1) {
+                return;
             }
             const FunctionDeclNode *first = nullptr;
             const FunctionDeclNode *first_body = nullptr;
@@ -1320,7 +1324,7 @@ namespace fool {
                                 insert(with_declaration.begin(), declared);
                     }
                 }
-                check_group(with_declaration);
+                check_group(with_declaration, cls != nullptr);
 
                 for (const FunctionDeclNode *impl: impls) {
                     use_file(m_diag, impl);

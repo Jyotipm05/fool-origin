@@ -1,0 +1,13 @@
+// '@std:math': '@intrinsic' belongs to the standard library, and a compile-time sine needs an argument it can reduce exactly.
+#import @std:math;
+
+// expect-error: '@intrinsic' is for the standard library
+@intrinsic("llvm.sqrt") constx fn mySqrt(x: f64) -> f64;
+
+// expect-error: is folded at compile time only for an argument below 1647099
+constx FAR: f64 = sin(2000000.0);
+
+// expect-error: the value 512 of the result of 'pow' does not fit its type
+constx TOO_BIG: u8 = pow(2 as u8, 9);
+
+fn main() {}

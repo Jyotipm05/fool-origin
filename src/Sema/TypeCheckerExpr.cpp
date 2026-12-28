@@ -1259,6 +1259,14 @@ void TypeCheckerPass2::check_call(const CallExpr* call) {
             callee_lambda = local->m_lambda;
         } else if (const FunctionDeclNode* fn = m_pass0.find_function_from(m_namespace, id->m_identifier)) {
             target = fn;
+            // two imported modules that both give the name: no silent pick of the first import
+            if (const std::vector<SymbolID> modules = m_pass0.modules_giving_function(m_namespace, id->m_identifier); modules.size() > 1) {
+                std::string listed;
+                for (const SymbolID module : modules) listed += (listed.empty() ? "'" : ", '") + name_of(module) + "'";
+                m_diag.error(call->m_callee->m_span, "'" + display + "' is imported from more than one module (" + listed +
+                                                         "), so this call could mean either: take the names you use from one of them ('#import {" + display +
+                                                         "} from " + name_of(modules.front()) + ";'), or rename one ('#import {" + display + "} as {other} from ...;')");
+            }
             check_access(fn, call->m_callee->m_span, "function", display);
             if (fn->m_namespace != INVALID_SYMBOL_ID && fn->m_owner == INVALID_SYMBOL_ID) display = name_of(fn->m_namespace) + "::" + display;
         } else if (is_builtin_serialize(id->m_identifier)) {

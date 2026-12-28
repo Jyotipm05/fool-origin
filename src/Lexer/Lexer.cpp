@@ -336,7 +336,7 @@ Token Lexer::make_number(SourceLocation start) {
         if (!std::isxdigit(static_cast<unsigned char>(peek()))) {
             return make_invalid(start, "hexadecimal literal has no digits:");
         }
-        while (std::isxdigit(static_cast<unsigned char>(peek())) || peek() == '_') advance();
+        while (std::isxdigit(static_cast<unsigned char>(peek())) || (peek() == '_' && std::isxdigit(static_cast<unsigned char>(peek(1))))) advance();
         return make_token(TokenKind::IntegerLiteral, start);
     }
     if (m_source[start.m_offset] == '0' && (peek() == 'b' || peek() == 'B')) {
@@ -344,16 +344,27 @@ Token Lexer::make_number(SourceLocation start) {
         if (peek() != '0' && peek() != '1') {
             return make_invalid(start, "binary literal has no digits:");
         }
-        while (peek() == '0' || peek() == '1' || peek() == '_') advance();
+        while (peek() == '0' || peek() == '1' || (peek() == '_' && (peek(1) == '0' || peek(1) == '1'))) advance();
         return make_token(TokenKind::IntegerLiteral, start);
     }
 
+    // `_` separates digits (`1_000_000`) only between two of them: `10_km` is the number 10 and the suffix `_km`
+    const auto digits = [&] {
+        while (is_digit(peek()) || (peek() == '_' && is_digit(peek(1)))) advance();
+    };
     bool is_float = false;
-    while (is_digit(peek()) || peek() == '_') advance();
+    digits();
     if (peek() == '.' && is_digit(peek(1))) {
         is_float = true;
         advance(); // consume '.'
-        while (is_digit(peek()) || peek() == '_') advance();
+        digits();
+    }
+    // an exponent, as in C: `2e10`, `1.5e-3`, `6.02E+23` (a float literal; `e` and digits is never a suffix)
+    if ((peek() == 'e' || peek() == 'E') && (is_digit(peek(1)) || ((peek(1) == '+' || peek(1) == '-') && is_digit(peek(2))))) {
+        is_float = true;
+        advance();   // 'e'
+        if (peek() == '+' || peek() == '-') advance();
+        digits();
     }
     return make_token(is_float ? TokenKind::FloatLiteral : TokenKind::IntegerLiteral, start);
 }

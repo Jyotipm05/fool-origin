@@ -286,6 +286,7 @@ std::unique_ptr<CheckedModule> check_module_group(const fool::ModuleGraphPass1& 
         }
     }
     table->apply_uses();
+    table->evaluate_deferred_constants();
     table->check_selective_imports();
     auto checked = std::make_unique<CheckedModule>();
     checked->m_checker = std::make_unique<fool::TypeCheckerPass2>(*table, diag);
@@ -396,6 +397,7 @@ void check_single_file(const fs::path& path, const std::string& source, const fo
     pass0.define_parameters(module->m_parameters);
     pass0.collect_declarations(module);
     pass0.resolve_inherited_receivers();
+    pass0.evaluate_deferred_constants();
 
     fool::TypeCheckerPass2 checker(pass0, diag);
     checker.set_warn_shadow(options.m_warn_shadow);

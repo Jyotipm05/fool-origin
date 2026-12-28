@@ -100,7 +100,19 @@ class SymbolTablePass0 {
     TargetConfig m_target;
     DiagnosticEngine& m_diag;
     ConstTable m_definitions;                  ///< Module parameters and top-level `constx` values
-    ConstFunctions m_const_functions;          ///< `constx fn` declared so far, for the constant expressions that follow them
+    ConstFunctions m_const_functions;          ///< `constx fn` declared so far, for the constant expressions that follow them (imported ones too)
+    std::set<SymbolID> m_public_const;
+    std::set<SymbolID> m_public_values;        ///< of m_definitions, the imported constants an importer of this module sees too (a `pub #import`)
+    /// A constant that waits for the imports (see evaluate_deferred_constants), with the names of this module it could see where it
+    /// was declared: the constants and `constx fn` above it (declare before use still holds for it)
+    struct DeferredConstant {
+        SymbolID m_key{INVALID_SYMBOL_ID};
+        const VarDeclNode* m_var{nullptr};
+        std::vector<SymbolID> m_constants;
+        std::vector<SymbolID> m_functions;
+    };
+    std::vector<DeferredConstant> m_deferred_constants;
+    std::set<SymbolID> m_imported_names;       ///< the constants and `constx fn` add_import brought in         ///< of m_const_functions, those an importer of this module may run: brought in by a `pub #import`
     std::vector<DeclNode*> m_active_decls;     ///< Flattened, pruned declarations in source order
     std::vector<ImportDeclNode*> m_import_decls;
     std::vector<const UseDeclNode*> m_use_decls;
@@ -167,6 +179,9 @@ public:
     void check_selective_imports() const;
     /// After the imports: each `use` adds a view of an import without its prefix (`pub use`: importers see it too).
     void apply_uses();
+    /// Evaluates the `constx` constants that could not be evaluated while the module was read (they call an imported `constx fn`,
+    /// or use a constant that does), now that the imports are added; reports the ones that still fail.
+    void evaluate_deferred_constants();
     /// Records in each `Path` type of this module's files the module that declares the class, struct or enum it names, looked
     /// up here. Call it once the imports are added; importers then read the type's module instead of resolving its name again.
     void resolve_type_paths() const;
@@ -237,6 +252,9 @@ public:
     [[nodiscard]] VarDeclNode* find_namespace_global(const std::vector<SymbolID>& path, SymbolID current = INVALID_SYMBOL_ID) const;
     /// A function called as `name` from inside namespace `current` (innermost first), else the plain lookup.
     [[nodiscard]] FunctionDeclNode* find_function_from(SymbolID current_namespace, SymbolID name) const;
+    /// The imported modules that give a function `name` when this module declares none (one entry per module that defines it,
+    /// however many imports reach it): two or more make an unqualified call ambiguous.
+    [[nodiscard]] std::vector<SymbolID> modules_giving_function(SymbolID current_namespace, SymbolID name) const;
     [[nodiscard]] VarDeclNode* find_global_from(SymbolID current_namespace, SymbolID name) const;
     [[nodiscard]] bool is_namespace(SymbolID qualified) const;
     /// Is `first` the name of a namespace visible from inside `current` (itself, or nested in an enclosing one)?
@@ -253,6 +271,8 @@ public:
     /// `module` (a declaration's `m_module`) is the module being checked, or a part of the same module (`net:http[parse]` and
     /// `net:http` are one module for `mod`).
     [[nodiscard]] bool is_own_module(SymbolID module) const;
+    /// `decl` belongs to the standard library: its module is `std` / `std:...`, or (a file checked alone) it sits in a `stdlib` folder.
+    [[nodiscard]] bool is_standard(const DeclNode* decl) const;
     /// `module` belongs to the package of the module being checked (always true when packages are not known: file mode).
     [[nodiscard]] bool is_own_package(SymbolID module) const;
     /// The packages of the modules (`ModuleGraphPass1::module_packages`) and the package of the module this table collects.

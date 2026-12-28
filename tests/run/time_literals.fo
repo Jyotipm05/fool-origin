@@ -1,6 +1,6 @@
 /*
    Run test: @std:time (Duration, Instant, SystemTime, sleepThread) and its literal suffixes (`250ms`, `1.5s`), plus a user
-   `post literal fn` that lives beside an ordinary function of the same name.
+   `post literal fn` (its suffix starts with `_`) that lives beside an ordinary function of the same name.
 */
 // expect-exit: 0
 
@@ -8,10 +8,10 @@
 #import @std:time;
 
 struct Len { mm: i64; }
-post literal fn mm(n: i64) -> Len { return Len { .mm = n }; }
-post literal fn cm(n: i64) -> Len { return Len { .mm = n * 10 }; }
-post literal fn cm(n: f64) -> Len { return Len { .mm = (n * 10.0) as i64 }; }
-fn mm(x: i32) -> i32 { return x + 1; }
+post literal fn _mm(n: i64) -> Len { return Len { .mm = n }; }
+post literal fn _cm(n: i64) -> Len { return Len { .mm = n * 10 }; }
+post literal fn _cm(n: f64) -> Len { return Len { .mm = (n * 10.0) as i64 }; }
+fn _mm(x: i32) -> i32 { return x + 1; }
 
 struct Tag { size: usize; }
 pre literal fn tag(text: StringView) -> Tag { return Tag { .size = text.len() }; }
@@ -39,8 +39,10 @@ fn main() -> i32 {
     if !(later > t0) || later - t0 != 1s { return 10; }
     if SystemTime::now().unixSecs() < 1700000000 { return 11; }
 
-    var len = 25mm.mm + 3cm.mm + 1.5cm.mm;
-    if len != 70 || mm(4) != 5 { return 12; }
+    var len = 25_mm.mm + 3_cm.mm + 1.5_cm.mm;
+    if len != 70 || _mm(4) != 5 { return 12; }
+    // `_` between digits only separates them; `e` and digits is an exponent
+    if 1_000_mm.mm != 1000 || 2e3 != 2000.0 || 1.5e-3 != 0.0015 || 6E+2 != 600.0 || 1.5e3ms != 1500ms { return 14; }
     if tag"hello".size != 5 { return 13; }
     return 0;
 }

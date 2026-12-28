@@ -2,3 +2,5 @@
 // public names. Import one of them ('#import @std:math:math;') to take only that one.
 pub #import math:math;
 pub #import math:math_simd;
+pub #import math:limits;
+pub #import math:scalar;

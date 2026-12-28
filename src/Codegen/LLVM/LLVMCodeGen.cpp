@@ -88,6 +88,14 @@ bool has_attribute(const FunctionDeclNode* fn, const char* name) {
     return false;
 }
 
+/// The LLVM intrinsic of `@intrinsic("llvm.sqrt")` (only the standard library may write it), else empty.
+std::string intrinsic_name(const FunctionDeclNode* fn) {
+    for (const AttributeNode& attribute : fn->m_attributes) {
+        if (name_of(attribute.m_name) == "intrinsic" && !attribute.m_args.empty()) return std::string(attribute.m_args.front().m_value);
+    }
+    return {};
+}
+
 /// `link_name` of an `@extern("C", link_name = "puts")`, else the function's own name.
 std::string extern_symbol(const FunctionDeclNode* fn) {
     for (const AttributeNode& attribute : fn->m_attributes) {
@@ -1662,6 +1670,7 @@ private:
         if (rv.m_callee != nullptr && has_attribute(rv.m_callee, "extern") && extern_symbol(rv.m_callee).starts_with("llvm.atomic.")) {
             return atomic(rv, extern_symbol(rv.m_callee).substr(12));
         }
+        if (rv.m_callee != nullptr && has_attribute(rv.m_callee, "intrinsic")) return intrinsic(rv, intrinsic_name(rv.m_callee));
         bool by_value = is_aggregate(rv.m_type);
         for (const mir::Operand& operand : rv.m_operands) {
             args.push_back(type(operand.m_type) + " " + value(operand));
@@ -1685,6 +1694,49 @@ private:
         }
         const std::string result = temp();
         line(result + " = call " + called + " " + target + "(" + joined + ")");
+        return {result};
+    }
+
+    /// `@intrinsic("llvm.sqrt") fn sqrt<T>(x: T) -> T`: a call of the LLVM intrinsic named for its operand type (`llvm.sqrt.f64`).
+    /// `llvm.ctlz` and `llvm.cttz` take `false` after the value (zero gives the width); `llvm.fshl` / `llvm.fshr` with two operands
+    /// rotate (`fshl(x, x, n)`). `libm.atan2` is the C function: `atan2` for an `f64`, `atan2f` for an `f32` (the functions LLVM
+    /// has no intrinsic for in every version foolc supports).
+    Value intrinsic(const mir::Rvalue& rv, const std::string& name) {
+        if (rv.m_operands.empty()) throw Unsupported("the intrinsic '" + name + "' needs an operand");
+        const std::string t = type(rv.m_operands[0].m_type);
+        const std::string suffix = t == "double" ? "f64" : t == "float" ? "f32" : t;
+        if (name == "llvm.bswap" && t == "i8") return {value(rv.m_operands[0])};   // one byte: nothing to swap (LLVM has no i8 form)
+        std::vector<std::string> args;
+        std::vector<std::string> types;
+        for (const mir::Operand& operand : rv.m_operands) {
+            args.push_back(type(operand.m_type) + " " + value(operand));
+            types.push_back(type(operand.m_type));
+        }
+        if (name == "llvm.ctlz" || name == "llvm.cttz") {
+            args.emplace_back("i1 false");
+            types.emplace_back("i1");
+        } else if ((name == "llvm.fshl" || name == "llvm.fshr") && args.size() == 2) {
+            args.insert(args.begin() + 1, args[0]);
+            types.insert(types.begin() + 1, types[0]);
+            // the amount is of the value's type
+            if (types[2] != t) {
+                const std::string amount = temp();
+                line(amount + " = zext " + args[2] + " to " + t);
+                args[2] = t + " " + amount;
+                types[2] = t;
+            }
+        }
+        const bool libm = name.starts_with("libm.");
+        const std::string symbol = libm ? name.substr(5) + (t == "float" ? "f" : "") : name + "." + suffix;
+        const std::string ret = is_void(rv.m_type) ? "void" : type(rv.m_type);
+        m_externs.emplace(symbol, "declare " + ret + " @" + symbol + "(" + join(types, ", ", std::identity{}) + ")");
+        const std::string call = "call " + ret + " @" + symbol + "(" + join(args, ", ", std::identity{}) + ")";
+        if (ret == "void") {
+            line(call);
+            return {};
+        }
+        const std::string result = temp();
+        line(result + " = " + call);
         return {result};
     }
 

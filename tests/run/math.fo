@@ -1,0 +1,59 @@
+/*
+   Run test: '@std:math' and '@std:math:limits'. Every constant below is folded by foolc (the floating-point ones with its own
+   portable code, so the printed digits are the same on every host); the run-time calls go to LLVM's operations and the C library,
+   so only the exact ones are printed and the others are compared with a tolerance.
+*/
+// expect-output: limits 127 -128 65535 -9223372036854775808 340282366920938463463374607431768211455 true\n
+// expect-output: floats 1.7976931348623157e308 2.2250738585072014e-308 2.220446049250313e-16 inf true 3.4028234663852886e38\n
+// expect-output: folded 1.4142135623730951 0.479425538604203 0.5403022766113281 3 1.4142135623730951 2.7182818284590455 1.0471975511965976\n
+// expect-output: integers 12 36 true 1024 9 31622 81 -4 -3 2 2 2\n
+// expect-output: bits 8 63 3 0x44332211 128 3 192\n
+// expect-output: overflow -128 255 0 250 true -128 true 2147483647\n
+// expect-output: run 1.4142135623730951 3 -4 2.5 1 16\n
+// expect-output: close true true true true true true\n
+// expect-output: generic 127 -128 1.1920928955078125e-7 3 7 10 2.5\n
+#import @std:io;
+#import @std:math;
+
+constx R2: f64 = sqrt(2.0);
+constx S: f64 = sin(0.5);
+constx C: f32 = cos(1.0 as f32);
+constx L: f64 = log10(1000.0);
+constx P: f64 = pow(2.0, 0.5);
+constx EE: f64 = exp(1.0);
+constx THIRD: f64 = acos(0.5);
+// a table of compile-time values, as a game engine keeps one
+constx SIN_TABLE_3: f64 = sin(3.0 * PI / 16.0);
+
+constx G: i64 = gcd(-48 as i64, 36);
+constx LC: i32 = lcm(12, 18);
+constx NP: u32 = nextPowerOfTwo(1000 as u32);
+constx BITS: u32 = log2Floor(1000 as u32);
+constx ROOT: u64 = isqrt(1000000007 as u64);
+
+constx PC: u32 = popCount(0xF0F0 as u16);
+constx LZ: u32 = leadingZeros(1 as u64);
+constx ROT: u8 = rotateLeft(0x81 as u8, 1);
+constx SWAP: u32 = byteSwap(0x11223344 as u32);
+
+constx WR: i8 = wrappingAdd(127 as i8, 1);
+constx SAT: u8 = saturatingAdd(250 as u8, 10);
+constx SATS: u8 = saturatingSub(5 as u8, 10);
+
+fn main() {
+    println("limits {} {} {} {} {} {}", I8_MAX, I8_MIN, U16_MAX, I64_MIN, U128_MAX, ISIZE_MAX > 0);
+    println("floats {} {} {} {} {} {}", F64_MAX, F64_MIN_POSITIVE, F64_EPSILON, F64_INFINITY, isNan(F64_NAN), F32_MAX);
+    println("folded {} {} {} {} {} {} {}", R2, S, C, L, P, EE, THIRD);
+    println("integers {} {} {} {} {} {} {} {} {} {} {} {}", G, LC, isPowerOfTwo(64), NP, BITS, ROOT, pow(3, 4), divFloor(-7, 2), divCeil(-7, 2),
+            modFloor(-7, 3), midpoint(-3, 8), signum(5) + 1);
+    println("bits {} {} {} 0x{:x} {} {} {}", PC, LZ, ROT, SWAP, bitReverse(1 as u8), trailingZeros(8), rotateRight(3 as u8, 2));
+    var big: i32 = 2147483647;
+    println("overflow {} {} {} {} {} {} {} {}", WR, SAT, SATS, wrappingMul(25 as u8, 10), checkedAdd(big, 1) == null, overflowingAdd(127 as i8, 1).0,
+            overflowingAdd(127 as i8, 1).1, saturatingMul(big, 2));
+    var two = 2.0;
+    println("run {} {} {} {} {} {}", sqrt(two), round(2.5), floor(-3.5), abs(-2.5), clamp(-4, 1, 9), max(16, 3));
+    println("close {} {} {} {} {} {}", approxEqual(sin(two / 4.0), S, 1.0 / 1000000000.0), approxEqual(exp(1.0), EE, 1.0 / 1000000000.0),
+            approxEqual(atan2(1.0, 1.0), PI / 4.0, 1.0 / 1000000000.0), approxEqual(pow(two, 10.0), 1024.0, 0.0),
+            approxEqual(SIN_TABLE_3, 0.5555702330196022, 1.0 / 1000000000000.0), approxEqual(hypot(3.0, 4.0), 5.0, 0.0));
+    println("generic {} {} {} {} {} {} {}", maxValue<i8>(), minValue<i8>(), epsilon<f32>(), abs(-3), min(7, 9), clamp(15, 0, 10), midpoint(2.0, 3.0));
+}

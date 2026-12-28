@@ -28,7 +28,75 @@ struct ScalarType {
     enum class Kind { None, Int, Float, Bool } m_kind{Kind::None};
     unsigned m_bits{0};
     bool m_signed{false};
+    bool m_char{false};   ///< `char` / `char8`: an integer to the evaluator, but not `IsInteger`
 };
+
+namespace {
+std::unordered_map<const FunctionDeclNode*, ConstHome>& const_homes() {
+    static std::unordered_map<const FunctionDeclNode*, ConstHome> homes;
+    return homes;
+}
+}
+
+void set_const_home(const FunctionDeclNode* fn, ConstHome home) { const_homes()[fn] = home; }
+
+ConstHome const_home(const FunctionDeclNode* fn) {
+    const auto found = const_homes().find(fn);
+    return found != const_homes().end() ? found->second : ConstHome{};
+}
+
+/// ConstMath.cpp: the floating-point `@intrinsic` functions, folded with foolc's own portable code.
+std::optional<double> const_float_intrinsic(std::string_view name, const double* args, size_t count, std::string& problem);
+
+/// The `@intrinsic("llvm.ctpop")` name of a declaration, else empty.
+std::string_view intrinsic_of(const FunctionDeclNode* fn) {
+    for (const AttributeNode& attribute : fn->m_attributes) {
+        if (StringInterner::get().resolve(attribute.m_name) == "intrinsic" && !attribute.m_args.empty()) return attribute.m_args.front().m_value;
+    }
+    return {};
+}
+
+/// The integer `@intrinsic` functions (bit counts, swaps, rotations): exact, on the `bits` low bits of `args`.
+std::optional<Wide128> const_integer_intrinsic(std::string_view name, const std::vector<Wide128>& args, unsigned bits) {
+    const Wide128 mask = bits >= 128 ? ~Wide128{} : bits > 64 ? Wide128::words((uint64_t{1} << (bits - 64)) - 1, ~uint64_t{0})
+                                                  : Wide128::words(0, bits == 64 ? ~uint64_t{0} : (uint64_t{1} << bits) - 1);
+    const Wide128 x = args.empty() ? Wide128{} : args[0] & mask;
+    const auto bit = [&](unsigned i) { return i < 64 ? ((x.m_low >> i) & 1) != 0 : ((x.m_high >> (i - 64)) & 1) != 0; };
+    const auto with_bit = [](Wide128 v, unsigned i) { return i < 64 ? Wide128::words(v.m_high, v.m_low | (uint64_t{1} << i)) : Wide128::words(v.m_high | (uint64_t{1} << (i - 64)), v.m_low); };
+    const auto count = [](uint64_t n) {
+        unsigned c = 0;
+        for (; n != 0; n &= n - 1) ++c;
+        return c;
+    };
+    if (name == "llvm.ctpop") return Wide128::of_unsigned(count(x.m_low) + count(x.m_high));
+    if (name == "llvm.ctlz" || name == "llvm.cttz") {
+        unsigned n = 0;
+        if (name == "llvm.ctlz") {
+            while (n < bits && !bit(bits - 1 - n)) ++n;
+        } else {
+            while (n < bits && !bit(n)) ++n;
+        }
+        return Wide128::of_unsigned(n);
+    }
+    if (name == "llvm.bitreverse" || name == "llvm.bswap") {
+        Wide128 out;
+        for (unsigned i = 0; i < bits; ++i) {
+            if (!bit(i)) continue;
+            const unsigned to = name == "llvm.bitreverse" ? bits - 1 - i : (bits / 8 - 1 - i / 8) * 8 + i % 8;
+            out = with_bit(out, to);
+        }
+        return out;
+    }
+    if ((name == "llvm.fshl" || name == "llvm.fshr") && args.size() == 2) {
+        const unsigned amount = static_cast<unsigned>(args[1].m_low % bits);
+        Wide128 out;
+        for (unsigned i = 0; i < bits; ++i) {
+            if (bit(i)) out = with_bit(out, name == "llvm.fshl" ? (i + amount) % bits : (i + bits - amount) % bits);
+        }
+        return out;
+    }
+    return std::nullopt;
+}
 
 /// One local of a running `constx fn`.
 struct ConstSlot {
@@ -204,9 +272,19 @@ std::optional<ConstValue> ConstEvaluator::evaluate(const ExprNode* expr, bool re
 
 namespace {
 
+namespace {
+/// The type arguments of the generic `constx fn` being run (`T` -> `f32`): what `scalar_type_of` gives for a type parameter.
+thread_local const std::vector<std::pair<SymbolID, ScalarType>>* t_type_args = nullptr;
+}
+
 ScalarType scalar_type_of(const TypeNode* type, unsigned pointer_width) {
     using Kind = ScalarType::Kind;
     if (type == nullptr || type->m_kind != TypeNodeKind::Path || type->m_path.size() != 1 || !type->m_generic_args.empty()) return {};
+    if (t_type_args != nullptr) {
+        for (const auto& [name, bound] : *t_type_args) {
+            if (name == type->m_path.front()) return bound;
+        }
+    }
     const std::string_view name = StringInterner::get().resolve(type->m_path.front());
     if (name == "i8") return {Kind::Int, 8, true};
     if (name == "i16") return {Kind::Int, 16, true};
@@ -220,8 +298,8 @@ ScalarType scalar_type_of(const TypeNode* type, unsigned pointer_width) {
     if (name == "u64") return {Kind::Int, 64, false};
     if (name == "u128") return {Kind::Int, 128, false};
     if (name == "usize") return {Kind::Int, pointer_width, false};
-    if (name == "char8") return {Kind::Int, 8, false};
-    if (name == "char") return {Kind::Int, 32, false};
+    if (name == "char8") return {Kind::Int, 8, false, true};
+    if (name == "char") return {Kind::Int, 32, false, true};
     if (name == "f32") return {Kind::Float, 32, true};
     if (name == "f64") return {Kind::Float, 64, true};
     if (name == "bool") return {Kind::Bool, 8, false};
@@ -358,7 +436,9 @@ std::optional<ConstValue> ConstEvaluator::eval_cast(const CastExpr* cast, bool r
         case Kind::Float: {
             double real = operand->as_double();
             if (target.m_bits == 32) real = static_cast<double>(static_cast<float>(real));
-            return ConstValue::from_float(real);
+            ConstValue out = ConstValue::from_float(real);
+            out.m_bits = static_cast<uint8_t>(target.m_bits);
+            return out;
         }
         case Kind::Bool:
             if (!wrap) return fail(cast, report, "@static_cast to bool is not allowed; compare explicitly");
@@ -385,7 +465,11 @@ std::optional<ConstValue> ConstEvaluator::eval_unary(const UnaryExpr* expr, bool
         if (operand->m_bits != 0) return ConstValue::from_bits(flipped, operand->m_bits, !operand->m_unsigned);
         return ConstValue::from_int(static_cast<int64_t>(flipped));   // a literal is an `i32`, or as wide as it needs: negative after `~`
     }
-    if (operand->m_kind == ConstValue::Kind::Float) return ConstValue::from_float(-operand->m_float);
+    if (operand->m_kind == ConstValue::Kind::Float) {
+        ConstValue out = ConstValue::from_float(-operand->m_float);
+        out.m_bits = operand->m_bits;
+        return out;
+    }
     const auto negated = from_exact(Exact::of(*operand).negated(), common_type(*operand, *operand));
     if (!negated) return fail(expr, report, "integer overflow in constant expression");
     return negated;
@@ -431,13 +515,21 @@ std::optional<ConstValue> ConstEvaluator::eval_binary(const BinaryExpr* expr, bo
     if (use_float) {
         double a = lhs->as_double();
         double b = rhs->as_double();
+        // the width of the result: an `f32` operation rounds to `f32` after each step, as the program does at run time
+        const auto width_of = [](const ConstValue& v) -> uint8_t { return v.m_kind == ConstValue::Kind::Float ? v.m_bits : 0; };
+        const uint8_t bits = (width_of(*lhs) == 64 || width_of(*rhs) == 64) ? 64 : (width_of(*lhs) == 32 || width_of(*rhs) == 32) ? 32 : 0;
+        const auto made = [bits](double real) {
+            ConstValue out = ConstValue::from_float(bits == 32 ? static_cast<double>(static_cast<float>(real)) : real);
+            out.m_bits = bits;
+            return out;
+        };
         switch (expr->m_op) {
-            case TokenKind::Plus: return ConstValue::from_float(a + b);
-            case TokenKind::Minus: return ConstValue::from_float(a - b);
-            case TokenKind::Star: return ConstValue::from_float(a * b);
+            case TokenKind::Plus: return made(a + b);
+            case TokenKind::Minus: return made(a - b);
+            case TokenKind::Star: return made(a * b);
             case TokenKind::Slash:
                 if (b == 0.0) return fail(expr, report, "division by zero in constant expression");
-                return ConstValue::from_float(a / b);
+                return made(a / b);
             default:
                 return fail(expr, report, "operator is not defined for floating-point constants");
         }
@@ -537,9 +629,46 @@ public:
         if (!fn->m_is_constx) {
             return refuse("'" + name + "' is not a constx function: declare it 'constx fn " + name + "(...)' to call it in a constant expression");
         }
-        if (!fn->m_has_body || !fn->m_type_params.empty() || fn->m_is_async || fn->m_is_ctor || fn->m_is_dtor || fn->m_receiver.m_kind != ReceiverKind::None) {
-            return refuse("'" + name + "' cannot run in a constant expression: only plain functions with a body and no type parameters can");
+        const std::string_view intrinsic = intrinsic_of(fn);
+        if ((!fn->m_has_body && intrinsic.empty()) || fn->m_is_async || fn->m_is_ctor || fn->m_is_dtor || fn->m_receiver.m_kind != ReceiverKind::None) {
+            return refuse("'" + name + "' cannot run in a constant expression: only plain functions with a body can");
         }
+        // A generic one (`constx fn abs<T>(x: T) -> T`) runs with its type parameters bound to scalar types: the ones written at the
+        // call (`abs<i8>(x)`), else those of the arguments (an `f32` value makes `T` an `f32`; a literal is an `i32` or an `f64`)
+        std::vector<std::pair<SymbolID, ScalarType>> type_args;
+        if (!fn->m_type_params.empty()) {
+            const auto* path = fast_cast<const PathExpr*>(site->m_callee);
+            for (size_t k = 0; k < fn->m_type_params.size(); ++k) {
+                const SymbolID param_name = fn->m_type_params[k].m_name;
+                ScalarType bound;
+                if (path != nullptr && k < path->m_generic_args.size()) {
+                    bound = scalar_type_of(path->m_generic_args[k].m_type, m_base.m_pointer_width);
+                } else {
+                    for (size_t p = 0; p < fn->m_params.size(); ++p) {
+                        const TypeNode* type = fn->m_params[p].m_type;
+                        if (type == nullptr || type->m_kind != TypeNodeKind::Path || type->m_path.size() != 1 || type->m_path.front() != param_name) continue;
+                        const ConstValue& value = values[p];
+                        if (value.m_kind == ConstValue::Kind::Bool) bound = {ScalarType::Kind::Bool, 8, false};
+                        else if (value.m_kind == ConstValue::Kind::Float) bound = {ScalarType::Kind::Float, value.m_bits == 32 ? 32u : 64u, true};
+                        else if (value.m_bits != 0) bound = {ScalarType::Kind::Int, value.m_bits, !value.m_unsigned};
+                        else bound = {ScalarType::Kind::Int, 32, true};
+                        break;
+                    }
+                }
+                if (bound.m_kind == ScalarType::Kind::None) {
+                    return refuse("'" + name + "' needs its type parameter '" + std::string(StringInterner::get().resolve(param_name)) +
+                                  "' to be a number, a bool or a char in a constant expression; write it: '" + name + "<i32>(...)'");
+                }
+                type_args.emplace_back(param_name, bound);
+            }
+        }
+        const auto* saved_type_args = t_type_args;
+        if (!type_args.empty()) t_type_args = &type_args;
+        struct Restore {
+            const std::vector<std::pair<SymbolID, ScalarType>>* m_saved;
+            ~Restore() { t_type_args = m_saved; }
+        } restore{saved_type_args};
+        if (!intrinsic.empty()) return run_intrinsic(fn, name, intrinsic, site, values);
         if (m_run.m_depth >= ConstRun::MAX_DEPTH) {
             return refuse("constant evaluation is " + std::to_string(ConstRun::MAX_DEPTH) + " calls deep: does '" + name + "' call itself without a base case?");
         }
@@ -564,7 +693,9 @@ public:
         }
         ++m_run.m_depth;
         m_run.m_chain.push_back(fn);
-        ConstEvaluator eval(m_base.m_table, m_base.m_diag, m_base.m_pointer_width, fn->m_namespace, m_base.m_functions);
+        const ConstHome home = const_home(fn);
+        ConstEvaluator eval(home.m_constants != nullptr ? *home.m_constants : m_base.m_table, m_base.m_diag, m_base.m_pointer_width, fn->m_namespace,
+                            home.m_functions != nullptr ? home.m_functions : m_base.m_functions);
         eval.m_frame = &frame;
         eval.m_run = &m_run;
         std::optional<ConstValue> result;
@@ -591,6 +722,47 @@ public:
     }
 
 private:
+    /// `@intrinsic` `sqrt(2.0)`: the arguments are stored as the parameter types say (an `f32` rounds), then computed by foolc
+    std::optional<ConstValue> run_intrinsic(const FunctionDeclNode* fn, const std::string& name, std::string_view intrinsic, const CallExpr* site,
+                                            const std::vector<ConstValue>& values) {
+        std::vector<ConstSlot> args(fn->m_params.size());
+        for (size_t k = 0; k < fn->m_params.size(); ++k) {
+            args[k].m_type = scalar_type_of(fn->m_params[k].m_type, m_base.m_pointer_width);
+            if (args[k].m_type.m_kind == ScalarType::Kind::None || args[k].m_type.m_kind == ScalarType::Kind::Bool) {
+                error(site, "'" + name + "' takes numbers in a constant expression");
+                return std::nullopt;
+            }
+            if (!store(args[k], values[k], site, std::string(StringInterner::get().resolve(fn->m_params[k].m_name)))) return std::nullopt;
+        }
+        ConstSlot out;
+        out.m_type = scalar_type_of(fn->m_return_type, m_base.m_pointer_width);
+        ConstValue result;
+        if (!args.empty() && args[0].m_type.m_kind == ScalarType::Kind::Float) {
+            double reals[3] = {};
+            for (size_t k = 0; k < args.size() && k < 3; ++k) reals[k] = args[k].m_value.as_double();
+            std::string problem;
+            const auto real = const_float_intrinsic(intrinsic, reals, args.size(), problem);
+            if (!real) {
+                error(site, "'" + name + "' " + problem);
+                return std::nullopt;
+            }
+            result = ConstValue::from_float(*real);
+        } else {
+            std::vector<Wide128> words;
+            for (const ConstSlot& arg : args) words.push_back(arg.m_value.wide());
+            const unsigned bits = args.empty() ? 0 : args[0].m_type.m_bits;
+            const auto value = bits == 0 ? std::nullopt : const_integer_intrinsic(intrinsic, words, bits);
+            if (!value) {
+                error(site, "'" + name + "' cannot run in a constant expression ('" + std::string(intrinsic) + "' has no compile-time form)");
+                return std::nullopt;
+            }
+            result = ConstValue::from_wide_bits(*value, out.m_type.m_kind == ScalarType::Kind::Int ? out.m_type.m_bits : bits,
+                                                out.m_type.m_kind == ScalarType::Kind::Int && out.m_type.m_signed);
+        }
+        if (!store(out, result, site, "the result of '" + name + "'")) return std::nullopt;
+        return out.m_value;
+    }
+
     void error(const ASTNode* node, std::string message) const {
         if (!m_report) return;
         const std::string chain = m_run.chain_text();
@@ -627,10 +799,52 @@ private:
                     return false;
                 }
                 value = ConstValue::from_float(slot.m_type.m_bits == 32 ? static_cast<double>(static_cast<float>(value.as_double())) : value.as_double());
+                value.m_bits = static_cast<uint8_t>(slot.m_type.m_bits);
                 break;
         }
         slot.m_value = value;
         return true;
+    }
+
+    /// A condition on types (`IsFloat<T>`, `IsInteger<T> && !IsChar<T>`) about the scalar types a generic `constx fn` runs with.
+    std::optional<bool> holds(const ConstraintNode* c, ConstEvaluator& eval) {
+        switch (c->m_kind) {
+            case ConstraintKind::And: {
+                const auto lhs = holds(c->m_lhs, eval);
+                if (!lhs || !*lhs) return lhs;
+                return holds(c->m_rhs, eval);
+            }
+            case ConstraintKind::Or: {
+                const auto lhs = holds(c->m_lhs, eval);
+                if (!lhs || *lhs) return lhs;
+                return holds(c->m_rhs, eval);
+            }
+            case ConstraintKind::Not: {
+                const auto lhs = holds(c->m_lhs, eval);
+                if (!lhs) return lhs;
+                return !*lhs;
+            }
+            case ConstraintKind::Expr: {
+                const auto value = eval.evaluate(c->m_expr, m_report);
+                if (!value) return std::nullopt;
+                return value->truthy();
+            }
+            case ConstraintKind::Ruleset: {
+                const std::string_view name = StringInterner::get().resolve(c->m_name);
+                const ScalarType type = c->m_args.size() == 1 ? scalar_type_of(c->m_args[0].m_type, m_base.m_pointer_width) : ScalarType{};
+                if (type.m_kind != ScalarType::Kind::None) {
+                    if (name == "IsInteger") return type.m_kind == ScalarType::Kind::Int && !type.m_char;
+                    if (name == "IsFloat") return type.m_kind == ScalarType::Kind::Float;
+                    if (name == "IsChar") return type.m_char;
+                    if (name == "IsBool") return type.m_kind == ScalarType::Kind::Bool;
+                    if (name == "IsPointer") return false;
+                }
+                break;
+            }
+            default: break;
+        }
+        error(c, "this condition on types cannot be decided in a constant evaluation (IsInteger, IsFloat, IsChar and IsBool of a scalar type can)");
+        return std::nullopt;
     }
 
     bool tick(const ASTNode* at) {
@@ -790,6 +1004,23 @@ private:
         }
         if (fast_cast<const BreakStmt*>(stmt) != nullptr) return Flow::Break;
         if (fast_cast<const ContinueStmt*>(stmt) != nullptr) return Flow::Continue;
+        if (const auto* conditional = fast_cast<const ConditionalStmt*>(stmt)) {
+            // `@if IsFloat<T> { ... } @else { ... }` in a generic `constx fn`: decided by the types its type parameters are bound to
+            for (const ConditionalBranch& branch : conditional->m_branches) {
+                bool taken = true;
+                if (branch.m_constraint != nullptr) {
+                    const std::optional<bool> met = holds(branch.m_constraint, eval);
+                    if (!met) return Flow::Fail;
+                    taken = *met;
+                } else if (branch.m_condition != nullptr) {
+                    const auto value = eval.evaluate(branch.m_condition, m_report);
+                    if (!value) return Flow::Fail;
+                    taken = value->truthy();
+                }
+                if (taken) return exec_block(branch.m_body, frame, eval, result);
+            }
+            return Flow::Next;
+        }
         error(stmt, "this statement is not allowed in a constant evaluation (it can declare variables, assign, use if, while and for, return, break, continue and call constx functions)");
         return Flow::Fail;
     }

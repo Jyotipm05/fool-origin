@@ -34,6 +34,7 @@ add_executable(foolc
         src/Parser/ParserDecl.cpp
         src/Macro/Macro.cpp
         src/Sema/ConstEval.cpp
+        src/Sema/ConstMath.cpp
         src/Sema/SymbolTable.cpp
         src/Sema/TypeChecker.cpp
         src/Sema/TypeCheckerExpr.cpp
@@ -506,6 +507,10 @@ if (BUILD_TESTING)
               @FOOLC@ -q --build "${CMAKE_SOURCE_DIR}/tests/build_fail/template_conflict/main.fo"
               -o "${CMAKE_BINARY_DIR}/tests_llvm/template_conflict${CMAKE_EXECUTABLE_SUFFIX}"
               EXTRA "module 'engine' is imported with different template arguments in one program: <FAST=1> \\([^)]*a.fo:1\\) and <FAST=2> \\([^)]*b.fo:1\\)")
+    fool_case(llvm fail "a function given by two imports is not picked silently"
+              @FOOLC@ -q --build "${CMAKE_SOURCE_DIR}/tests/build_fail/import_collision/main.fo"
+              -o "${CMAKE_BINARY_DIR}/tests_llvm/import_collision${CMAKE_EXECUTABLE_SUFFIX}"
+              EXTRA "main.fo:5:[0-9]+: error: 'f' is imported from more than one module \\('first', 'second'\\)")
     fool_case(llvm fail "a hash map key must be Hashable"
               @FOOLC@ --build "${CMAKE_SOURCE_DIR}/tests/build_fail/hashmap_key.fo"
               -o "${CMAKE_BINARY_DIR}/tests_llvm/hashmap_key${CMAKE_EXECUTABLE_SUFFIX}"

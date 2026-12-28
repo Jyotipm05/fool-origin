@@ -373,6 +373,17 @@ void SymbolTablePass0::validate_attributes(const DeclNode* decl) {
                     m_diag.error(fn->m_return_type->m_span, "a C function cannot return an array; return a pointer, or a struct that holds the array");
                 }
             }
+        } else if (name == "intrinsic") {
+            // `@intrinsic("llvm.sqrt") pub constx fn sqrt<T: IsFloat>(x: T) -> T;`: the backend emits LLVM's own operation, and a
+            // constant evaluation runs foolc's portable one. Only the standard library declares them (they bind the compiler's names).
+            if (!is_standard(decl)) {
+                m_diag.error(attr.m_span, "'@intrinsic' is for the standard library: call the functions of '@std:math' instead");
+            }
+            if (attr.m_args.size() != 1 || attr.m_args[0].m_key != INVALID_SYMBOL_ID || !(attr.m_args[0].m_value.starts_with("llvm.") || attr.m_args[0].m_value.starts_with("libm."))) {
+                m_diag.error(attr.m_span, "'@intrinsic' takes an LLVM intrinsic ('@intrinsic(\"llvm.sqrt\")') or a C math function ('@intrinsic(\"libm.atan2\")')");
+            }
+            const auto* fn = fast_cast<const FunctionDeclNode*>(decl);
+            if (fn == nullptr || fn->m_has_body) m_diag.error(attr.m_span, "'@intrinsic' applies to a function declared without a body");
         } else if (name == "serialize") {
             if (fast_cast<const ClassDeclNode*>(decl) == nullptr && fast_cast<const EnumDeclNode*>(decl) == nullptr) {
                 m_diag.error(attr.m_span, "$serialize applies to classes, structs and enums");
@@ -403,7 +414,7 @@ void SymbolTablePass0::validate_attributes(const DeclNode* decl) {
             if (!attr.m_args.empty()) m_diag.error(attr.m_span, "'@format_pattern' takes no arguments");
         } else if (name != "inline" && name != "align_as") {
             m_diag.error(attr.m_span, "unknown attribute '@" + std::string(name) +
-                                      "' (expected target, extern, inline, align_as, pinned, no_copy, unsafe_sendable or format_pattern)");
+                                      "' (expected target, extern, intrinsic, inline, align_as, pinned, no_copy, unsafe_sendable or format_pattern)");
         }
     }
 }
@@ -539,13 +550,29 @@ void SymbolTablePass0::register_declaration(DeclNode* decl) {
     };
 
     if (auto* fn = fast_cast<FunctionDeclNode*>(decl)) {
+        // A literal suffix of the program's own starts with `_` (`10_km`), as in C++: the bare ones (`250ms`) are the standard
+        // library's, and a number followed by `e` and digits is an exponent (`2e10`), never a suffix
+        if (const std::string_view name = text_of(fn->m_name); name.starts_with("literal ") && !name.starts_with("literal pre ")) {
+            std::string_view suffix = name.substr(8);
+            if (suffix.ends_with(" f64")) suffix.remove_suffix(4);
+            static constexpr std::string_view NUMBER_TYPES[] = {"i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64", "f128"};
+            if (!suffix.starts_with('_') && !std::ranges::contains(NUMBER_TYPES, suffix) && !is_standard(fn)) {   // (a number type is reported already)
+                m_diag.error(fn->m_span, "a literal suffix of your own starts with '_': 'post literal fn _" + std::string(suffix) +
+                                             "(...)', written '10_" + std::string(suffix) + "' (the suffixes without one belong to the standard library)");
+            }
+        }
         const SymbolID key = fn->m_owner != INVALID_SYMBOL_ID ? fn->m_name : qualify(fn->m_namespace, fn->m_name);
         if (fn->m_is_pub) m_pub_functions.emplace(fn->m_owner, key);
         if (fn->m_is_pkg) m_pkg_functions.emplace(fn->m_owner, key);
         if (fn->m_is_mod) m_mod_functions.emplace(fn->m_owner, key);
         if (fn->m_owner != INVALID_SYMBOL_ID) m_methods[fn->m_owner].push_back(fn);
         else m_functions[key].push_back(fn);
-        if (fn->m_is_constx && fn->m_owner == INVALID_SYMBOL_ID) m_const_functions.emplace(key, fn);   // calls in the constant expressions that follow may run it
+        if (fn->m_is_constx && fn->m_owner == INVALID_SYMBOL_ID) {
+            // calls in the constant expressions that follow may run it: the definition (the one with the body) is what runs
+            const auto [entry, added] = m_const_functions.emplace(key, fn);
+            if (!added && fn->m_has_body) entry->second = fn;
+            set_const_home(fn, ConstHome{&m_definitions, &m_const_functions});
+        }
     } else if (auto* cls = fast_cast<ClassDeclNode*>(decl)) {
         if (!m_classes.emplace(cls->m_name, cls).second) redefinition(cls->m_is_struct ? "struct" : "class", cls->m_name);
         for (VarDeclNode* member : cls->m_statics) register_declaration(member);   // `Class::name`, like a variable of a namespace `Class`
@@ -598,10 +625,56 @@ void SymbolTablePass0::register_declaration(DeclNode* decl) {
         }
         m_globals.emplace(key, var);
         if (var->m_kind == BindingKind::Constx && var->m_initializer != nullptr) {
-            ConstEvaluator evaluator(m_definitions, m_diag, m_target.m_pointer_width, var->m_namespace, &m_const_functions);
-            if (auto value = evaluator.evaluate(var->m_initializer)) m_definitions[key] = with_declared_type(*value, var->m_type, m_target.m_pointer_width);
+            // Quietly first: a constant that calls an imported `constx fn` (or uses one that does) waits for the imports
+            DiagnosticEngine scratch;
+            scratch.set_echo(false);
+            ConstEvaluator evaluator(m_definitions, scratch, m_target.m_pointer_width, var->m_namespace, &m_const_functions);
+            if (auto value = evaluator.evaluate(var->m_initializer)) {
+                m_definitions[key] = with_declared_type(*value, var->m_type, m_target.m_pointer_width);
+            } else {
+                DeferredConstant deferred{key, var, {}, {}};
+                for (const auto& entry : m_definitions) deferred.m_constants.push_back(entry.first);
+                for (const auto& entry : m_const_functions) deferred.m_functions.push_back(entry.first);
+                m_deferred_constants.push_back(std::move(deferred));
+            }
         }
     }
+}
+
+void SymbolTablePass0::evaluate_deferred_constants() {
+    std::vector<SymbolID> evaluated;   // the deferred constants done so far: each is above the ones after it
+    for (const DeferredConstant& deferred : m_deferred_constants) {
+        const VarDeclNode* var = deferred.m_var;
+        if (!var->m_file.empty()) m_diag.set_current_file(std::string(var->m_file));
+        // what it may see: the names above it, the imported ones, and the deferred constants above it
+        ConstTable constants;
+        ConstFunctions functions;
+        const auto take = [](const auto& from, auto& to, SymbolID name) {
+            if (const auto found = from.find(name); found != from.end()) to.emplace(name, found->second);
+        };
+        for (const SymbolID name : deferred.m_constants) take(m_definitions, constants, name);
+        for (const SymbolID name : evaluated) take(m_definitions, constants, name);
+        for (const SymbolID name : deferred.m_functions) take(m_const_functions, functions, name);
+        for (const SymbolID name : m_imported_names) {
+            take(m_definitions, constants, name);
+            take(m_const_functions, functions, name);
+        }
+        ConstEvaluator evaluator(constants, m_diag, m_target.m_pointer_width, var->m_namespace, &functions);
+        if (auto value = evaluator.evaluate(var->m_initializer)) {
+            m_definitions[deferred.m_key] = with_declared_type(*value, var->m_type, m_target.m_pointer_width);
+            evaluated.push_back(deferred.m_key);
+        }
+    }
+    m_deferred_constants.clear();
+}
+
+bool SymbolTablePass0::is_standard(const DeclNode* decl) const {
+    if (m_own_module != INVALID_SYMBOL_ID) {
+        const std::string_view own = text_of(m_own_module);
+        return own == "std" || own.starts_with("std:");
+    }
+    const std::filesystem::path file(decl->m_file);
+    return std::ranges::any_of(file, [](const std::filesystem::path& part) { return part == "stdlib"; });
 }
 
 bool SymbolTablePass0::is_own_module(SymbolID module) const {
@@ -699,6 +772,29 @@ void SymbolTablePass0::add_import(const ImportDeclNode* decl, SymbolID module, c
     m_views.push_back(imp);
     if (imp.m_is_pub) m_exports.push_back(imp);
     if (table == nullptr) return;
+    // The imported module's public `constx fn` (`@std:math`'s `abs`): a constant here may call them, as code may
+    for (const auto& [key, fn] : table->m_const_functions) {
+        const bool runnable = fn->m_has_body || std::ranges::any_of(fn->m_attributes, [](const AttributeNode& a) { return text_of(a.m_name) == "intrinsic"; });
+        if (!runnable || !(table->m_pub_functions.contains({INVALID_SYMBOL_ID, key}) || table->m_public_const.contains(key))) continue;
+        if (imp.m_selective && !imp.m_only.contains(text_of(key))) continue;
+        const SymbolID visible = imp.m_qualified_only && imp.m_alias != INVALID_SYMBOL_ID
+                                     ? StringInterner::get().intern(std::string(text_of(imp.m_alias)) + "::" + std::string(text_of(key))) : key;
+        m_const_functions.emplace(visible, fn);
+        m_imported_names.insert(visible);
+        if (imp.m_is_pub) m_public_const.insert(visible);
+    }
+    // and its public `constx` constants (`I32_MAX`), for the constant expressions here
+    for (const auto& [key, value] : table->m_definitions) {
+        const auto global = table->m_globals.find(key);
+        const bool declared_pub = global != table->m_globals.end() && global->second->m_is_pub && global->second->m_kind == BindingKind::Constx;
+        if (!declared_pub && !table->m_public_values.contains(key)) continue;
+        if (imp.m_selective && !imp.m_only.contains(text_of(key))) continue;
+        const SymbolID visible = imp.m_qualified_only && imp.m_alias != INVALID_SYMBOL_ID
+                                     ? StringInterner::get().intern(std::string(text_of(imp.m_alias)) + "::" + std::string(text_of(key))) : key;
+        m_definitions.emplace(visible, value);
+        m_imported_names.insert(visible);
+        if (imp.m_is_pub) m_public_values.insert(visible);
+    }
     for (const ImportedModule& inner : table->m_exports) {
         m_views.push_back(compose(imp, inner));
         if (imp.m_is_pub) m_exports.push_back(compose(imp, inner));
@@ -1411,6 +1507,30 @@ FunctionDeclNode* SymbolTablePass0::find_function_from(SymbolID current_namespac
         if (it != m_functions.end() && !it->second.empty()) return it->second.front();
     }
     return find_function(name);
+}
+
+std::vector<SymbolID> SymbolTablePass0::modules_giving_function(SymbolID current_namespace, SymbolID name) const {
+    for (SymbolID ns = current_namespace; ns != INVALID_SYMBOL_ID; ns = parent_namespace(ns)) {
+        if (const auto it = m_functions.find(qualify(ns, name)); it != m_functions.end() && !it->second.empty()) return {};
+    }
+    if (const auto it = m_functions.find(name); it != m_functions.end() && !it->second.empty()) return {};
+    std::vector<SymbolID> modules;
+    std::vector<const SymbolTablePass0*> tables;
+    for (const ImportedModule& imp : m_views) {
+        if (imp.m_table == nullptr || imp.hides(name) || std::ranges::contains(tables, imp.m_table)) continue;
+        const SymbolID original = imp.original_of(name);
+        const auto found = imp.m_table->m_functions.find(original);
+        if (found == imp.m_table->m_functions.end()) continue;
+        // only one the importer may call: marked `pub`, `pkg` or `mod` (a private helper of its file never collides)
+        const std::pair<SymbolID, SymbolID> key{INVALID_SYMBOL_ID, original};
+        const bool exported = imp.m_table->m_pub_functions.contains(key) || imp.m_table->m_pkg_functions.contains(key) ||
+                              imp.m_table->m_mod_functions.contains(key);
+        if (exported && std::ranges::any_of(found->second, [&](FunctionDeclNode* fn) { return imp.admits(original, fn); })) {
+            tables.push_back(imp.m_table);
+            modules.push_back(imp.m_name);
+        }
+    }
+    return modules;
 }
 
 VarDeclNode* SymbolTablePass0::find_global_from(SymbolID current_namespace, SymbolID name) const {

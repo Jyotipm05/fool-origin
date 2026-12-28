@@ -117,6 +117,15 @@ using ConstTable = std::unordered_map<SymbolID, ConstValue>;
 /// The `constx fn` functions a constant expression may call, by qualified name (`ns::name`), as declared so far.
 using ConstFunctions = std::unordered_map<SymbolID, const FunctionDeclNode*>;
 
+/// The `constx fn` table of the module that defines `fn`: what the calls inside its body reach (its private helpers, its own
+/// imports), wherever it is called from. Set by the symbol table as the definition is read.
+struct ConstHome {
+    const ConstTable* m_constants{nullptr};
+    const ConstFunctions* m_functions{nullptr};
+};
+void set_const_home(const FunctionDeclNode* fn, ConstHome home);
+[[nodiscard]] ConstHome const_home(const FunctionDeclNode* fn);
+
 struct ConstFrame;        ///< the locals of one running `constx fn`
 struct ConstRun;          ///< what one constant evaluation shares: its step count, call depth and call chain
 class ConstInterpreter;   ///< runs the body of a `constx fn` (ConstEval.cpp)

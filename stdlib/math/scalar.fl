@@ -1,0 +1,358 @@
+// The helpers the public functions are built on: LLVM's operations under names of their own
+@intrinsic("llvm.ctpop") constx fn bitsSet<T: IsInteger>(x: T) -> T;
+@intrinsic("llvm.ctlz") constx fn bitsLeading<T: IsInteger>(x: T) -> T;
+@intrinsic("llvm.cttz") constx fn bitsTrailing<T: IsInteger>(x: T) -> T;
+@intrinsic("llvm.fshl") constx fn funnelLeft<T: IsInteger>(x: T, n: T) -> T;
+@intrinsic("llvm.fshr") constx fn funnelRight<T: IsInteger>(x: T, n: T) -> T;
+@intrinsic("llvm.fabs") constx fn floatAbs<T: IsFloat>(x: T) -> T;
+@intrinsic("llvm.pow") constx fn floatPow<T: IsFloat>(x: T, y: T) -> T;
+
+/* the type's values go below zero */
+constx fn isSigned<T: IsInteger>() -> bool {
+    return ~(0 as T) < (0 as T);
+}
+
+/* the width of the type in bits */
+constx fn widthOf<T: IsInteger>() -> u32 {
+    return bitsLeading(0 as T) as u32;
+}
+
+constx fn min<T: IsNumber>(a: T, b: T) -> T {
+    if (b < a) {
+        return b;
+    }
+    return a;
+}
+
+constx fn max<T: IsNumber>(a: T, b: T) -> T {
+    if (a < b) {
+        return b;
+    }
+    return a;
+}
+
+constx fn clamp<T: IsNumber>(x: T, lo: T, hi: T) -> T {
+    if (x < lo) {
+        return lo;
+    }
+    if (hi < x) {
+        return hi;
+    }
+    return x;
+}
+
+constx fn abs<T: IsNumber>(x: T) -> T {
+    @if IsFloat<T> {
+        return floatAbs(x);
+    } @else {
+        if (x < (0 as T)) {
+            return (0 as T) - x;
+        }
+        return x;
+    }
+}
+
+constx fn signum<T: IsNumber>(x: T) -> T {
+    if (x > (0 as T)) {
+        return 1 as T;
+    }
+    if (x < (0 as T)) {
+        return (0 as T) - (1 as T);
+    }
+    return x;
+}
+
+constx fn gcd<T: IsInteger>(a: T, b: T) -> T {
+    var x = abs(a);
+    var y = abs(b);
+    while (y != (0 as T)) {
+        const r = x % y;
+        x = y;
+        y = r;
+    }
+    return x;
+}
+
+constx fn lcm<T: IsInteger>(a: T, b: T) -> T {
+    if (a == (0 as T) || b == (0 as T)) {
+        return 0 as T;
+    }
+    return abs(a / gcd(a, b) * b);
+}
+
+constx fn isPowerOfTwo<T: IsInteger>(x: T) -> bool {
+    return x > (0 as T) && (x & (x - (1 as T))) == (0 as T);
+}
+
+constx fn nextPowerOfTwo<T: IsInteger>(x: T) -> T {
+    if (x <= (1 as T)) {
+        return 1 as T;
+    }
+    const shift = widthOf<T>() - leadingZeros(x - (1 as T));
+    if (shift >= widthOf<T>() || (isSigned<T>() && shift + 1 >= widthOf<T>())) {
+        return 0 as T;
+    }
+    return (1 as T) << (shift as T);
+}
+
+constx fn log2Floor<T: IsInteger>(x: T) -> u32 {
+    return widthOf<T>() - 1 - leadingZeros(x);
+}
+
+constx fn isqrt<T: IsInteger>(x: T) -> T {
+    if (x < (2 as T)) {
+        if (x < (0 as T)) {
+            return 0 as T;
+        }
+        return x;
+    }
+    // Newton's method from a power of two above the root: it falls to the root and stops there
+    const bits = widthOf<T>() - leadingZeros(x);
+    var r = (1 as T) << (((bits + 1) / 2) as T);
+    while (true) {
+        const next = (r + x / r) / (2 as T);
+        if (next >= r) {
+            return r;
+        }
+        r = next;
+    }
+}
+
+constx fn pow<T: IsNumber>(base: T, exponent: T) -> T {
+    @if IsFloat<T> {
+        return floatPow(base, exponent);
+    } @else {
+        if (exponent < (0 as T)) {
+            // 1 / base^n: zero, but for 1 and -1
+            if (base == (1 as T)) {
+                return 1 as T;
+            }
+            if (base == (0 as T) - (1 as T)) {
+                if ((exponent & (1 as T)) != (0 as T)) {
+                    return base;
+                }
+                return 1 as T;
+            }
+            return 0 as T;
+        }
+        var result = 1 as T;
+        var square = base;
+        var rest = exponent;
+        while (rest != (0 as T)) {
+            if ((rest & (1 as T)) != (0 as T)) {
+                result = result * square;
+            }
+            rest = rest >> (1 as T);
+            if (rest != (0 as T)) {
+                square = square * square;
+            }
+        }
+        return result;
+    }
+}
+
+constx fn divFloor<T: IsInteger>(a: T, b: T) -> T {
+    const q = a / b;
+    if (a % b != (0 as T) && ((a < (0 as T)) != (b < (0 as T)))) {
+        return q - (1 as T);
+    }
+    return q;
+}
+
+constx fn divCeil<T: IsInteger>(a: T, b: T) -> T {
+    const q = a / b;
+    if (a % b != (0 as T) && ((a < (0 as T)) == (b < (0 as T)))) {
+        return q + (1 as T);
+    }
+    return q;
+}
+
+constx fn modFloor<T: IsInteger>(a: T, b: T) -> T {
+    const r = a % b;
+    if (r != (0 as T) && ((r < (0 as T)) != (b < (0 as T)))) {
+        return r + b;
+    }
+    return r;
+}
+
+constx fn midpoint<T: IsNumber>(a: T, b: T) -> T {
+    @if IsFloat<T> {
+        const sum = a + b;
+        if (isFinite(sum)) {
+            return sum / (2 as T);
+        }
+        return a / (2 as T) + b / (2 as T);
+    } @else {
+        // the shared bits, and half the others: no sum that could overflow
+        return (a & b) + ((a ^ b) >> (1 as T));
+    }
+}
+
+constx fn popCount<T: IsInteger>(x: T) -> u32 {
+    return bitsSet(x) as u32;
+}
+
+constx fn leadingZeros<T: IsInteger>(x: T) -> u32 {
+    return bitsLeading(x) as u32;
+}
+
+constx fn trailingZeros<T: IsInteger>(x: T) -> u32 {
+    return bitsTrailing(x) as u32;
+}
+
+constx fn rotateLeft<T: IsInteger>(x: T, n: u32) -> T {
+    return funnelLeft(x, (n % widthOf<T>()) as T);
+}
+
+constx fn rotateRight<T: IsInteger>(x: T, n: u32) -> T {
+    return funnelRight(x, (n % widthOf<T>()) as T);
+}
+
+// The wrapping forms work in a type twice as wide and keep the low bits: the optimizer turns that back into one instruction
+constx fn wrappingAdd<T: IsInteger>(a: T, b: T) -> T {
+    if (isSigned<T>()) {
+        return ((a as i128) + (b as i128)) as T;
+    }
+    return ((a as u128) + (b as u128)) as T;
+}
+
+constx fn wrappingSub<T: IsInteger>(a: T, b: T) -> T {
+    // (a difference of unsigned values goes below zero: the signed wide type holds it)
+    return ((a as i128) - (b as i128)) as T;
+}
+
+constx fn wrappingMul<T: IsInteger>(a: T, b: T) -> T {
+    if (isSigned<T>()) {
+        return ((a as i128) * (b as i128)) as T;
+    }
+    return ((a as u128) * (b as u128)) as T;
+}
+
+/* the wrapped sum, difference or product left its type */
+constx fn addOverflows<T: IsInteger>(a: T, b: T, r: T) -> bool {
+    if (isSigned<T>()) {
+        return ((a ^ r) & (b ^ r)) < (0 as T);
+    }
+    return r < a;
+}
+
+constx fn subOverflows<T: IsInteger>(a: T, b: T, r: T) -> bool {
+    if (isSigned<T>()) {
+        return ((a ^ b) & (a ^ r)) < (0 as T);
+    }
+    return b > a;
+}
+
+constx fn mulOverflows<T: IsInteger>(a: T, b: T, r: T) -> bool {
+    if (a == (0 as T)) {
+        return false;
+    }
+    if (isSigned<T>() && a == (0 as T) - (1 as T)) {
+        return b == minValue<T>();
+    }
+    return r / a != b;
+}
+
+fn checkedAdd<T: IsInteger>(a: T, b: T) -> T? {
+    const r = wrappingAdd(a, b);
+    if (addOverflows(a, b, r)) {
+        return null;
+    }
+    return r;
+}
+
+fn checkedSub<T: IsInteger>(a: T, b: T) -> T? {
+    const r = wrappingSub(a, b);
+    if (subOverflows(a, b, r)) {
+        return null;
+    }
+    return r;
+}
+
+fn checkedMul<T: IsInteger>(a: T, b: T) -> T? {
+    const r = wrappingMul(a, b);
+    if (mulOverflows(a, b, r)) {
+        return null;
+    }
+    return r;
+}
+
+constx fn saturatingAdd<T: IsInteger>(a: T, b: T) -> T {
+    const r = wrappingAdd(a, b);
+    if (!addOverflows(a, b, r)) {
+        return r;
+    }
+    if (isSigned<T>() && a < (0 as T)) {
+        return minValue<T>();
+    }
+    return maxValue<T>();
+}
+
+constx fn saturatingSub<T: IsInteger>(a: T, b: T) -> T {
+    const r = wrappingSub(a, b);
+    if (!subOverflows(a, b, r)) {
+        return r;
+    }
+    if (a < (0 as T) || !isSigned<T>()) {
+        return minValue<T>();
+    }
+    return maxValue<T>();
+}
+
+constx fn saturatingMul<T: IsInteger>(a: T, b: T) -> T {
+    const r = wrappingMul(a, b);
+    if (!mulOverflows(a, b, r)) {
+        return r;
+    }
+    if ((a < (0 as T)) != (b < (0 as T))) {
+        return minValue<T>();
+    }
+    return maxValue<T>();
+}
+
+fn overflowingAdd<T: IsInteger>(a: T, b: T) -> (T, bool) {
+    const r = wrappingAdd(a, b);
+    return (r, addOverflows(a, b, r));
+}
+
+fn overflowingSub<T: IsInteger>(a: T, b: T) -> (T, bool) {
+    const r = wrappingSub(a, b);
+    return (r, subOverflows(a, b, r));
+}
+
+fn overflowingMul<T: IsInteger>(a: T, b: T) -> (T, bool) {
+    const r = wrappingMul(a, b);
+    return (r, mulOverflows(a, b, r));
+}
+
+constx fn fract<T: IsFloat>(x: T) -> T {
+    return x - trunc(x);
+}
+
+constx fn lerp<T: IsFloat>(a: T, b: T, t: T) -> T {
+    return a + (b - a) * t;
+}
+
+constx fn isNan<T: IsFloat>(x: T) -> bool {
+    return x != x;
+}
+
+constx fn isInfinite<T: IsFloat>(x: T) -> bool {
+    return x == x && x - x != x - x;
+}
+
+constx fn isFinite<T: IsFloat>(x: T) -> bool {
+    return x - x == x - x;
+}
+
+constx fn toRadians<T: IsFloat>(degrees: T) -> T {
+    return degrees * ((3.141592653589793 / 180.0) as T);
+}
+
+constx fn toDegrees<T: IsFloat>(radians: T) -> T {
+    return radians * ((180.0 / 3.141592653589793) as T);
+}
+
+constx fn approxEqual<T: IsFloat>(a: T, b: T, tolerance: T) -> bool {
+    return abs(a - b) <= tolerance;
+}
