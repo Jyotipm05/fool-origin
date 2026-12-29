@@ -9,7 +9,7 @@
 */
 #import panic;
 
-pub class InitList<T> {
+@sole pub class InitList<T> {
     data: *T;           /* the compiler fills these three fields in this order */
     count: usize;
     taken: usize;

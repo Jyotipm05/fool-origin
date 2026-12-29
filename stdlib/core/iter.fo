@@ -20,7 +20,7 @@
 /* The default walk: `next()` is a reference to the element that can change it. */
 #import panic;
 
-pub class Iter<T> {
+@sole pub class Iter<T> {
     data: *T;
     index: usize;
     length: usize;
@@ -49,7 +49,7 @@ pub class Iter<T> {
 }
 
 /* The read-only walk: `next()` is a reference to the element that cannot change it. */
-pub class ConstIter<T> {
+@sole pub class ConstIter<T> {
     data: *const T;
     index: usize;
     length: usize;
@@ -78,7 +78,7 @@ pub class ConstIter<T> {
 }
 
 /* The backwards walk (`rbegin()` .. `rend()`): `*it` can change the element. */
-pub class RevIter<T> {
+@sole pub class RevIter<T> {
     data: *T;
     index: usize;      /* one past the current element: `rend()` is 0 */
     length: usize;
@@ -103,7 +103,7 @@ pub class RevIter<T> {
 }
 
 /* The read-only backwards walk (`crbegin()` .. `crend()`). */
-pub class ConstRevIter<T> {
+@sole pub class ConstRevIter<T> {
     data: *const T;
     index: usize;      /* one past the current element: `rend()` is 0 */
     length: usize;

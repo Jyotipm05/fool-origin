@@ -1,0 +1,101 @@
+/*
+   Run test: overloading. A call chooses among the parameter lists of its name by how its arguments fit: exactly (`7` is an `i32`),
+   by fitting (`7` to `i64`) or by one conversion; a non-generic beats a generic that fits as well, and an integer literal goes to an
+   integer before a float. Methods, static functions, operators and a const pair beside overloads choose the same way; a generic body
+   chooses per instance, and a function value by its written type. `@sole` classes keep a const pair and an `override`.
+*/
+// expect-output: 1 2 3 4 1\n11 10 10\n3 3\n103\n4 77\n11 9 4\n6 7 8 5\n1000\n6 12 true\n8 3\n10 6\n
+
+#import @std:io;
+#import @std:core;
+
+fn show(x: i32) -> i32 { return 1; }
+fn show(x: i64) -> i32 { return 2; }
+fn show(x: f64) -> i32 { return 3; }
+fn show(x: StringView) -> i32 { return 4; }
+
+fn pick<T>(x: T) -> i32 { return 10; }
+fn pick(x: i32) -> i32 { return 11; }
+
+fn area(w: i32, h: i32 = 1) -> i32 { return w * h; }
+fn area(w: f64, h: f64) -> f64 { return w * h; }
+
+fn twice(x: i32) -> i32 { return x * 2; }
+fn twice(x: f64) -> f64 { return x * 3.0; }
+fn apply<T>(x: T) -> T { return twice(x); }   // chosen per instance
+
+class Box {
+    pub n: i32;
+    pub ctor create(this &out self, n: i32) { self.n = n; }
+    pub fn add(this &self, k: i32) { self.n += k; }
+    pub fn add(this &self, k: f64) { self.n += 100; }
+    pub fn get(this &const self) -> i32 { return self.n; }
+    pub static fn make(n: i32) -> Box { return Box::create(n); }
+    pub static fn make(text: StringView) -> Box { return Box::create(77); }
+}
+
+@sole class Grid {
+    pub n: i32;
+    pub ctor create(this &out self, n: i32) { self.n = n; }
+    pub fn at(this &self, i: i32) -> i32 { return self.n + i; }
+    pub fn at(this &const self, i: i32) -> i32 { return self.n - i; }   // a const pair, not an overload
+}
+
+class Shape {
+    pub virtual fn sides(this &const self) -> i32 { return 0; }
+}
+
+@sole class Square: Shape {
+    pub ctor create(this &out self) { self.super = Shape{}; }
+    pub override fn sides(this &const self) -> i32 { return 4; }
+}
+
+class Meter {
+    pub v: i64;
+    pub ctor create(this &out self, v: i64) { self.v = v; }
+    pub fn scale(this &self, k: i64) { self.v *= k; }
+    pub fn scale(this &self, k: f64) { self.v = 1000; }
+    pub fn at(this &self, i: i32) -> i64 { return self.v + 1; }
+    pub fn at(this &const self, i: i32) -> i64 { return self.v - 1; }
+    pub fn at(this &self, name: StringView) -> i64 { return 5; }
+}
+
+class Money {
+    pub cents: i64;
+    pub ctor create(this &out self, c: i64) { self.cents = c; }
+    pub fn operator*(this &const self, k: i64) -> Money { return Money::create(self.cents * k); }
+    pub fn operator*(this &const self, other: &const Money) -> Money { return Money::create(self.cents * other.cents); }
+    pub fn operator==(this &const self, other: &const Money) -> bool { return self.cents == other.cents; }
+}
+
+fn main() {
+    const big: i64 = 5;
+    println("{} {} {} {} {}", show(7), show(big), show(2.5), show("x"), show(x: 3));
+    println("{} {} {}", pick(1), pick(2.5), pick("s"));
+    println("{} {}", area(3), area(1.5, 2.0));
+    var b = Box::create(1);
+    b.add(2);
+    b.add(0.5);
+    println("{}", b.get());
+    println("{} {}", Box::make(4).get(), Box::make("q").get());
+
+    var g = Grid::create(10);
+    const h = Grid::create(10);
+    var s = Square::create();
+    println("{} {} {}", g.at(1), h.at(1), s.sides());
+    var m = Meter::create(2);
+    m.scale(3);
+    const c = Meter::create(9);
+    println("{} {} {} {}", m.v, m.at(0), c.at(0), m.at("x"));
+    m.scale(0.5);
+    println("{}", m.v);
+
+    const a = Money::create(3);
+    const d = Money::create(4);
+    println("{} {} {}", (a * 2).cents, (a * d).cents, a * 2 == Money::create(6));
+
+    println("{} {}", apply(4), apply(1.0));
+    const f: fn(i32) -> i32 = twice;
+    const k: fn(f64) -> f64 = twice;
+    println("{} {}", f(5), k(2.0));
+}

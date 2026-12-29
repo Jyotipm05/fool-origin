@@ -720,7 +720,7 @@ namespace fool {
 
     bool TypeCheckerPass2::is_known_name(const SymbolID name) const {
         return m_pass0.is_known_global(name) || m_pass0.find_global_from(m_namespace, name) != nullptr ||
-               m_pass0.find_function_from(m_namespace, name) != nullptr;
+               m_pass0.find_function_from(m_namespace, name) != nullptr || !m_pass0.overloads_from(m_namespace, name).empty();
     }
 
     std::vector<SymbolID> TypeCheckerPass2::path_segments(const PathExpr *path) const {
@@ -1292,6 +1292,13 @@ namespace fool {
                 if (first == nullptr) {
                     first = fn;
                 } else if (signature_of(fn) != signature_of(first)) {
+                    const auto parameters = [](const std::string& signature) { return signature.substr(0, signature.rfind(") -> ")); };
+                    if (fn->m_has_body && first->m_has_body && parameters(signature_of(fn)) == parameters(signature_of(first))) {
+                        // two bodies, one parameter list: an overload differs in its parameters, never in its result alone
+                        m_diag.error(fn->m_span, "T0031", "'" + qualified_name(fn) + "' is defined twice with the parameters " + parameters(signature_of(fn)) +
+                                                 "): overloads differ in their parameters, not in their result alone");
+                        continue;
+                    }
                     m_diag.error(fn->m_span, "T0031", "declaration of '" + qualified_name(fn) + "' " + signature_of(fn) +
                                              " does not match its earlier declaration " + signature_of(first));
                 }

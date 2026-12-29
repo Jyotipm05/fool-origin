@@ -17,7 +17,7 @@
 */
 #import @std:core;
 
-pub class Process {
+@sole pub class Process {
     pub static fn exit(code: i32) -> !;
     /* The command-line arguments; the first is the program itself. A view stays valid until the program ends. */
     pub static fn argsCount() -> usize;
@@ -29,13 +29,13 @@ pub class Process {
 }
 
 /* One environment variable, as `Env::vars` lists them. */
-pub class EnvVar {
+@sole pub class EnvVar {
     pub name: String;
     pub value: String;
 }
 
 /* The environment variables of this program, which the programs it starts inherit. */
-pub class Env {
+@sole pub class Env {
     pub static fn get(name: StringView) -> String?;         /* null when it is not set */
     pub static fn set(name: StringView, value: StringView) -> bool;
     pub static fn remove(name: StringView) -> bool;        /* true when it is gone afterwards */
@@ -50,7 +50,7 @@ pub enum Stdio {
 }
 
 /* A finished program: its exit code and what it wrote (empty for a stream that was not piped). */
-pub class ProcessOutput {
+@sole pub class ProcessOutput {
     pub status: i32;
     pub stdout: String;
     pub stderr: String;
@@ -61,7 +61,7 @@ pub class ProcessOutput {
    A program to start: its name or path (a name without a folder is looked up on the PATH), arguments, working folder and
    environment changes. The setters return the command, so they chain. A command can be run any number of times.
 */
-pub class Command {
+@sole pub class Command {
     program: String;
     arguments: Vec<String>;
     directory: String;
@@ -96,7 +96,7 @@ pub class Command {
    `waitWithOutput` also collects its piped stdout and stderr, both at once, so neither pipe can fill up and stall it. A `Child`
    dropped before it is waited for is left running.
 */
-pub class Child {
+@sole pub class Child {
     process: i64;      /* Windows: the process handle; POSIX: the pid */
     pid: u32;
     input: i64;        /* our end of each pipe, -1 for none */

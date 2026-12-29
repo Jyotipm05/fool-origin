@@ -1,7 +1,9 @@
 # Design: function overloading (proposal)
 
-Status: **proposal, nothing built yet.** It says what could share a name, how a call would pick one, what changes in symbols,
-modules and inheritance, and the choices that need a decision (marked **Decision**). Code starts only after those are settled.
+Status: **accepted and built (2026-12-29), in a simpler form than this proposal.** docs/language.md "Overloading" has the rules
+as built: three grades per argument (exact, fits, converts; an integer literal prefers an integer to a float), a non-generic before a
+generic, `@sole` to forbid overloading, no overloaded constructors, and the standard library unchanged except for `@sole`. Each overload
+is named by its parameter types (`f(i32)`), which also names its symbol. What follows is the original proposal, kept for its reasoning.
 
 ## 1. What exists today
 

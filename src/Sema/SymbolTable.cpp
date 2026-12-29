@@ -19,6 +19,7 @@ module;
 #include <memory>
 #include <ranges>
 #include <set>
+#include <unordered_map>
 #include <span>
 #include <string>
 #include <string_view>
@@ -194,6 +195,37 @@ std::string expression_to_string(const ExprNode* expr) {
     }
     return "<expression>";
 }
+
+SymbolID overload_base(SymbolID name) {
+    const std::string_view text = StringInterner::get().resolve(name);
+    const size_t open = text.find('(', text.starts_with("operator()") ? 10 : 0);   // `operator()` has parentheses of its own
+    const size_t close = text.rfind(')');
+    if (open == std::string_view::npos || close == std::string_view::npos || close < open) return name;
+    return StringInterner::get().intern(std::string(text.substr(0, open)) + std::string(text.substr(close + 1)));
+}
+
+namespace {
+
+/// The parameter types of an overload, as its name shows them: `(i32, &const String)`.
+std::string parameter_key(const FunctionDeclNode* fn) {
+    std::string key = "(";
+    for (size_t i = 0; i < fn->m_params.size(); ++i) {
+        if (i != 0) key += ", ";
+        key += type_to_string(fn->m_params[i].m_type);
+        if (fn->m_params[i].m_pack) key += "...";
+    }
+    return key + ")";
+}
+
+bool is_sole(const DeclNode* decl) {
+    return decl != nullptr && std::ranges::any_of(decl->m_attributes, [](const AttributeNode& attr) { return StringInterner::get().resolve(attr.m_name) == "sole"; });
+}
+
+bool is_c_function(const DeclNode* decl) {
+    return std::ranges::any_of(decl->m_attributes, [](const AttributeNode& attr) { return StringInterner::get().resolve(attr.m_name) == "extern"; });
+}
+
+} // namespace
 
 std::string type_to_string(const TypeNode* type) {
     if (type == nullptr) return "void";
@@ -419,9 +451,16 @@ void SymbolTablePass0::validate_attributes(const DeclNode* decl) {
                                                                        (attr.m_args[0].m_value != "always" && attr.m_args[0].m_value != "never")))) {
                 m_diag.error(attr.m_span, "T0010", "'@inline' takes nothing (a hint), 'always' or 'never': '@inline(always)'");
             }
+        } else if (name == "sole") {
+            // `@sole fn parse(...)`, `@sole class Matrix`, `@sole namespace io`: the name, or every name in the scope, has one parameter list
+            const auto* fn = fast_cast<const FunctionDeclNode*>(decl);
+            if ((fn == nullptr || fn->m_is_ctor || fn->m_is_dtor) && fast_cast<const ClassDeclNode*>(decl) == nullptr && fast_cast<const NamespaceDeclNode*>(decl) == nullptr) {
+                m_diag.error(attr.m_span, "T0010", "'@sole' applies to functions, operators, classes, structs and namespaces");
+            }
+            if (!attr.m_args.empty()) m_diag.error(attr.m_span, "T0010", "'@sole' takes no arguments");
         } else if (name != "align_as") {
             m_diag.error(attr.m_span, "T0010", "unknown attribute '@" + std::string(name) +
-                                      "' (expected target, extern, intrinsic, inline, align_as, pinned, no_copy, unsafe_sendable or format_pattern)");
+                                      "' (expected target, extern, intrinsic, inline, align_as, pinned, no_copy, unsafe_sendable, format_pattern or sole)");
         }
     }
 }
@@ -474,7 +513,189 @@ void SymbolTablePass0::collect_declarations(const ModuleAST* module, SymbolID se
     }
 }
 
+void SymbolTablePass0::group_overloads() {
+    StringInterner& interner = StringInterner::get();
+    const auto renamed = [&](SymbolID name, const std::string& params) {   // `at const` with `(usize)`: `at(usize) const`
+        std::string_view text = interner.resolve(name);
+        const bool paired = text.ends_with(" const");
+        if (paired) text.remove_suffix(6);
+        return interner.intern(std::string(text) + params + (paired ? " const" : ""));
+    };
+    const auto takes_part = [](const FunctionDeclNode* fn) { return fn->m_owner_args.empty() && !fn->m_is_ctor && !fn->m_is_dtor; };
+    // the parameter lists of a group in order, when it has two or more (a declaration and its definition share one)
+    const auto overloaded = [&](const std::vector<FunctionDeclNode*>& group) {
+        std::vector<std::string> keys;
+        std::vector<std::string> declared;
+        std::vector<std::string> defined;
+        for (const FunctionDeclNode* fn : group) {
+            if (!takes_part(fn)) continue;
+            std::string key = parameter_key(fn);
+            std::vector<std::string>& side = fn->m_has_body ? defined : declared;
+            if (!std::ranges::contains(side, key) && (fn->m_has_body || !is_c_function(fn))) side.push_back(key);   // C defines its own
+            if (!std::ranges::contains(keys, key)) keys.push_back(std::move(key));
+        }
+        // a declaration nothing defines beside a definition nothing declares: one function written two ways (the checker says
+        // they do not match), not two overloads
+        const auto unmatched = [](const std::vector<std::string>& these, const std::vector<std::string>& those) {
+            return std::ranges::any_of(these, [&](const std::string& key) { return !std::ranges::contains(those, key); });
+        };
+        if (keys.size() < 2 || (unmatched(declared, defined) && unmatched(defined, declared))) keys.clear();
+        return keys;
+    };
+    // `@sole` on the name, on its class or on a namespace around it: each other parameter list is refused where it first appears
+    const auto refuse_sole = [&](const std::vector<FunctionDeclNode*>& group, const ClassDeclNode* cls) {
+        const auto marked = std::ranges::find_if(group, [](const FunctionDeclNode* fn) { return is_sole(fn); });
+        std::string why;
+        if (marked != group.end()) {
+            why = "'" + std::string(interner.resolve(overload_base((*marked)->m_name))) + "' is '@sole'";
+        } else if (is_sole(cls)) {
+            why = "'" + std::string(interner.resolve(cls->m_name)) + "' is '@sole'";
+        } else {
+            for (SymbolID ns = group.front()->m_namespace; ns != INVALID_SYMBOL_ID && why.empty(); ns = parent_namespace(ns)) {
+                if (m_sole_namespaces.contains(ns)) why = "namespace '" + std::string(interner.resolve(ns)) + "' is '@sole'";
+            }
+        }
+        if (why.empty()) return;
+        const FunctionDeclNode* first = marked != group.end() ? *marked : group.front();
+        std::vector<std::string> seen{parameter_key(first)};
+        for (const FunctionDeclNode* fn : group) {
+            std::string key = parameter_key(fn);
+            if (!takes_part(fn) || std::ranges::contains(seen, key)) continue;
+            if (!fn->m_file.empty()) m_diag.set_current_file(std::string(fn->m_file));
+            m_diag.error(fn->m_span, "T0080", why + ", so '" + std::string(interner.resolve(overload_base(fn->m_name))) + "' has one parameter list, " + seen.front() +
+                                         ": this declaration adds " + key + " (give it a name of its own)");
+            seen.push_back(std::move(key));
+        }
+    };
+
+    std::vector<std::pair<SymbolID, FunctionDeclNode*>> moved;
+    for (auto& [key, group] : m_functions) {
+        if (overloaded(group).empty()) continue;
+        refuse_sole(group, nullptr);
+        if (const auto c = std::ranges::find_if(group, [](const FunctionDeclNode* fn) { return is_c_function(fn); }); c != group.end()) {
+            if (!(*c)->m_file.empty()) m_diag.set_current_file(std::string((*c)->m_file));
+            m_diag.error((*c)->m_span, "T0031", "'" + std::string(interner.resolve((*c)->m_name)) + "' is a C function ('@extern'), which has one parameter list: "
+                                                "give the other declarations of the name names of their own");
+        }
+        std::vector<SymbolID>& set = m_overloads[key];
+        for (FunctionDeclNode* fn : group) {
+            const std::string params = parameter_key(fn);
+            const SymbolID own = renamed(key, params);
+            fn->m_name = renamed(fn->m_name, params);
+            if (fn->m_is_pub) m_pub_functions.emplace(INVALID_SYMBOL_ID, own);
+            if (fn->m_is_pkg) m_pkg_functions.emplace(INVALID_SYMBOL_ID, own);
+            if (fn->m_is_mod) m_mod_functions.emplace(INVALID_SYMBOL_ID, own);
+            if (fn->m_is_constx) {
+                const auto [entry, added] = m_const_functions.emplace(own, fn);
+                if (!added && fn->m_has_body) entry->second = fn;
+            }
+            if (!std::ranges::contains(set, own)) set.push_back(own);
+            moved.emplace_back(own, fn);
+        }
+        m_const_functions.erase(key);
+        group.clear();
+    }
+    for (const auto& [own, fn] : moved) m_functions[own].push_back(fn);
+
+    // methods: those declared in the class and those defined outside it (`fn Owner::name`), by the name the program wrote
+    const auto group_methods = [&](SymbolID owner, const ClassDeclNode* cls) {
+        std::vector<FunctionDeclNode*> all;
+        if (cls != nullptr) all = cls->m_methods;
+        if (const auto it = m_methods.find(owner); it != m_methods.end()) {
+            for (FunctionDeclNode* fn : it->second) {
+                if (!std::ranges::contains(all, fn)) all.push_back(fn);
+            }
+        }
+        std::unordered_map<SymbolID, std::vector<FunctionDeclNode*>> by_name;
+        for (FunctionDeclNode* fn : all) {
+            std::string_view text = interner.resolve(fn->m_name);
+            if (text.ends_with(" const")) text.remove_suffix(6);   // a const pair is one name
+            by_name[interner.intern(std::string(text))].push_back(fn);
+        }
+        for (auto& members : by_name | std::views::values) {
+            if (overloaded(members).empty()) continue;
+            refuse_sole(members, cls);
+            m_has_overloads = true;
+            for (FunctionDeclNode* fn : members) {
+                if (takes_part(fn)) fn->m_name = renamed(fn->m_name, parameter_key(fn));
+            }
+        }
+    };
+    for (const auto& [name, cls] : m_classes) group_methods(name, cls);
+    for (const auto& owner : m_methods | std::views::keys) {
+        if (!m_classes.contains(owner)) group_methods(owner, nullptr);
+    }
+    if (!m_overloads.empty()) m_has_overloads = true;
+    ++s_generation;   // the lookups through views may answer differently now
+}
+
+std::vector<FunctionDeclNode*> SymbolTablePass0::overloads_from(SymbolID current_namespace, SymbolID name) const {
+    // one entry per parameter list: the declaration when there is one (its marks), else the definition
+    const auto collect = [](const SymbolTablePass0& table, SymbolID key, const ImportedModule* view, SymbolID original) {
+        std::vector<FunctionDeclNode*> found;
+        const auto set = table.m_overloads.find(key);
+        if (set == table.m_overloads.end()) return found;
+        for (const SymbolID overload : set->second) {
+            const auto it = table.m_functions.find(overload);
+            if (it == table.m_functions.end()) continue;
+            FunctionDeclNode* chosen = nullptr;
+            for (FunctionDeclNode* fn : it->second) {
+                if (view != nullptr && !view->admits(original, fn)) continue;
+                if (chosen == nullptr || (chosen->m_has_body && !fn->m_has_body)) chosen = fn;
+            }
+            if (chosen != nullptr) found.push_back(chosen);
+        }
+        return found;
+    };
+    // the nearest place that has the name decides: a plain function of this module hides an imported set
+    const auto plain = [&](SymbolID key) { const auto it = m_functions.find(key); return it != m_functions.end() && !it->second.empty(); };
+    for (SymbolID ns = current_namespace; ns != INVALID_SYMBOL_ID; ns = parent_namespace(ns)) {
+        if (auto found = collect(*this, qualify(ns, name), nullptr, name); !found.empty()) return found;
+        if (plain(qualify(ns, name))) return {};
+    }
+    if (auto found = collect(*this, name, nullptr, name); !found.empty()) return found;
+    if (plain(name) || m_views.empty()) return {};
+    for (const ImportedModule& imp : m_views) {
+        if (imp.m_table == nullptr || imp.hides(name)) continue;
+        const SymbolID original = imp.original_of(name);
+        if (auto found = collect(*imp.m_table, original, &imp, original); !found.empty()) return found;
+    }
+    return {};
+}
+
+std::vector<FunctionDeclNode*> SymbolTablePass0::method_overloads(const ClassDeclNode* cls, SymbolID name) const {
+    std::vector<FunctionDeclNode*> found;
+    constexpr int MAX_DEPTH = 64;   // a cycle of bases is reported elsewhere; this only stops the walk
+    // nearly every call: no module along the chain overloads anything, so the ordinary lookup answers without a scan
+    bool overloading = false;
+    const ClassDeclNode* walk = cls;
+    for (int depth = 0; depth < MAX_DEPTH && walk != nullptr && !overloading; ++depth, walk = base_class(walk)) {
+        const SymbolTablePass0* table = table_of(walk->m_module);
+        overloading = (table != nullptr ? table : this)->m_has_overloads;
+    }
+    if (!overloading) return found;
+    bool any = false;
+    for (int depth = 0; depth < MAX_DEPTH && cls != nullptr; ++depth, cls = base_class(cls)) {
+        const SymbolTablePass0* table = table_of(cls->m_module);
+        if (table == nullptr) table = this;
+        const auto consider = [&](FunctionDeclNode* method) {
+            const SymbolID base = method->m_name == name ? name : table->m_has_overloads ? overload_base(method->m_name) : INVALID_SYMBOL_ID;
+            if (base != name) return;
+            any = any || method->m_name != name;
+            // a derived class's method with the same parameter list replaces the base's
+            if (std::ranges::none_of(found, [&](const FunctionDeclNode* other) { return other->m_name == method->m_name; })) found.push_back(method);
+        };
+        for (FunctionDeclNode* method : cls->m_methods) consider(method);
+        if (const auto impls = table->m_methods.find(cls->m_name); impls != table->m_methods.end()) {
+            for (FunctionDeclNode* method : impls->second) consider(method);
+        }
+    }
+    if (!any) found.clear();   // not overloaded: the ordinary lookup answers
+    return found;
+}
+
 void SymbolTablePass0::resolve_inherited_receivers() {
+    group_overloads();
     for (auto& [owner, group] : m_methods) {
         const ClassDeclNode* cls = find_class(owner);
         const BlueprintDeclNode* blueprint = find_blueprint(owner);
@@ -576,6 +797,7 @@ void SymbolTablePass0::collect_one(DeclNode* decl, SymbolID section) {
     if (auto* ns = fast_cast<NamespaceDeclNode*>(decl)) {
         // A namespace is only a scope: its functions and constants join the module under `ns::name`.
         m_namespaces.insert(qualify(ns->m_namespace, ns->m_name));
+        if (is_sole(ns)) m_sole_namespaces.insert(qualify(ns->m_namespace, ns->m_name));
         for (DeclNode* child : ns->m_declarations) collect_one(child, INVALID_SYMBOL_ID);
         return;
     }
@@ -920,6 +1142,16 @@ void SymbolTablePass0::check_selective_imports() const {
                         if (view->admits_file(f->m_file)) { hit_exists = true; hit_decl = f; break; }
                     }
                 }
+                if (const auto set = table.m_overloads.find(name); !hit_exists && set != table.m_overloads.end()) {
+                    // an overloaded name: any of its overloads (each is checked where a call chooses it)
+                    for (const SymbolID overload : set->second) {
+                        const auto own = table.m_functions.find(overload);
+                        if (own == table.m_functions.end()) continue;
+                        for (const FunctionDeclNode* f : own->second) {
+                            if (!hit_exists && view->admits_file(f->m_file)) { hit_exists = true; hit_decl = f; }
+                        }
+                    }
+                }
                 for (const DeclNode* other : {static_cast<const DeclNode*>(table.find_local_class(name)),
                                               static_cast<const DeclNode*>(table.find_local_enum(name)),
                                               static_cast<const DeclNode*>(table.find_local_interface(name)),
@@ -1011,7 +1243,7 @@ std::vector<std::pair<SymbolID, const DeclNode*>> SymbolTablePass0::public_names
         for (const FunctionDeclNode* fn : fns) {
             if (fn->m_owner != INVALID_SYMBOL_ID) continue;
             if (fn->m_namespace == INVALID_SYMBOL_ID) {
-                add(key, fn);
+                add(overload_base(key), fn);   // `f(i32)`: the program wrote `f`
             } else {
                 // a namespace is a name too: `geo` of `geo::area`
                 const std::string_view ns = text_of(fn->m_namespace);

@@ -19,7 +19,7 @@ enum InputSource {
    usual loop is `while (input.readLine(&line)) { ... }`. `Input::stdin()` reads the standard input in blocks: do not mix it with
    `IO::readLine`, which reads byte by byte and would miss what the block already took. An `Input` closes its file when it is dropped; `close` does it earlier.
 */
-pub class Input {
+@sole pub class Input {
     source: InputSource;
     file: File;
     block: Vec<u8>;     /* the bytes read from the system, `filled` of them are valid; for a text in memory, all of it */

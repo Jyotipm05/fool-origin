@@ -14,7 +14,7 @@ pub interface Writer {
    print an integer in decimal. `readLine` reads one line of the input into `line` (its end-of-line is dropped) and tells whether
    it got anything: false at the end of the input.
 */
-pub class IO {
+@sole pub class IO {
     pub static fn print(msg: StringView);
     pub static fn println(msg: StringView);
     pub static fn eprint(msg: StringView);

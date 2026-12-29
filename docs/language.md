@@ -1185,6 +1185,54 @@ async fn fetch(id: i32) -> i32;                     // an async function: see "A
 Functions and lambdas share one syntax, `(params) -> result { body }`; giving it a name makes a function:
 `double_it = (x: i32) -> i32 { return x * 2; };`.
 
+### Overloading
+
+One name may have several parameter lists, in one place: a module, a namespace or a class.
+
+```fool
+fn show(x: i32) -> String;
+fn show(x: f64) -> String;
+fn show(x: StringView) -> String;
+
+class Meter {
+    pub fn scale(this &self, k: i64);
+    pub fn scale(this &self, k: f64);
+}
+```
+
+**Which one a call means.** Each argument fits each parameter in one of these ways, best first:
+
+| Grade | Meaning | Examples |
+| --- | --- | --- |
+| exact | the same type; a literal to its own type (`7` to `i32`, `1.5` to `f64`, `"a"` to `StringView`); a view gaining `const` | `i64` to `i64` |
+| fits | a literal to another type of its kind that holds it; a wider number; `T` to `T?`; a value to a generic `T` | `7` to `u8`, `i32` to `i64` |
+| fits, other kind | an integer literal to a float | `3` to `f64` |
+| converts | one `ctor ~From<T>` of the parameter's type | `"text"` to `String` |
+
+- The chosen overload is at least as good as every other for each argument, and better for one. When two are as good, one that
+  is not generic beats a generic one.
+- Anything else is an error that lists the parameter lists: none takes the arguments (`f(true)`), or two take them as well
+  (`f(7)` with `f(x: u8)` and `f(x: i64)`). Give an argument its type to choose: `f(7 as u8)`.
+- The nearest place that has the name decides: the module's own functions (and those of the namespaces around the call), then
+  its imports. Two imports that both give the name are an error naming both modules.
+
+**What may differ.** The number and the types of the parameters. Never the result alone, and never the parameter names alone:
+`fn g(x: i32) -> i32` and `fn g(x: i32) -> i64` are an error. A const pair (`this &self` and `this &const self` with the same
+parameters) is not an overload; it can sit beside overloads of its name. A C function (`@extern`) has one parameter list.
+Constructors are not overloaded: give each way to build a value its own name.
+
+**`@sole`: no overloading here.** `@sole` on a function or an operator keeps its name to one parameter list; on a class, a struct
+or a namespace it does so for every name in it (and in the namespaces inside it):
+
+```fool
+@sole fn parse(text: StringView) -> Config!;
+@sole class Matrix { ... }
+@sole namespace io { ... }
+```
+
+A second parameter list is an error at its declaration. A const pair and an `override` of a virtual method stay allowed. `@sole`
+does not reach other modules.
+
 ### Contracts: `@pre` and `@post`
 
 ```fool
@@ -1409,8 +1457,8 @@ var buffer = Buffer::withCapacity(64);    /* the result of a constructor is a pl
 ```
 
 A constructor is a static function whose result is its type (`Buffer`, `Pair<T>`); it has no `-> T` and no `return value`, its
-body fills `self` and ends. The name is free (`new`, `create`, `withCapacity`, `fromView`...): there is no overloading, so
-different ways to build a value have different names. The checker proves, per path through the body:
+body fills `self` and ends. The name is free (`new`, `create`, `withCapacity`, `fromView`...): constructors are not overloaded,
+so different ways to build a value have different names. The checker proves, per path through the body:
 
 | Rule | Error |
 | :--- | :--- |
@@ -2223,8 +2271,8 @@ A class gives meaning to an operator by declaring a method named `operator<op>` 
 | `++it`, `it++` (also `--`) | `it.operator++()` | `fn operator++(this &self)` |
 
 The parameter may be a value or a reference (`&const T`; the operand is then passed by reference, so it must be a place). A class
-declares one `operator<op>`: there is no overloading by argument type, except that `operator*` without a parameter is the prefix
-`*` and `operator*(other)` the multiplication, which may both exist.
+may overload an operator by the operand's type, as any method (`operator*(k: i64)` and `operator*(other: &const Money)`): the
+right operand chooses, by the rules of "Overloading". `operator*` without a parameter is the prefix `*`, and may exist beside them.
 
 The prefix `*` makes a class behave like a pointer, as a C++ iterator does: `*it` is the element its `operator*` returns a
 reference to, so `*it = x`, `*it + 1` and `(*it).member` work, and a `&const E` result makes it read-only. It applies only to a
@@ -2988,7 +3036,9 @@ A literal argument takes the element type the container gives: `find(&a, &4)` wi
   keeping its state). The build steps and `[link]` settings above are the base for it.
 - **Interface default methods, dispatch through `&Interface`**, and the runtime test behind `@dynamic_cast`. Member functions for scalars and pointers.
 - **More of rulesets:** associated types (`type C::Item;`), `nothrow` requirements, `@size_of` in constant conditions, choosing an overload by the more specific condition.
-- `++` / `--` beyond integers, floats and the operators of classes. Operators declared by a class cannot be overloaded by argument type, and unary operators (`-x`, `!x`) cannot be declared.
+- `++` / `--` beyond integers, floats and the operators of classes. Unary operators (`-x`, `!x`) cannot be declared.
+- **More of overloading:** overloaded constructors; a derived class adding an overload to a base method's name (it hides the base's
+  today); a generic body choosing an overload by more than its arguments' exact types.
 - **`deserialize`**, compile-time evaluation of reflection, serialization code.
 - **Generics:** constant generic arguments; operators on values of a type parameter are checked only when instantiated.
 - **HIR for** reflection intrinsics, and generic functions or methods used as values (those functions are

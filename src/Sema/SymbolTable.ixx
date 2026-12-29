@@ -132,6 +132,11 @@ class SymbolTablePass0 {
     static inline std::uint64_t s_generation = 1;   ///< moves whenever any table registers a declaration or an import (one thread checks)
     std::unordered_map<SymbolID, std::vector<FunctionDeclNode*>> m_functions; ///< Free functions by name
     std::unordered_map<SymbolID, std::vector<FunctionDeclNode*>> m_methods;   ///< `Owner::name` and class-body methods, keyed by owner
+    /// `f` declared with more than one parameter list: the key of each overload (`f(i32)`, `f(f64)`), which is also its name, so a
+    /// declaration and its definition still pair by name. Methods keep theirs in the class (`at(usize)`), found through overload_base.
+    std::unordered_map<SymbolID, std::vector<SymbolID>> m_overloads;
+    std::set<SymbolID> m_sole_namespaces;
+    bool m_has_overloads{false};   ///< some name of this module has more than one parameter list (method_overloads skips the others)   ///< `@sole namespace io { ... }`: no name in it (nor in its nested namespaces) is overloaded
     Arena m_synthesized{64 * 1024};   ///< nodes made after parsing (the `@pre` / `@post` checks), alive as long as the table
     std::unordered_map<SymbolID, ClassDeclNode*> m_classes;
     std::unordered_map<SymbolID, InterfaceDeclNode*> m_interfaces;
@@ -172,6 +177,13 @@ public:
     /// Gives each method of an `impl` block that wrote no receiver the receiver of its declaration in the class (or blueprint).
     /// Call it once after every file of the module was collected.
     void resolve_inherited_receivers();
+    /// Gives each overload of a name its own name (`f(i32)`) and lists the sets; refuses an overload of a `@sole` name or scope.
+    /// resolve_inherited_receivers calls it first.
+    void group_overloads();
+    /// The overloads of `name` called from inside namespace `current` (the nearest place that has a set; then imports), or none.
+    [[nodiscard]] std::vector<FunctionDeclNode*> overloads_from(SymbolID current_namespace, SymbolID name) const;
+    /// The overloads of method `name` of `cls` (its own, then its bases'), or none when the name is not overloaded.
+    [[nodiscard]] std::vector<FunctionDeclNode*> method_overloads(const ClassDeclNode* cls, SymbolID name) const;
     /// Gives each definition without `@pre` / `@post` those of its declaration (`pub fn f(x: i32) @pre(x > 0);` in the `.fo`, its
     /// body in the `.fl`), and lists the functions with a body and contracts, for Parser::apply_contracts. Call it after
     /// resolve_inherited_receivers.

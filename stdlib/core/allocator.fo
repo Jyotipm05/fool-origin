@@ -5,7 +5,7 @@
 */
 #import interfaces;
 
-pub struct Global {
+@sole pub struct Global {
     fn allocate(this &self, bytes: usize, alignment: usize) -> *u8;
     fn reallocate(this &self, block: *u8, old_bytes: usize, bytes: usize, alignment: usize) -> *u8;
     fn deallocate(this &self, block: *u8, bytes: usize, alignment: usize);

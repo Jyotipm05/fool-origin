@@ -178,6 +178,9 @@ class TypeCheckerPass2 {
     std::unordered_map<const TypeNode*, StaticType> m_computed_types; ///< `@type_of(...)` / `@ref_type_of(...)` checked with the names in scope
     std::vector<ResolvedCall> m_resolved_calls;                       ///< in the order the calls were checked
     std::unordered_map<const CallExpr*, size_t> m_resolved_call_index;
+    std::unordered_map<const CallExpr*, const FunctionDeclNode*> m_chosen_overload;   ///< the overload each call of an overloaded name chose
+    std::unordered_set<const CallExpr*> m_deferred_overloads;   ///< calls whose overload the instance's argument types choose (HIR)
+    bool m_grading_operator{false};   ///< choosing an overloaded operator: a `&T` parameter takes its operand by reference
     std::deque<CallExpr> m_operator_calls;                            ///< `a + b` of a class read as `a.operator+(b)`: the calls the checker builds (stable addresses)
     std::deque<MemberExpr> m_operator_callees;                        ///< their callees
     std::deque<UnaryExpr> m_operator_references;                      ///< `&b` of an argument whose parameter is a reference
@@ -402,6 +405,13 @@ private:
     }
     [[nodiscard]] bool is_generic_parameter(SymbolID name) const;
     [[nodiscard]] const FunctionDeclNode* resolve_callee(const CallExpr* call) const;
+    /// How well a call's arguments fit `fn`, one grade per argument (0 exact, 1-2 fits, 3 converts); false when `fn` cannot take them.
+    [[nodiscard]] bool grade_call(const FunctionDeclNode* fn, const CallExpr* call, std::vector<int>& grades);
+    /// The overload of `candidates` that fits the call best, or nullptr after saying why none does (none fits, or two fit as well).
+    const FunctionDeclNode* choose_overload(const std::vector<FunctionDeclNode*>& candidates, const CallExpr* call, std::string_view display);
+    /// `cls`'s method `name` for `call`: the chosen overload when the name is overloaded, else the ordinary lookup.
+    /// `failed` tells that an overload could not be chosen (and was reported).
+    const FunctionDeclNode* method_for_call(const ClassDeclNode* cls, SymbolID name, const CallExpr* call, SymbolID* declared_in, bool& failed);
 
     // Generic bodies against their bounds (TypeCheckerBounds.cpp)
     /// What the bounds of a type parameter let its values do; `m_open` when a bound could not be read (nothing is checked).

@@ -9,7 +9,7 @@
 #import runtime;
 
 /// A file opened for async reads (FileMode::Read) or writes (FileMode::Write: created or truncated). Closed when dropped.
-pub class AsyncFile {
+@sole pub class AsyncFile {
     handle: i64;
     pub ctor open(this &out self, path: StringView, mode: FileMode);
     pub fn isOpen(this &const self) -> bool;
@@ -22,14 +22,14 @@ pub class AsyncFile {
 
 /// What an operation did: the bytes moved (-1 on an error) and the buffer, given back. An accept (async:net) gives the new socket
 /// in `bytes`.
-pub class IoResult {
+@sole pub class IoResult {
     pub bytes: i64;
     pub buf: Vec<u8>;
 }
 
 /// A read or a write. It starts on its first poll; dropping it while the system still works on it cancels it (the buffer is freed
 /// only once the system has let go of it).
-pub class IoOp: Future<IoResult> {
+@sole pub class IoOp: Future<IoResult> {
     state: *IoState;
     pub ctor of(this &out self, state: *IoState);
     pub fn poll(this &self, cx: &Context) -> Poll<IoResult>;

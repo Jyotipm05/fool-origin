@@ -4,7 +4,7 @@
 #import @std:core;
 
 /// A running OS thread. join waits for it to end; a thread dropped without join runs on, detached.
-pub class Thread {
+@sole pub class Thread {
     handle: u64;
     /// Starts `entry(arg)` on a new thread; check isStarted (the system may refuse one).
     pub ctor start(this &out self, entry: @extern("C") fn(*u8), arg: *u8);
@@ -30,7 +30,7 @@ pub fn waitOnAddress(address: *Atomic<u32>, expected: u32);
 pub fn wakeAddress(address: *Atomic<u32>, count: i32);
 
 /// What the new thread is to call: the system's entry (thread_main) unpacks it.
-class ThreadStart {
+@sole class ThreadStart {
     entry: @extern("C") fn(*u8);
     arg: *u8;
 }

@@ -74,6 +74,8 @@ struct TargetConfig {
 
 /// Renders a type for diagnostics and signature comparison, e.g. `&const Span<u8>`.
 std::string type_to_string(const TypeNode* type);
+/// The name a program wrote for an overload: `f` of `f(i32)`, `at const` of `at(usize) const`; any other name is itself.
+SymbolID overload_base(SymbolID name);
 /// An expression as source-like text (`(a + b)`, `x.len()`): how `@type_of(...)` appears in a type's text.
 std::string expression_to_string(const ExprNode* expr);
 

@@ -3,7 +3,7 @@
 #import sort;
 #import view;
 
-pub class Span<T> {
+@sole pub class Span<T> {
     pub ptr: *T;
     pub length: usize;
 
@@ -53,7 +53,7 @@ pub class Span<T> {
 }
 
 /* The stages of `windows(n)` and `chunks(n)`: spans of the elements, one after another. */
-pub class Windows<T> {
+@sole pub class Windows<T> {
     ptr: *T;
     length: usize;
     size: usize;
@@ -62,7 +62,7 @@ pub class Windows<T> {
     pub fn forEachWhile(this &self, f: fn(Span<T>) -> bool) -> bool;
 }
 
-pub class Chunks<T> {
+@sole pub class Chunks<T> {
     ptr: *T;
     length: usize;
     size: usize;

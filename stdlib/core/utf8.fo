@@ -12,7 +12,7 @@
 #import string;
 #import string_view;
 
-pub class Utf8 {
+@sole pub class Utf8 {
     pub static fn isValid(bytes: StringView) -> bool;
     pub static fn isScalar(rune: char) -> bool;
     pub static fn encodedLen(rune: char) -> usize;
@@ -26,7 +26,7 @@ pub class Utf8 {
      fromBytes   checks a `StringView` and tells whether it is well-formed; `out` is only written on success.
      slice        the text between two byte offsets, which must be boundaries (false otherwise).
 */
-pub class Utf8View {
+@sole pub class Utf8View {
     bytes: *const char8;
     length: usize;
 
@@ -50,7 +50,7 @@ pub class Utf8View {
    `Utf8View`, so `text << u8"é" << u8"!"` chains) and by `pushChar` (one character, which must be a scalar value: anything else
    is a panic; `tryPushChar` tells instead). `fromBytes` checks bytes and copies them in when they are well-formed.
 */
-pub class Utf8String {
+@sole pub class Utf8String {
     text: String;
 
     pub ctor create(this &out self);

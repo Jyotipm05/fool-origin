@@ -135,7 +135,24 @@ ExprPtr Lowerer::lower_expr(const ExprNode* e, TypeId expected) {
         if (expected == NO_TYPE || ty(expected).m_kind != TypeKind::Optional) fail("L0014", "'null' needs an optional type from its context", e->m_span);
         return node(ExprKind::NullLit, expected, e->m_span);
     }
-    if (const auto* id = fast_cast<const IdentifierExpr*>(e)) return lower_identifier(id);
+    if (const auto* id = fast_cast<const IdentifierExpr*>(e)) {
+        // `const g: fn(i32) -> i32 = twice;`: an overloaded function as a value is the one whose parameters the written type names
+        if (!find_local(id->m_identifier) && m_pass0->find_function_from(current_namespace(), id->m_identifier) == nullptr) {
+            if (const std::vector<FunctionDeclNode*> set = m_pass0->overloads_from(current_namespace(), id->m_identifier); !set.empty()) {
+                const bool typed = expected != NO_TYPE && ty(expected).m_kind == TypeKind::Function;
+                for (const FunctionDeclNode* fn : set) {
+                    if (!typed || !fn->m_type_params.empty() || fn->m_params.size() != ty(expected).m_params.size()) continue;
+                    bool same = true;
+                    for (size_t k = 0; k < fn->m_params.size() && same; ++k) same = lower_type(fn->m_params[k].m_type) == ty(expected).m_params[k];
+                    if (same) return lower_function_value(fn, id->m_span);
+                }
+                fail("L0073", "'" + name_of(id->m_identifier) + "' has several parameter lists: " +
+                              (typed ? "none takes the parameters of '" + m_module.m_types.text(expected) + "'" : "write the type of the one you mean ('const g: fn(i32) -> i32 = " + name_of(id->m_identifier) + ";')"),
+                     id->m_span);
+            }
+        }
+        return lower_identifier(id);
+    }
     if (const auto* unary = fast_cast<const UnaryExpr*>(e)) return lower_unary(unary, expected);
     if (const auto* binary = fast_cast<const BinaryExpr*>(e)) return lower_binary(binary, expected);
     if (const auto* cast = fast_cast<const CastExpr*>(e)) {
@@ -1357,6 +1374,42 @@ const FunctionDeclNode* Lowerer::bound_function(TypeId type, SymbolID name) {
     return nullptr;
 }
 
+const FunctionDeclNode* Lowerer::choose_late(const std::vector<FunctionDeclNode*>& set, const CallExpr* call) {
+    std::vector<TypeId> given;   // NO_TYPE: not known here, so any parameter takes it
+    given.reserve(call->m_args.size());
+    for (const CallArg& arg : call->m_args) {
+        TypeId type = NO_TYPE;
+        if (const auto* id = fast_cast<const IdentifierExpr*>(arg.m_expr)) {
+            if (const auto local = find_local(id->m_identifier)) type = value_type(m_fn->m_locals[*local].m_type);
+        } else if (fast_cast<const IntegerLiteralExpr*>(arg.m_expr) != nullptr) {
+            type = prim("i32");
+        } else if (fast_cast<const FloatLiteralExpr*>(arg.m_expr) != nullptr) {
+            type = prim("f64");
+        } else if (fast_cast<const BooleanLiteralExpr*>(arg.m_expr) != nullptr) {
+            type = prim("bool");
+        }
+        given.push_back(type);
+    }
+    std::vector<const FunctionDeclNode*> plain;
+    std::vector<const FunctionDeclNode*> generic;
+    for (const FunctionDeclNode* fn : set) {
+        if (fn->m_params.size() < given.size()) continue;
+        bool fits = true;
+        for (size_t k = fn->m_params.size(); k-- > given.size();) fits = fits && fn->m_params[k].m_default_value != nullptr;
+        for (size_t k = 0; k < given.size() && fits; ++k) {
+            if (call->m_args[k].m_label != INVALID_SYMBOL_ID) fits = fits && call->m_args[k].m_label == fn->m_params[k].m_name;
+            if (given[k] != NO_TYPE && fn->m_type_params.empty()) fits = fits && lower_type(fn->m_params[k].m_type) == given[k];
+        }
+        if (fits) (fn->m_type_params.empty() ? plain : generic).push_back(fn);
+    }
+    const std::vector<const FunctionDeclNode*>& found = plain.empty() ? generic : plain;
+    if (found.size() == 1) return found.front();
+    std::string types;
+    for (const TypeId type : given) types += (types.empty() ? "" : ", ") + (type == NO_TYPE ? std::string("?") : m_module.m_types.text(type));
+    fail("L0073", "no single overload of '" + name_of(overload_base(set.front()->m_name)) + "' takes (" + types + ") in this instance: " +
+                  (found.empty() ? "none has these parameter types" : "more than one does") + " (convert the argument with 'as T')", call->m_span);
+}
+
 const ResolvedCall* Lowerer::bind_late(const CallExpr* call, const FunctionDeclNode* method, const ExprNode* receiver) {
     const auto& params = method->m_params;
     const bool spread = !call->m_args.empty() && fast_cast<const SpreadExpr*>(call->m_args.back().m_expr) != nullptr;
@@ -1502,6 +1555,14 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
         if (const auto* id = fast_cast<const IdentifierExpr*>(call->m_callee); id != nullptr && !find_local(id->m_identifier)) {
             const FunctionDeclNode* function = m_pass0->find_function_from(current_namespace(), id->m_identifier);
             if (function != nullptr && !function->m_type_params.empty()) resolved = bind_late(call, function, nullptr);
+        }
+    }
+    if (resolved == nullptr) {
+        // an overloaded name the checker could not choose for (its arguments' types come from the instance)
+        if (const auto* id = fast_cast<const IdentifierExpr*>(call->m_callee); id != nullptr && !find_local(id->m_identifier)) {
+            if (const std::vector<FunctionDeclNode*> set = m_pass0->overloads_from(current_namespace(), id->m_identifier); !set.empty()) {
+                resolved = bind_late(call, choose_late(set, call), nullptr);
+            }
         }
     }
     if (resolved == nullptr) return lower_value_call(call, nullptr);

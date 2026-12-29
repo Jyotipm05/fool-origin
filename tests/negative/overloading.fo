@@ -1,0 +1,26 @@
+/*
+   Negative test: overloads. A call that fits no parameter list, or two as well, is refused; so is a result-only difference and a
+   C function that shares its name.
+*/
+
+fn f(x: u8) -> i32 { return 1; }
+fn f(x: i64) -> i32 { return 2; }
+
+fn g(x: i32) -> i32 { return 1; }
+fn g(x: i32) -> i64 { return 2; }                    // expect-error: overloads differ in their parameters, not in their result alone
+
+@extern("C") fn puts(s: *const u8) -> i32;          // expect-error: is a C function ('@extern'), which has one parameter list
+fn puts(x: i32) -> i32 { return 0; }
+
+class Meter {
+    pub v: i64;
+    pub fn scale(this &self, k: i64) { self.v *= k; }
+    pub fn scale(this &self, k: bool) { self.v = 0; }
+}
+
+fn main() {
+    const a = f(7);                                  // expect-error: the call of 'f' fits more than one overload as well: (u8) and (i64)
+    const b = f(true);                               // expect-error: no overload of 'f' takes (bool): it is declared for (u8), (i64)
+    var m = Meter{ .v = 1 };
+    m.scale(1.5);                                    // expect-error: no overload of 'Meter::scale' takes
+}

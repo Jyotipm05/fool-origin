@@ -1,0 +1,12 @@
+/* The library of the overloads program test: overloads declared here and defined in lib.fl, a method set and a private helper. */
+
+pub fn measure(x: i32) -> i32;
+pub fn measure(x: f64) -> i32;
+pub fn measure(x: bool, scale: i32 = 1) -> i32;
+
+pub class Counter {
+    pub n: i32;
+    pub ctor create(this &out self);
+    pub fn add(this &self, k: i32);
+    pub fn add(this &self, other: &const Counter);
+}

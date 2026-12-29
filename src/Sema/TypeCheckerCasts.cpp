@@ -1320,4 +1320,176 @@ void TypeCheckerPass2::check_named_cast(const CastExpr* cast) {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Overloads: which of the functions of one name a call means
+// ---------------------------------------------------------------------------------------------
+
+bool TypeCheckerPass2::grade_call(const FunctionDeclNode* fn, const CallExpr* call, std::vector<int>& grades) {
+    using Kind = StaticType::Kind;
+    // 0: exact (the same type, a literal to its own type, a view gaining `const`); 1: fits (a literal to another type of its kind
+    // that holds it, a wider number, `T` to `T?`, a type not known here); 2: an integer literal to a float (`scale(3)` picks `i64`
+    // over `f64`); 3: converts (one `ctor ~From<T>`); -1: does not take it
+    const auto grade = [&](const StaticType& to, const ExprNode* value) {
+        // `x: T` of `fn pick<T>`: any value (the generic loses to a non-generic that fits as well)
+        const bool type_parameter = to.m_kind == Kind::Named && to.m_params.empty() &&
+                                    std::ranges::any_of(fn->m_type_params, [&](const auto& param) { return param.m_name == to.m_name; });
+        if (!to.known() || type_parameter) return 1;
+        if (fast_cast<const StringLiteralExpr*>(value) != nullptr) {
+            // the checker leaves a string literal untyped: it is a `StringView`, a `*const u8` for C, or one conversion away
+            if (to.m_kind == Kind::Named && text_of(to.m_name) == "StringView") return 0;
+            if (to.m_kind == Kind::Pointer && to.m_const) return 1;
+            if (to.m_kind != Kind::Named) return -1;
+            const ClassDeclNode* cls = m_pass0.find_class(to.m_name, to.m_module);
+            const auto takes_text = [&](const FunctionDeclNode* ctor) {
+                const StaticType source = static_type_of(ctor->m_params.front().m_type);
+                return source.m_kind == Kind::Named && text_of(source.m_name) == "StringView";
+            };
+            return cls != nullptr && std::ranges::count_if(conversions(cls), takes_text) == 1 ? 3 : -1;
+        }
+        const StaticType from = infer_type(value);
+        if (!from.known()) return 1;
+        if (m_grading_operator && to.m_kind == Kind::Reference && to.m_pointee && !from.is_view()) {
+            // `a == b` with `operator==(this &const self, other: &const T)`: `b` is passed as `&b`
+            return same_type(*to.m_pointee, from) ? 0 : -1;
+        }
+        if (conversion_error(to, from).empty()) {
+            if (from.m_literal && from.is_numeric()) {   // `7` is an `i32` and `1.5` an `f64` of their own; any other type that holds them fits
+                const bool own = (from.m_kind == Kind::Int && to.m_kind == Kind::Int && to.m_bits == 32 && to.m_signed && !to.m_char) ||
+                                 (from.m_kind == Kind::Float && to.m_kind == Kind::Float && to.m_bits == 64);
+                return own ? 0 : from.m_kind == to.m_kind ? 1 : 2;
+            }
+            if (same_type(to, from)) return 0;
+            if (to.is_view() && from.m_kind == to.m_kind) {
+                StaticType relaxed = from;
+                relaxed.m_const = to.m_const;
+                if (same_type(to, relaxed)) return 0;
+            }
+            return 1;
+        }
+        if (to.m_kind == Kind::Named) {
+            if (const ClassDeclNode* cls = m_pass0.find_class(to.m_name, to.m_module)) {
+                const auto takes = [&](const FunctionDeclNode* ctor) {
+                    const StaticType source = static_type_of(ctor->m_params.front().m_type);
+                    return !source.known() || conversion_error(source, from).empty();
+                };
+                if (std::ranges::count_if(conversions(cls), takes) == 1) return 3;
+            }
+        }
+        return -1;
+    };
+    const auto& params = fn->m_params;
+    const bool has_pack = !params.empty() && params.back().m_pack;
+    const size_t fixed = has_pack ? params.size() - 1 : params.size();
+    std::vector<bool> given(fixed, false);
+    grades.assign(call->m_args.size(), 1);
+    size_t next = 0;
+    for (size_t k = 0; k < call->m_args.size(); ++k) {
+        const CallArg& arg = call->m_args[k];
+        if (fast_cast<const SpreadExpr*>(arg.m_expr) != nullptr) {
+            if (!has_pack) return false;   // `f(a, rest...)`: only a function with a pack takes a pack on
+            continue;
+        }
+        size_t index = fixed;
+        if (arg.m_label == INVALID_SYMBOL_ID) {
+            if (next >= fixed) {
+                if (has_pack || fn->m_c_variadic) continue;   // a value of the pack
+                return false;
+            }
+            index = next++;
+        } else {
+            for (size_t i = 0; i < fixed; ++i) {
+                if (params[i].m_name == arg.m_label) index = i;
+            }
+            if (index == fixed || given[index]) return false;
+        }
+        given[index] = true;
+        grades[k] = grade(static_type_of(params[index].m_type), arg.m_expr);
+        if (grades[k] < 0) return false;
+    }
+    for (size_t i = 0; i < fixed; ++i) {
+        if (!given[i] && params[i].m_default_value == nullptr) return false;
+    }
+    return true;
+}
+
+const FunctionDeclNode* TypeCheckerPass2::choose_overload(const std::vector<FunctionDeclNode*>& candidates, const CallExpr* call, std::string_view display) {
+    if (const auto known = m_chosen_overload.find(call); known != m_chosen_overload.end()) return known->second;   // checked once already
+    struct Graded {
+        const FunctionDeclNode* m_fn;
+        std::vector<int> m_grades;
+    };
+    std::vector<Graded> viable;
+    for (const FunctionDeclNode* fn : candidates) {
+        Graded graded{fn, {}};
+        if (grade_call(fn, call, graded.m_grades)) viable.push_back(std::move(graded));
+    }
+    const auto generic = [](const FunctionDeclNode* fn) { return !fn->m_type_params.empty(); };
+    // at least as good for every argument and better for one; when they are as good, a non-generic beats a generic
+    const auto better = [&](const Graded& a, const Graded& b) {
+        bool strictly = false;
+        for (size_t i = 0; i < a.m_grades.size(); ++i) {
+            if (a.m_grades[i] > b.m_grades[i]) return false;
+            strictly = strictly || a.m_grades[i] < b.m_grades[i];
+        }
+        return strictly || (generic(b.m_fn) && !generic(a.m_fn));
+    };
+    for (const Graded& a : viable) {
+        if (std::ranges::all_of(viable, [&](const Graded& b) { return &a == &b || better(a, b); })) {
+            m_chosen_overload.emplace(call, a.m_fn);
+            return a.m_fn;
+        }
+    }
+    const auto parameters = [](const FunctionDeclNode* fn) {
+        std::string text = "(";
+        for (size_t i = 0; i < fn->m_params.size(); ++i) text += (i == 0 ? "" : ", ") + type_to_string(fn->m_params[i].m_type) + (fn->m_params[i].m_pack ? "..." : "");
+        return text + ")";
+    };
+    if (viable.empty()) {
+        std::string given = "(";
+        for (size_t k = 0; k < call->m_args.size(); ++k) {
+            const StaticType type = infer_type(call->m_args[k].m_expr);
+            given += (k == 0 ? "" : ", ") + (call->m_args[k].m_label != INVALID_SYMBOL_ID ? std::string(text_of(call->m_args[k].m_label)) + ": " : std::string()) +
+                     (type.known() ? describe(type) : std::string("?"));
+        }
+        m_diag.error(call->m_span, "T0081", "no overload of '" + std::string(display) + "' takes " + given + "): it is declared for " +
+                                    join(candidates, ", ", [&](const FunctionDeclNode* fn) { return parameters(fn); }));
+        return nullptr;
+    }
+    // `twice(x)` with `x: T` in a generic body: the instance's types choose, when it is lowered
+    const auto untyped = [&](const CallArg& arg) { return fast_cast<const StringLiteralExpr*>(arg.m_expr) == nullptr && !infer_type(arg.m_expr).known(); };
+    if (std::ranges::any_of(call->m_args, untyped)) {
+        m_deferred_overloads.insert(call);
+        return nullptr;
+    }
+    // the ones no other beats: each is as good as another for some argument and worse for another
+    std::vector<const FunctionDeclNode*> best;
+    for (const Graded& a : viable) {
+        if (std::ranges::none_of(viable, [&](const Graded& b) { return &a != &b && better(b, a); })) best.push_back(a.m_fn);
+    }
+    m_diag.error(call->m_span, "T0081", "the call of '" + std::string(display) + "' fits more than one overload as well: " +
+                                join(best, " and ", [&](const FunctionDeclNode* fn) { return parameters(fn); }) +
+                                "; give an argument its type ('7 as u8') to choose one");
+    return nullptr;
+}
+
+const FunctionDeclNode* TypeCheckerPass2::method_for_call(const ClassDeclNode* cls, SymbolID name, const CallExpr* call, SymbolID* declared_in, bool& failed) {
+    failed = false;
+    if (cls == nullptr) return nullptr;
+    const std::vector<FunctionDeclNode*> set = m_pass0.method_overloads(cls, name);
+    if (set.empty()) return m_pass0.find_method_inherited(cls, name, declared_in);
+    const FunctionDeclNode* chosen = choose_overload(set, call, std::string(text_of(cls->m_name)) + "::" + std::string(text_of(name)));
+    failed = chosen == nullptr;
+    if (chosen != nullptr && declared_in != nullptr) {
+        constexpr int MAX_DEPTH = 64;
+        const ClassDeclNode* holder = cls;
+        for (int depth = 0; depth < MAX_DEPTH && holder != nullptr; ++depth, holder = m_pass0.base_class(holder)) {
+            if (std::ranges::contains(holder->m_methods, chosen) || chosen->m_owner == holder->m_name) {
+                *declared_in = holder->m_name;
+                break;
+            }
+        }
+    }
+    return chosen;
+}
+
 } // namespace fool

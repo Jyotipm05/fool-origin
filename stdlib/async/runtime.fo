@@ -20,12 +20,12 @@
 pub fn blockOn<T, F: Future<T>>(future: F) -> T;
 
 /// How the thread pool is set up.
-pub struct PoolConfig {
+@sole pub struct PoolConfig {
     pub workers: u32;   // worker threads; 0: one per logical processor
 }
 
 /// `PoolRuntime::create(PoolConfig { .workers = 8 }).blockOn(serve())`: blockOn with a pool of a chosen size for `spawn`.
-pub class PoolRuntime {
+@sole pub class PoolRuntime {
     workers: u32;
     pub static fn create(config: PoolConfig) -> PoolRuntime;
     pub fn blockOn<T, F: Future<T>>(this &const self, future: F) -> T;
@@ -45,7 +45,7 @@ pub fn unlockRuntime();
 pub async fn sleep(d: Duration);
 
 /// A future that is ready at `deadline`; `sleep` awaits one.
-pub class Timer: Future<bool> {
+@sole pub class Timer: Future<bool> {
     deadline: Instant;
     entry: *TimerEntry;   // its place in the runtime's list while it waits; null otherwise
     pub ctor after(this &out self, d: Duration);
@@ -54,7 +54,7 @@ pub class Timer: Future<bool> {
 }
 
 /// A timer that is waiting: the runtime wakes `waker` once `deadline` has passed.
-pub struct TimerEntry {
+@sole pub struct TimerEntry {
     pub deadline: Instant;
     pub waker: Waker;
     pub next: *TimerEntry;
@@ -64,7 +64,7 @@ pub struct TimerEntry {
 /// Both futures at once, in the frame of the task that awaits it: ready with both values once both are ready.
 pub fn join<TA, TB, A: Future<TA>, B: Future<TB>>(a: A, b: B) -> Join2<A, B, TA, TB>;
 
-pub class Join2<A: Future<TA>, B: Future<TB>, TA, TB>: Future<(TA, TB)> {
+@sole pub class Join2<A: Future<TA>, B: Future<TB>, TA, TB>: Future<(TA, TB)> {
     pub a: A;
     pub b: B;
     pub ra: Poll<TA>;
@@ -73,7 +73,7 @@ pub class Join2<A: Future<TA>, B: Future<TB>, TA, TB>: Future<(TA, TB)> {
 }
 
 /// One spawned task, as the runtime keeps it: the task's own type is behind `cell`, reached through the functions of its `TaskCell`.
-pub struct TaskHeader {
+@sole pub struct TaskHeader {
     pub next: *TaskHeader;                 // the runtime's list of running tasks (a scope's own list for its children)
     pub prev: *TaskHeader;
     pub ready_next: *TaskHeader;           // the queue of woken tasks
@@ -96,7 +96,7 @@ pub struct TaskHeader {
 }
 
 /// A spawned task's future and, once it is done, its value.
-pub class TaskCell<T, F: Future<T>> {
+@sole pub class TaskCell<T, F: Future<T>> {
     pub future: F;
     pub result: Poll<T>;
     pub static fn step(cell: *u8, cx: &Context) -> bool;
@@ -106,7 +106,7 @@ pub class TaskCell<T, F: Future<T>> {
 }
 
 /// The value of a spawned task: awaiting it gives the task's value. Dropping it detaches the task, which still runs to its end.
-pub class JoinHandle<T>: Future<T> {
+@sole pub class JoinHandle<T>: Future<T> {
     task: *TaskHeader;
     take: fn(*u8) -> Poll<T>;
     pub ctor of(this &out self, task: *TaskHeader, take: fn(*u8) -> Poll<T>);
@@ -122,7 +122,7 @@ pub fn spawnLocal<T, F: Future<T>>(future: F) -> JoinHandle<T>;
 
 /// Child tasks that may borrow from the task that awaits the scope (design-async.md 6.2). The children live in the scope and are
 /// polled by it, on the parent's thread; the scope is ready once every child has finished. Dropping it cancels the children first.
-pub class Scope: Future<bool> {
+@sole pub class Scope: Future<bool> {
     children: *TaskHeader;
     pub ctor make(this &out self);
     /// Adds a child; it starts when the scope is awaited. Its value is dropped: give results back through a reference.
@@ -145,7 +145,7 @@ pub enum Either<A, B> {
 /// are ready in the same poll, the first one wins.
 pub fn race<TA, TB, A: Future<TA>, B: Future<TB>>(a: A, b: B) -> Race2<A, B, TA, TB>;
 
-pub class Race2<A: Future<TA>, B: Future<TB>, TA, TB>: Future<Either<TA, TB>> {
+@sole pub class Race2<A: Future<TA>, B: Future<TB>, TA, TB>: Future<Either<TA, TB>> {
     pub a: A;
     pub b: B;
     pub fn poll(this &self, cx: &Context) -> Poll<Either<TA, TB>>;
@@ -154,7 +154,7 @@ pub class Race2<A: Future<TA>, B: Future<TB>, TA, TB>: Future<Either<TA, TB>> {
 /// `future`, or null when `d` passes first (the future is then dropped: cancelled).
 pub fn timeout<T, F: Future<T>>(d: Duration, future: F) -> Timeout<F, T>;
 
-pub class Timeout<F: Future<T>, T>: Future<T?> {
+@sole pub class Timeout<F: Future<T>, T>: Future<T?> {
     pub future: F;
     pub timer: Timer;
     pub fn poll(this &self, cx: &Context) -> Poll<T?>;
@@ -163,7 +163,7 @@ pub class Timeout<F: Future<T>, T>: Future<T?> {
 /// Lets the other tasks run before this one goes on: pending once, after waking itself.
 pub fn yieldNow() -> YieldNow;
 
-pub class YieldNow: Future<bool> {
+@sole pub class YieldNow: Future<bool> {
     pub done: bool;
     pub fn poll(this &self, cx: &Context) -> Poll<bool>;
 }
@@ -171,7 +171,7 @@ pub class YieldNow: Future<bool> {
 /// One I/O operation the reactor completes (async:io starts it). It starts with the system's OVERLAPPED (fields are laid out in
 /// declaration order), so the address the system gives back with a completion is the state's own. The buffer belongs to the
 /// operation while it is in flight.
-pub class IoState {
+@sole pub class IoState {
     pub status: u64;       // OVERLAPPED.Internal: the operation's status once it completed
     pub moved: u64;        // OVERLAPPED.InternalHigh: the bytes it moved
     pub at: u64;           // OVERLAPPED.Offset and OffsetHigh, low half first
@@ -202,7 +202,7 @@ pub const IO_CONNECT: u32 = 4;
 
 /// A socket known to the reactor on systems that report readiness (epoll, kqueue): the operation waiting to read (receive, accept)
 /// and the one waiting to write (send, connect). Made by registerSocket, freed by the reactor after unregisterSocket.
-pub class SocketReg {
+@sole pub class SocketReg {
     pub fd: i64;
     pub read: *IoState;     // the operations waiting for the socket to be readable, oldest first (linked by next_wait)
     pub write: *IoState;    // and writable
@@ -245,7 +245,7 @@ pub fn cancelQueuedIo(state: *IoState);
 /// The part every blocking job (async:blocking) starts with. `run` is called on the job's own thread; the rest belongs to the
 /// thread of blockOn, which learns of the end through the reactor and then wakes the job's future (or calls `release` when the
 /// future was dropped).
-pub class JobHeader {
+@sole pub class JobHeader {
     pub next: *JobHeader;   // in the stack of finished jobs
     pub run: fn(*u8);
     pub release: fn(*u8);

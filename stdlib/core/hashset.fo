@@ -14,9 +14,9 @@
 #import interfaces;
 
 /* The value of every entry of the map under a set: nothing, and no memory. */
-pub struct SetMember {}
+@sole pub struct SetMember {}
 
-pub class HashSet<T: Hashable, H: Hasher = DefaultHasher, A: Allocator = Global> {
+@sole pub class HashSet<T: Hashable, H: Hasher = DefaultHasher, A: Allocator = Global> {
     map: HashMap<T, SetMember, H, A>;
 
     pub ctor create(this &out self) requires Default<A>;
@@ -36,7 +36,7 @@ pub class HashSet<T: Hashable, H: Hasher = DefaultHasher, A: Allocator = Global>
 }
 
 /* The walk over a set: `next()` gives each value, read-only. */
-pub class SetIter<T: Hashable, H: Hasher, A: Allocator> {
+@sole pub class SetIter<T: Hashable, H: Hasher, A: Allocator> {
     inner: ConstMapIter<T, SetMember, H, A>;
 
     pub fn hasNext(this &const self) -> bool;

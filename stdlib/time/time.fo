@@ -5,7 +5,7 @@
    `duration<Rep, Period>`: `Duration::ms(250)` and `Duration::secs(1)` add without conversions. Negative values are allowed
    (`a - b` where b is later); the `as...` accessors truncate toward zero.
 */
-pub class Duration {
+@sole pub class Duration {
     nanos: i64;
 
     pub static fn ns(n: i64) -> Duration;
@@ -41,7 +41,7 @@ pub class Duration {
    A point on the monotonic clock: it never goes back (unlike `SystemTime`) and has no meaning outside this process, so it is for
    measuring and for timers. `later - earlier` is a `Duration`, `instant + duration` an `Instant`.
 */
-pub class Instant {
+@sole pub class Instant {
     nanos: i64;
 
     pub static fn now() -> Instant;
@@ -58,7 +58,7 @@ pub class Instant {
 }
 
 /* Wall-clock time, as nanoseconds since the Unix epoch (1970-01-01 00:00 UTC). It can jump (the clock is set), so measure with `Instant`. */
-pub class SystemTime {
+@sole pub class SystemTime {
     nanos: i64;
 
     pub static fn now() -> SystemTime;

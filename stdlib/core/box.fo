@@ -14,7 +14,7 @@
 #import interfaces;
 #import panic;
 
-pub class Box<T, A: Allocator = Global> {
+@sole pub class Box<T, A: Allocator = Global> {
     ptr: *T;    /* private: the value, or `Heap<T>::dangling()` for a type of size 0; null only after `take` */
     alloc: A;
 

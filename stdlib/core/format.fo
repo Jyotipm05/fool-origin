@@ -28,7 +28,7 @@
 
 /* How one value is written. Build one with `FormatSpec::plain()` and the methods below (each returns a changed copy), or read one
    from the text of a placeholder with `parse`. */
-pub struct FormatSpec {
+@sole pub struct FormatSpec {
     pub fillUnit: char8;    /* what pads to the width: ' ' unless set */
     pub align: char8;       /* '<', '>', '^', or 0 for the default of the value */
     pub minWidth: usize;
@@ -79,7 +79,7 @@ pub ruleset CanFormat<T> = IsInteger<T> || IsFloat<T> || IsBool<T> || IsChar<T> 
    callers are checked the same way. A literal also comes already read: the compiler makes it with `compiled`, giving a plan of its
    text runs and decoded specs, so `formatInto` neither looks for braces nor parses a spec when it runs. */
 @format_pattern
-pub struct FormatPattern {
+@sole pub struct FormatPattern {
     source: StringView;
     plan: StringView;       /* empty for a pattern read when it runs; else steps (src/Sema/FormatPattern.ixx describes them) */
 

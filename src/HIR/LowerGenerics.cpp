@@ -850,7 +850,7 @@ namespace fool::hir::lower_detail {
 TypeId Lowerer::member_result(TypeId subject, SymbolID name) {
     const Type& shape = ty(subject);
     if (shape.m_kind == TypeKind::Array) {
-        const std::string_view method = name_of(name);
+        const std::string_view method = StringInterner::get().resolve(name);   // the interner's text lives on; name_of's copy would not
         if (method == "len") return prim("usize");
         if (method == "data") return view(TypeKind::Pointer, false, shape.m_inner);
         if (method == "asSpan") {

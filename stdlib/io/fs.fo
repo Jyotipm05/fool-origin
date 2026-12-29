@@ -13,7 +13,7 @@ pub enum EntryKind {
 }
 
 /* What `Fs::metadata` tells about a file or folder. `size` is in bytes (0 for a folder on most systems). */
-pub struct Metadata {
+@sole pub struct Metadata {
     kind: EntryKind;
     size: u64;
     modified: SystemTime;
@@ -24,7 +24,7 @@ pub struct Metadata {
 }
 
 /* One entry of a folder: its path (the folder that was listed joined with the name) and its kind, a link not followed. */
-pub struct DirEntry {
+@sole pub struct DirEntry {
     path: PathBuf;
     kind: EntryKind;
 
@@ -53,7 +53,7 @@ pub struct DirEntry {
      readDir                     the entries of a folder (not `.` and `..`), in the order the system gives them
      walk                        every entry under a folder, at any depth: a folder comes before what it holds; links are not followed
 */
-pub class Fs {
+@sole pub class Fs {
     pub static fn readBytes(path: StringView) -> Vec<u8>!IoError;
     pub static fn readString(path: StringView) -> String!IoError;
     pub static fn write(path: StringView, text: StringView) -> void!IoError;

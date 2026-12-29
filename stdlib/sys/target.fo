@@ -1,4 +1,4 @@
-pub class Target {
+@sole pub class Target {
     pub static fn isLinux() -> bool;
     pub static fn isWindows() -> bool;
     pub static fn isWasm() -> bool;

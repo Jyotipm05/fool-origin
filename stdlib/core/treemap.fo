@@ -21,7 +21,7 @@
 #import sort;
 
 /* One entry of a tree map: its key, its value and its links in the tree. */
-pub class TreeEntry<K, V> {
+@sole pub class TreeEntry<K, V> {
     k: K;
     v: V;
     left: *TreeEntry<K, V>;
@@ -33,7 +33,7 @@ pub class TreeEntry<K, V> {
     pub fn value(this &auto self) -> &auto V;
 }
 
-pub class TreeMap<K: Ordered, V, A: Allocator = Global> {
+@sole pub class TreeMap<K: Ordered, V, A: Allocator = Global> {
     root: *TreeEntry<K, V>;   /* private: null while the map is empty */
     count: usize;
     alloc: A;
@@ -69,7 +69,7 @@ pub class TreeMap<K: Ordered, V, A: Allocator = Global> {
 }
 
 /* The walk over a tree map in key order (`TreeMap::iter`, `range`): `next()` gives each entry, whose value can be changed. */
-pub class TreeIter<K, V> {
+@sole pub class TreeIter<K, V> {
     node: *TreeEntry<K, V>;
     stop: *TreeEntry<K, V>;   /* the entry after the last one of the walk (null: the end of the map) */
 
@@ -79,7 +79,7 @@ pub class TreeIter<K, V> {
 }
 
 /* The read-only walk (`TreeMap::constIter`). */
-pub class ConstTreeIter<K, V> {
+@sole pub class ConstTreeIter<K, V> {
     node: *TreeEntry<K, V>;
 
     pub fn hasNext(this &const self) -> bool;

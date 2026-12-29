@@ -1,0 +1,9 @@
+fn measure(x: i32) -> i32 { return 1; }
+fn measure(x: f64) -> i32 { return 2; }
+fn measure(x: bool, scale: i32 = 1) -> i32 { return 3 * scale; }
+
+impl Counter {
+    ctor create() { self.n = 0; }
+    fn add(this &self, k: i32) { self.n += k; }
+    fn add(this &self, other: &const Counter) { self.n += other.n * 10; }
+}

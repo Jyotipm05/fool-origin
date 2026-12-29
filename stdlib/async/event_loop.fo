@@ -1,4 +1,4 @@
-pub class EventLoop {
+@sole pub class EventLoop {
     pub loop_fd: i32;
 
     pub static fn init() -> EventLoop;

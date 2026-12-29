@@ -14,7 +14,7 @@
 #import allocator;
 #import memory;
 
-pub struct ResourceRef {
+@sole pub struct ResourceRef {
     pub state: *u8;                                                    // the allocator the functions below are given
     pub allocateFn: fn(*u8, usize, usize) -> *u8;                      // (state, bytes, alignment)
     pub reallocateFn: fn(*u8, *u8, usize, usize, usize) -> *u8;        // (state, block, old_bytes, bytes, alignment)

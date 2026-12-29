@@ -1,6 +1,6 @@
 #import @std:core;
 
-pub class TcpSocket {
+@sole pub class TcpSocket {
     pub fd: i32;
     pub connected: bool;
 

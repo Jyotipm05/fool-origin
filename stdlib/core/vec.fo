@@ -14,7 +14,7 @@
 #import span;
 #import view;
 
-pub class Vec<T, A: Allocator = Global> {
+@sole pub class Vec<T, A: Allocator = Global> {
     data: *T;           /* private: only the methods below touch the buffer, its length and its capacity */
     length: usize;
     capacity: usize;

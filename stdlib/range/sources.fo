@@ -20,7 +20,7 @@ pub fn view<S>(seq: S) -> View<Pulled<S, @type_of(valueOf(@declval<S>().next()))
 pub fn valueOf<T>(x: T?) -> T;
 
 /* The stages. */
-pub class Range<T> {
+@sole pub class Range<T> {
     low: T;
     high: T;
     backwards: bool;
@@ -30,7 +30,7 @@ pub class Range<T> {
     pub fn exactLen(this &const self) -> usize;
 }
 
-pub class RangeInclusive<T> {
+@sole pub class RangeInclusive<T> {
     at: T;
     last: T;
     done: bool;
@@ -38,7 +38,7 @@ pub class RangeInclusive<T> {
     pub fn forEachWhile(this &self, f: fn(T) -> bool) -> bool;
 }
 
-pub class RangeStep<T> {
+@sole pub class RangeStep<T> {
     at: T;
     end: T;
     step: T;
@@ -46,13 +46,13 @@ pub class RangeStep<T> {
     pub fn forEachWhile(this &self, f: fn(T) -> bool) -> bool;
 }
 
-pub class Repeat<T> {
+@sole pub class Repeat<T> {
     value: T;
     pub fn next(this &self) -> T?;
     pub fn forEachWhile(this &self, f: fn(T) -> bool) -> bool;
 }
 
-pub class RepeatN<T> {
+@sole pub class RepeatN<T> {
     value: T;
     left: usize;
     pub fn next(this &self) -> T?;
@@ -60,7 +60,7 @@ pub class RepeatN<T> {
     pub fn forEachWhile(this &self, f: fn(T) -> bool) -> bool;
 }
 
-pub class Generate<T> {
+@sole pub class Generate<T> {
     f: fn() -> T?;
     done: bool;
     pub fn next(this &self) -> T?;
@@ -68,7 +68,7 @@ pub class Generate<T> {
 }
 
 /* A sequence of your own inside a view: pushing pulls from it. */
-pub class Pulled<Q, T> {
+@sole pub class Pulled<Q, T> {
     pub seq: Q;
     pub fn next(this &self) -> T? requires Seq<Q, T>;
     pub fn forEachWhile(this &self, f: fn(T) -> bool) -> bool requires Seq<Q, T>;

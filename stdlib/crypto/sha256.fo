@@ -17,7 +17,7 @@
 #import @std:core;
 
 /// The 32 bytes of a SHA-256 digest, most significant byte of the first word first (the order of the standard's hex form).
-pub struct Sha256Digest {
+@sole pub struct Sha256Digest {
     priv raw: [u8; 32];   /* the bytes in order */
 
     pub static fn len() -> usize;                              /* 32 */
@@ -30,7 +30,7 @@ pub struct Sha256Digest {
 }
 
 /// An incremental SHA-256 hasher: `update` any number of times, then `finish`.
-pub struct Sha256 {
+@sole pub struct Sha256 {
     priv state: [u32; 8];                                     /* H0..H7 */
     priv block: [u8; 64];                                     /* the buffer of a block not complete yet */
     priv fill: usize;                                         /* bytes in `block` */

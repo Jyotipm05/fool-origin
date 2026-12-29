@@ -7,7 +7,7 @@
 */
 #import interfaces;
 
-pub class StringView {
+@sole pub class StringView {
     pub bytes: *const char8;   /* the UTF-8 code units (any sequence of them: a plain "..." literal is not checked) */
     pub length: usize;
 
@@ -41,7 +41,7 @@ pub class StringView {
    gives the whole text as one piece. A loop takes them with `for (part in text.split(","))`; `next()` gives a reference to the
    iterator's current piece, which a copy keeps.
 */
-pub class Split {
+@sole pub class Split {
     rest: StringView;
     separator: StringView;
     current: StringView;

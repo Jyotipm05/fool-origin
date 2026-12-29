@@ -6,7 +6,7 @@ pub enum MemoryOrder {
     SeqCst,
 }
 
-pub class Atomic<T> {
+@sole pub class Atomic<T> {
     pub value: T;
 
     pub static fn new(initial: T) -> Atomic<T>;

@@ -59,7 +59,7 @@ pub ruleset ExactLen<S> {
     fn exactLen(this &const self) -> usize;
 }
 
-pub class View<S, T> {
+@sole pub class View<S, T> {
     pub src: S;   /* the stage (sources build a view with braces: `return { .src = stage };`) */
 
     pub static fn of(src: S) -> View<S, T>;    /* a view of the stage `src` (sources use it; `view(x)` of @std:range wraps a sequence) */
@@ -110,7 +110,7 @@ pub class View<S, T> {
 }
 
 /* The walk of a span, an array, a vector or a string: `P` is `*T` (`walk()`) or `*const T` (`walkConst()`). */
-pub class Walk<P> {
+@sole pub class Walk<P> {
     ptr: P;
     front: usize;
     back: usize;
@@ -124,7 +124,7 @@ pub class Walk<P> {
 }
 
 /* The stages the adapters make. */
-pub class Transform<S, T, U> {
+@sole pub class Transform<S, T, U> {
     src: S;
     f: fn(T) -> U;
     pub fn next(this &self) -> U? requires PushSeq<S, T>;
@@ -132,21 +132,21 @@ pub class Transform<S, T, U> {
     pub fn exactLen(this &const self) -> usize requires ExactLen<S>;   /* how many values are left, when the stage below knows */
 }
 
-pub class Filter<S, T> {
+@sole pub class Filter<S, T> {
     src: S;
     keep: fn(&const T) -> bool;
     pub fn next(this &self) -> T? requires PushSeq<S, T>;
     pub fn forEachWhile(this &self, g: fn(T) -> bool) -> bool requires PushSeq<S, T>;
 }
 
-pub class FilterTransform<S, T, U> {
+@sole pub class FilterTransform<S, T, U> {
     src: S;
     f: fn(T) -> U?;
     pub fn next(this &self) -> U? requires PushSeq<S, T>;
     pub fn forEachWhile(this &self, g: fn(U) -> bool) -> bool requires PushSeq<S, T>;
 }
 
-pub class Take<S, T> {
+@sole pub class Take<S, T> {
     src: S;
     left: usize;
     pub fn next(this &self) -> T? requires PushSeq<S, T>;
@@ -154,7 +154,7 @@ pub class Take<S, T> {
     pub fn exactLen(this &const self) -> usize requires ExactLen<S>;   /* how many values are left, when the stage below knows */
 }
 
-pub class Skip<S, T> {
+@sole pub class Skip<S, T> {
     src: S;
     left: usize;
     pub fn next(this &self) -> T? requires PushSeq<S, T>;
@@ -162,7 +162,7 @@ pub class Skip<S, T> {
     pub fn exactLen(this &const self) -> usize requires ExactLen<S>;   /* how many values are left, when the stage below knows */
 }
 
-pub class TakeWhile<S, T> {
+@sole pub class TakeWhile<S, T> {
     src: S;
     keep: fn(&const T) -> bool;
     done: bool;
@@ -170,7 +170,7 @@ pub class TakeWhile<S, T> {
     pub fn forEachWhile(this &self, g: fn(T) -> bool) -> bool requires PushSeq<S, T>;
 }
 
-pub class SkipWhile<S, T> {
+@sole pub class SkipWhile<S, T> {
     src: S;
     drop: fn(&const T) -> bool;
     skipping: bool;
@@ -178,7 +178,7 @@ pub class SkipWhile<S, T> {
     pub fn forEachWhile(this &self, g: fn(T) -> bool) -> bool requires PushSeq<S, T>;
 }
 
-pub class Enumerate<S, T> {
+@sole pub class Enumerate<S, T> {
     src: S;
     index: usize;
     pub fn next(this &self) -> (usize, T)? requires PushSeq<S, T>;
@@ -186,7 +186,7 @@ pub class Enumerate<S, T> {
     pub fn exactLen(this &const self) -> usize requires ExactLen<S>;   /* how many values are left, when the stage below knows */
 }
 
-pub class Chain<S, S2, T> {
+@sole pub class Chain<S, S2, T> {
     first: S;
     second: S2;
     onSecond: bool;
@@ -194,7 +194,7 @@ pub class Chain<S, S2, T> {
     pub fn forEachWhile(this &self, g: fn(T) -> bool) -> bool requires PushSeq<S, T> && PushSeq<S2, T>;
 }
 
-pub class StepBy<S, T> {
+@sole pub class StepBy<S, T> {
     src: S;
     step: usize;
     started: bool;
@@ -202,7 +202,7 @@ pub class StepBy<S, T> {
     pub fn forEachWhile(this &self, g: fn(T) -> bool) -> bool requires PushSeq<S, T>;
 }
 
-pub class Inspect<S, T> {
+@sole pub class Inspect<S, T> {
     src: S;
     f: fn(&const T);
     pub fn next(this &self) -> T? requires PushSeq<S, T>;

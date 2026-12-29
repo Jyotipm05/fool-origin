@@ -52,6 +52,7 @@ SymbolID nominal_name(const TypeNode* type) {
 // ---------------------------------------------------------------------------------------------
 
 const FunctionDeclNode* TypeCheckerPass2::resolve_callee(const CallExpr* call) const {
+    if (const auto chosen = m_chosen_overload.find(call); chosen != m_chosen_overload.end()) return chosen->second;   // an overload
     if (const auto* id = fast_cast<const IdentifierExpr*>(call->m_callee)) {
         return m_pass0.find_function_from(m_namespace, id->m_identifier);
     }
@@ -171,7 +172,8 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
                 if (!found) {
                     m_diag.error(expr->m_span, "T0051", "enum '" + name_of(first) + "' has no variant or function '" + name_of(second) + "'");
                 }
-            } else if (m_pass0.find_class(first, module) != nullptr && m_pass0.find_method(first, second, module) == nullptr) {
+            } else if (const ClassDeclNode* cls = m_pass0.find_class(first, module); cls != nullptr && m_pass0.find_method(first, second, module) == nullptr &&
+                       m_pass0.method_overloads(cls, second).empty()) {   /* `Money::parse` of an overloaded static function: the call chooses */
                 if (const VarDeclNode* member = m_pass0.find_namespace_global(path_segments(path), m_namespace)) {
                     check_access(member, expr->m_span, member->m_kind == BindingKind::Constx ? "constant" : "static variable", name_of(first) + "::" + name_of(second));
                 } else {
@@ -1076,6 +1078,21 @@ const CallExpr* TypeCheckerPass2::make_operator_call(const ExprNode* expr, ExprN
     if (cls == nullptr) return nullptr;
     const SymbolID name = StringInterner::get().intern(std::string(operator_name));
     const FunctionDeclNode* method = m_pass0.find_method(cls, name);
+    const FunctionDeclNode* overload = nullptr;
+    if (method == nullptr) {
+        // `money * 2` and `money * other` of an overloaded operator: the operand decides, taken by reference where the overload says so
+        if (const std::vector<FunctionDeclNode*> set = m_pass0.method_overloads(cls, name); !set.empty()) {
+            CallExpr trial;
+            trial.m_span = expr->m_span;
+            if (rhs != nullptr) trial.m_args.emplace_back(INVALID_SYMBOL_ID, rhs);
+            m_grading_operator = true;
+            overload = choose_overload(set, &trial, name_of(cls->m_name) + "::" + std::string(operator_name));
+            m_grading_operator = false;
+            m_chosen_overload.erase(&trial);
+            if (overload == nullptr) return nullptr;
+            method = overload;
+        }
+    }
     if (method == nullptr || method->m_receiver.m_kind == ReceiverKind::None || method->m_receiver.m_kind == ReceiverKind::ByValue) return nullptr;
 
     ExprNode* argument = rhs;
@@ -1095,6 +1112,7 @@ const CallExpr* TypeCheckerPass2::make_operator_call(const ExprNode* expr, ExprN
     call.m_callee = &callee;
     if (argument != nullptr) call.m_args.emplace_back(INVALID_SYMBOL_ID, argument);
     call.m_span = expr->m_span;
+    if (overload != nullptr) m_chosen_overload.emplace(&call, overload);
     m_operator_call_of.emplace(expr, &call);
     return &call;
 }
@@ -1368,6 +1386,16 @@ void TypeCheckerPass2::check_call(const CallExpr* call) {
         if (const SymbolBinding* local = lookup(id->m_identifier)) {
             check_expression(call->m_callee); // calling a local value
             callee_lambda = local->m_lambda;
+        } else if (const std::vector<FunctionDeclNode*> overloads = m_pass0.overloads_from(m_namespace, id->m_identifier); !overloads.empty()) {
+            target = choose_overload(overloads, call, display);
+            if (target == nullptr) {   // none fits, or two fit as well (reported); or the instance chooses
+                if (m_deferred_overloads.contains(call)) {
+                    for (const CallArg& arg : call->m_args) check_expression(arg.m_expr);
+                }
+                return;
+            }
+            check_access(target, call->m_callee->m_span, "function", display);
+            if (target->m_namespace != INVALID_SYMBOL_ID) display = name_of(target->m_namespace) + "::" + display;
         } else if (const FunctionDeclNode* fn = m_pass0.find_function_from(m_namespace, id->m_identifier)) {
             target = fn;
             // two imported modules that both give the name: no silent pick of the first import
@@ -1413,6 +1441,15 @@ void TypeCheckerPass2::check_call(const CallExpr* call) {
         check_expression(call->m_callee);
         for (SymbolID segment : path->m_segments) display += (display.empty() ? "" : "::") + name_of(segment);
         const FunctionDeclNode* method = path->m_segments.size() == 2 ? m_pass0.find_method(path->m_segments[0], path->m_segments[1], path->m_decl_module) : nullptr;
+        if (method == nullptr && path->m_segments.size() == 2) {
+            // `Money::parse(text)` of an overloaded static function
+            bool failed = false;
+            SymbolID declared_in = path->m_segments[0];
+            if (const ClassDeclNode* cls = m_pass0.find_class(path->m_segments[0], path->m_decl_module); cls != nullptr && !m_pass0.method_overloads(cls, path->m_segments[1]).empty()) {
+                method = method_for_call(cls, path->m_segments[1], call, &declared_in, failed);
+                if (failed) return;
+            }
+        }
         if (method != nullptr) {
             if (method->m_is_dtor) m_diag.error(call->m_callee->m_span, "T0068", "a destructor is not called: '" + name_of(path->m_segments[0]) + "' values are dropped when they go out of scope");
             if (method->m_receiver.m_kind == ReceiverKind::None) target = method;
@@ -1475,7 +1512,9 @@ void TypeCheckerPass2::check_call(const CallExpr* call) {
         const ClassDeclNode* cls = binding != nullptr ? class_of_binding(*binding) : nullptr;
         if (cls != nullptr) {
             SymbolID declared_in = cls->m_name;
-            const FunctionDeclNode* method = m_pass0.find_method_inherited(cls, member->m_member, &declared_in);
+            bool failed = false;
+            const FunctionDeclNode* method = method_for_call(cls, member->m_member, call, &declared_in, failed);
+            if (failed) return;
             method = pick_const_pair(cls, method, member->m_object, declared_in);   // `v.begin()` of a const `v`: `begin const`
             bool is_field = false;
             for (const ClassDeclNode* holder = cls; holder != nullptr && !is_field; holder = m_pass0.base_class(holder)) {
@@ -1528,7 +1567,9 @@ void TypeCheckerPass2::check_call(const CallExpr* call) {
                 }
             }
             SymbolID declared_in = object_class != nullptr ? object_class->m_name : INVALID_SYMBOL_ID;
-            const FunctionDeclNode* method = object_class != nullptr ? m_pass0.find_method_inherited(object_class, member->m_member, &declared_in) : nullptr;
+            bool failed = false;
+            const FunctionDeclNode* method = method_for_call(object_class, member->m_member, call, &declared_in, failed);
+            if (failed) return;
             method = pick_const_pair(object_class, method, member->m_object, declared_in);
             if (method != nullptr && method->m_receiver.m_kind != ReceiverKind::None && method->m_receiver.m_kind != ReceiverKind::ByValue) {
                 target = method;

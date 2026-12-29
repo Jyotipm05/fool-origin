@@ -4,6 +4,6 @@
 */
 #import string_view;
 
-pub class Panic {
+@sole pub class Panic {
     pub static fn abort(message: StringView) -> !;
 }

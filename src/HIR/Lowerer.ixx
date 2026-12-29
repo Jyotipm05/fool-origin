@@ -871,6 +871,9 @@ private:
     /// Binds the arguments of `object.method(...)` where the checker could not: the type of `object` is a type parameter of the generic
     /// being instantiated, so its class (and with it the method) is only known now. Same rules as the checker's binding of a call.
     [[nodiscard]] const ResolvedCall* bind_late(const CallExpr* call, const FunctionDeclNode* method, const ExprNode* receiver);
+    /// `twice(x)` with `x: T` in a generic body (the checker left the choice to the instance): the overload whose parameter types
+    /// are the arguments' types here (a literal's own type), a non-generic one before a generic one.
+    [[nodiscard]] const FunctionDeclNode* choose_late(const std::vector<FunctionDeclNode*>& set, const CallExpr* call);
 
     [[nodiscard]] ExprPtr lower_call(const CallExpr* call, TypeId expected = NO_TYPE);
     /// The type C passes a variadic argument of `type` as: integers narrower than `i32` and `bool` as `i32`, `f32` as `f64`.

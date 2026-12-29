@@ -18,7 +18,7 @@ pub enum FileMode {
      truncate   an existing file is emptied
    The other combinations are refused with `InvalidInput`.
 */
-pub struct OpenOptions {
+@sole pub struct OpenOptions {
     priv reading: bool;
     priv writing: bool;
     priv appending: bool;
@@ -44,7 +44,7 @@ pub struct OpenOptions {
    they worked. `openWith` takes `OpenOptions` and says why it failed (`IoError`); `Fs` (io/fs) has the whole-file and folder
    operations with errors.
 */
-pub class File {
+@sole pub class File {
     handle: i64;
     opened: bool;
 

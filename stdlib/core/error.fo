@@ -18,7 +18,7 @@ pub ruleset MessageView<E> {
     fn message(this &const self) -> StringView;
 }
 
-pub class Error {
+@sole pub class Error {
     text: String;
     type_name: StringView;
     variant_name: StringView;

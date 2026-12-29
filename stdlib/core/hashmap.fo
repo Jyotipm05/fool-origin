@@ -19,12 +19,12 @@
 
 /* One entry of a list that builds or updates a map: `var ages: HashMap<StringView, i32> = { { "ann", 31 }, { .key = "bob", .value = 27 } };`.
    It only carries the values in; the map's entries are read through `MapEntry` / `ConstMapEntry`, whose `key()` is always `&const K`. */
-pub struct KeyValue<K, V> {
+@sole pub struct KeyValue<K, V> {
     pub key: K;
     pub value: V;
 }
 
-pub class HashMap<K: Hashable, V, H: Hasher = DefaultHasher, A: Allocator = Global> {
+@sole pub class HashMap<K: Hashable, V, H: Hasher = DefaultHasher, A: Allocator = Global> {
     control: *u8;       /* private: one byte per slot, 0 empty, 1 full, 2 deleted */
     keys: *K;
     values: *V;
@@ -81,7 +81,7 @@ pub class HashMap<K: Hashable, V, H: Hasher = DefaultHasher, A: Allocator = Glob
 */
 
 /* An entry of a walk that may change the values: `value()` can be assigned through (`e.value() = 3`). */
-pub class MapEntry<K, V> {
+@sole pub class MapEntry<K, V> {
     keyRef: *const K;
     valueRef: *V;
 
@@ -90,7 +90,7 @@ pub class MapEntry<K, V> {
 }
 
 /* An entry of a read-only walk. */
-pub class ConstMapEntry<K, V> {
+@sole pub class ConstMapEntry<K, V> {
     keyRef: *const K;
     valueRef: *const V;
 
@@ -99,7 +99,7 @@ pub class ConstMapEntry<K, V> {
 }
 
 /* The default walk over a map (`HashMap::iter`). */
-pub class MapIter<K: Hashable, V, H: Hasher, A: Allocator> {
+@sole pub class MapIter<K: Hashable, V, H: Hasher, A: Allocator> {
     map: *HashMap<K, V, H, A>;
     slot: usize;
     entry: MapEntry<K, V>;
@@ -116,7 +116,7 @@ pub class MapIter<K: Hashable, V, H: Hasher, A: Allocator> {
 }
 
 /* The read-only walk over a map (`HashMap::constIter`). */
-pub class ConstMapIter<K: Hashable, V, H: Hasher, A: Allocator> {
+@sole pub class ConstMapIter<K: Hashable, V, H: Hasher, A: Allocator> {
     map: *const HashMap<K, V, H, A>;
     slot: usize;
     entry: ConstMapEntry<K, V>;

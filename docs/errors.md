@@ -2251,6 +2251,53 @@ Messages:
 - ...: '...' is neither a type nor a variable
 - ... needs a class or struct, not ...the enum ''...'
 
+## T0079: Bad contract
+
+A `@pre` or `@post` condition is not a `bool`, or `@post` is written where there is no result to check (a constructor, a destructor, an `async fn`).
+
+```fool
+fn f(n: i32) -> i32 @pre(n) { return n; }
+```
+
+**Fix:** `@pre(n > 0)`; check a constructor's object where it is used.
+
+Messages:
+
+- the condition of '...' is a 'bool', found '...'
+- '@post' is not available on ... yet: check the value where it is used, or in a function it calls
+
+## T0080: Overload of a '@sole' name
+
+A name marked `@sole`, or any name in a `@sole` class, struct or namespace, has one parameter list: a second declaration with other parameters is refused. A const pair (`this &self` / `this &const self`) and an `override` of a virtual method are still allowed.
+
+```fool
+@sole fn parse(text: StringView) -> Config!;
+fn parse(bytes: Span<u8>) -> Config!;
+```
+
+**Fix:** give the second function a name of its own (`parseBytes`), or drop `@sole` if the name may be overloaded.
+
+Messages:
+
+- ... is '@sole', so '...' has one parameter list, ...: this declaration adds ... (give it a name of its own)
+
+## T0081: No overload fits the call
+
+The name has several parameter lists and the call fits none of them, or fits two or more equally well. Each argument fits an overload exactly (the same type, `7` to `i32`, `1.5` to `f64`), by fitting (a literal to another type that holds it, a wider number, `T` to `T?`) or by one conversion; the overload at least as good for every argument and better for one is chosen, and a non-generic beats a generic that fits as well.
+
+```fool
+fn f(x: u8) -> i32;
+fn f(x: i64) -> i32;
+const a = f(7);
+```
+
+**Fix:** give the argument the type of the overload you mean: `f(7 as u8)`, or pass a typed value.
+
+Messages:
+
+- no overload of '...' takes ...): it is declared for ...
+- the call of '...' fits more than one overload as well: ...; give an argument its type ('7 as u8') to choose one
+
 ## L0001: Cannot compile the modules
 
 clang could not be started or failed on a module.
@@ -3433,18 +3480,3 @@ A program imports one module with different template arguments in two places.
 Messages:
 
 - module '...' is imported with different template arguments in one program: ... (...) and ... (...); a build compiles one copy of each module, so its imports must agree
-
-## T0079: Bad contract
-
-A `@pre` or `@post` condition is not a `bool`, or `@post` is written where there is no result to check (a constructor, a destructor, an `async fn`).
-
-```fool
-fn f(n: i32) -> i32 @pre(n) { return n; }
-```
-
-**Fix:** `@pre(n > 0)`; check a constructor's object where it is used.
-
-Messages:
-
-- the condition of '...' is a 'bool', found '...'
-- '@post' is not available on ... yet: check the value where it is used, or in a function it calls

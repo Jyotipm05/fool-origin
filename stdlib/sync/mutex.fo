@@ -5,7 +5,7 @@ pub interface Lockable<T> {
     fn unlock(this &self);
 }
 
-pub class Mutex<T> {
+@sole pub class Mutex<T> {
     pub state: Atomic<u32>;
     pub data: T;
 
@@ -16,7 +16,7 @@ pub class Mutex<T> {
 
 /// A lock that guards no value of its own: lock and unlock are called by hand (runtimes, other locks). Not reentrant: a thread
 /// that locks it twice waits forever. The state is public so that a global can start as `RawLock { .state = Atomic<u32> { .value = 0 } }`.
-pub class RawLock {
+@sole pub class RawLock {
     pub state: Atomic<u32>;
 
     pub static fn new() -> RawLock;
@@ -26,7 +26,7 @@ pub class RawLock {
     pub fn unlock(this &self);
 }
 
-pub class MutexGuard<T> {
+@sole pub class MutexGuard<T> {
     pub lock_ref: &Mutex<T>;
 
     ctor of(this &out self, lock: &Mutex<T>);

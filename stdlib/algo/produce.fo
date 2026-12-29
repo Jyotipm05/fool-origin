@@ -18,16 +18,16 @@ pub ruleset Sink<S, T> {
 }
 
 /* the sinks */
-pub class AppendTo<T, A: Allocator> {
+@sole pub class AppendTo<T, A: Allocator> {
     target: *Vec<T, A>;
     pub fn put(this &self, value: T);
 }
-pub class WriteTo<T> {
+@sole pub class WriteTo<T> {
     target: Span<T>;
     at: usize;
     pub fn put(this &self, value: T);
 }
-pub class InsertInto<T: Hashable, H: Hasher, A: Allocator> {
+@sole pub class InsertInto<T: Hashable, H: Hasher, A: Allocator> {
     target: *HashSet<T, H, A>;
     pub fn put(this &self, value: T);
 }

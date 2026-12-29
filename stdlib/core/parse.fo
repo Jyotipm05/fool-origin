@@ -11,7 +11,7 @@
 */
 #import string_view;
 
-pub class Parse {
+@sole pub class Parse {
     pub static fn toU64(text: StringView, out: &u64) -> bool;
     pub static fn toI64(text: StringView, out: &i64) -> bool;
     pub static fn toU128(text: StringView, out: &u128) -> bool;

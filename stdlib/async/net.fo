@@ -9,7 +9,7 @@
 #import io;
 
 /// An IPv4 address and a port. `ip` holds a.b.c.d as (a << 24) | (b << 16) | (c << 8) | d.
-pub struct SocketAddr {
+@sole pub struct SocketAddr {
     pub ip: u32;
     pub port: u16;
 }
@@ -18,7 +18,7 @@ pub struct SocketAddr {
 pub fn parseAddr(text: StringView) -> SocketAddr?;
 
 /// A socket that listens for connections. Closed when dropped.
-pub class TcpListener {
+@sole pub class TcpListener {
     handle: i64;
     reg: *SocketReg;
     /// Binds to `addr` (as parseAddr reads it) and listens; check isOpen. Port 0 takes a free port (see localPort).
@@ -32,7 +32,7 @@ pub class TcpListener {
 }
 
 /// A connected socket. Closed when dropped; an operation still waiting on it then ends with an error.
-pub class TcpStream {
+@sole pub class TcpStream {
     handle: i64;
     reg: *SocketReg;
     ctor adopt(this &out self, handle: i64, reg: *SocketReg);
@@ -49,14 +49,14 @@ pub class TcpStream {
 }
 
 /// An accept in progress.
-pub class AcceptOp: Future<TcpStream> {
+@sole pub class AcceptOp: Future<TcpStream> {
     op: IoOp;
     listener: i64;
     pub fn poll(this &self, cx: &Context) -> Poll<TcpStream>;
 }
 
 /// A connect in progress. Dropping it closes the socket.
-pub class ConnectOp: Future<TcpStream> {
+@sole pub class ConnectOp: Future<TcpStream> {
     op: IoOp;
     handle: i64;
     reg: *SocketReg;

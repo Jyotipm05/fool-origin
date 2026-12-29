@@ -1,0 +1,20 @@
+/*
+   Negative test: `@sole`. A name marked `@sole`, or any name in a `@sole` class, struct or namespace, has one parameter list.
+*/
+
+@sole fn parse(x: i32) -> i32 { return x; }
+fn parse(x: bool) -> i32 { return 0; }               // expect-error: 'parse' is '@sole', so 'parse' has one parameter list, (i32): this declaration adds (bool)
+
+@sole class Matrix {
+    pub fn at(this &self, i: i32) -> i32 { return i; }
+    pub fn at(this &self, i: i64) -> i64 { return i; }   // expect-error: 'Matrix' is '@sole', so 'at' has one parameter list
+}
+
+@sole namespace io {
+    fn put(x: i32) {}
+    fn put(x: bool) {}                               // expect-error: namespace 'io' is '@sole', so 'put' has one parameter list
+}
+
+@sole var limit: i32 = 3;                            // expect-error: '@sole' applies to functions, operators, classes, structs and namespaces
+
+fn main() {}

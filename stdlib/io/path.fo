@@ -8,7 +8,7 @@
    is the empty view: `Path::of("a.txt").parent()` is `""`, so is `Path::of("/").fileName()`. What makes a new path (`join`,
    `withExtension`, `normalize`) returns a `PathBuf`.
 */
-pub class Path {
+@sole pub class Path {
     text: StringView;
 
     pub static fn of(text: StringView) -> Path;
@@ -47,7 +47,7 @@ pub class Path {
    A path that owns its text: what `Path` operations build, and what `push` and `pop` change in place. `asPath()` lends the
    operations of `Path`; `PathBuf::current()` is the current folder of the process.
 */
-pub class PathBuf {
+@sole pub class PathBuf {
     text: String;
 
     pub ctor create(this &out self);

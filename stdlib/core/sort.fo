@@ -45,17 +45,17 @@ pub ruleset Comparator<C, T> {
 }
 
 /// The natural order of an `Ordered` type (smallest first).
-pub struct NaturalOrder<T: Ordered> {
+@sole pub struct NaturalOrder<T: Ordered> {
     fn less(this &const self, a: &const T, b: &const T) -> bool;
 }
 
 /// The opposite of the natural order (largest first).
-pub struct ReverseOrder<T: Ordered> {
+@sole pub struct ReverseOrder<T: Ordered> {
     fn less(this &const self, a: &const T, b: &const T) -> bool;
 }
 
 /// An order given by a function value: `FnOrder<T> { .before = byLength }`.
-pub struct FnOrder<T> {
+@sole pub struct FnOrder<T> {
     before: fn(&const T, &const T) -> bool;
 
     fn less(this &const self, a: &const T, b: &const T) -> bool;

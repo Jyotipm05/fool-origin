@@ -19,12 +19,12 @@
 #import process;
 
 /* A line of a `.env` file that was not understood. `message` is a constant text. */
-pub class DotEnvError {
+@sole pub class DotEnvError {
     pub line: usize;           /* counted from 1 */
     pub message: StringView;
 }
 
-pub class DotEnv {
+@sole pub class DotEnv {
     pub vars: Vec<EnvVar>;            /* in the order of the file, each key once */
     pub errors: Vec<DotEnvError>;
 

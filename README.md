@@ -412,6 +412,10 @@ Contracts follow a signature: `pub fn isqrt(n: u32) -> u32 @pre(n < 65536) @post
 them in the body (stopping with the condition's text), a release build leaves them out, and a `constx fn` checks them at compile
 time.
 
+A name may have several parameter lists (`fn show(x: i32)`, `fn show(x: f64)`, operators too). A call takes the one its arguments fit
+best (exact, then fits, then one conversion) and never picks silently: an ambiguous call is an error that says how to choose.
+`@sole` on a function, class, struct or namespace forbids overloading there; the standard library is `@sole` throughout.
+
 ---
 
 ### 7. Parameterized Module Imports & Conditional Directives (`@if def(...)`)

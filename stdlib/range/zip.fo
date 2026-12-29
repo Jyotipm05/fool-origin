@@ -11,14 +11,14 @@ pub fn zip<SA, TA, SB, TB>(a: View<SA, TA>, b: View<SB, TB>) -> View<Zip<SA, TA,
 pub fn zip3<SA, TA, SB, TB, SC, TC>(a: View<SA, TA>, b: View<SB, TB>, c: View<SC, TC>) -> View<Zip3<SA, TA, SB, TB, SC, TC>, (TA, TB, TC)>
     requires PushSeq<SA, TA> && PushSeq<SB, TB> && PushSeq<SC, TC>;
 
-pub class Zip<SA, TA, SB, TB> {
+@sole pub class Zip<SA, TA, SB, TB> {
     a: View<SA, TA>;
     b: View<SB, TB>;
     pub fn next(this &self) -> (TA, TB)? requires PushSeq<SA, TA> && PushSeq<SB, TB>;
     pub fn forEachWhile(this &self, f: fn((TA, TB)) -> bool) -> bool requires PushSeq<SA, TA> && PushSeq<SB, TB>;
 }
 
-pub class Zip3<SA, TA, SB, TB, SC, TC> {
+@sole pub class Zip3<SA, TA, SB, TB, SC, TC> {
     a: View<SA, TA>;
     b: View<SB, TB>;
     c: View<SC, TC>;

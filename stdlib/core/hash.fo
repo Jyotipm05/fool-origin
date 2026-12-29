@@ -6,7 +6,7 @@
 */
 #import interfaces;
 
-pub struct DefaultHasher {
+@sole pub struct DefaultHasher {
     priv state: u64;   // the running hash
 
     static fn start() -> DefaultHasher;

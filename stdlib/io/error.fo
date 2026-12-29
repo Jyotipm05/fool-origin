@@ -21,7 +21,7 @@ pub enum IoErrorKind {
    `code` is the system's number (`GetLastError()` on Windows, `errno` elsewhere; 0 when foolc's own code found the problem).
    `message()` gives a short text, so `try` turns an `IoError` into an `Error` that keeps it (`fn load() -> String! { ... }`).
 */
-pub struct IoError {
+@sole pub struct IoError {
     kind: IoErrorKind;
     code: i32;
 

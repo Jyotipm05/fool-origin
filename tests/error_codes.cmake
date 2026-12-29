@@ -1,4 +1,5 @@
 # Every error code used in src/ has a section in docs/errors.md, and every section a use: run with -DROOT=<repo>.
+cmake_policy(SET CMP0057 NEW)   # `if (x IN_LIST y)`: a script run with -P starts with every policy unset
 file(GLOB_RECURSE sources "${ROOT}/src/*.cpp" "${ROOT}/src/*.ixx")
 set(used "")
 foreach(source ${sources})

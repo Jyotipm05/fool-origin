@@ -1,0 +1,19 @@
+/*
+   Program test: overloads across modules. The library declares `measure` three times in its .fo and defines each in its .fl; each
+   definition pairs with its declaration by its parameter types. The program's calls choose by their arguments, the import keeps
+   every overload under the one name, and a method set chooses the same way.
+*/
+// expect-exit: 0
+
+#import {measure, Counter} from lib;
+
+fn main() -> i32 {
+    if (measure(7) != 1 || measure(2.5) != 2 || measure(true) != 3 || measure(false, scale: 2) != 6) { return 1; }
+    var a = Counter::create();
+    var b = Counter::create();
+    b.add(2);
+    a.add(1);
+    a.add(&b);
+    if (a.n != 21) { return 2; }
+    return 0;
+}

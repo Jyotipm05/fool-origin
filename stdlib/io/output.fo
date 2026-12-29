@@ -27,7 +27,7 @@ enum OutputTarget {
    `close` flushes and closes a file early; an `Output` also flushes and closes when it is dropped. `IO::print` and the others of `IO` stay
    unbuffered; mixing them with a buffered `Output` on the same stream puts the text in the order of the hand-overs, so flush first.
 */
-pub class Output {
+@sole pub class Output {
     target: OutputTarget;
     mode: OutputMode;
     file: File;

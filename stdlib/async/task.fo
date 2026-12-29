@@ -1,11 +1,11 @@
-pub class TaskHandle {
+@sole pub class TaskHandle {
     pub id: u64;
     pub completed: bool;
 
     pub fn cancel(this &self);
 }
 
-pub class TaskScheduler {
+@sole pub class TaskScheduler {
     pub static fn spawn(task_id: u64);
     pub static fn runReady();
 }

@@ -4,7 +4,7 @@
    `dangling` is the pointer of a container that owns no memory yet: it is not null and it is aligned for `T` (its address is
    `align_of<T>()`, as `NonNull::dangling` in Rust), it is never read or written, and it is never passed to `release`.
 */
-pub class Heap<T> {
+@sole pub class Heap<T> {
     pub static fn allocate(count: usize) -> *T;
     pub static fn reallocate(block: *T, count: usize) -> *T;
     pub static fn release(block: *T);

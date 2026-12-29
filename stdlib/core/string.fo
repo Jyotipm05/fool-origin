@@ -14,7 +14,7 @@
 #import vec;
 #import view;
 
-pub class String<A: Allocator = Global> {
+@sole pub class String<A: Allocator = Global> {
     data: *char8;
     length: usize;
     capacity: usize;
