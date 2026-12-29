@@ -1215,11 +1215,14 @@ class Meter {
   (`f(7)` with `f(x: u8)` and `f(x: i64)`). Give an argument its type to choose: `f(7 as u8)`.
 - The nearest place that has the name decides: the module's own functions (and those of the namespaces around the call), then
   its imports. Two imports that both give the name are an error naming both modules.
+- A class and its bases are one set. A derived class's method with another parameter list adds to the name, and the base's stay
+  callable on a derived object; one with the same parameter list overrides or hides the base's, as before (`override`, `shadow`).
 
 **What may differ.** The number and the types of the parameters. Never the result alone, and never the parameter names alone:
 `fn g(x: i32) -> i32` and `fn g(x: i32) -> i64` are an error. A const pair (`this &self` and `this &const self` with the same
 parameters) is not an overload; it can sit beside overloads of its name. A C function (`@extern`) has one parameter list.
-Constructors are not overloaded: give each way to build a value its own name.
+Constructors overload like methods (`Point::create()`, `Point::create(3)`, `Point::create(1, 2)`); a conversion `ctor ~From<T>` is
+one per source type already.
 
 **`@sole`: no overloading here.** `@sole` on a function or an operator keeps its name to one parameter list; on a class, a struct
 or a namespace it does so for every name in it (and in the namespaces inside it):
@@ -1230,8 +1233,8 @@ or a namespace it does so for every name in it (and in the namespaces inside it)
 @sole namespace io { ... }
 ```
 
-A second parameter list is an error at its declaration. A const pair and an `override` of a virtual method stay allowed. `@sole`
-does not reach other modules.
+A second parameter list is an error at its declaration. A derived class cannot add a parameter list to a `@sole` method, nor to a
+method of a `@sole` class. A const pair and an `override` of a virtual method stay allowed. `@sole` does not reach other modules.
 
 ### Contracts: `@pre` and `@post`
 
@@ -1457,8 +1460,8 @@ var buffer = Buffer::withCapacity(64);    /* the result of a constructor is a pl
 ```
 
 A constructor is a static function whose result is its type (`Buffer`, `Pair<T>`); it has no `-> T` and no `return value`, its
-body fills `self` and ends. The name is free (`new`, `create`, `withCapacity`, `fromView`...): constructors are not overloaded,
-so different ways to build a value have different names. The checker proves, per path through the body:
+body fills `self` and ends. The name is free (`new`, `create`, `withCapacity`, `fromView`...), and one name may have several
+parameter lists (see "Overloading"); a name that says how the value is built often reads better. The checker proves, per path through the body:
 
 | Rule | Error |
 | :--- | :--- |
@@ -3037,8 +3040,8 @@ A literal argument takes the element type the container gives: `find(&a, &4)` wi
 - **Interface default methods, dispatch through `&Interface`**, and the runtime test behind `@dynamic_cast`. Member functions for scalars and pointers.
 - **More of rulesets:** associated types (`type C::Item;`), `nothrow` requirements, `@size_of` in constant conditions, choosing an overload by the more specific condition.
 - `++` / `--` beyond integers, floats and the operators of classes. Unary operators (`-x`, `!x`) cannot be declared.
-- **More of overloading:** overloaded constructors; a derived class adding an overload to a base method's name (it hides the base's
-  today); a generic body choosing an overload by more than its arguments' exact types.
+- **More of overloading:** a generic body choosing an overload by more than its arguments' exact types, and an overloaded method
+  called on a value of a type parameter.
 - **`deserialize`**, compile-time evaluation of reflection, serialization code.
 - **Generics:** constant generic arguments; operators on values of a type parameter are checked only when instantiated.
 - **HIR for** reflection intrinsics, and generic functions or methods used as values (those functions are

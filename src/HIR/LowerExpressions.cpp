@@ -1472,6 +1472,14 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
         if (const auto* path = fast_cast<const PathExpr*>(call->m_callee); path != nullptr && path->m_segments.size() == 2 && path->m_generic_args.empty()) {
             if (const auto bound = m_subst.find(path->m_segments[0]); bound != m_subst.end()) {
                 const FunctionDeclNode* function = bound_function(bound->second, path->m_segments[1]);
+                if (function == nullptr) {
+                    // `C::create(n)` of an overloaded constructor or static function: the instance's argument types choose
+                    if (const std::optional<ClassView> holder = lookup_class(bound->second); holder.has_value()) {
+                        if (const std::vector<FunctionDeclNode*> set = m_pass0->method_overloads(holder->m_decl, path->m_segments[1]); !set.empty()) {
+                            function = choose_late(set, call);
+                        }
+                    }
+                }
                 if (function == nullptr) fail("L0034", "type '" + m_module.m_types.text(bound->second) + "' has no function '" + name_of(path->m_segments[1]) + "' (required through '" + name_of(path->m_segments[0]) + "')", call->m_span);
                 if (function->m_is_ctor) {
                     // `C::create()` with `C = Vec<i32>`: a constructor of the type argument (a synthetic call per instance)

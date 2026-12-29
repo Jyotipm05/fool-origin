@@ -135,8 +135,8 @@ class SymbolTablePass0 {
     /// `f` declared with more than one parameter list: the key of each overload (`f(i32)`, `f(f64)`), which is also its name, so a
     /// declaration and its definition still pair by name. Methods keep theirs in the class (`at(usize)`), found through overload_base.
     std::unordered_map<SymbolID, std::vector<SymbolID>> m_overloads;
-    std::set<SymbolID> m_sole_namespaces;
-    bool m_has_overloads{false};   ///< some name of this module has more than one parameter list (method_overloads skips the others)   ///< `@sole namespace io { ... }`: no name in it (nor in its nested namespaces) is overloaded
+    std::set<SymbolID> m_sole_namespaces;   ///< `@sole namespace io { ... }`: no name in it (nor in its nested namespaces) is overloaded
+    bool m_has_overloads{false};   ///< some name of this module has more than one parameter list (renamed `f(i32)`)
     Arena m_synthesized{64 * 1024};   ///< nodes made after parsing (the `@pre` / `@post` checks), alive as long as the table
     std::unordered_map<SymbolID, ClassDeclNode*> m_classes;
     std::unordered_map<SymbolID, InterfaceDeclNode*> m_interfaces;

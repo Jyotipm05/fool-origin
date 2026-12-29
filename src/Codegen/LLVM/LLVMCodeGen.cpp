@@ -2392,8 +2392,10 @@ private:
         return out;
     }
 
-    /// False for Mach-O (Apple targets), where LLVM rejects COMDATs; an empty triple is the host's.
+    /// False for Mach-O (Apple targets), where LLVM rejects COMDATs: the driver's target system, else the triple; with neither, the
+    /// host (`--target linux-x86_64` on a Mac emits COMDATs, as on Linux).
     [[nodiscard]] bool target_has_comdat() const {
+        if (!m_options.m_target_os.empty()) return m_options.m_target_os != "darwin" && m_options.m_target_os != "macos" && m_options.m_target_os != "ios";
         const std::string& triple = m_options.m_target_triple;
         if (triple.empty()) {
 #if defined(__APPLE__)

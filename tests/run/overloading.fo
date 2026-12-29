@@ -3,8 +3,9 @@
    by fitting (`7` to `i64`) or by one conversion; a non-generic beats a generic that fits as well, and an integer literal goes to an
    integer before a float. Methods, static functions, operators and a const pair beside overloads choose the same way; a generic body
    chooses per instance, and a function value by its written type. `@sole` classes keep a const pair and an `override`.
+   Constructors overload too, and a derived class adds parameter lists to a base method's name (the base's stay callable).
 */
-// expect-output: 1 2 3 4 1\n11 10 10\n3 3\n103\n4 77\n11 9 4\n6 7 8 5\n1000\n6 12 true\n8 3\n10 6\n
+// expect-output: 1 2 3 4 1\n11 10 10\n3 3\n103\n4 77\n11 9 4\n6 7 8 5\n1000\n6 12 true\n8 3\n10 6\n0 3 2 7\n4\n100 2\n
 
 #import @std:io;
 #import @std:core;
@@ -68,6 +69,27 @@ class Money {
     pub fn operator==(this &const self, other: &const Money) -> bool { return self.cents == other.cents; }
 }
 
+class Point {
+    pub x: i32;
+    pub y: i32;
+    pub ctor create(this &out self) { self.x = 0; self.y = 0; }
+    pub ctor create(this &out self, v: i32) { self.x = v; self.y = v; }
+    pub ctor create(this &out self, x: i32, y: i32) { self.x = x; self.y = y; }
+    pub ctor create(this &out self, text: StringView) { self.x = 7; self.y = 7; }
+}
+
+class Base {
+    pub n: i32;
+    pub fn put(this &self, k: i32) { self.n = k; }
+    pub fn name(this &const self) -> i32 { return 1; }
+}
+
+class Derived: Base {
+    pub ctor create(this &out self) { self.super = Base{ .n = 0 }; }
+    pub fn put(this &self, k: f64) { self.n = 100; }              // adds to `put`: `Base::put(i32)` stays callable
+    pub shadow fn name(this &const self) -> i32 { return 2; }     // the same parameter list: hides
+}
+
 fn main() {
     const big: i64 = 5;
     println("{} {} {} {} {}", show(7), show(big), show(2.5), show("x"), show(x: 3));
@@ -98,4 +120,15 @@ fn main() {
     const f: fn(i32) -> i32 = twice;
     const k: fn(f64) -> f64 = twice;
     println("{} {}", f(5), k(2.0));
+
+    const p0 = Point::create();
+    const p1 = Point::create(3);
+    const p2 = Point::create(1, 2);
+    const p3 = Point::create("p");
+    println("{} {} {} {}", p0.x, p1.y, p2.y, p3.x);
+    var dv = Derived::create();
+    dv.put(4);
+    println("{}", dv.n);
+    dv.put(0.5);
+    println("{} {}", dv.n, dv.name());
 }

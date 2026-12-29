@@ -2268,7 +2268,7 @@ Messages:
 
 ## T0080: Overload of a '@sole' name
 
-A name marked `@sole`, or any name in a `@sole` class, struct or namespace, has one parameter list: a second declaration with other parameters is refused. A const pair (`this &self` / `this &const self`) and an `override` of a virtual method are still allowed.
+A name marked `@sole`, or any name in a `@sole` class, struct or namespace, has one parameter list: a second declaration with other parameters is refused, and so is a derived class's method that adds a parameter list to a `@sole` method or to a method of a `@sole` class. A const pair (`this &self` / `this &const self`) and an `override` of a virtual method are still allowed.
 
 ```fool
 @sole fn parse(text: StringView) -> Config!;
@@ -2280,6 +2280,7 @@ fn parse(bytes: Span<u8>) -> Config!;
 Messages:
 
 - ... is '@sole', so '...' has one parameter list, ...: this declaration adds ... (give it a name of its own)
+- '...' is '@sole', so '...' cannot add a parameter list to '...' (give the method a name of its own)
 
 ## T0081: No overload fits the call
 

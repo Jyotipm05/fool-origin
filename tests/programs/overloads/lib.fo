@@ -7,6 +7,7 @@ pub fn measure(x: bool, scale: i32 = 1) -> i32;
 pub class Counter {
     pub n: i32;
     pub ctor create(this &out self);
+    pub ctor create(this &out self, start: i32);
     pub fn add(this &self, k: i32);
     pub fn add(this &self, other: &const Counter);
 }

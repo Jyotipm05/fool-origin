@@ -4,6 +4,7 @@ fn measure(x: bool, scale: i32 = 1) -> i32 { return 3 * scale; }
 
 impl Counter {
     ctor create() { self.n = 0; }
+    ctor create(start: i32) { self.n = start; }
     fn add(this &self, k: i32) { self.n += k; }
     fn add(this &self, other: &const Counter) { self.n += other.n * 10; }
 }

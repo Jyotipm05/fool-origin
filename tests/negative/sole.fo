@@ -1,5 +1,6 @@
 /*
-   Negative test: `@sole`. A name marked `@sole`, or any name in a `@sole` class, struct or namespace, has one parameter list.
+   Negative test: `@sole`. A name marked `@sole`, or any name in a `@sole` class, struct or namespace, has one parameter list; a
+   derived class cannot add one to a `@sole` method or to a method of a `@sole` class.
 */
 
 @sole fn parse(x: i32) -> i32 { return x; }
@@ -13,6 +14,23 @@ fn parse(x: bool) -> i32 { return 0; }               // expect-error: 'parse' is
 @sole namespace io {
     fn put(x: i32) {}
     fn put(x: bool) {}                               // expect-error: namespace 'io' is '@sole', so 'put' has one parameter list
+}
+
+@sole class Base {
+    pub n: i32;
+    pub fn put(this &self, k: i32) { self.n = k; }
+}
+
+class Derived: Base {
+    pub fn put(this &self, k: bool) { self.n = 1; }  // expect-error: 'Base' is '@sole', so 'Derived' cannot add a parameter list to 'put'
+}
+
+class Shape {
+    @sole pub fn sides(this &const self) -> i32 { return 0; }
+}
+
+class Square: Shape {
+    pub fn sides(this &const self, k: i32) -> i32 { return k; }   // expect-error: 'Shape::sides' is '@sole', so 'Square' cannot add
 }
 
 @sole var limit: i32 = 3;                            // expect-error: '@sole' applies to functions, operators, classes, structs and namespaces

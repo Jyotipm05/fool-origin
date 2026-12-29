@@ -521,7 +521,10 @@ void SymbolTablePass0::group_overloads() {
         if (paired) text.remove_suffix(6);
         return interner.intern(std::string(text) + params + (paired ? " const" : ""));
     };
-    const auto takes_part = [](const FunctionDeclNode* fn) { return fn->m_owner_args.empty() && !fn->m_is_ctor && !fn->m_is_dtor; };
+    // a conversion `ctor ~From<T>` is named by its source type already; a destructor is one per class
+    const auto takes_part = [](const FunctionDeclNode* fn) {
+        return fn->m_owner_args.empty() && !fn->m_is_dtor && !(fn->m_is_ctor && StringInterner::get().resolve(fn->m_name).starts_with('~'));
+    };
     // the parameter lists of a group in order, when it has two or more (a declaration and its definition share one)
     const auto overloaded = [&](const std::vector<FunctionDeclNode*>& group) {
         std::vector<std::string> keys;
@@ -664,34 +667,35 @@ std::vector<FunctionDeclNode*> SymbolTablePass0::overloads_from(SymbolID current
 }
 
 std::vector<FunctionDeclNode*> SymbolTablePass0::method_overloads(const ClassDeclNode* cls, SymbolID name) const {
+    // A class and its bases are one set: a derived class's method with another parameter list adds to the name, one with the same
+    // list replaces the base's (an override or a shadow). The methods of the name along the chain, nearest first.
     std::vector<FunctionDeclNode*> found;
     constexpr int MAX_DEPTH = 64;   // a cycle of bases is reported elsewhere; this only stops the walk
-    // nearly every call: no module along the chain overloads anything, so the ordinary lookup answers without a scan
-    bool overloading = false;
-    const ClassDeclNode* walk = cls;
-    for (int depth = 0; depth < MAX_DEPTH && walk != nullptr && !overloading; ++depth, walk = base_class(walk)) {
-        const SymbolTablePass0* table = table_of(walk->m_module);
-        overloading = (table != nullptr ? table : this)->m_has_overloads;
-    }
-    if (!overloading) return found;
-    bool any = false;
     for (int depth = 0; depth < MAX_DEPTH && cls != nullptr; ++depth, cls = base_class(cls)) {
         const SymbolTablePass0* table = table_of(cls->m_module);
         if (table == nullptr) table = this;
         const auto consider = [&](FunctionDeclNode* method) {
-            const SymbolID base = method->m_name == name ? name : table->m_has_overloads ? overload_base(method->m_name) : INVALID_SYMBOL_ID;
-            if (base != name) return;
-            any = any || method->m_name != name;
-            // a derived class's method with the same parameter list replaces the base's
-            if (std::ranges::none_of(found, [&](const FunctionDeclNode* other) { return other->m_name == method->m_name; })) found.push_back(method);
+            if (method->m_name != name && !(table->m_has_overloads && overload_base(method->m_name) == name)) return;
+            if (!std::ranges::contains(found, method)) found.push_back(method);
         };
         for (FunctionDeclNode* method : cls->m_methods) consider(method);
         if (const auto impls = table->m_methods.find(cls->m_name); impls != table->m_methods.end()) {
             for (FunctionDeclNode* method : impls->second) consider(method);
         }
+        if (cls->m_base == nullptr) break;
     }
-    if (!any) found.clear();   // not overloaded: the ordinary lookup answers
-    return found;
+    if (found.size() < 2) return {};   // nearly every call: one method of the name, which the ordinary lookup finds
+    // one per parameter list, the nearest (a declaration in the class before an `impl` definition of the same list)
+    std::vector<FunctionDeclNode*> distinct;
+    std::vector<std::string> keys;
+    for (FunctionDeclNode* method : found) {
+        std::string key = parameter_key(method);
+        if (std::ranges::contains(keys, key)) continue;
+        keys.push_back(std::move(key));
+        distinct.push_back(method);
+    }
+    if (distinct.size() < 2) return {};
+    return distinct;
 }
 
 void SymbolTablePass0::resolve_inherited_receivers() {

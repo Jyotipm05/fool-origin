@@ -1034,20 +1034,41 @@ namespace fool {
                 if (any) m_diag.error(method->m_span, "T0027", "'" + name + "' has no receiver: 'virtual', 'override', 'shadow' and 'final' apply to methods");
                 continue;
             }
-            // the nearest method of the same name in the chain of base classes
+            // the nearest method of the same name and the same parameter list in the chain of base classes; one with another list
+            // is an overload the class adds (refused when the base method or its class is `@sole`)
+            const auto same_parameters = [](const FunctionDeclNode *a, const FunctionDeclNode *b) {
+                if (a->m_params.size() != b->m_params.size()) return false;
+                for (size_t i = 0; i < a->m_params.size(); ++i) {
+                    if (type_to_string(a->m_params[i].m_type) != type_to_string(b->m_params[i].m_type)) return false;
+                }
+                return true;
+            };
+            const SymbolID written = overload_base(method->m_name);
             const FunctionDeclNode *inherited = nullptr;
             const ClassDeclNode *holder = nullptr;
+            const FunctionDeclNode *added_to = nullptr;
+            const ClassDeclNode *added_holder = nullptr;
             const ClassDeclNode *walk = m_pass0.base_class(cls);
             for (int depth = 0; walk != nullptr && walk != cls && inherited == nullptr && depth < 64; ++depth) {
                 for (const FunctionDeclNode *candidate: walk->m_methods) {
-                    if (candidate->m_name == method->m_name && !candidate->m_is_ctor && !candidate->m_is_dtor &&
+                    if (overload_base(candidate->m_name) == written && !candidate->m_is_ctor && !candidate->m_is_dtor &&
                         candidate->m_receiver.m_kind != ReceiverKind::None) {
+                        if (!same_parameters(candidate, method)) {
+                            if (added_to == nullptr) { added_to = candidate; added_holder = walk; }
+                            continue;
+                        }
                         inherited = candidate;
                         holder = walk;
                         break;
                     }
                 }
                 walk = m_pass0.base_class(walk);
+            }
+            if (inherited == nullptr && added_to != nullptr && (has_attribute(added_to, "sole") || has_attribute(added_holder, "sole"))) {
+                const std::string base_name = name_of(added_holder->m_name) + "::" + name_of(overload_base(added_to->m_name));
+                m_diag.error(method->m_span, "T0080", "'" + (has_attribute(added_to, "sole") ? base_name : name_of(added_holder->m_name)) + "' is '@sole', so '" + owner +
+                                         "' cannot add a parameter list to '" + name_of(written) + "' (give the method a name of its own)");
+                continue;
             }
             if (inherited == nullptr) {
                 if (method->m_is_override) m_diag.error(method->m_span, "T0027", "'" + name + "' is marked 'override' but no base class of '" + owner + "' has a virtual method '" + name + "'");

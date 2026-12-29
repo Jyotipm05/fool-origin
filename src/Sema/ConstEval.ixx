@@ -96,7 +96,14 @@ struct ConstValue {
         return m_kind == Kind::Float ? m_float : (m_kind == Kind::Bool ? (m_bool ? 1.0 : 0.0) : (m_unsigned ? static_cast<double>(static_cast<uint64_t>(m_int)) : static_cast<double>(m_int)));
     }
     [[nodiscard]] int64_t as_int() const {
-        return m_kind == Kind::Int ? m_int : (m_kind == Kind::Bool ? (m_bool ? 1 : 0) : static_cast<int64_t>(m_float));
+        if (m_kind == Kind::Int) return m_int;
+        if (m_kind == Kind::Bool) return m_bool ? 1 : 0;
+        // a float outside the range of i64 (or NaN) has no i64: converting it is undefined in C++, so it saturates
+        constexpr double LIMIT = 9223372036854775808.0;   // 2^63
+        if (!(m_float == m_float)) return 0;
+        if (m_float >= LIMIT) return INT64_MAX;
+        if (m_float < -LIMIT) return INT64_MIN;
+        return static_cast<int64_t>(m_float);
     }
     /// Whether an integer value is in the range of an integer type.
     [[nodiscard]] bool fits(unsigned bits, bool is_signed) const {
