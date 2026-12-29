@@ -141,6 +141,7 @@ enum class TokenKind : uint16_t {
 
     Tilde,           ///< '~' bitwise complement
     DotDotDot,       ///< '...' a type pack (`Ts...`), passing a pack on (`args...`), the C variadic part of an `@extern`
+    DotDotEqual,     ///< '..=' a range that includes its end (`a..=b`, `1..=9` in a pattern)
 };
 
 /// Appends the UTF-8 bytes of a Unicode scalar value (0..0x10FFFF, not a surrogate; the caller checked).

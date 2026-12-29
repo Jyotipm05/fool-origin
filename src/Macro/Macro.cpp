@@ -261,7 +261,7 @@ public:
 private:
     void error(const std::string& message) {
         ++m_errors;
-        m_diag.error(m_call, message + " (in the macro '" + std::string(text_of_symbol(m_def.m_name)) + "')");
+        m_diag.error(m_call, "P0006", message + " (in the macro '" + std::string(text_of_symbol(m_def.m_name)) + "')");
     }
 
     /// `var name`, `const name`, `constx name` in the template: those names are fresh in every expansion (hygiene).
@@ -488,7 +488,7 @@ private:
             if (!text) return close + 1;
             if (name == "error") {
                 ++m_errors;
-                m_diag.error(m_call, *text);
+                m_diag.error(m_call, "P0007", *text);
             } else {
                 m_diag.note(m_call, *text);
             }
@@ -958,7 +958,7 @@ std::vector<Token> MacroExpander::expand_file(const ModuleAST& first, const std:
     for (const MacroCallSite& site : first.m_macro_calls) sites[site.m_begin] = &site;
     std::map<size_t, size_t> removed;
     for (const MacroDef& def : first.m_macros) removed[def.m_begin] = def.m_end;
-    for (const auto& [span, message] : first.m_macro_problems) m_diag.error(span, message);
+    for (const auto& [span, message, code] : first.m_macro_problems) m_diag.error(span, code, message);
     std::vector<Token> out;
     m_budget = MAX_TOKENS;
     expand_range(tokens, 0, tokens.size(), scope, 0, &sites, &removed, out);
@@ -996,7 +996,7 @@ void MacroExpander::expand_range(const std::vector<Token>& tokens, size_t begin,
         }
         const size_t close = matching(tokens, i + 2, end);
         if (close >= end) {
-            m_diag.error(SourceSpan{token.m_span.m_start, tokens[end - 1].m_span.m_end},
+            m_diag.error(SourceSpan{token.m_span.m_start, tokens[end - 1].m_span.m_end},"P0008", 
                          "unclosed macro call '$" + std::string(text_of_symbol(tokens[i + 1].m_symbol_id)) + "(': it needs a matching ')'");
             return;
         }
@@ -1037,7 +1037,7 @@ size_t MacroExpander::expand_brace_init(const std::vector<Token>& tokens, size_t
     }
     if (hook == nullptr) {
         if (report && m_reported.insert({span.m_start.m_line, span.m_start.m_column}).second) {
-            m_diag.error(span, "no macro turns braces into " + (head == INVALID_SYMBOL_ID ? std::string("this type") : "a '" + std::string(text_of_symbol(head)) + "'") +
+            m_diag.error(span, "P0009", "no macro turns braces into " + (head == INVALID_SYMBOL_ID ? std::string("this type") : "a '" + std::string(text_of_symbol(head)) + "'") +
                                ": declare 'macro name(init: nested) -> expr for " + (head == INVALID_SYMBOL_ID ? std::string("Type") : std::string(text_of_symbol(head))) +
                                " { ... }' in this module or in a module it imports");
         }
@@ -1095,7 +1095,7 @@ size_t MacroExpander::expand_attribute(const std::vector<Token>& tokens, size_t 
            tokens[at + 2].m_kind == TokenKind::Identifier && text_of_symbol(tokens[at + 2].m_symbol_id) != "serialize") {
         const size_t bracket = matching(tokens, at + 1, end);
         if (bracket >= end) {
-            m_diag.error(SourceSpan{tokens[at].m_span.m_start, tokens[end - 1].m_span.m_end}, "unclosed '$[': it needs a matching ']'");
+            m_diag.error(SourceSpan{tokens[at].m_span.m_start, tokens[end - 1].m_span.m_end}, "P0010", "unclosed '$[': it needs a matching ']'");
             return end;
         }
         const SourceSpan span{tokens[at].m_span.m_start, tokens[bracket].m_span.m_end};
@@ -1104,7 +1104,7 @@ size_t MacroExpander::expand_attribute(const std::vector<Token>& tokens, size_t 
             attribute.m_args_begin = at + 4;
             attribute.m_args_end = bracket - 1;
         } else if (at + 3 != bracket) {
-            m_diag.error(span, "an attribute is written '$[name(arguments)]' or '$[name]'");
+            m_diag.error(span, "P0010", "an attribute is written '$[name(arguments)]' or '$[name]'");
             return declaration_end(tokens, bracket + 1, end);
         }
         attributes.push_back(attribute);
@@ -1112,7 +1112,7 @@ size_t MacroExpander::expand_attribute(const std::vector<Token>& tokens, size_t 
     }
     const size_t target_end = declaration_end(tokens, at, end);
     if (at >= target_end) {
-        m_diag.error(attributes.back().m_span, "'$[" + std::string(text_of_symbol(tokens[attributes.back().m_name].m_symbol_id)) +
+        m_diag.error(attributes.back().m_span, "P0010", "'$[" + std::string(text_of_symbol(tokens[attributes.back().m_name].m_symbol_id)) +
                                                "]' must be followed by the declaration it is attached to");
         return target_end;
     }
@@ -1142,7 +1142,7 @@ size_t MacroExpander::expand_call(const std::vector<Token>& tokens, size_t name_
     const auto found = scope.find(name_token.m_symbol_id);
     if (found == scope.end()) {
         if (m_reported.insert({call_span.m_start.m_line, call_span.m_start.m_column}).second) {
-            m_diag.error(call_span, "unknown macro '" + spelled + "' (it is declared with 'macro " + name +
+            m_diag.error(call_span, "P0011", "unknown macro '" + spelled + "' (it is declared with 'macro " + name +
                                     "(...) -> ...' in this file, `mod` in this module, `pkg` in a module of this package that this file imports, or `pub` in any module it imports)");
         }
         if (target == nullptr) out.insert(out.end(), tokens.begin() + static_cast<std::ptrdiff_t>(name_at - 1), tokens.begin() + static_cast<std::ptrdiff_t>(next));
@@ -1151,26 +1151,26 @@ size_t MacroExpander::expand_call(const std::vector<Token>& tokens, size_t name_
     const MacroDef& def = *found->second;
 
     if (depth >= MAX_DEPTH) {
-        m_diag.error(call_span, "macro expansion is nested " + std::to_string(MAX_DEPTH) + " deep: '" + spelled + "' keeps calling itself or a macro that calls it");
+        m_diag.error(call_span, "P0011", "macro expansion is nested " + std::to_string(MAX_DEPTH) + " deep: '" + spelled + "' keeps calling itself or a macro that calls it");
         keep_target();
         return next;
     }
     if (target != nullptr) {
         if (def.m_params.empty() || def.m_params.front().m_kind != MacroKind::Item || def.m_params.front().m_arity != MacroArity::One) {
-            m_diag.error(call_span, "'$[" + name + "]' is attached to a declaration, so the first parameter of the macro is that declaration: '" + name +
+            m_diag.error(call_span, "P0011", "'$[" + name + "]' is attached to a declaration, so the first parameter of the macro is that declaration: '" + name +
                                     "(target: item, ...)'; the macro is " + signature(def));
             keep_target();
             return next;
         }
         if (def.m_result != MacroResult::Items && def.m_result != MacroResult::Members) {
-            m_diag.error(call_span, "an attribute adds declarations beside the one it is attached to: '" + name + "' must produce 'items' or 'members', not " +
+            m_diag.error(call_span, "P0011", "an attribute adds declarations beside the one it is attached to: '" + name + "' must produce 'items' or 'members', not " +
                                     result_description(def.m_result));
             keep_target();
             return next;
         }
     }
     if (site != nullptr && !result_fits(def.m_result, site->m_position)) {
-        m_diag.error(call_span, "the macro '" + spelled + "' produces " + result_description(def.m_result) + ", but it is called where " +
+        m_diag.error(call_span, "P0011", "the macro '" + spelled + "' produces " + result_description(def.m_result) + ", but it is called where " +
                                 position_description(site->m_position) + " is expected");
         keep_target();
         return next;
@@ -1221,7 +1221,7 @@ size_t MacroExpander::expand_call(const std::vector<Token>& tokens, size_t name_
             arg.m_tokens.assign(args.begin() + static_cast<std::ptrdiff_t>(start), args.begin() + static_cast<std::ptrdiff_t>(stop));
             arg.m_span = call_span;
             if (arg.m_tokens.empty()) {
-                m_diag.error(call_span, "an argument of '" + spelled + "' is empty; the macro is " + signature(def));
+                m_diag.error(call_span, "P0011", "an argument of '" + spelled + "' is empty; the macro is " + signature(def));
                 return next;
             }
             given.push_back(std::move(arg));
@@ -1249,12 +1249,12 @@ size_t MacroExpander::expand_call(const std::vector<Token>& tokens, size_t name_
                 if (p.m_name == *arg.m_name) param = &p;
             }
             if (param->m_arity == MacroArity::Many) {
-                m_diag.error(call_span, "the list '" + std::string(text_of_symbol(param->m_name)) + "' of '" + spelled + "' takes positional arguments");
+                m_diag.error(call_span, "P0011", "the list '" + std::string(text_of_symbol(param->m_name)) + "' of '" + spelled + "' takes positional arguments");
                 bad = true;
                 continue;
             }
             if (filled.contains(param->m_name)) {
-                m_diag.error(call_span, "'" + std::string(text_of_symbol(param->m_name)) + "' is given twice in the call of '" + spelled + "'");
+                m_diag.error(call_span, "P0011", "'" + std::string(text_of_symbol(param->m_name)) + "' is given twice in the call of '" + spelled + "'");
                 bad = true;
                 continue;
             }
@@ -1262,7 +1262,7 @@ size_t MacroExpander::expand_call(const std::vector<Token>& tokens, size_t name_
             while (positional < def.m_params.size() && def.m_params[positional].m_arity != MacroArity::Many && filled.contains(def.m_params[positional].m_name)) ++positional;
             if (positional >= def.m_params.size()) {
                 if (def.m_params.empty() || def.m_params.back().m_arity != MacroArity::Many) {
-                    m_diag.error(call_span, "too many arguments for '" + spelled + "'; the macro is " + signature(def));
+                    m_diag.error(call_span, "P0011", "too many arguments for '" + spelled + "'; the macro is " + signature(def));
                     bad = true;
                     break;
                 }
@@ -1288,7 +1288,7 @@ size_t MacroExpander::expand_call(const std::vector<Token>& tokens, size_t name_
             bound.m_present = true;
             bound.m_values.push_back(param.m_default);
         } else if (param.m_arity == MacroArity::One) {
-            if (!bad) m_diag.error(call_span, "'" + spelled + "' needs the argument '" + std::string(text_of_symbol(param.m_name)) + "'; the macro is " + signature(def));
+            if (!bad) m_diag.error(call_span, "P0011", "'" + spelled + "' needs the argument '" + std::string(text_of_symbol(param.m_name)) + "'; the macro is " + signature(def));
             bad = true;
         }
     }
@@ -1300,7 +1300,7 @@ size_t MacroExpander::expand_call(const std::vector<Token>& tokens, size_t name_
         for (const std::vector<Token>& value : bound.m_values) {
             std::string problem;
             if (!Parser::fits_fragment(value, param.m_kind, m_arena, problem)) {
-                m_diag.error(value.empty() ? call_span : SourceSpan{value.front().m_span.m_start, value.back().m_span.m_end},
+                m_diag.error(value.empty() ? call_span : SourceSpan{value.front().m_span.m_start, value.back().m_span.m_end},"P0011", 
                              "the argument '" + std::string(text_of_symbol(param.m_name)) + "' of '" + spelled + "' " + problem + " (" + signature(def) + ")");
                 bad = true;
             }

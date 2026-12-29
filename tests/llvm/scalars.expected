@@ -1,17 +1,95 @@
 ; ModuleID = 'scalars'
 source_filename = "scalars"
 
+@.str.0 = private unnamed_addr constant [47 x i8] c"tests/llvm/scalars.fo:11:13: integer overflow\0A\00"
+@.str.1 = private unnamed_addr constant [47 x i8] c"tests/llvm/scalars.fo:11:23: integer overflow\0A\00"
+@.str.2 = private unnamed_addr constant [47 x i8] c"tests/llvm/scalars.fo:11:12: integer overflow\0A\00"
+@.str.3 = private unnamed_addr constant [47 x i8] c"tests/llvm/scalars.fo:11:33: integer overflow\0A\00"
+@.str.4 = private unnamed_addr constant [47 x i8] c"tests/llvm/scalars.fo:11:12: division by zero\0A\00"
+@.str.5 = private unnamed_addr constant [82 x i8] c"tests/llvm/scalars.fo:11:12: integer overflow (the smallest value divided by -1)\0A\00"
+@.str.6 = private unnamed_addr constant [47 x i8] c"tests/llvm/scalars.fo:15:12: division by zero\0A\00"
+@.str.7 = private unnamed_addr constant [47 x i8] c"tests/llvm/scalars.fo:45:12: integer overflow\0A\00"
+
+declare void @abort()
+declare { i32, i1 } @llvm.sadd.with.overflow.i32(i32, i32)
+declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)
+declare { i32, i1 } @llvm.smul.with.overflow.i32(i32, i32)
+declare { i32, i1 } @llvm.ssub.with.overflow.i32(i32, i32)
+declare i64 @write(i32, ptr, i64)
+
 define i32 @"scalars.signed_ops"(i32 %p0, i32 %p1) {
 entry:
   br label %bb0
 bb0:
-  %t0 = add i32 %p0, %p1
-  %t1 = sub i32 %p0, %p1
-  %t2 = mul i32 %t0, %t1
-  %t3 = add i32 %p1, 1
-  %t4 = sdiv i32 %t2, %t3
-  %t5 = srem i32 %t4, 7
-  ret i32 %t5
+  %t1 = call { i32, i1 } @llvm.sadd.with.overflow.i32(i32 %p0, i32 %p1)
+  %t0 = extractvalue { i32, i1 } %t1, 0
+  %t2 = extractvalue { i32, i1 } %t1, 1
+  %t3 = xor i1 %t2, true
+  br i1 %t3, label %in.0, label %out.0
+out.0:
+  call void @fool.index_failed(ptr @.str.0, i64 46)
+  unreachable
+in.0:
+  %t5 = call { i32, i1 } @llvm.ssub.with.overflow.i32(i32 %p0, i32 %p1)
+  %t4 = extractvalue { i32, i1 } %t5, 0
+  %t6 = extractvalue { i32, i1 } %t5, 1
+  %t7 = xor i1 %t6, true
+  br i1 %t7, label %in.1, label %out.1
+out.1:
+  call void @fool.index_failed(ptr @.str.1, i64 46)
+  unreachable
+in.1:
+  %t9 = call { i32, i1 } @llvm.smul.with.overflow.i32(i32 %t0, i32 %t4)
+  %t8 = extractvalue { i32, i1 } %t9, 0
+  %t10 = extractvalue { i32, i1 } %t9, 1
+  %t11 = xor i1 %t10, true
+  br i1 %t11, label %in.2, label %out.2
+out.2:
+  call void @fool.index_failed(ptr @.str.2, i64 46)
+  unreachable
+in.2:
+  %t13 = call { i32, i1 } @llvm.sadd.with.overflow.i32(i32 %p1, i32 1)
+  %t12 = extractvalue { i32, i1 } %t13, 0
+  %t14 = extractvalue { i32, i1 } %t13, 1
+  %t15 = xor i1 %t14, true
+  br i1 %t15, label %in.3, label %out.3
+out.3:
+  call void @fool.index_failed(ptr @.str.3, i64 46)
+  unreachable
+in.3:
+  %t17 = icmp ne i32 %t12, 0
+  br i1 %t17, label %in.4, label %out.4
+out.4:
+  call void @fool.index_failed(ptr @.str.4, i64 46)
+  unreachable
+in.4:
+  %t18 = icmp eq i32 %t8, -2147483648
+  %t19 = icmp eq i32 %t12, -1
+  %t20 = and i1 %t18, %t19
+  %t21 = xor i1 %t20, true
+  br i1 %t21, label %in.5, label %out.5
+out.5:
+  call void @fool.index_failed(ptr @.str.5, i64 81)
+  unreachable
+in.5:
+  %t16 = sdiv i32 %t8, %t12
+  %t23 = icmp ne i32 7, 0
+  br i1 %t23, label %in.6, label %out.6
+out.6:
+  call void @fool.index_failed(ptr @.str.4, i64 46)
+  unreachable
+in.6:
+  %t24 = icmp eq i32 %t16, -2147483648
+  %t25 = icmp eq i32 7, -1
+  %t26 = and i1 %t24, %t25
+  %t27 = xor i1 %t26, true
+  br i1 %t27, label %in.7, label %out.7
+out.7:
+  call void @fool.index_failed(ptr @.str.5, i64 81)
+  unreachable
+in.7:
+  %t22 = srem i32 %t16, 7
+  ret i32 %t22
 }
 
 define i32 @"scalars.unsigned_ops"(i32 %p0, i32 %p1) {
@@ -19,9 +97,21 @@ entry:
   br label %bb0
 bb0:
   %t0 = add i32 %p1, 1
+  %t2 = icmp ne i32 %t0, 0
+  br i1 %t2, label %in.8, label %out.8
+out.8:
+  call void @fool.index_failed(ptr @.str.6, i64 46)
+  unreachable
+in.8:
   %t1 = udiv i32 %p0, %t0
-  %t2 = urem i32 %t1, 7
-  ret i32 %t2
+  %t4 = icmp ne i32 7, 0
+  br i1 %t4, label %in.9, label %out.9
+out.9:
+  call void @fool.index_failed(ptr @.str.6, i64 46)
+  unreachable
+in.9:
+  %t3 = urem i32 %t1, 7
+  ret i32 %t3
 }
 
 define i8 @"scalars.bits"(i8 %p0, i8 %p1) {
@@ -86,7 +176,15 @@ entry:
 bb0:
   %t0 = sext i8 %p0 to i64
   %t1 = zext i8 %p1 to i64
-  %t2 = add i64 %t0, %t1
+  %t3 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t0, i64 %t1)
+  %t2 = extractvalue { i64, i1 } %t3, 0
+  %t4 = extractvalue { i64, i1 } %t3, 1
+  %t5 = xor i1 %t4, true
+  br i1 %t5, label %in.10, label %out.10
+out.10:
+  call void @fool.index_failed(ptr @.str.7, i64 46)
+  unreachable
+in.10:
   ret i64 %t2
 }
 
@@ -122,5 +220,13 @@ entry:
 bb0:
   %t0 = icmp ne i32 %p0, 0
   ret i1 %t0
+}
+
+$fool.index_failed = comdat any
+define linkonce_odr void @fool.index_failed(ptr %text, i64 %length) cold noreturn nounwind comdat {
+entry:
+  %w = call i64 @write(i32 2, ptr %text, i64 %length)
+  call void @abort()
+  unreachable
 }
 

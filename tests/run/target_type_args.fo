@@ -1,0 +1,76 @@
+/*
+   Run test: a type argument that only the result of a call names comes from the type the value goes to: a declared variable,
+   a parameter, a `return`, an assignment and an optional (`T?` gives `T`). `collect()` of a view is the main user; written type
+   arguments still work, and the arguments decide whenever they can.
+*/
+// expect-output: decl: 1 4 9 16 | hello\n
+// expect-output: places: 4 | 5 | 2 | 3\n
+// expect-output: generic: 7 7 0\n
+// expect-output: args: 5\n
+// expect-output: written: 3 6\n
+#import @std:core;
+#import @std:io;
+#import @std:range;
+
+fn square(x: i32) -> i32 { return x * x; }
+fn ofChar(c: *const char8) -> char8 { return *c; }
+
+fn total(v: Vec<i32>) -> usize { return v.len(); }
+
+fn evens(n: i32) -> Vec<i32> {
+    return range(0, n).filter((x: &const i32) -> bool { return *x % 2 == 0; }).collect();
+}
+
+struct Seven {
+    value: i32;
+    static fn default() -> Seven { return Seven { .value = 7 }; }
+}
+
+fn fresh<T>() -> T requires Default<T> { return T::default(); }
+fn same<T>(x: T) -> T { return x; }
+
+fn declared() {
+    const squares: Vec<i32> = range(1, 5).transform(square).collect();
+    print("decl:");
+    for (p in squares.walkConst()) {
+        print(" {}", *p);
+    }
+    const word = String::fromView("hello world");
+    var head: String = word.walkConst().takeWhile((c: &const *const char8) -> bool { return **c != ' ' as char8; }).transform(ofChar).collect();
+    println(" | {}", head.asView());
+}
+
+fn places() {
+    print("places: {}", total(range(0, 4).collect()));
+    var later: Vec<i32> = Vec<i32>::create();
+    later = range(0, 5).collect();
+    print(" | {}", later.len());
+    const even = evens(4);
+    print(" | {}", even.len());
+    var maybe: Vec<i32>? = range(0, 3).collect();
+    if (maybe != null) {
+        println(" | {}", maybe.len());
+    }
+}
+
+fn generic() {
+    const a: Seven = fresh();
+    const b = fresh<Seven>();
+    const c: i32 = same(0);   // the argument decides
+    println("generic: {} {} {}", a.value, b.value, c);
+}
+
+fn main() -> i32 {
+    declared();
+    places();
+    generic();
+    const n: i64 = 5;
+    const back: i64 = same(n);
+    println("args: {}", back);
+    // the method's own type argument written at the call: no typed place needed
+    const odd = range(0, 6).filter((*x) => x % 2 == 1).collect<Vec<i32>>();
+    var sum = 0;
+    for (x in odd.walkConst()) { sum += *x; }
+    println("written: {} {}", odd.len(), sum - 3);
+    return 0;
+}

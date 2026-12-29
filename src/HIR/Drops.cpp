@@ -226,9 +226,9 @@ private:
 
     [[nodiscard]] DropKind kind(TypeId type) { return m_pass.kind_of(type); }
 
-    void error(SourceSpan span, const std::string& message) {
+    void error(SourceSpan span, std::string_view code, const std::string& message) {
         if (m_dry > 0) return;
-        m_module.m_errors.push_back({span, message + " (in '" + m_fn.m_name + "')"});
+        m_module.m_errors.push_back({span, message + " (in '" + m_fn.m_name + "')", code});
     }
 
     [[nodiscard]] std::string local_name(LocalId id) const { return name_of(m_fn.m_locals[id].m_name); }
@@ -328,7 +328,7 @@ private:
 
     void declare_local(LocalId id, State state, SourceSpan span, std::vector<Stmt>& out) {
         if (kind(m_fn.m_locals[id].m_type) == DropKind::Unsupported) {
-            error(span, "'" + local_name(id) + "' of type '" + m_module.m_types.text(m_fn.m_locals[id].m_type) +
+            error(span, "L0007", "'" + local_name(id) + "' of type '" + m_module.m_types.text(m_fn.m_locals[id].m_type) +
                             "' holds a value with a destructor where it cannot be dropped yet (an optional or an enum payload)");
         }
         if (!tracked(id)) return;
@@ -352,25 +352,25 @@ private:
     void use_local(LocalId id, bool move, SourceSpan span) {
         if (!tracked(id)) {
             if (move && id < m_fn.m_locals.size() && m_fn.m_locals[id].m_capture >= 0) {
-                error(span, "cannot move the captured variable '" + local_name(id) + "' out of the closure: it is borrowed from the enclosing function");
+                error(span, "L0008", "cannot move the captured variable '" + local_name(id) + "' out of the closure: it is borrowed from the enclosing function");
             }
             return;
         }
         if (m_flow.m_dead) return;
         const State state = m_flow.at(id);
         if (state == State::Moved) {
-            error(span, "use of moved value '" + local_name(id) + "'");
+            error(span, "L0008", "use of moved value '" + local_name(id) + "'");
             m_flow.set(id, State::Init);
         } else if (state == State::Maybe) {
-            error(span, "use of '" + local_name(id) + "', which may have been moved");
+            error(span, "L0008", "use of '" + local_name(id) + "', which may have been moved");
             m_flow.set(id, State::Init);
         } else if (state == State::Uninit) {
-            error(span, "'" + local_name(id) + "' is used before it is initialized");
+            error(span, "L0008", "'" + local_name(id) + "' is used before it is initialized");
             m_flow.set(id, State::Init);
         }
         if (move) {
             if (m_conditional > 0) {
-                error(span, "cannot move '" + local_name(id) + "' where the expression may not run ('&&', '||' and match arm values): use an if statement");
+                error(span, "L0008", "cannot move '" + local_name(id) + "' where the expression may not run ('&&', '||' and match arm values): use an if statement");
             }
             m_flow.set(id, State::Moved);
             m_pending.push_back(id);
@@ -384,6 +384,7 @@ private:
             case ExprKind::StructLit:
             case ExprKind::ListItems:
             case ExprKind::EnumLit:
+            case ExprKind::Select:
             case ExprKind::Match: return true;
             default: return false;
         }
@@ -392,14 +393,14 @@ private:
     /// Reads `e`; `value` says that its value is taken (moved, when it needs dropping) rather than just looked at in place.
     void eval(Expr& e, bool value) {
         if (!value && is_rvalue(e) && kind(e.m_type) == DropKind::Needs) {
-            error(e.m_span, "a value that needs dropping has no name here: store it in a variable first");
+            error(e.m_span, "L0009", "a value that needs dropping has no name here: store it in a variable first");
         }
         switch (e.m_kind) {
             case ExprKind::Local:
                 use_local(e.m_local, value && kind(e.m_type) == DropKind::Needs, e.m_span);
                 return;
             case ExprKind::Global:
-                if (value && kind(e.m_type) == DropKind::Needs) error(e.m_span, "a global that needs dropping cannot be moved out");
+                if (value && kind(e.m_type) == DropKind::Needs) error(e.m_span, "L0009", "a global that needs dropping cannot be moved out");
                 return;
             case ExprKind::Unwrap:
                 // Looking at the value of an optional (a receiver, a field) borrows it; using it as a value takes the whole optional.
@@ -412,20 +413,20 @@ private:
                 }
                 eval(*e.m_operands[0], false);
                 if (value && kind(e.m_type) == DropKind::Needs) {
-                    error(e.m_span, "cannot move '" + name_of(e.m_name) + "' out of its object: " + one_owner(e.m_type) + " (borrow it with '&')");
+                    error(e.m_span, "L0009", "cannot move '" + name_of(e.m_name) + "' out of its object: " + one_owner(e.m_type) + " (borrow it with '&')");
                 }
                 return;
             case ExprKind::Index:
                 eval(*e.m_operands[0], true);
                 eval(*e.m_operands[1], true);
                 if (value && kind(e.m_type) == DropKind::Needs) {
-                    error(e.m_span, "cannot move an element out of '[]': " + one_owner(e.m_type) + " (borrow it with '&')");
+                    error(e.m_span, "L0009", "cannot move an element out of '[]': " + one_owner(e.m_type) + " (borrow it with '&')");
                 }
                 return;
             case ExprKind::Deref:
                 eval(*e.m_operands[0], true);
                 if (value && e.m_index != 1 && kind(e.m_type) == DropKind::Needs) {
-                    error(e.m_span, "cannot move a value out of a reference or pointer: it has one owner (borrow it with '&')");
+                    error(e.m_span, "L0009", "cannot move a value out of a reference or pointer: it has one owner (borrow it with '&')");
                 }
                 return;
             case ExprKind::AddrOf:
@@ -436,7 +437,7 @@ private:
                 return;
             case ExprKind::Assign:
                 if (kind(e.m_operands[0]->m_type) != DropKind::None) {
-                    error(e.m_span, "assigning a value that needs dropping must be a statement of its own");
+                    error(e.m_span, "L0009", "assigning a value that needs dropping must be a statement of its own");
                 }
                 eval(*e.m_operands[0], false);
                 eval(*e.m_operands[1], true);
@@ -454,9 +455,16 @@ private:
                     return;
                 }
                 break;
+            case ExprKind::Select:
+                eval(*e.m_operands[0], true);
+                ++m_conditional;   // only one side runs
+                eval(*e.m_operands[1], true);
+                eval(*e.m_operands[2], true);
+                --m_conditional;
+                return;
             case ExprKind::Match:
                 if (kind(e.m_operands[0]->m_type) == DropKind::Needs) {
-                    error(e.m_span, "a match that is a value cannot take apart an enum that owns a value needing a drop yet: use a match statement");
+                    error(e.m_span, "L0009", "a match that is a value cannot take apart an enum that owns a value needing a drop yet: use a match statement");
                 }
                 eval(*e.m_operands[0], true);
                 ++m_conditional;
@@ -467,7 +475,7 @@ private:
                 return;
             case ExprKind::Call:
                 if (e.m_callee == nullptr && e.m_text == "@drop_in_place") {
-                    error(e.m_span, "'@drop_in_place' is a statement of its own");
+                    error(e.m_span, "L0009", "'@drop_in_place' is a statement of its own");
                 }
                 break;
             case ExprKind::Await: {
@@ -844,7 +852,7 @@ private:
             const TypeId pointee = m_module.m_types.get(e.m_operands[0]->m_type).m_inner;
             const DropKind pointee_kind = kind(pointee);
             if (pointee_kind == DropKind::Unsupported) {
-                error(span, "'@drop_in_place' of a type that holds a value with a destructor where it cannot be dropped yet");
+                error(span, "L0010", "'@drop_in_place' of a type that holds a value with a destructor where it cannot be dropped yet");
             } else if (pointee_kind == DropKind::Needs && m_dry == 0) {
                 const LocalId pointer = new_temp(e.m_operands[0]->m_type);
                 out.push_back(let_stmt(pointer, std::move(e.m_operands[0]), span));
@@ -860,7 +868,7 @@ private:
         eval(e, true);
         const DropKind result = kind(e.m_type);
         if (result == DropKind::Unsupported) {
-            error(span, "the discarded value of type '" + m_module.m_types.text(e.m_type) + "' holds a value with a destructor where it cannot be dropped yet");
+            error(span, "L0010", "the discarded value of type '" + m_module.m_types.text(e.m_type) + "' holds a value with a destructor where it cannot be dropped yet");
         }
         if (result == DropKind::Needs && m_dry == 0) {
             // A droppable result nobody keeps is dropped right away.
@@ -891,7 +899,7 @@ private:
         const TypeId type = place.m_type;
         const DropKind place_kind = kind(type);
         if (place_kind == DropKind::Unsupported) {
-            error(span, "assignment to a place of type '" + m_module.m_types.text(type) + "', which holds a value with a destructor where it cannot be dropped yet");
+            error(span, "L0011", "assignment to a place of type '" + m_module.m_types.text(type) + "', which holds a value with a destructor where it cannot be dropped yet");
         }
         const LocalId root = place_root(place);
         // A plain store: nothing to drop in the place (the constructor's own object is still being built; a raw write initializes memory).
@@ -1000,7 +1008,7 @@ private:
         if (loop.m_expr != nullptr) {
             eval(*loop.m_expr, true);
             if (!m_pending.empty()) {
-                error(loop.m_expr->m_span, "a loop condition cannot move a value that needs dropping: it would be moved again on every iteration");
+                error(loop.m_expr->m_span, "L0012", "a loop condition cannot move a value that needs dropping: it would be moved again on every iteration");
                 m_pending.clear();
             }
         }
@@ -1012,7 +1020,7 @@ private:
         if (loop.m_step != nullptr) {
             eval(*loop.m_step, true);
             if (!m_pending.empty()) {
-                error(loop.m_step->m_span, "a loop step cannot move a value that needs dropping");
+                error(loop.m_step->m_span, "L0012", "a loop step cannot move a value that needs dropping");
                 m_pending.clear();
             }
         }

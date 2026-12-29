@@ -58,6 +58,17 @@ bool read_file(const fs::path& path, std::string& out) {
 // File mode
 // ---------------------------------------------------------------------------------------------
 
+/// The target a file is checked for: --target, else the host, else (a platform file the host never builds, `fs@posix.fl` on
+/// Windows) the first common target the file belongs to.
+fool::TargetConfig file_target(const Options& options, const fs::path& path) {
+    if (options.m_target_given || options.m_target.file_applies(path)) return options.m_target;
+    for (const std::string_view candidate : {"linux-x86_64", "darwin-aarch64", "windows-x86_64", "wasi-wasm32", "freebsd-x86_64", "linux-aarch64"}) {
+        fool::TargetConfig target;
+        if (parse_target(candidate, target) && target.file_applies(path)) return target;
+    }
+    return options.m_target;
+}
+
 int run_file_mode(const Options& options) {
     int failures = 0;
     size_t checked = 0;
@@ -72,7 +83,13 @@ int run_file_mode(const Options& options) {
         std::vector<Expectation> expectations = parse_expectations(source);
         fool::DiagnosticEngine diag;
         diag.set_echo(expectations.empty());
-        check_single_file(path, source, options.m_target, diag, options);
+        if (const fool::TargetConfig target = file_target(options, path); target.m_os != options.m_target.m_os || target.m_arch != options.m_target.m_arch) {
+            Options for_file = options;   // the imports are resolved for the file's target too
+            for_file.m_target = target;
+            check_single_file(path, source, target, diag, for_file);
+        } else {
+            check_single_file(path, source, options.m_target, diag, options);
+        }
 
         if (expectations.empty()) {
             if (diag.has_errors() || (options.m_werror && diag.warning_count() > 0)) ++failures;
@@ -282,7 +299,7 @@ int run_build_mode(Options& options) {
             }
             const auto first = std::ranges::find_if(pick->m_requested_by, [&](const auto& request) { return needed.contains(request.first); });
             diag.set_current_file(entry.string());
-            diag.error(fool::SourceSpan{}, "module '" + std::string(fool::StringInterner::get().resolve(id)) +
+            diag.error(fool::SourceSpan{}, "L0099", "module '" + std::string(fool::StringInterner::get().resolve(id)) +
                                            "' is imported with different template arguments in one program: " +
                                            std::string(instantiation_arguments(pick->m_key)) + " (" + first->second + ") and " +
                                            std::string(instantiation_arguments(inst.m_key)) + " (" + from_program->second +
@@ -327,8 +344,10 @@ int run_compiler(const int argc, char** argv) {
         options.m_cache = std::make_shared<fool::BMICacheManager>(dir, options.m_bmi_roundtrip);
     }
 
+    // Without --target, checking and building both mean the machine foolc runs on, so a check that passes on Windows is not a
+    // check for Linux that then fails to build.
+    if (!options.m_target_given) options.m_target = host_target();
     if (options.m_build) {
-        if (!options.m_target_given) options.m_target = host_target();
         if (options.m_project || options.m_files.size() != 1) {
             std::cerr << "foolc: --build takes exactly one source file, the program's entry: foolc --build main.fl [-I root] -o prog\n";
             return 2;

@@ -1,6 +1,7 @@
 #import allocator;
 #import iter;
 #import sort;
+#import view;
 
 pub class Span<T> {
     pub ptr: *T;
@@ -13,6 +14,10 @@ pub class Span<T> {
     pub fn getMut(this &self, index: usize) -> &T;
     pub fn iter(this &self) -> Iter<T>;
     pub fn constIter(this &const self) -> ConstIter<T>;
+    pub fn walk(this &self) -> View<Walk<*T>, *T>;                    /* a view of pointers to the elements (`@std:range`) */
+    pub fn walkConst(this &const self) -> View<Walk<*const T>, *const T>;   /* read-only pointers */
+    pub fn windows(this &const self, n: usize) -> View<Windows<T>, Span<T>>;   /* every run of `n` elements, overlapping: n - 1 shared */
+    pub fn chunks(this &const self, n: usize) -> View<Chunks<T>, Span<T>>;     /* `n` elements at a time; the last may be shorter */
     pub fn begin(this &self) -> Iter<T>;               /* C++-style positions: `for (var it = v.begin(); it != v.end(); ++it)` */
     pub fn begin(this &const self) -> ConstIter<T>;   /* on a const object: the read-only walk (C++'s `begin() const`) */
     pub fn end(this &self) -> Iter<T>;
@@ -26,6 +31,16 @@ pub class Span<T> {
     pub fn crbegin(this &const self) -> ConstRevIter<T>;
     pub fn crend(this &const self) -> ConstRevIter<T>;
     pub fn slice(this &const self, start: usize, end: usize) -> Span<T>;
+    /* Cutting from the start or the end; past the end the program stops (as an array index does). */
+    pub fn front(this &self) -> &T;                       /* the first element */
+    pub fn back(this &self) -> &T;                        /* the last element */
+    pub fn first(this &const self, n: usize) -> Span<T>;   /* the first `n` elements */
+    pub fn last(this &const self, n: usize) -> Span<T>;    /* the last `n` elements */
+    pub fn dropFront(this &const self, n: usize) -> Span<T>;   /* all but the first `n` */
+    pub fn dropBack(this &const self, n: usize) -> Span<T>;    /* all but the last `n` */
+    pub fn splitAt(this &const self, at: usize) -> (Span<T>, Span<T>);   /* the elements before `at`, and from `at` on */
+    pub fn swap(this &self, a: usize, b: usize);          /* exchanges two elements (checked) */
+    pub fn asSpan(this &self) -> Span<T>;                 /* itself: a span is `Contiguous` (`@std:algo`) as vectors and arrays are */
     /* Order, as for `Vec` (the `sort` module); `stableSort` takes its buffer from the C heap. */
     pub fn sort(this &self) requires Ordered<T>;
     pub fn sortBy(this &self, before: fn(&const T, &const T) -> bool);
@@ -35,4 +50,23 @@ pub class Span<T> {
     pub fn binarySearch(this &const self, key: &const T) -> usize? requires Ordered<T>;
     pub fn lowerBound(this &const self, key: &const T) -> usize requires Ordered<T>;
     pub fn upperBound(this &const self, key: &const T) -> usize requires Ordered<T>;
+}
+
+/* The stages of `windows(n)` and `chunks(n)`: spans of the elements, one after another. */
+pub class Windows<T> {
+    ptr: *T;
+    length: usize;
+    size: usize;
+    at: usize;
+    pub fn next(this &self) -> Span<T>?;
+    pub fn forEachWhile(this &self, f: fn(Span<T>) -> bool) -> bool;
+}
+
+pub class Chunks<T> {
+    ptr: *T;
+    length: usize;
+    size: usize;
+    at: usize;
+    pub fn next(this &self) -> Span<T>?;
+    pub fn forEachWhile(this &self, f: fn(Span<T>) -> bool) -> bool;
 }

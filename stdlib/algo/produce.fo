@@ -1,0 +1,52 @@
+/*
+   Algorithms that make elements write them into a sink (C++'s output iterators and inserters): anything with `put(value)`. Each
+   gives the number of values it put. The inputs are `Contiguous` containers; their elements are copied into the sink, so these take
+   numbers and plain structs.
+
+       copyIf(&scores, isPassing, appendTo(&passed));          // `appendTo(&v)`: v.push(x), C++'s back_inserter
+       merge(&a, &b, writeTo(out.asSpan()));                   // `writeTo(span)`: the next element; past its end the program stops
+       setUnion(&a, &b, insertInto(&seen));                    // `insertInto(&set)`: set.insert(x)
+
+   `merge` and the set operations take sorted inputs (the natural order of `Ordered` types) and give sorted output.
+*/
+#import @std:core;
+#import query;
+
+/// What takes the values an algorithm makes.
+pub ruleset Sink<S, T> {
+    fn put(this &self, value: T);
+}
+
+/* the sinks */
+pub class AppendTo<T, A: Allocator> {
+    target: *Vec<T, A>;
+    pub fn put(this &self, value: T);
+}
+pub class WriteTo<T> {
+    target: Span<T>;
+    at: usize;
+    pub fn put(this &self, value: T);
+}
+pub class InsertInto<T: Hashable, H: Hasher, A: Allocator> {
+    target: *HashSet<T, H, A>;
+    pub fn put(this &self, value: T);
+}
+pub fn appendTo<T, A: Allocator>(v: &Vec<T, A>) -> AppendTo<T, A>;                          /* `v.push(x)` */
+pub fn writeTo<T>(s: Span<T>) -> WriteTo<T>;                                               /* the elements of `s` in order */
+pub fn insertInto<T: Hashable, H: Hasher, A: Allocator>(s: &HashSet<T, H, A>) -> InsertInto<T, H, A>;   /* `s.insert(x)` */
+
+/* copying */
+pub fn copy<C, T, S>(c: &C, sink: S) -> usize requires Contiguous<C, T> && Sink<S, T>;
+pub fn copyIf<C, T, S>(c: &C, p: fn(&const T) -> bool, sink: S) -> usize requires Contiguous<C, T> && Sink<S, T>;
+pub fn transform<C, T, U, S>(c: &C, f: fn(&const T) -> U, sink: S) -> usize requires Contiguous<C, T> && Sink<S, U>;
+pub fn reverseCopy<C, T, S>(c: &C, sink: S) -> usize requires Contiguous<C, T> && Sink<S, T>;
+pub fn rotateCopy<C, T, S>(c: &C, n: usize, sink: S) -> usize requires Contiguous<C, T> && Sink<S, T>;   /* from element `n`, wrapping */
+pub fn uniqueCopy<C, T, S>(c: &C, sink: S) -> usize requires Contiguous<C, T> && Sink<S, T>;             /* the first of each run of equal ones */
+pub fn partitionCopy<C, T, S, R>(c: &C, p: fn(&const T) -> bool, yes: S, no: R) -> usize requires Contiguous<C, T> && Sink<S, T> && Sink<R, T>;   /* gives how many went to `yes` */
+
+/* sorted inputs */
+pub fn merge<C, D, T: Ordered, S>(a: &C, b: &D, sink: S) -> usize requires Contiguous<C, T> && Contiguous<D, T> && Sink<S, T>;
+pub fn setUnion<C, D, T: Ordered, S>(a: &C, b: &D, sink: S) -> usize requires Contiguous<C, T> && Contiguous<D, T> && Sink<S, T>;
+pub fn setIntersection<C, D, T: Ordered, S>(a: &C, b: &D, sink: S) -> usize requires Contiguous<C, T> && Contiguous<D, T> && Sink<S, T>;
+pub fn setDifference<C, D, T: Ordered, S>(a: &C, b: &D, sink: S) -> usize requires Contiguous<C, T> && Contiguous<D, T> && Sink<S, T>;   /* in `a`, not in `b` */
+pub fn setSymmetricDifference<C, D, T: Ordered, S>(a: &C, b: &D, sink: S) -> usize requires Contiguous<C, T> && Contiguous<D, T> && Sink<S, T>;

@@ -1,0 +1,7 @@
+/* A `?:` inside another `?:` needs parentheses. */
+
+fn main() -> i32 {
+    const n: i32 = 3;
+    const a: i32 = n > 1 ? 1 : n > 0 ? 2 : 3;   // expect-error: a '?:' inside another '?:' needs parentheses
+    return a;
+}

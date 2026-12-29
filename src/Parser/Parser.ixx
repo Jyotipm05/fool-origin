@@ -52,6 +52,7 @@ class Parser {
     std::map<SymbolID, SymbolID> m_import_hidden;   ///< `a` -> `x`: the original names the file may not write
     bool m_no_struct_literal{false};               ///< Inside if/while/for headers: '{' opens the body
     bool m_in_angle_list{false};                   ///< Inside '<...>': '>' closes the list, not an operator
+    bool m_in_match_guard{false};                  ///< Inside a match arm's `if` guard: `(x) =>` ends the guard, it is no lambda
     bool m_in_impl{false};                         ///< Parsing a method of an `impl` block (its receiver is the declaration's)
     bool m_for_in_failed{false};                   ///< parse_for_in consumed a `for (x in v)` header and reported an error
     bool m_allow_auto{false};                      ///< The return type being parsed may be `&auto T` (a method with a deduced receiver)
@@ -80,6 +81,10 @@ public:
 
     /// The expression that `tokens` are, or nullptr (and the reason in `problem`): for `$( ... )`, which a macro evaluates while it expands.
     [[nodiscard]] static ExprNode* parse_expression_fragment(std::vector<Token> tokens, Arena& arena, std::string& problem);
+    /// Puts a function's `@pre` / `@post` checks in its body (once): each `@pre` at the start, each `@post` before every `return`
+    /// (`const result: R = value;` first) and at the end of a function that gives nothing. The checks are the hidden intrinsic
+    /// `contract check`(condition, message), which a release build drops.
+    static void apply_contracts(FunctionDeclNode* fn, Arena& arena, DiagnosticEngine& diag);
 
 private:
     /// A new `Path` type node, recorded in the file's list so that its module resolves it (resolve_type_paths).
@@ -111,8 +116,8 @@ private:
     }
     [[nodiscard]] inline bool is_at_end() const { return current().m_kind == TokenKind::Eof; }
     Token consume(TokenKind k, std::string_view err_msg);
-    void error(const SourceSpan& span, std::string message);
-    void error_here(std::string message);
+    void error(const SourceSpan& span, std::string_view code, std::string message);   ///< `code`: its entry in docs/errors.md (`P0012`)
+    void error_here(std::string_view code, std::string message);
     [[nodiscard]] SourceSpan span_from(SourceLocation start) const;
     void begin_speculation();
     bool end_speculation(); ///< Returns true if the speculative parse had no error
@@ -151,9 +156,14 @@ private:
     /// Is the '{' here the start of `{}` or `{ field: value }`? Any other '{' after a type's name starts a list of values.
     [[nodiscard]] bool looks_like_struct_body() const;
     void parse_call_arguments(CallExpr* call);
-    [[nodiscard]] bool looks_like_lambda(size_t paren_offset) const;   ///< `(` at peek(offset) starts `(name: T` or `() ->` / `() {`
+    /// `(` at peek(offset) starts `(name: T`, `() ->` / `() {` / `() =>`, or names followed by `)` and `=>` / `->` (`(x, *y) => ...`)
+    [[nodiscard]] bool looks_like_lambda(size_t paren_offset) const;
     void parse_capture_list(std::vector<CaptureName>& out);            ///< `[a, b]`
-    LambdaExpr* parse_lambda();                                        ///< `(params) -> R capture=[...] { body }`
+    LambdaExpr* parse_lambda();                                        ///< `(params) -> R capture=[...] { body }` / `(params) => expr`
+    /// A lambda's parameters: `x: T`, `x` (its type inferred) and `*x` (the value read through the reference passed); `reads`
+    /// gets `const x = *<*x>;` for each `*x`, the statements the body starts with
+    void parse_lambda_parameters(FunctionDeclNode* fn, std::vector<StmtNode*>& reads);
+    TypeNode* inferred_type(std::string_view what, SourceSpan span);   ///< the placeholder `<infer what>` (see is_inferred_type)
     FunctionDeclNode* make_lambda_function(SourceLocation start);
     FunctionDeclNode* parse_lambda_function_decl();                    ///< `name = (params) -> R { body };` at module level
 
@@ -219,6 +229,8 @@ private:
     NamespaceDeclNode* parse_namespace(bool is_pub, bool is_pkg = false, bool is_mod = false);
     UseDeclNode* parse_use();
     void parse_forwarding_body(FunctionDeclNode* fn);
+    /// `@pre(cond) @post(cond)` after a function's signature, before its `;` or body.
+    void parse_contracts(FunctionDeclNode* fn);
     TypeAliasDeclNode* parse_type_alias();
     EnumDeclNode* parse_enum();
     VarDeclNode* parse_var_decl();
@@ -239,6 +251,7 @@ private:
     StmtNode* parse_for();
     /// The rest of `for (i in a..b)` / `for (i in a..=b)`, from the '..' on: written as a loop over a counter.
     StmtNode* parse_for_range(SourceLocation start, ForStmt* stmt, ExprNode* low, SymbolID name, SourceSpan name_span, bool read_only);
+    ExprNode* parse_list_literal(SourceLocation start);   ///< `@list(3, 1, 4)`: braces with the type `[@type_of(v); 3]`
     StmtNode* parse_for_in(SourceLocation start, ForStmt* stmt);   ///< the `for (x in v)` forms, written as a loop over an iterator; null when not one
     StmtNode* parse_match();
     bool parse_match_pattern(MatchArm& arm);

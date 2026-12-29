@@ -1,0 +1,15 @@
+/*
+   Run test: a `@post` that does not hold stops a debug build; `result` is the value the function gives.
+*/
+// expect-output: 1\n
+// expect-abort: @post(result > 0) failed
+#import @std:io;
+
+fn decrement(n: i32) -> i32 @post(result > 0) {
+    return n - 1;
+}
+
+fn main() {
+    println("{}", decrement(2));
+    println("{}", decrement(1));
+}

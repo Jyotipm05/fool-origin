@@ -103,6 +103,7 @@ const char* token_kind_to_str(TokenKind kind) {
         case TokenKind::Dot: return ".";
         case TokenKind::DotDot: return "..";
         case TokenKind::DotDotDot: return "...";
+        case TokenKind::DotDotEqual: return "..=";
         case TokenKind::Arrow: return "->";
         case TokenKind::FatArrow: return "=>";
         case TokenKind::Equal: return "=";
@@ -215,7 +216,7 @@ void Lexer::skip_block_comment() {
     int depth = 1; // block comments nest
     while (depth > 0) {
         if (m_cursor >= m_source.size()) {
-            m_diag.error(SourceSpan{start, m_loc}, "unterminated block comment");
+            m_diag.error(SourceSpan{start, m_loc}, "P0001", "unterminated block comment");
             return;
         }
         if (peek() == '/' && peek(1) == '*') {
@@ -232,7 +233,7 @@ void Lexer::skip_block_comment() {
 
 Token Lexer::make_invalid(SourceLocation start, const char* message) {
     Token tok = make_token(TokenKind::Invalid, start);
-    m_diag.error(tok.m_span, std::string(message) + " '" + std::string(tok.m_raw_lexeme) + "'");
+    m_diag.error(tok.m_span, "P0002", std::string(message) + " '" + std::string(tok.m_raw_lexeme) + "'");
     return tok;
 }
 
@@ -383,13 +384,13 @@ Token Lexer::make_string(SourceLocation start) {
         std::string bytes;
         std::string error;
         if (!decode_string_body(body, bytes, error)) {
-            m_diag.error(token.m_span, error);
+            m_diag.error(token.m_span, "P0003", error);
         } else if (utf8 && !is_valid_utf8(bytes)) {
-            m_diag.error(token.m_span, "a u8 string literal must be valid UTF-8 (use \\u{...} for a character, not a lone \\x byte of a sequence that is cut)");
+            m_diag.error(token.m_span, "P0003", "a u8 string literal must be valid UTF-8 (use \\u{...} for a character, not a lone \\x byte of a sequence that is cut)");
         }
         return token;
     }
-    m_diag.error(SourceSpan{start, m_loc}, "unterminated string literal");
+    m_diag.error(SourceSpan{start, m_loc}, "P0003", "unterminated string literal");
     return make_token(TokenKind::Invalid, start);
 }
 
@@ -403,7 +404,7 @@ Token Lexer::make_raw_string(SourceLocation start, bool utf8) {
         ++hashes;
     }
     if (peek() != '"') {
-        m_diag.error(SourceSpan{start, m_loc}, "a raw string is r\"...\" or r#\"...\"# (as many '#' after it as before)");
+        m_diag.error(SourceSpan{start, m_loc}, "P0004", "a raw string is r\"...\" or r#\"...\"# (as many '#' after it as before)");
         Token token = make_token(TokenKind::StringLiteral, start);   // an empty string, so that one mistake is reported once
         token.m_raw_lexeme = utf8 ? "u8\"\"" : "\"\"";
         return token;
@@ -413,7 +414,7 @@ Token Lexer::make_raw_string(SourceLocation start, bool utf8) {
     std::string bytes;
     while (true) {
         if (m_cursor >= m_source.size()) {
-            m_diag.error(SourceSpan{start, m_loc}, "unterminated raw string literal: it ends with '\"'" +
+            m_diag.error(SourceSpan{start, m_loc}, "P0004", "unterminated raw string literal: it ends with '\"'" +
                                                    (hashes == 0 ? std::string() : " and " + std::string(hashes, '#')));
             Token token = make_token(TokenKind::StringLiteral, start);
             token.m_raw_lexeme = utf8 ? "u8\"\"" : "\"\"";
@@ -441,7 +442,7 @@ Token Lexer::make_raw_string(SourceLocation start, bool utf8) {
     spelled += '"';
     Token token = make_token(TokenKind::StringLiteral, start);
     token.m_raw_lexeme = StringInterner::get().resolve(StringInterner::get().intern(spelled));
-    if (utf8 && !is_valid_utf8(bytes)) m_diag.error(token.m_span, "a u8 string literal must be valid UTF-8");
+    if (utf8 && !is_valid_utf8(bytes)) m_diag.error(token.m_span, "P0004", "a u8 string literal must be valid UTF-8");
     return token;
 }
 
@@ -451,14 +452,14 @@ Token Lexer::make_char(SourceLocation start) {
         advance();
     }
     if (peek() != '\'') {
-        m_diag.error(SourceSpan{start, m_loc}, "unterminated character literal");
+        m_diag.error(SourceSpan{start, m_loc}, "P0005", "unterminated character literal");
         return make_token(TokenKind::Invalid, start);
     }
     advance();
     Token token = make_token(TokenKind::CharLiteral, start);
     uint32_t scalar = 0;
     std::string error;
-    if (!decode_char_body(token.m_raw_lexeme.substr(1, token.m_raw_lexeme.size() - 2), scalar, error)) m_diag.error(token.m_span, error);
+    if (!decode_char_body(token.m_raw_lexeme.substr(1, token.m_raw_lexeme.size() - 2), scalar, error)) m_diag.error(token.m_span, "P0005", error);
     return token;
 }
 
@@ -507,7 +508,8 @@ Token Lexer::next_token() {
         }
         case '.':
             if (!match('.')) return make_token(TokenKind::Dot, start);
-            return make_token(match('.') ? TokenKind::DotDotDot : TokenKind::DotDot, start);
+            if (match('.')) return make_token(TokenKind::DotDotDot, start);
+            return make_token(match('=') ? TokenKind::DotDotEqual : TokenKind::DotDot, start);
         case '-':
             if (match('>')) return make_token(TokenKind::Arrow, start);
             if (match('-')) return make_token(TokenKind::MinusMinus, start);

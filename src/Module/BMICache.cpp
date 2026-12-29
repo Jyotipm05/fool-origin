@@ -219,7 +219,7 @@ ModuleAST* BMICacheManager::parse_cached(std::string_view source, const std::fil
         std::optional<std::vector<uint8_t>> second;
         if (decoded != nullptr) second = encode_module(*decoded);
         if (decoded == nullptr || !second || *second != *first) {
-            diag.error(ast->m_span, "internal error: the .flbmi round trip of this file is not lossless");
+            diag.error(ast->m_span, "L0073", "internal error: the .flbmi round trip of this file is not lossless");
             return ast;
         }
         return decoded; // continue on the tree a cache hit would have produced

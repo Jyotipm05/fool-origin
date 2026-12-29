@@ -10,6 +10,7 @@
 #   // expect-abort: <text>      the program must abort (a panic of the standard library) with `text` on its error output
 #   // expect-input: <text>      what the program reads from its standard input (`\n`, `\r` and `\t` as below); several lines are joined
 #   // expect-output: <text>     one line of its output; `\n` stands for a newline and `\t` for a tab. Several lines are joined in order.
+#   // build-flags: <flags>      more flags for `foolc --build`, separated by spaces (`--release` for a program timed by its test)
 
 cmake_minimum_required(VERSION 3.20)
 
@@ -33,8 +34,12 @@ set(WANT_INPUT "")
 set(HAS_INPUT FALSE)
 set(WANT_ABORT FALSE)
 set(WANT_ABORT_TEXT "")
+set(BUILD_FLAGS "")
 foreach(LINE ${LINES})
-    if(LINE MATCHES "^// expect-exit: *(-?[0-9]+)")
+    if(LINE MATCHES "^// build-flags: *(.*)$")
+        separate_arguments(MORE_FLAGS UNIX_COMMAND "${CMAKE_MATCH_1}")
+        list(APPEND BUILD_FLAGS ${MORE_FLAGS})
+    elseif(LINE MATCHES "^// expect-exit: *(-?[0-9]+)")
         set(WANT_EXIT "${CMAKE_MATCH_1}")
     elseif(LINE MATCHES "^// expect-abort: ?(.*)$")
         set(WANT_ABORT TRUE)
@@ -67,7 +72,7 @@ endif()
 if(NOT DEFINED BUILD)
     set(BUILD "${INPUT}")
 endif()
-execute_process(COMMAND "${FOOLC}" -q --build ${CLANG_ARGS} "${BUILD}" -o "${EXE}"
+execute_process(COMMAND "${FOOLC}" -q --build ${BUILD_FLAGS} ${CLANG_ARGS} "${BUILD}" -o "${EXE}"
                 OUTPUT_VARIABLE BUILD_OUT ERROR_VARIABLE BUILD_ERR RESULT_VARIABLE BUILD_RC ENCODING UTF-8)
 if(NOT BUILD_RC EQUAL 0)
     message(FATAL_ERROR "foolc --build failed (${BUILD_RC}) on ${BUILD}:\n${BUILD_OUT}${BUILD_ERR}")

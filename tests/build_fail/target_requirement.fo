@@ -1,0 +1,9 @@
+// A type argument taken from the target must still meet the callee's requirements: an `i32` cannot collect values (no `push`).
+
+#import @std:core;
+#import @std:range;
+
+fn main() -> i32 {
+    const n: i32 = range(1, 3).collect();
+    return n;
+}

@@ -192,7 +192,7 @@ public:
 
 private:
     void fail(const std::string& message) {
-        m_diag.error(SourceSpan{}, message);
+        m_diag.error(SourceSpan{}, "L0074", message);
         m_ok = false;
     }
 
@@ -582,7 +582,7 @@ bool run_build_steps(const std::vector<BuildProject>& projects, const BuildEnvir
         if (names.empty() || allowed(project, root, environment)) continue;
         const std::string saved = diag.current_file();
         diag.set_current_file((project.m_manifest->m_dir / "fool.toml").generic_string());   // the error names the file with the steps
-        diag.error(SourceSpan{}, refusal(project, names));
+        diag.error(SourceSpan{}, "L0075", refusal(project, names));
         diag.set_current_file(saved);
         refused = true;
     }

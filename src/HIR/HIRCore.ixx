@@ -109,7 +109,7 @@ enum class ExprKind : uint8_t {
     Call,       ///< m_callee / m_text; operands in parameter order, the receiver first for methods
     AddrOf,     ///< `&operands[0]`
     Deref,      ///< `*operands[0]`
-    Unwrap,     ///< `T?` -> `T`; the checker proved the optional holds a value
+    Unwrap,     ///< `T?` -> `T`; the checker proved the optional holds a value, or (m_index 1, `opt!`) the program stops when it holds none
     Wrap,       ///< `T` -> `T?`
     StructLit,  ///< operands in field declaration order
     ListItems,  ///< the values of a `{ a, b }` list, moved into slots of the enclosing function's frame; m_type is `*T`, the first slot
@@ -118,6 +118,7 @@ enum class ExprKind : uint8_t {
     FuncRef,    ///< a named function used as a value: m_callee / m_text as in Call; m_type is its function type
     Lambda,     ///< a closure: m_text names the hidden function the body became; operands are Local reads of the captured variables (taken by address)
     CallValue,  ///< a call through a function value: operands[0] is the function value, then the arguments in parameter order
+    Select,     ///< `c ? a : b`: operands[0] is the bool condition; only one of operands[1] and operands[2] runs, each already of m_type
     SizeOf,     ///< `@size_of<T>()` (m_index 0) or `@align_of<T>()` (m_index 1) of m_subject; a `usize` the backend computes from the layout
     Await       ///< in an async fn: operands[0] is the future, moved into the hidden local m_local; operands[1] polls it (a `Poll<T>`);
                 ///< m_index is the variant `Ready`, whose payload is the value (m_type; void when the future gives nothing)
@@ -286,6 +287,7 @@ struct Function {
     bool m_is_private_copy{false};               ///< an async fn's copy for this module's callers: internal linkage
     bool m_is_lambda{false};                     ///< the body of a lambda: the parameters are followed by one local per captured variable (Local::m_capture)
     const FunctionDeclNode* m_decl{nullptr};
+    uint8_t m_inline{0};                         ///< `@inline` on the declaration or the definition: 1 a hint, 2 `always`, 3 `never`
     std::vector<Local> m_locals;                 ///< parameters first (receiver, then parameters), then every `let`
     size_t m_param_count{0};
     TypeId m_return{NO_TYPE};
@@ -304,6 +306,7 @@ struct Function {
     std::vector<Stmt> m_body;
     bool m_lowered{false};
     std::string m_reason;                        ///< why it is not lowered (when !m_lowered)
+    std::string_view m_reason_code;              ///< the reason's entry in docs/errors.md
     SourceSpan m_reason_span;
 };
 
@@ -311,6 +314,7 @@ struct Function {
 struct Diagnostic {
     SourceSpan m_span;
     std::string m_message;
+    std::string_view m_code;   ///< its entry in docs/errors.md
 };
 
 struct Module {
@@ -322,6 +326,7 @@ struct Module {
     std::vector<ClassInfo> m_classes;          ///< the classes and structs that the lowered code mentions, a class after the classes its fields hold
     std::vector<GlobalInfo> m_globals;         ///< the module-level variables that the lowered code mentions, in order of first use
     std::vector<Diagnostic> m_errors;          ///< errors of the program found by the drop pass (use after move, move out of a field, ...)
+    bool m_contracts{true};                    ///< `@pre` / `@post` are checked (a debug build); a release build leaves them out
 
     // 2. Member functions
     [[nodiscard]] size_t lowered_count() const;
@@ -385,7 +390,9 @@ struct ModuleContext {
 
 /// Lowers every function with a body that the checker accepted. Call only after `checker.check_module()` succeeded.
 /// `imported` lists the modules checked earlier (the ones the module may import), for generics declared in them.
-[[nodiscard]] Module lower_module(const TypeCheckerPass2& checker, const SymbolTablePass0& pass0, std::span<const ModuleContext> imported = {});
+/// `contracts`: check `@pre` / `@post` (false in a release build).
+[[nodiscard]] Module lower_module(const TypeCheckerPass2& checker, const SymbolTablePass0& pass0, std::span<const ModuleContext> imported = {},
+                                  bool contracts = true);
 
 /// Text form of the HIR, one function after another (what `--dump-hir` prints).
 [[nodiscard]] std::string dump(const Module& module);

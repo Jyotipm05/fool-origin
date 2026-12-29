@@ -132,11 +132,11 @@ bool BorrowCheckerPass::check_borrow(const std::vector<SymbolID>& place, BorrowK
 
         std::string what = "'" + place_text(place) + "'";
         if (kind == BorrowKind::Exclusive && existing.m_kind == BorrowKind::Exclusive) {
-            m_diag.error(span, "cannot borrow " + what + " as mutable more than once at a time");
+            m_diag.error(span, "T0001", "cannot borrow " + what + " as mutable more than once at a time");
         } else if (kind == BorrowKind::Exclusive) {
-            m_diag.error(span, "cannot borrow " + what + " as mutable because it is also borrowed as immutable");
+            m_diag.error(span, "T0001", "cannot borrow " + what + " as mutable because it is also borrowed as immutable");
         } else {
-            m_diag.error(span, "cannot borrow " + what + " as immutable because it is also borrowed as mutable");
+            m_diag.error(span, "T0001", "cannot borrow " + what + " as immutable because it is also borrowed as mutable");
         }
         m_diag.note(existing.m_span, "previous borrow of '" + place_text(existing.m_place) + "' occurs here");
         return false;
@@ -155,7 +155,7 @@ void BorrowCheckerPass::report_read(const std::vector<SymbolID>& place, SourceSp
         if (existing.m_kind != BorrowKind::Exclusive || !overlaps(existing.m_place, place)) continue;
         std::string by = existing.m_borrower == INVALID_SYMBOL_ID ? "in this call"
                                                                    : "by '" + name_of(existing.m_borrower) + "'";
-        m_diag.error(span, "cannot use '" + place_text(place) + "' because it is mutably borrowed " + by);
+        m_diag.error(span, "T0002", "cannot use '" + place_text(place) + "' because it is mutably borrowed " + by);
         m_diag.note(existing.m_span, "mutable borrow occurs here");
         return;
     }
@@ -167,7 +167,7 @@ void BorrowCheckerPass::report_write(const std::vector<SymbolID>& place, SourceS
         if (!overlaps(existing.m_place, place)) continue;
         std::string by = existing.m_borrower == INVALID_SYMBOL_ID ? "in this call"
                                                                    : "by '" + name_of(existing.m_borrower) + "'";
-        m_diag.error(span, "cannot assign to '" + place_text(place) + "' because it is borrowed " + by);
+        m_diag.error(span, "T0003", "cannot assign to '" + place_text(place) + "' because it is borrowed " + by);
         m_diag.note(existing.m_span, "borrow occurs here");
         return;
     }
@@ -351,7 +351,7 @@ void BorrowCheckerPass::walk_return(const ReturnStmt* ret) {
         if (walk_path(ref.m_operand, place)) {
             check_borrow(place, ref.m_kind, ret->m_span);
             if (m_mode == Mode::Check && m_locals.contains(place.front())) {
-                m_diag.error(ret->m_span, "cannot return a reference to local variable '" + name_of(place.front()) +
+                m_diag.error(ret->m_span, "T0004", "cannot return a reference to local variable '" + name_of(place.front()) +
                                           "': it does not live long enough");
             }
         }
@@ -362,7 +362,7 @@ void BorrowCheckerPass::walk_return(const ReturnStmt* ret) {
         if (const auto* id = fast_cast<const IdentifierExpr*>(ret->m_value)) {
             auto origin = m_origin_of.find(resolve(id->m_identifier));
             if (origin != m_origin_of.end() && m_locals.contains(origin->second)) {
-                m_diag.error(ret->m_span, "cannot return '" + name_of(id->m_identifier) + "': it borrows local variable '" +
+                m_diag.error(ret->m_span, "T0004", "cannot return '" + name_of(id->m_identifier) + "': it borrows local variable '" +
                                           name_of(origin->second) + "' which does not live long enough");
             }
         }

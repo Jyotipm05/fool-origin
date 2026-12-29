@@ -49,6 +49,8 @@ const char* cast_name(CastKind kind) {
         case CastKind::Dynamic: return "dynamic";
         case CastKind::Reinterpret: return "reinterpret";
         case CastKind::Bit: return "bit";
+        case CastKind::Try: return "try";
+        case CastKind::Must: return "must";
     }
     return "unchecked";
 }
@@ -116,7 +118,7 @@ private:
                 case ProjectionKind::Field: text += "." + name_of(projection.m_name); break;
                 case ProjectionKind::Index:
                 case ProjectionKind::Element: text += "[" + local_text(projection.m_local) + "]"; break;
-                case ProjectionKind::Unwrap: text += "!"; break;
+                case ProjectionKind::Unwrap: text += projection.m_must ? "!!" : "!"; break;
                 case ProjectionKind::Payload: {
                     const hir::Type& enum_type = m_module.m_types.get(current);
                     const hir::EnumInfo* info = enum_type.m_kind == hir::TypeKind::Named ? m_module.find_enum(enum_type) : nullptr;
@@ -166,7 +168,7 @@ private:
             case RvalueKind::Convert: return "convert:" + type(value.m_type) + " " + operand(0);
             case RvalueKind::Cast: return "cast." + std::string(cast_name(value.m_cast)) + ":" + type(value.m_type) + " " + operand(0);
             case RvalueKind::AddrOf: return "&" + place_text(value.m_place);
-            case RvalueKind::Unwrap: return "unwrap " + operand(0);
+            case RvalueKind::Unwrap: return std::string(value.m_index == 1 ? "unwrap! " : "unwrap ") + operand(0);
             case RvalueKind::Wrap: return "wrap:" + type(value.m_type) + " " + operand(0);
             case RvalueKind::Aggregate: return "new " + type(value.m_type) + " " + operands_text(value.m_operands, "{", "}");
             case RvalueKind::ListItems: return "list " + operands_text(value.m_operands, "{", "}");

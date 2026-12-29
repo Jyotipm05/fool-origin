@@ -56,54 +56,6 @@ namespace {
 
 namespace fs = std::filesystem;
 
-/// The program's functions that `main` can reach and the backend did not emit, and the callees nobody defines: what stops a build.
-/// Functions that nothing reaches are fine to leave out.
-std::vector<std::string> unreachable_problems(const std::vector<ModuleIR>& modules, const std::string& main_symbol) {
-    std::map<std::string, const std::vector<std::string>*> calls;
-    std::map<std::string, const fool::llvm::SkippedFunction*> skipped;
-    for (const ModuleIR& module : modules) {
-        for (const fool::llvm::EmittedFunction& fn : module.m_result.m_functions) calls[fn.m_symbol] = &fn.m_calls;
-        for (const fool::llvm::SkippedFunction& fn : module.m_result.m_skipped) skipped[fn.m_symbol] = &fn;
-    }
-    std::set<std::string> seen{main_symbol};
-    std::vector<std::string> pending{main_symbol};
-    std::vector<std::string> not_emitted;
-    std::vector<std::string> undefined;
-    // Each module's run-time global initializers run before `main`: they and what they call must be emitted too.
-    for (const ModuleIR& module : modules) {
-        const std::string& init = module.m_result.m_init_symbol;
-        if (init.empty() || !seen.insert(init).second) continue;
-        if (const auto it = skipped.find(init); it != skipped.end()) not_emitted.push_back("\n  " + init + ": " + it->second->m_reason);
-        else pending.push_back(init);
-    }
-    while (!pending.empty()) {
-        const std::string symbol = pending.back();
-        pending.pop_back();
-        const auto defined = calls.find(symbol);
-        if (defined == calls.end()) continue;
-        for (const std::string& callee : *defined->second) {
-            if (!seen.insert(callee).second) continue;
-            if (calls.contains(callee)) {
-                pending.push_back(callee);
-            } else if (const auto it = skipped.find(callee); it != skipped.end()) {
-                not_emitted.push_back("\n  " + callee + ": " + it->second->m_reason);
-            } else {
-                undefined.push_back("'" + callee + "' is called but no module of the program defines it");
-            }
-        }
-    }
-    std::ranges::sort(not_emitted);
-    std::ranges::sort(undefined);
-    std::vector<std::string> problems;
-    if (!not_emitted.empty()) {
-        std::string list;
-        for (const std::string& entry : not_emitted) list += entry;
-        problems.push_back(std::to_string(not_emitted.size()) + " function(s) that 'main' reaches cannot be compiled to LLVM yet:" + list);
-    }
-    for (std::string& problem : undefined) problems.push_back(std::move(problem));
-    return problems;
-}
-
 /// The clang that links a build: `--clang`, else `$FOOL_CLANG`, else `clang` on the PATH.
 std::string resolve_clang(const Options& options) {
     std::string clang = !options.m_clang.empty() ? options.m_clang : std::string();
@@ -593,7 +545,7 @@ std::vector<fs::path> compile_modules(const Options& options, const std::string&
         objects.insert(objects.end(), chunk_objects[c].begin(), chunk_objects[c].end());
     }
     if (failed) {
-        diag.error(fool::SourceSpan{}, "cannot build: " + failure + "; is clang installed? use --clang <path> or FOOL_CLANG");
+        diag.error(fool::SourceSpan{}, "L0001", "cannot build: " + failure + "; is clang installed? use --clang <path> or FOOL_CLANG");
         return {};
     }
     if (compiled) trim_object_cache(object_dir, std::uintmax_t{512} << 20);
@@ -645,34 +597,7 @@ bool run_project_build_steps(const fool::ModuleGraphPass1& graph, const Options&
 bool build_program(const Options& options, const fs::path& source, const std::vector<ModuleIR>& modules, const fool::LinkConfig& link,
                    fool::DiagnosticEngine& diag) {
     std::string main_symbol;
-    size_t mains = 0;
-    for (const ModuleIR& module : modules) {
-        for (const std::string& problem : module.m_result.m_problems) diag.error(fool::SourceSpan{}, "cannot build: " + problem);
-        if (module.m_result.m_has_main) {
-            ++mains;
-            if (main_symbol.empty()) main_symbol = module.m_result.m_main_symbol;
-        }
-    }
-    if (diag.has_errors()) return false;
-    if (mains == 0) {
-        // A `main` that the compiler cannot lower or emit yet is reported with its reason, not as missing.
-        for (const ModuleIR& module : modules) {
-            for (const fool::llvm::SkippedFunction& fn : module.m_result.m_skipped) {
-                if (fn.m_symbol != "main" && !fn.m_symbol.ends_with(".main") && !fn.m_symbol.ends_with("::main")) continue;
-                diag.error(fool::SourceSpan{}, "cannot build: 'fn main()' cannot be compiled to LLVM yet: " + fn.m_reason);
-                return false;
-            }
-        }
-        diag.error(fool::SourceSpan{}, "cannot build: the program has no 'fn main()' (it takes no parameters and returns nothing or i32)");
-        return false;
-    }
-    if (mains > 1) {
-        diag.error(fool::SourceSpan{}, "cannot build: " + std::to_string(mains) + " modules of the program define 'fn main()'");
-        return false;
-    }
-    const std::vector<std::string> problems = unreachable_problems(modules, main_symbol);
-    for (const std::string& problem : problems) diag.error(fool::SourceSpan{}, "cannot build: " + problem);
-    if (!problems.empty()) return false;
+    if (!program_problems(modules, diag, main_symbol, true)) return false;
 
     std::vector<ModuleIR> shared(modules);   // each instantiation defined by one module only
     share_instances(shared);
@@ -695,7 +620,7 @@ bool build_program(const Options& options, const fs::path& source, const std::ve
         std::ofstream file(ll_paths[i], std::ios::binary);
         file << shared[i].m_result.m_ir;
         if (!file) {
-            diag.error(fool::SourceSpan{}, "cannot build: cannot write '" + ll_paths[i].string() + "'");
+            diag.error(fool::SourceSpan{}, "L0003", "cannot build: cannot write '" + ll_paths[i].string() + "'");
             return false;
         }
     }
@@ -715,12 +640,12 @@ bool build_program(const Options& options, const fs::path& source, const std::ve
     const bool system_linker = options.m_system_linker || link.m_linker == "system";   // --system-linker, or `linker = "system"` in fool.toml
     if (options.m_lto) {
         if (system_linker) {
-            diag.error(fool::SourceSpan{}, "cannot build: --lto links with lld, so it cannot be combined with the system linker (--system-linker or linker = \"system\")");
+            diag.error(fool::SourceSpan{}, "L0003", "cannot build: --lto links with lld, so it cannot be combined with the system linker (--system-linker or linker = \"system\")");
             clean_up();
             return false;
         }
         if (!lld_found && !wasm) {   // wasm links with wasm-ld, which reads bitcode too
-            diag.error(fool::SourceSpan{}, "cannot build: --lto needs the lld linker (lld-link for Windows, ld.lld for Linux, ld64.lld for macOS) beside clang or on the PATH");
+            diag.error(fool::SourceSpan{}, "L0003", "cannot build: --lto needs the lld linker (lld-link for Windows, ld.lld for Linux, ld64.lld for macOS) beside clang or on the PATH");
             clean_up();
             return false;
         }
@@ -749,6 +674,10 @@ bool build_program(const Options& options, const fs::path& source, const std::ve
     // what the standard library calls on each system beyond its C library: WaitOnAddress (sync) on Windows; threads elsewhere
     if (options.m_target.m_os == "windows") arguments.insert(arguments.end(), {"-lsynchronization", "-lws2_32", "-lmswsock"});   // futexes, sockets
     else if (options.m_target.m_os != "wasi" && options.m_target.m_arch != "wasm32") arguments.push_back("-pthread");
+    // libm (`sin`, `pow`, `round`, ... that @std:math calls) is its own library on Linux and the BSDs; Windows' CRT and Apple's
+    // libSystem hold it already. The linker keeps it only when a program calls into it.
+    const std::string_view os = options.m_target.m_os;
+    if (os != "windows" && os != "macos" && os != "darwin" && os != "ios" && os != "wasi" && options.m_target.m_arch != "wasm32") arguments.push_back("-lm");
     arguments.insert(arguments.end(), link.m_args.begin(), link.m_args.end());
     arguments.insert(arguments.end(), {"-o", output.string()});
 
@@ -758,12 +687,12 @@ bool build_program(const Options& options, const fs::path& source, const std::ve
     phase.reset();
     clean_up();
     if (!run) {
-        diag.error(fool::SourceSpan{}, "cannot build: " + run_error + "; is clang installed? use --clang <path> or FOOL_CLANG");
+        diag.error(fool::SourceSpan{}, "L0003", "cannot build: " + run_error + "; is clang installed? use --clang <path> or FOOL_CLANG");
         return false;
     }
     const int status = *run;
     if (status != 0) {
-        diag.error(fool::SourceSpan{}, "cannot build: '" + clang + "' failed (status " + std::to_string(status) + "); is clang installed? use --clang <path> or FOOL_CLANG");
+        diag.error(fool::SourceSpan{}, "L0003", "cannot build: '" + clang + "' failed (status " + std::to_string(status) + "); is clang installed? use --clang <path> or FOOL_CLANG");
         return false;
     }
     if (!options.m_quiet) std::cout << "foolc: built '" << output.string() << "' from " << shared.size() << " module(s)\n";

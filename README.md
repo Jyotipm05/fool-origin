@@ -131,6 +131,8 @@ fn run(count: i32) -> i32 {
 ### 2c. Casts
 
 `expr as T` stays as the unchecked, C-style conversion (needed for FFI and low-level code; it wraps instead of failing).
+`expr as? T` and `expr as! T` convert between numbers only when nothing is lost: `as?` gives `T?` (null otherwise), `as!` gives `T`
+and stops the program otherwise.
 Everything else is spelled as a named cast, `@name<T>(expr)`, and is validated by the checker:
 
 | Cast | Allowed conversions | Rejected with an error |
@@ -405,6 +407,10 @@ Types can also be computed: `@type_of(expr)` (C++ `decltype`), `@ref_type_of`, `
 @extern("C", link_name = "VirtualAlloc")
 fn win32_virtual_alloc(addr: *void, size: usize, alloc_type: u32, protect: u32) -> *void;
 ```
+
+Contracts follow a signature: `pub fn isqrt(n: u32) -> u32 @pre(n < 65536) @post(result * result <= n);`. A debug build checks
+them in the body (stopping with the condition's text), a release build leaves them out, and a `constx fn` checks them at compile
+time.
 
 ---
 
@@ -694,7 +700,7 @@ is a `clang` (`--clang <path>`, else `$FOOL_CLANG`, else `clang` on the PATH; `-
   faster. MIR blocks are labelled blocks (`bb0`, `bb1`, ...) with `br` and `ret`. A function is
   `@"<module>.<name>"`, so equal names in different modules never clash.
 - **Arithmetic.** Signed and unsigned types pick `sdiv`/`udiv`, `srem`/`urem`, `slt`/`ult` and `sext`/`zext`; floats use
-  `fadd`, `fdiv`, `fcmp o...`. Integer arithmetic wraps; dividing by zero is undefined behaviour.
+  `fadd`, `fdiv`, `fcmp o...`. Signed overflow stops a debug build (a release build wraps), unsigned arithmetic wraps, and dividing by zero stops the program in every build.
 - **Pointers and references** are opaque `ptr`; `*p`, `p[i]` (`getelementptr`) and `&x` work on stack slots.
 - **Classes and structs** are named LLVM structs, `%"<module>.<name>"`, with the fields in declaration order (a generic class
   gets one type per instance, `%"m.Box<i64>"`). They are values: `insertvalue` builds one, `load` / `store` move it,
@@ -785,7 +791,9 @@ The standard library provides foundational primitives implemented across the `.f
 - **`std::sync`**: Cross-platform lightweight `Mutex<T>` (using Futex on Linux, `WaitOnAddress` on Windows, `ulock` on macOS) and a bounded MPMC `Channel<T>` between threads (`send` and `receive` wait on a futex word; `close`, `tryReceive`, `clone`).
 - **`std::async`**: Async runtimes and event loops optimized for `epoll` (Linux), `iocp` (Windows), `kqueue` (macOS), and WebAssembly.
 - **`std::net`**: Non-blocking TCP sockets.
-- **`std::math`**: SIMD-accelerated linear algebra blueprints.
+- **`std::math`**: Scalar math (`@std:math`): `min`/`max`/`clamp`, integer and bit functions, checked, wrapping and saturating arithmetic, the floating-point functions (folded at compile time by foolc's own portable code), constants and `@std:math:limits`.
+- **`std::range`**: Lazy views (`@std:range`): `range`, `a..b`, `repeat`, `generate`, `zip`, and every adapter and consumer as a method of `View`.
+- **`std::algo`**: Eager algorithms (`@std:algo`) over anything that keeps its elements side by side (`Vec`, `Span`, arrays: the ruleset `Contiguous`): finding and counting, sorted-data searches, sorting, `nthElement`, `partialSort`, `reverse`, `rotateLeft`, `partition`, `unique`, permutations, copying into sinks (`appendTo`, `writeTo`, `insertInto`), merges and set operations, `sum`, `product`, `fold`, `dot`, `prefixSum`.
 - **`std::crypto`**: SHA-256 (`@std:crypto:sha256`): `Sha256` (`new`, `update`/`updateText`/`updateRaw`, `finish`, `reset`), one-shot `Sha256::digest`/`digestText`/`hexText`, and `Sha256Digest` (`byte`, `data`, `toHex`, `==`); see `tests/run/sha256.fo`.
 - **`std::toml`**: The TOML reader foolc uses for `fool.toml` (`@std:toml`, a port of `src/Module/Toml.cpp` with its subset and messages): `Toml::parse(text)` / `parseFile(path)` give a `TomlValue!TomlError` (an ordered table; `find`, `findPath`, `asString`/`asInt`/`asFloat`/`asBool`, `at`/`keyAt`; the error keeps message, line and column), `Toml::merge` lays one document over another; see `tests/run/toml.fo`.
 - **`std::sys`**: The running program and the programs it starts (`@std:sys:process`): `Process::argsCount`/`getArg`/`args` (UTF-8 command-line arguments), `Process::id`, `Process::exit`, `Process::run(program, { args })` (the exit code, `i32?`); `Env::get` (`String?`), `set`, `remove`, `vars`; `Command` (a builder: `arg`, `args`, `cwd`, `env`, `envRemove`, `envClear`, `stdin`/`stdout`/`stderr` as `Stdio::Inherit`/`Piped`/`Null`) with `status()`, `output()` (a `ProcessOutput` with `status`, `stdout`, `stderr`, both pipes read at once) and `spawn()` (a `Child`: `writeStdin`, `closeStdin`, `wait`, `waitWithOutput`, `kill`). No shell is involved; Windows quotes the arguments the way the C runtime reads them back. See `tests/run/process_args.fo`, `process_env.fo`, `process_spawn.fo`. `.env` files (`@std:sys:dotenv`): `DotEnv::parse` (pairs and malformed lines with their numbers, environment untouched), `read`, `load(path, overwrite = false)`, `loadDefault()` (`./.env`, a missing file is no error) and `apply`; quotes, escapes, comments and `export` as dotenv tools read them (`tests/run/dotenv.fo`).
@@ -882,7 +890,7 @@ foolc --build main.fl --allow-build-steps=zlib -j 2 -o prog   # also allow packa
 FOOL_TIME=1 foolc --build main.fl -o prog   # print to stderr how long each phase took, summed over modules: load + parse, macros + order, symbols + imports, type check, borrow check, lower + emit IR, clang compile, clang link
 foolc --dump-reflection file.fl         # $serialize metadata: fields and why a field is not serializable
 foolc --cache                           # reuse parsed files from .fool_cache/bmi (see "The .flbmi cache")
-foolc --target windows-x86_64 --project # check a different target (default: linux-x86_64; --build targets the host)
+foolc --target windows-x86_64 --project # check a different target (default: the host, for checks and builds; a lone platform file such as fs@posix.fl: a target it belongs to)
 foolc examples/01_basics.fl             # parse + local checks for single files
 ```
 

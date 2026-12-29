@@ -1,0 +1,246 @@
+#import @std:core;
+
+fn find<C, T>(c: &C, x: &const T) -> usize? requires Contiguous<C, T> {
+    const s = c.asSpan();
+    for (var i: usize = 0; i < s.length; i++) {
+        if (same(s.ptr + i, x)) { return i; }
+    }
+    return null;
+}
+
+fn findIf<C, T>(c: &C, p: fn(&const T) -> bool) -> usize? requires Contiguous<C, T> {
+    const s = c.asSpan();
+    for (var i: usize = 0; i < s.length; i++) {
+        if (p(s.ptr + i)) { return i; }
+    }
+    return null;
+}
+
+fn findLast<C, T>(c: &C, x: &const T) -> usize? requires Contiguous<C, T> {
+    const s = c.asSpan();
+    var i = s.length;
+    while (i > 0) {
+        i = i - 1;
+        if (same(s.ptr + i, x)) { return i; }
+    }
+    return null;
+}
+
+fn findLastIf<C, T>(c: &C, p: fn(&const T) -> bool) -> usize? requires Contiguous<C, T> {
+    const s = c.asSpan();
+    var i = s.length;
+    while (i > 0) {
+        i = i - 1;
+        if (p(s.ptr + i)) { return i; }
+    }
+    return null;
+}
+
+fn contains<C, T>(c: &C, x: &const T) -> bool requires Contiguous<C, T> {
+    return find(c, x) != null;
+}
+
+fn count<C, T>(c: &C, x: &const T) -> usize requires Contiguous<C, T> {
+    const s = c.asSpan();
+    var n: usize = 0;
+    for (var i: usize = 0; i < s.length; i++) {
+        if (same(s.ptr + i, x)) { n++; }
+    }
+    return n;
+}
+
+fn countIf<C, T>(c: &C, p: fn(&const T) -> bool) -> usize requires Contiguous<C, T> {
+    const s = c.asSpan();
+    var n: usize = 0;
+    for (var i: usize = 0; i < s.length; i++) {
+        if (p(s.ptr + i)) { n++; }
+    }
+    return n;
+}
+
+fn all<C, T>(c: &C, p: fn(&const T) -> bool) -> bool requires Contiguous<C, T> {
+    const s = c.asSpan();
+    for (var i: usize = 0; i < s.length; i++) {
+        if (!p(s.ptr + i)) { return false; }
+    }
+    return true;
+}
+
+fn any<C, T>(c: &C, p: fn(&const T) -> bool) -> bool requires Contiguous<C, T> {
+    return findIf(c, p) != null;
+}
+
+fn none<C, T>(c: &C, p: fn(&const T) -> bool) -> bool requires Contiguous<C, T> {
+    return findIf(c, p) == null;
+}
+
+/* `a` from `at` holds the elements of `b` */
+fn matchesAt<T>(a: Span<T>, at: usize, b: Span<T>) -> bool {
+    for (var i: usize = 0; i < b.length; i++) {
+        if (!same(a.ptr + (at + i), b.ptr + i)) { return false; }
+    }
+    return true;
+}
+
+fn startsWith<C, D, T>(c: &C, prefix: &D) -> bool requires Contiguous<C, T> && Contiguous<D, T> {
+    const s = c.asSpan();
+    const p = prefix.asSpan();
+    return p.length <= s.length && matchesAt(s, 0, p);
+}
+
+fn endsWith<C, D, T>(c: &C, suffix: &D) -> bool requires Contiguous<C, T> && Contiguous<D, T> {
+    const s = c.asSpan();
+    const p = suffix.asSpan();
+    return p.length <= s.length && matchesAt(s, s.length - p.length, p);
+}
+
+fn search<C, D, T>(c: &C, part: &D) -> usize? requires Contiguous<C, T> && Contiguous<D, T> {
+    const s = c.asSpan();
+    const p = part.asSpan();
+    if (p.length > s.length) { return null; }
+    for (var at: usize = 0; at + p.length <= s.length; at++) {
+        if (matchesAt(s, at, p)) { return at; }
+    }
+    return null;
+}
+
+fn searchLast<C, D, T>(c: &C, part: &D) -> usize? requires Contiguous<C, T> && Contiguous<D, T> {
+    const s = c.asSpan();
+    const p = part.asSpan();
+    if (p.length > s.length) { return null; }
+    var at = s.length - p.length + 1;
+    while (at > 0) {
+        at = at - 1;
+        if (matchesAt(s, at, p)) { return at; }
+    }
+    return null;
+}
+
+fn equal<C, D, T>(a: &C, b: &D) -> bool requires Contiguous<C, T> && Contiguous<D, T> {
+    const x = a.asSpan();
+    const y = b.asSpan();
+    return x.length == y.length && matchesAt(x, 0, y);
+}
+
+fn mismatch<C, D, T>(a: &C, b: &D) -> usize? requires Contiguous<C, T> && Contiguous<D, T> {
+    const x = a.asSpan();
+    const y = b.asSpan();
+    const shorter = x.length < y.length ? x.length : y.length;
+    for (var i: usize = 0; i < shorter; i++) {
+        if (!same(x.ptr + i, y.ptr + i)) { return i; }
+    }
+    return x.length == y.length ? null : shorter;
+}
+
+fn lexCompare<C, D, T: Ordered>(a: &C, b: &D) -> i32 requires Contiguous<C, T> && Contiguous<D, T> {
+    const x = a.asSpan();
+    const y = b.asSpan();
+    const shorter = x.length < y.length ? x.length : y.length;
+    for (var i: usize = 0; i < shorter; i++) {
+        const order = compare(x.ptr + i, y.ptr + i);
+        if (order != 0) { return order; }
+    }
+    return x.length < y.length ? -1 : (x.length > y.length ? 1 : 0);
+}
+
+fn minIndex<C, T: Ordered>(c: &C) -> usize? requires Contiguous<C, T> {
+    const s = c.asSpan();
+    if (s.length == 0) { return null; }
+    var best: usize = 0;
+    for (var i: usize = 1; i < s.length; i++) {
+        if (less(s.ptr + i, s.ptr + best)) { best = i; }
+    }
+    return best;
+}
+
+fn maxIndex<C, T: Ordered>(c: &C) -> usize? requires Contiguous<C, T> {
+    const s = c.asSpan();
+    if (s.length == 0) { return null; }
+    var best: usize = 0;
+    for (var i: usize = 1; i < s.length; i++) {
+        if (less(s.ptr + best, s.ptr + i)) { best = i; }
+    }
+    return best;
+}
+
+fn minMaxIndex<C, T: Ordered>(c: &C) -> (usize, usize)? requires Contiguous<C, T> {
+    const s = c.asSpan();
+    if (s.length == 0) { return null; }
+    var low: usize = 0;
+    var high: usize = 0;
+    for (var i: usize = 1; i < s.length; i++) {
+        if (less(s.ptr + i, s.ptr + low)) { low = i; }
+        if (!less(s.ptr + i, s.ptr + high)) { high = i; }
+    }
+    return (low, high);
+}
+
+fn minIndexBy<C, T>(c: &C, less: fn(&const T, &const T) -> bool) -> usize? requires Contiguous<C, T> {
+    const s = c.asSpan();
+    if (s.length == 0) { return null; }
+    var best: usize = 0;
+    for (var i: usize = 1; i < s.length; i++) {
+        if (less(s.ptr + i, s.ptr + best)) { best = i; }
+    }
+    return best;
+}
+
+fn maxIndexBy<C, T>(c: &C, less: fn(&const T, &const T) -> bool) -> usize? requires Contiguous<C, T> {
+    const s = c.asSpan();
+    if (s.length == 0) { return null; }
+    var best: usize = 0;
+    for (var i: usize = 1; i < s.length; i++) {
+        if (less(s.ptr + best, s.ptr + i)) { best = i; }
+    }
+    return best;
+}
+
+fn isSorted<C, T: Ordered>(c: &C) -> bool requires Contiguous<C, T> {
+    return isSortedUntil(c) == c.asSpan().length;
+}
+
+fn isSortedBy<C, T>(c: &C, less: fn(&const T, &const T) -> bool) -> bool requires Contiguous<C, T> {
+    const s = c.asSpan();
+    for (var i: usize = 1; i < s.length; i++) {
+        if (less(s.ptr + i, s.ptr + (i - 1))) { return false; }
+    }
+    return true;
+}
+
+fn isSortedUntil<C, T: Ordered>(c: &C) -> usize requires Contiguous<C, T> {
+    const s = c.asSpan();
+    for (var i: usize = 1; i < s.length; i++) {
+        if (less(s.ptr + i, s.ptr + (i - 1))) { return i; }
+    }
+    return s.length;
+}
+
+fn lowerBound<C, T: Ordered>(c: &C, x: &const T) -> usize requires Contiguous<C, T> {
+    return c.asSpan().lowerBound(x);
+}
+
+fn upperBound<C, T: Ordered>(c: &C, x: &const T) -> usize requires Contiguous<C, T> {
+    return c.asSpan().upperBound(x);
+}
+
+fn equalRange<C, T: Ordered>(c: &C, x: &const T) -> (usize, usize) requires Contiguous<C, T> {
+    const s = c.asSpan();
+    return (s.lowerBound(x), s.upperBound(x));
+}
+
+fn binarySearch<C, T: Ordered>(c: &C, x: &const T) -> usize? requires Contiguous<C, T> {
+    return c.asSpan().binarySearch(x);
+}
+
+fn includes<C, D, T: Ordered>(a: &C, b: &D) -> bool requires Contiguous<C, T> && Contiguous<D, T> {
+    const x = a.asSpan();
+    const y = b.asSpan();
+    var i: usize = 0;
+    var j: usize = 0;
+    while (j < y.length) {
+        if (i == x.length || less(y.ptr + j, x.ptr + i)) { return false; }
+        if (!less(x.ptr + i, y.ptr + j)) { j++; }
+        i++;
+    }
+    return true;
+}

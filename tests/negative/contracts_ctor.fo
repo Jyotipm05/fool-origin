@@ -1,0 +1,13 @@
+/* `@post` is not available on a constructor yet (it has no `result`). */
+
+class C {
+    x: i32;
+    pub ctor make(this &out self) @post(self.x > 0) {   // expect-error: '@post' is not available on a constructor yet
+        self.x = 1;
+    }
+}
+
+fn main() -> i32 {
+    const c = C::make();
+    return c.x;
+}

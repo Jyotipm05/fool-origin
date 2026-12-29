@@ -62,16 +62,16 @@ bool Parser::check_identifier(std::string_view text) const {
     return current().m_kind == TokenKind::Identifier && current().m_raw_lexeme == text;
 }
 
-void Parser::error(const SourceSpan& span, std::string message) {
+void Parser::error(const SourceSpan& span, std::string_view code, std::string message) {
     if (m_too_deep) return;   // the parse was abandoned at the end of the file: what the open constructs say next is noise
     if (m_speculation_depth > 0) {
         m_speculation_failed = true;
         return;
     }
-    m_diag.error(span, std::move(message));
+    m_diag.error(span, code, std::move(message));
 }
 
-void Parser::error_here(std::string message) { error(current().m_span, std::move(message)); }
+void Parser::error_here(std::string_view code, std::string message) { error(current().m_span, code, std::move(message)); }
 
 SourceSpan Parser::span_from(SourceLocation start) const { return SourceSpan{start, previous_end()}; }
 
@@ -90,7 +90,7 @@ bool Parser::end_speculation() {
 void Parser::too_deep() {
     if (!m_too_deep) {
         // Reported even while speculating: the real parse would reach the same place, and by then the file is abandoned.
-        m_diag.error(current().m_span, "the code here is nested more than " + std::to_string(MAX_NESTING) +
+        m_diag.error(current().m_span, "P0012", "the code here is nested more than " + std::to_string(MAX_NESTING) +
                                            " levels deep (brackets, blocks, or a chain like 'a + b + ...' or 'x.f().g()...'): split it into smaller pieces");
         m_too_deep = true;
     }
@@ -106,7 +106,7 @@ bool Parser::fits_nesting(int extra) {
 
 Token Parser::consume(TokenKind k, std::string_view err_msg) {
     if (check(k)) return advance();
-    error_here(std::string(err_msg) + ", found '" + std::string(current().m_raw_lexeme.empty()
+    error_here("P0013", std::string(err_msg) + ", found '" + std::string(current().m_raw_lexeme.empty()
               ? token_kind_to_str(current().m_kind) : current().m_raw_lexeme) + "'");
     return Token{TokenKind::Invalid, INVALID_SYMBOL_ID, std::string_view{}, current().m_span};
 }
@@ -129,7 +129,9 @@ int Parser::get_precedence(TokenKind k) {
         case TokenKind::CaretEqual:
         case TokenKind::LessLessEqual:
         case TokenKind::GreaterGreaterEqual: return 1;
-        case TokenKind::DotDot:        return 2;  // range
+        case TokenKind::DotDot:
+        case TokenKind::DotDotEqual:   return 2;  // range
+        case TokenKind::Question:      return 2;  // `c ? a : b` (handled specially: two sides)
         case TokenKind::PipePipe:      return 3;
         case TokenKind::AmpAmp:        return 4;
         case TokenKind::EqualEqual:
@@ -187,7 +189,36 @@ ExprNode* Parser::parse_expression(int min_precedence) {
         advance();
         while (extra_tokens-- > 0) advance();
 
+        if (op == TokenKind::Question) {
+            // `c ? a : b`: the sides are parsed above assignments; a `?:` as a side needs parentheses, so a chain is never misread
+            const auto ungrouped_choice = [](const ExprNode* side) {
+                const auto* pick = fast_cast<const IntrinsicCallExpr*>(side);
+                return pick != nullptr && !pick->m_grouped && pick->m_type == nullptr && StringInterner::get().resolve(pick->m_name) == "?:";
+            };
+            ExprNode* yes = parse_expression(prec - 1);
+            if (yes == nullptr) return lhs;
+            consume(TokenKind::Colon, "Expected ':' after the first value of 'condition ? value : other'");
+            ExprNode* no = parse_expression(prec - 1);
+            if (no == nullptr) return lhs;
+            for (const ExprNode* side : {yes, no}) {
+                if (ungrouped_choice(side)) {
+                    error(side->m_span, "P0024", "a '?:' inside another '?:' needs parentheses, so it reads one way: 'a ? b : (c ? d : e)', or write a 'match' or an 'if' chain");
+                }
+            }
+            auto* pick = m_arena.create<IntrinsicCallExpr>();
+            pick->m_name = StringInterner::get().intern("?:");
+            pick->m_args = {lhs, yes, no};
+            pick->m_span = span_from(start);
+            lhs = pick;
+            ++chain;
+            continue;
+        }
+
         if (op == TokenKind::KwAs) {
+            // `x as? u8` is a `u8?` (null when the value does not convert exactly), `x as! u8` stops the program then
+            CastKind kind = CastKind::Unchecked;
+            if (match(TokenKind::Question)) kind = CastKind::Try;
+            else if (match(TokenKind::Bang)) kind = CastKind::Must;
             // `p as *Atomic<u32>`: generic arguments only when a '>' closes them right before what cannot go on a comparison
             // chain (`)`, `,`, `;`, `]`, `}`, a block's `{`, `==`, `!=`); otherwise `x as i32 < y` keeps its comparison
             TypeNode* target = nullptr;
@@ -203,16 +234,33 @@ ExprNode* Parser::parse_expression(int min_precedence) {
                 else m_cursor = save;
             }
             if (target == nullptr) target = parse_type(/*allow_generic_args=*/false);
-            auto* cast = m_arena.create<CastExpr>(lhs, target);
+            auto* cast = m_arena.create<CastExpr>(lhs, target, kind);
             cast->m_span = span_from(start);
             lhs = cast;
             ++chain;
             continue;
         }
 
-        if (op == TokenKind::DotDot) {
-            error(span_from(start), "a range is not a value: write it in a 'for' loop, 'for (i in a..b)' or 'for (i in a..=b)', or in a 'match' pattern");
-            match(TokenKind::Equal);
+        if (op == TokenKind::DotDot || op == TokenKind::DotDotEqual) {
+            // `a..b` is `range(a, b)` and `a..=b` is `rangeInclusive(a, b)`, the views of @std:range (a `for (i in a..b)` loop
+            // and a `match` pattern read the two ends themselves and never get here)
+            ExprNode* high = parse_expression(prec);
+            if (high == nullptr) return lhs;
+            auto* name = m_arena.create<IdentifierExpr>(StringInterner::get().intern(op == TokenKind::DotDot ? "range" : "rangeInclusive"));
+            name->m_span = span_from(start);
+            auto* call = m_arena.create<CallExpr>();
+            call->m_callee = name;
+            call->m_range_literal = true;
+            CallArg low_arg(INVALID_SYMBOL_ID, lhs);
+            low_arg.m_span = lhs->m_span;
+            CallArg high_arg(INVALID_SYMBOL_ID, high);
+            high_arg.m_span = high->m_span;
+            call->m_args.push_back(low_arg);
+            call->m_args.push_back(high_arg);
+            call->m_span = span_from(start);
+            lhs = call;
+            ++chain;
+            continue;
         }
         bool right_assoc = is_assignment_token(op);
         ExprNode* rhs = parse_expression(right_assoc ? prec - 1 : prec);
@@ -273,15 +321,17 @@ ExprNode* Parser::parse_unary() {
 void Parser::parse_call_arguments(CallExpr* call) {
     bool saved_no_struct = m_no_struct_literal;
     bool saved_angle = m_in_angle_list;
+    const bool saved_guard = m_in_match_guard;   // `n if v.any((x) => x > n) => ...`: an argument may be a lambda
     m_no_struct_literal = false;
     m_in_angle_list = false;
+    m_in_match_guard = false;
     std::vector<CaptureName> captures;
     bool has_capture = false;
     while (!check(TokenKind::CloseParen) && !is_at_end()) {
         // `capture=[a, b]` is not an argument: it lists what the block that follows the call may use.
         if (check_identifier("capture") && (peek().m_kind == TokenKind::Equal || peek().m_kind == TokenKind::Colon) &&
             peek(2).m_kind == TokenKind::OpenBracket) {
-            if (has_capture) error_here("a call can have only one 'capture=[...]' list");
+            if (has_capture) error_here("P0014", "a call can have only one 'capture=[...]' list");
             advance();
             advance();
             has_capture = true;
@@ -306,8 +356,8 @@ void Parser::parse_call_arguments(CallExpr* call) {
             advance();
             auto* spread = m_arena.create<SpreadExpr>(arg.m_expr);
             spread->m_span = span_from(spread_start);
-            if (arg.m_label != INVALID_SYMBOL_ID) error(spread->m_span, "the values of a pack take no label: write '" + std::string(StringInterner::get().resolve(arg.m_label)) + "' only on a single value");
-            if (check(TokenKind::Comma) && peek().m_kind != TokenKind::CloseParen) error(spread->m_span, "a pack passed on ('args...') is always the last argument");
+            if (arg.m_label != INVALID_SYMBOL_ID) error(spread->m_span, "P0014", "the values of a pack take no label: write '" + std::string(StringInterner::get().resolve(arg.m_label)) + "' only on a single value");
+            if (check(TokenKind::Comma) && peek().m_kind != TokenKind::CloseParen) error(spread->m_span, "P0014", "a pack passed on ('args...') is always the last argument");
             arg.m_expr = spread;
         }
         arg.m_span.m_end = previous_end();
@@ -316,6 +366,7 @@ void Parser::parse_call_arguments(CallExpr* call) {
     }
     m_no_struct_literal = saved_no_struct;
     m_in_angle_list = saved_angle;
+    m_in_match_guard = saved_guard;
     m_pending_captures = std::move(captures);
     m_pending_has_capture = has_capture;
 }
@@ -325,9 +376,24 @@ bool Parser::looks_like_lambda(size_t paren_offset) const {
     const Token& first = peek(paren_offset + 1);
     if (first.m_kind == TokenKind::CloseParen) {
         const TokenKind after = peek(paren_offset + 2).m_kind;
-        return after == TokenKind::Arrow || after == TokenKind::OpenBrace;
+        return after == TokenKind::Arrow || after == TokenKind::OpenBrace || (after == TokenKind::FatArrow && !m_in_match_guard);
     }
-    return first.m_kind == TokenKind::Identifier && peek(paren_offset + 2).m_kind == TokenKind::Colon;
+    if (first.m_kind == TokenKind::Identifier && peek(paren_offset + 2).m_kind == TokenKind::Colon) return true;
+    // `(x) => ...`, `(a, *b) -> R { ... }`, `(x) capture=[n] => ...`: names, each may be `*name`, then what only a lambda has after
+    // the `)` (`(a, b)` alone is a tuple, `(*p)` a dereference); a typed parameter after untyped ones settles it too
+    for (size_t at = paren_offset + 1;; ++at) {
+        if (peek(at).m_kind == TokenKind::Star) ++at;
+        if (peek(at).m_kind != TokenKind::Identifier) return false;
+        const TokenKind next = peek(++at).m_kind;
+        if (next == TokenKind::Colon) return true;
+        if (next == TokenKind::CloseParen) {
+            const Token& after = peek(at + 1);
+            if (after.m_kind == TokenKind::FatArrow) return !m_in_match_guard;
+            return after.m_kind == TokenKind::Arrow ||
+                   (after.m_kind == TokenKind::Identifier && after.m_raw_lexeme == "capture" && peek(at + 2).m_kind == TokenKind::Equal);
+        }
+        if (next != TokenKind::Comma) return false;
+    }
 }
 
 void Parser::parse_capture_list(std::vector<CaptureName>& out) {
@@ -350,7 +416,64 @@ FunctionDeclNode* Parser::make_lambda_function(SourceLocation start) {
     return fn;
 }
 
-/// `(x: i32, y: i32 = 0) -> i32 capture=[data] { body }`; the cursor is on '('.
+TypeNode* Parser::inferred_type(std::string_view what, SourceSpan span) {
+    auto* type = m_arena.create<TypeNode>(TypeNodeKind::Path);
+    type->m_path.push_back(StringInterner::get().intern("<infer " + std::string(what) + ">"));
+    type->m_span = span;
+    return type;
+}
+
+void Parser::parse_lambda_parameters(FunctionDeclNode* fn, std::vector<StmtNode*>& reads) {
+    if (check(TokenKind::KwThis)) {   // reported by parse_lambda
+        parse_parameters(fn);
+        return;
+    }
+    while (!check(TokenKind::CloseParen) && !is_at_end()) {
+        ParameterDecl param;
+        param.m_span.m_start = current().m_span.m_start;
+        param.m_is_const = match(TokenKind::KwConst);
+        const bool read = match(TokenKind::Star);
+        Token name = consume(TokenKind::Identifier, "Expected parameter name");
+        if (name.m_kind == TokenKind::Invalid) break;
+        param.m_name = name.m_symbol_id;
+        if (match(TokenKind::Colon)) {
+            param.m_type = parse_type();
+            if (param.m_type == nullptr) break;
+            param.m_pack = match(TokenKind::DotDotDot);
+            if (match(TokenKind::Equal)) {
+                param.m_default_value = parse_expression();
+                if (param.m_default_value == nullptr) break;
+            }
+        } else {
+            param.m_type = inferred_type(std::to_string(fn->m_params.size()), name.m_span);
+            if (check(TokenKind::Equal)) {
+                error_here("P0015", "a parameter with a default value writes its type: '(" + std::string(name.m_raw_lexeme) + ": T = value)'");
+                advance();
+                if (parse_expression() == nullptr) break;
+            }
+        }
+        if (read) {
+            // `(*x) => x + 1`: the parameter is the reference, hidden as `*x`; `x` is the value read through it, a copy
+            const SymbolID hidden = StringInterner::get().intern("*" + std::string(name.m_raw_lexeme));
+            auto* reference = m_arena.create<IdentifierExpr>(hidden);
+            reference->m_span = name.m_span;
+            auto* value = m_arena.create<UnaryExpr>(TokenKind::Star, reference);
+            value->m_span = name.m_span;
+            auto* copy = m_arena.create<VarDeclNode>(name.m_symbol_id, nullptr, value, BindingKind::Immutable);
+            copy->m_span = name.m_span;
+            auto* statement = m_arena.create<DeclStmt>(copy);
+            statement->m_span = name.m_span;
+            reads.push_back(statement);
+            param.m_name = hidden;
+        }
+        param.m_span.m_end = previous_end();
+        fn->m_params.push_back(param);
+        if (!match(TokenKind::Comma)) break;
+    }
+    check_pack_parameters(fn);
+}
+
+/// `(x: i32, y: i32 = 0) -> i32 capture=[data] { body }`, `(x) => x + 1`, `(*x) => x > 0`; the cursor is on '('.
 LambdaExpr* Parser::parse_lambda() {
     SourceLocation start = current().m_span.m_start;
     FunctionDeclNode* fn = make_lambda_function(start);
@@ -358,9 +481,10 @@ LambdaExpr* Parser::parse_lambda() {
     lambda->m_function = fn;
 
     consume(TokenKind::OpenParen, "Expected '(' to start the parameter list");
-    parse_parameters(fn);
+    std::vector<StmtNode*> reads;
+    parse_lambda_parameters(fn, reads);
     consume(TokenKind::CloseParen, "Expected ')' after parameter list");
-    if (fn->m_receiver.m_kind != ReceiverKind::None) error(fn->m_span, "a lambda has no 'this' receiver");
+    if (fn->m_receiver.m_kind != ReceiverKind::None) error(fn->m_span, "P0015", "a lambda has no 'this' receiver");
     if (match(TokenKind::Arrow)) fn->m_return_type = parse_type();
     if (check_identifier("capture") && peek().m_kind == TokenKind::Equal && peek(2).m_kind == TokenKind::OpenBracket) {
         advance();
@@ -368,8 +492,28 @@ LambdaExpr* Parser::parse_lambda() {
         lambda->m_has_capture_list = true;
         parse_capture_list(lambda->m_captures);
     }
-    if (BlockStmt* body = parse_block()) {
-        fn->m_body = std::move(body->m_statements);
+    // A parameter without a type, or `=>`, and no `-> R`: the result type is inferred too (from where the lambda goes, else from
+    // the value of `=> expr`); a lambda with typed parameters and a block keeps `void` for an unwritten result.
+    const bool untyped = std::ranges::any_of(fn->m_params, [](const ParameterDecl& param) { return is_inferred_type(param.m_type); });
+    const bool arrow = match(TokenKind::FatArrow);
+    if (fn->m_return_type == nullptr && (untyped || arrow)) fn->m_return_type = inferred_type("result", span_from(start));
+    if (arrow && !check(TokenKind::OpenBrace)) {
+        // `(x) => expr` is `(x) => { return expr; }`
+        const SourceLocation value_start = current().m_span.m_start;
+        ExprNode* value = parse_expression();
+        if (value == nullptr) return nullptr;
+        auto* ret = m_arena.create<ReturnStmt>(value);
+        ret->m_span = span_from(value_start);
+        if (auto* inner = fast_cast<LambdaExpr*>(value)) inner->m_is_returned = true;
+        fn->m_body = std::move(reads);
+        fn->m_body.push_back(ret);
+    } else if (BlockStmt* body = parse_block()) {
+        if (reads.empty()) {
+            fn->m_body = std::move(body->m_statements);
+        } else {
+            fn->m_body = std::move(reads);
+            fn->m_body.insert(fn->m_body.end(), body->m_statements.begin(), body->m_statements.end());
+        }
     } else {
         return nullptr;
     }
@@ -394,7 +538,7 @@ ExprNode* Parser::parse_postfix(ExprNode* base) {
         if (check(TokenKind::Dot)) {
             advance();
             if (check(TokenKind::KwDtor)) {   // `value.dtor()`: the one call that is never written
-                error_here("a destructor is not called: the value is dropped when it goes out of scope");
+                error_here("P0016", "a destructor is not called: the value is dropped when it goes out of scope");
                 advance();
                 if (match(TokenKind::OpenParen)) consume(TokenKind::CloseParen, "Expected ')'");
                 continue;
@@ -406,7 +550,7 @@ ExprNode* Parser::parse_postfix(ExprNode* base) {
                 const size_t dot = text.find('.');
                 for (const std::string& step : dot == std::string::npos ? std::vector<std::string>{text} : std::vector<std::string>{text.substr(0, dot), text.substr(dot + 1)}) {
                     if (step.empty() || step.find_first_not_of("0123456789") != std::string::npos || (step.size() > 1 && step[0] == '0')) {
-                        error(index.m_span, "a tuple element is named by its position: '.0', '.1', ...");
+                        error(index.m_span, "P0016", "a tuple element is named by its position: '.0', '.1', ...");
                         return base;
                     }
                     auto* mem = m_arena.create<MemberExpr>(base, StringInterner::get().intern(step));
@@ -418,6 +562,14 @@ ExprNode* Parser::parse_postfix(ExprNode* base) {
             Token member = consume(TokenKind::Identifier, "Expected member name after '.'");
             if (member.m_kind == TokenKind::Invalid) return base;
             auto* mem = m_arena.create<MemberExpr>(base, member.m_symbol_id);
+            // `r.collect<Vec<i32>>()`: a '<' opens type arguments only when the matching '>' is followed by the call's '('
+            if (check(TokenKind::Less)) {
+                const size_t save = m_cursor;
+                begin_speculation();
+                std::vector<GenericArg> args = parse_generic_args();
+                if (end_speculation() && check(TokenKind::OpenParen)) mem->m_generic_args = std::move(args);
+                else m_cursor = save;
+            }
             mem->m_span = span_from(start);
             base = mem;
         } else if (check(TokenKind::OpenParen)) {
@@ -451,7 +603,7 @@ ExprNode* Parser::parse_postfix(ExprNode* base) {
                     call->m_span = span_from(start);
                 }
             } else if (has_capture) {
-                error(call->m_span, "'capture=[...]' needs a block after the call: name(capture=[...]) { ... }");
+                error(call->m_span, "P0016", "'capture=[...]' needs a block after the call: name(capture=[...]) { ... }");
             }
             base = call;
         } else if (check(TokenKind::OpenBracket)) {
@@ -468,6 +620,14 @@ ExprNode* Parser::parse_postfix(ExprNode* base) {
             auto* idx = m_arena.create<IndexExpr>(base, index);
             idx->m_span = span_from(start);
             base = idx;
+        } else if (check(TokenKind::Bang)) {
+            // `opt!`: the value of an optional; the program stops when it is null
+            advance();
+            auto* must = m_arena.create<IntrinsicCallExpr>();
+            must->m_name = StringInterner::get().intern("!");
+            must->m_args.push_back(base);
+            must->m_span = span_from(start);
+            base = must;
         } else if (check(TokenKind::PlusPlus) || check(TokenKind::MinusMinus)) {
             // `x++` / `x--`: changes x, and its value is the one x had before
             auto* step = m_arena.create<UnaryExpr>(advance().m_kind, base);
@@ -502,7 +662,7 @@ ExprNode* Parser::parse_number() {
     }
     Wide128 value;
     if (!Wide128::parse(digits, static_cast<unsigned>(base), value)) {
-        error(tok.m_span, "integer literal '" + std::string(tok.m_raw_lexeme) + "' is out of range (the widest type, u128, holds up to 2^128 - 1)");
+        error(tok.m_span, "P0017", "integer literal '" + std::string(tok.m_raw_lexeme) + "' is out of range (the widest type, u128, holds up to 2^128 - 1)");
         value = {};
     }
     auto* lit = m_arena.create<IntegerLiteralExpr>(static_cast<int64_t>(value.m_low));
@@ -518,12 +678,12 @@ ExprNode* Parser::literal_suffix_call(ExprNode* literal, const Token& number) {
     const std::string name(StringInterner::get().resolve(suffix.m_symbol_id));
     const std::string_view digits = number.m_raw_lexeme;
     if (digits.size() > 1 && digits[0] == '0' && (digits[1] == 'x' || digits[1] == 'X' || digits[1] == 'b' || digits[1] == 'B')) {
-        error(SourceSpan{number.m_span.m_start, suffix.m_span.m_end}, "a literal suffix follows a decimal literal ('" + name + "' after '" + std::string(digits) + "')");
+        error(SourceSpan{number.m_span.m_start, suffix.m_span.m_end}, "P0018", "a literal suffix follows a decimal literal ('" + name + "' after '" + std::string(digits) + "')");
         return literal;
     }
     if (name == "i8" || name == "i16" || name == "i32" || name == "i64" || name == "i128" || name == "isize" || name == "u8" || name == "u16" ||
         name == "u32" || name == "u64" || name == "u128" || name == "usize" || name == "f32" || name == "f64" || name == "f128") {
-        error(SourceSpan{number.m_span.m_start, suffix.m_span.m_end}, "number literals take no type suffix: write '" + std::string(digits) + " as " + name + "', or give the variable a type");
+        error(SourceSpan{number.m_span.m_start, suffix.m_span.m_end}, "P0018", "number literals take no type suffix: write '" + std::string(digits) + " as " + name + "', or give the variable a type");
         return literal;
     }
     const bool is_float = number.m_kind == TokenKind::FloatLiteral;
@@ -553,7 +713,7 @@ ExprNode* Parser::parse_intrinsic_call() {
     Token name = consume(TokenKind::Identifier, "Expected intrinsic name after '@'");
     if (name.m_kind == TokenKind::Invalid) return nullptr;
     if (!reflection && is_reflection_intrinsic(StringInterner::get().resolve(name.m_symbol_id))) {
-        error(name.m_span, "reflection is written with '&': use '&" +
+        error(name.m_span, "P0019", "reflection is written with '&': use '&" +
               std::string(StringInterner::get().resolve(name.m_symbol_id)) + "(...)'");
     }
 
@@ -571,7 +731,7 @@ ExprNode* Parser::parse_intrinsic_call() {
     if (!reflection && intrinsic_name == "slice") {
         // `@slice<Base>(derived)`: the base part of a derived value
         if (!check(TokenKind::Less)) {
-            error_here("Expected '<' and a base class after '@slice', e.g. @slice<Animal>(dog)");
+            error_here("P0019", "Expected '<' and a base class after '@slice', e.g. @slice<Animal>(dog)");
             return nullptr;
         }
         advance();   // '<'
@@ -594,7 +754,7 @@ ExprNode* Parser::parse_intrinsic_call() {
         // `@size_of<T>()` and `@align_of<T>()`: the type is written like the target of a cast.
         const std::string spelling = "@" + std::string(intrinsic_name);
         if (!check(TokenKind::Less)) {
-            error_here("Expected '<' and a type after '" + spelling + "', e.g. " + spelling + "<T>()");
+            error_here("P0019", "Expected '<' and a type after '" + spelling + "', e.g. " + spelling + "<T>()");
             // Recover by skipping the parenthesized part so that no follow-up errors cascade.
             if (match(TokenKind::OpenParen)) {
                 while (!check(TokenKind::CloseParen) && !is_at_end() && parse_expression() != nullptr) {
@@ -614,7 +774,7 @@ ExprNode* Parser::parse_intrinsic_call() {
         consume(TokenKind::Greater, "Expected '>' after the type of '" + spelling + "'");
         consume(TokenKind::OpenParen, "Expected '(' after '" + spelling + "<...>'");
         if (!check(TokenKind::CloseParen)) {
-            error_here("'" + spelling + "' takes no arguments");
+            error_here("P0019", "'" + spelling + "' takes no arguments");
             while (!check(TokenKind::CloseParen) && !is_at_end() && parse_expression() != nullptr) {
                 if (!match(TokenKind::Comma)) break;
             }
@@ -623,6 +783,7 @@ ExprNode* Parser::parse_intrinsic_call() {
         call->m_span = span_from(start);
         return call;
     }
+    if (!reflection && intrinsic_name == "list") return parse_list_literal(start);
     consume(TokenKind::OpenParen, "Expected '(' after intrinsic name");
     bool saved_no_struct = m_no_struct_literal;
     bool saved_angle = m_in_angle_list;
@@ -642,10 +803,72 @@ ExprNode* Parser::parse_intrinsic_call() {
 }
 
 /// Parses the rest of a named cast after `@name`: `<Type>(expr)`.
+/// `@list(3, 1, 4)`: an array of the values, `[T; N]`, N their count and T the type of the first value that is not a bare literal
+/// (`@list(1, x)` with `x: i64` is a `[i64; 2]`), or of the first value when all are literals (`[i32; 3]` here). It is the braces
+/// `{ 3, 1, 4 }` with the type `[@type_of(v); 3]` written before them; the value the type is read from is parsed a second time,
+/// so the type has a node of its own (it is never evaluated).
+ExprNode* Parser::parse_list_literal(SourceLocation start) {
+    consume(TokenKind::OpenParen, "Expected '(' after '@list'");
+    const bool saved_no_struct = m_no_struct_literal;
+    const bool saved_angle = m_in_angle_list;
+    m_no_struct_literal = false;
+    m_in_angle_list = false;
+    std::vector<ExprNode*> values;
+    size_t type_from_cursor = 0;   // where the value the type is read from starts
+    bool found = false;
+    const auto bare_literal = [](const ExprNode* value) {
+        if (const auto* negated = fast_cast<const UnaryExpr*>(value); negated != nullptr && negated->m_op == TokenKind::Minus) value = negated->m_operand;
+        return fast_cast<const IntegerLiteralExpr*>(value) != nullptr || fast_cast<const FloatLiteralExpr*>(value) != nullptr;
+    };
+    while (!check(TokenKind::CloseParen) && !is_at_end()) {
+        const size_t at = m_cursor;
+        ExprNode* value = parse_expression();
+        if (value == nullptr) break;
+        if (!found && !bare_literal(value)) {
+            found = true;
+            type_from_cursor = at;
+        }
+        values.push_back(value);
+        if (!match(TokenKind::Comma)) break;
+    }
+    m_no_struct_literal = saved_no_struct;
+    m_in_angle_list = saved_angle;
+    consume(TokenKind::CloseParen, "Expected ')' after the values of '@list'");
+    if (values.empty()) {
+        error(span_from(start), "P0020", "'@list' needs at least one value: its type comes from them ('@list(1, 2, 3)'); an empty array has no length 0");
+        auto* placeholder = m_arena.create<IntegerLiteralExpr>(int64_t{0});   // the error is reported: the declaration stays whole
+        placeholder->m_span = span_from(start);
+        return placeholder;
+    }
+    // the element type: `@type_of(<the value again>)`; when every value is a literal, the first one (a literal has no effects)
+    ExprNode* again = nullptr;
+    if (found) {
+        const size_t after = m_cursor;
+        m_cursor = type_from_cursor;
+        again = parse_expression();
+        m_cursor = after;
+    }
+    auto* element = m_arena.create<TypeNode>(TypeNodeKind::TypeOf);
+    element->m_span = span_from(start);
+    element->m_expr = again != nullptr ? again : values.front();
+    auto* length = m_arena.create<IntegerLiteralExpr>(static_cast<int64_t>(values.size()));
+    length->m_span = span_from(start);
+    auto* array = m_arena.create<TypeNode>(TypeNodeKind::Array);
+    array->m_span = span_from(start);
+    array->m_inner = element;
+    array->m_expr = length;
+    array->m_array_length = values.size();
+    auto* literal = m_arena.create<StructLiteralExpr>();
+    literal->m_type = array;
+    literal->m_values = std::move(values);
+    literal->m_span = span_from(start);
+    return literal;
+}
+
 ExprNode* Parser::parse_named_cast(SourceLocation start, std::string_view name, CastKind kind) {
     const std::string spelling = "@" + std::string(name);
     if (!check(TokenKind::Less)) {
-        error_here("Expected '<' and a target type after '" + spelling + "', e.g. " + spelling + "<T>(value)");
+        error_here("P0021", "Expected '<' and a target type after '" + spelling + "', e.g. " + spelling + "<T>(value)");
         // Recover by parsing the parenthesized operand so that no follow-up errors cascade.
         if (!match(TokenKind::OpenParen)) return nullptr;
         ExprNode* operand = parse_expression();
@@ -669,7 +892,7 @@ ExprNode* Parser::parse_named_cast(SourceLocation start, std::string_view name, 
     m_in_angle_list = saved_angle;
     if (operand == nullptr) return nullptr;
     if (check(TokenKind::Comma)) {
-        error_here("'" + spelling + "' takes exactly one operand");
+        error_here("P0021", "'" + spelling + "' takes exactly one operand");
         while (match(TokenKind::Comma)) {
             if (parse_expression() == nullptr) break;
         }
@@ -716,7 +939,7 @@ ExprNode* Parser::parse_path_expression() {
 
     if (!m_no_struct_literal && check(TokenKind::OpenBrace)) {
         if (!generic_args.empty() && generic_at + 1 != segments.size()) {
-            error_here("the type arguments of a struct literal follow the type's name: '" + std::string(StringInterner::get().resolve(segments.back())) + "<...> { ... }'");
+            error_here("P0022", "the type arguments of a struct literal follow the type's name: '" + std::string(StringInterner::get().resolve(segments.back())) + "<...> { ... }'");
         }
         segments.front() = unaliased(segments.front(), span_from(start));
 
@@ -778,7 +1001,7 @@ StructLiteralExpr* Parser::parse_braces(SourceLocation start, std::vector<Symbol
     bool told_old = false;   // the old `{ a: 1 }` form: said once per pair of braces
     const auto old_field = [&] { return check(TokenKind::Identifier) && peek().m_kind == TokenKind::Colon; };
     const auto tell_old = [&] {
-        if (!told_old) error_here("a field is named '." + std::string(current().m_raw_lexeme) + " = value' in braces");
+        if (!told_old) error_here("P0023", "a field is named '." + std::string(current().m_raw_lexeme) + " = value' in braces");
         told_old = true;
     };
     if (!names_fields) {
@@ -789,7 +1012,7 @@ StructLiteralExpr* Parser::parse_braces(SourceLocation start, std::vector<Symbol
                 advance();
                 advance();
             } else if (check(TokenKind::Dot) && peek().m_kind == TokenKind::Identifier) {
-                error_here("'{ }' holds either values (in order) or '.field = value' pairs, not both");
+                error_here("P0023", "'{ }' holds either values (in order) or '.field = value' pairs, not both");
                 advance();
                 advance();
                 (void)match(TokenKind::Equal);
@@ -818,7 +1041,7 @@ StructLiteralExpr* Parser::parse_braces(SourceLocation start, std::vector<Symbol
             continue;
         }
         if (!check(TokenKind::Dot) || peek().m_kind != TokenKind::Identifier) {
-            error_here("'{ }' holds either values (in order) or '.field = value' pairs, not both");
+            error_here("P0023", "'{ }' holds either values (in order) or '.field = value' pairs, not both");
             while (!is_at_end() && !check(TokenKind::CloseBrace) && !check(TokenKind::Semicolon)) advance();
             break;
         }
@@ -911,7 +1134,7 @@ ExprNode* Parser::parse_primary() {
             m_no_struct_literal = false;
             m_in_angle_list = false;
             if (check(TokenKind::CloseParen)) {
-                error_here("the empty tuple '()' is not supported yet");
+                error_here("P0024", "the empty tuple '()' is not supported yet");
                 advance();
                 m_no_struct_literal = saved_no_struct;
                 m_in_angle_list = saved_angle;
@@ -935,10 +1158,11 @@ ExprNode* Parser::parse_primary() {
             m_no_struct_literal = saved_no_struct;
             m_in_angle_list = saved_angle;
             consume(TokenKind::CloseParen, "Expected ')' to close parenthesized expression");
+            if (auto* pick = fast_cast<IntrinsicCallExpr*>(inner)) pick->m_grouped = true;
             return inner;
         }
         default:
-            error_here("Expected expression, found '" + std::string(current().m_raw_lexeme.empty()
+            error_here("P0024", "Expected expression, found '" + std::string(current().m_raw_lexeme.empty()
                        ? token_kind_to_str(current().m_kind) : current().m_raw_lexeme) + "'");
             return nullptr;
     }
@@ -992,7 +1216,7 @@ TypeNode* Parser::parse_type(bool allow_generic_args) {
     while (type != nullptr && check(TokenKind::Question)) {
         advance();
         if (type->m_kind == TypeNodeKind::Optional) {
-            error_here("an optional type cannot be made optional again");
+            error_here("P0025", "an optional type cannot be made optional again");
             continue;
         }
         auto* optional = m_arena.create<TypeNode>(TypeNodeKind::Optional);
@@ -1044,7 +1268,7 @@ TypeNode* Parser::parse_type_without_optional(bool allow_generic_args) {
     if (check(TokenKind::KwConst) && (peek().m_kind == TokenKind::Star || peek().m_kind == TokenKind::Ampersand)) {
         // `const* T` / `const& T` was the old spelling: `const` now follows the `*` or `&` it makes read-only.
         const bool pointer = peek().m_kind == TokenKind::Star;
-        error_here(std::string("'const") + (pointer ? "*" : "&") + "' is not a type: write '" + (pointer ? "*" : "&") + "const T' (the pointee is read-only)");
+        error_here("P0026", std::string("'const") + (pointer ? "*" : "&") + "' is not a type: write '" + (pointer ? "*" : "&") + "const T' (the pointee is read-only)");
         advance();
         advance();
         parse_type_without_optional(allow_generic_args);
@@ -1058,7 +1282,7 @@ TypeNode* Parser::parse_type_without_optional(bool allow_generic_args) {
             current().m_symbol_id == StringInterner::get().intern("auto") &&
             (peek().m_kind == TokenKind::Identifier || peek().m_kind == TokenKind::Star || peek().m_kind == TokenKind::Ampersand)) {
             if (!m_allow_auto) {
-                error_here("'&auto' is only for the result of a method with a 'this &auto self' receiver (it is '&const' for a const object, '&' for a mutable one)");
+                error_here("P0026", "'&auto' is only for the result of a method with a 'this &auto self' receiver (it is '&const' for a const object, '&' for a mutable one)");
             }
             advance();
             m_allow_auto = false;   // only the outermost reference of the result
@@ -1086,12 +1310,12 @@ TypeNode* Parser::parse_type_without_optional(bool allow_generic_args) {
         advance();   // 'extern'
         advance();   // '('
         if (!check(TokenKind::StringLiteral) || current().m_raw_lexeme != "\"C\"") {
-            error_here("a function pointer type names its ABI as '@extern(\"C\") fn(...)': only \"C\" is supported");
+            error_here("P0026", "a function pointer type names its ABI as '@extern(\"C\") fn(...)': only \"C\" is supported");
         }
         if (check(TokenKind::StringLiteral)) advance();   // reported above when it is not "C": parsing goes on as if it were
         consume(TokenKind::CloseParen, "Expected ')' after '@extern(\"C\"'");
         if (!check(TokenKind::KwFn)) {
-            error_here("Expected 'fn(...)' after '@extern(\"C\")' in a type: '@extern(\"C\") fn(*u8) -> u32'");
+            error_here("P0026", "Expected 'fn(...)' after '@extern(\"C\")' in a type: '@extern(\"C\") fn(*u8) -> u32'");
             return nullptr;
         }
         TypeNode* fn_type = parse_type_without_optional(allow_generic_args);
@@ -1126,7 +1350,7 @@ TypeNode* Parser::parse_type_without_optional(bool allow_generic_args) {
         return array;
     }
     if (!check(TokenKind::Identifier)) {
-        error_here("Expected type, found '" + std::string(current().m_raw_lexeme.empty()
+        error_here("P0026", "Expected type, found '" + std::string(current().m_raw_lexeme.empty()
                    ? token_kind_to_str(current().m_kind) : current().m_raw_lexeme) + "'");
         return nullptr;
     }
@@ -1153,7 +1377,7 @@ TypeNode* Parser::parse_tuple_type(bool c_layout, bool allow_generic_args, Sourc
     // `(i32, f64)`, `(i32,)`; `(T)` alone is `T` in parentheses
     consume(TokenKind::OpenParen, "Expected '('");
     if (check(TokenKind::CloseParen)) {
-        error_here("the empty tuple '()' is not supported yet");
+        error_here("P0027", "the empty tuple '()' is not supported yet");
         advance();
         return nullptr;
     }
@@ -1169,7 +1393,7 @@ TypeNode* Parser::parse_tuple_type(bool c_layout, bool allow_generic_args, Sourc
     }
     consume(TokenKind::CloseParen, "Expected ')' to close the tuple type");
     if (tuple->m_param_types.size() == 1 && !trailing_comma) {
-        if (c_layout) error(span_from(start), "a one-element tuple type is written with a comma: '@c(T,)'");
+        if (c_layout) error(span_from(start), "P0027", "a one-element tuple type is written with a comma: '@c(T,)'");
         else return tuple->m_param_types.front();   // `(T)`: parentheses only
     }
     tuple->m_span = span_from(start);
@@ -1200,7 +1424,7 @@ TypeNode* Parser::parse_computed_type(bool allow_generic_args) {
     }
     static constexpr std::string_view type_functions[] = {"remove_ref", "remove_const", "pointee", "result_of", "if_type"};
     if (std::ranges::find(type_functions, name) == std::end(type_functions)) {
-        error_here("Expected type, found '" + spelling + "' (types computed with '@' are @type_of, @ref_type_of, @remove_ref, "
+        error_here("P0028", "Expected type, found '" + spelling + "' (types computed with '@' are @type_of, @ref_type_of, @remove_ref, "
                    "@remove_const, @pointee, @result_of and @if_type)");
         return nullptr;
     }
@@ -1208,7 +1432,7 @@ TypeNode* Parser::parse_computed_type(bool allow_generic_args) {
     auto* type = m_arena.create<TypeNode>(TypeNodeKind::Intrinsic);
     type->m_path.push_back(advance().m_symbol_id);
     if (!check(TokenKind::Less)) {
-        error_here("Expected '<' after '" + spelling + "', e.g. " + spelling + (name == "if_type" ? "<(cond), A, B>" : name == "result_of" ? "<F, A>" : "<T>"));
+        error_here("P0028", "Expected '<' after '" + spelling + "', e.g. " + spelling + (name == "if_type" ? "<(cond), A, B>" : name == "result_of" ? "<F, A>" : "<T>"));
         return nullptr;
     }
     if (name == "if_type") {
@@ -1217,7 +1441,7 @@ TypeNode* Parser::parse_computed_type(bool allow_generic_args) {
         GenericArg condition;
         if (!check(TokenKind::OpenParen)) {
             // Reported, then read anyway so that the rest of the declaration parses.
-            error_here("Expected '(' around the condition of '@if_type', e.g. @if_type<(N > 0), A, B>");
+            error_here("P0028", "Expected '(' around the condition of '@if_type', e.g. @if_type<(N > 0), A, B>");
         }
         condition.m_value = parse_angle_expression();
         if (condition.m_value == nullptr) return nullptr;
@@ -1234,13 +1458,13 @@ TypeNode* Parser::parse_computed_type(bool allow_generic_args) {
     }
     const size_t wanted = name == "if_type" ? 3 : name == "result_of" ? 0 : 1;
     if (wanted != 0 && type->m_generic_args.size() != wanted) {
-        error(span_from(start), "'" + spelling + "' takes " + std::to_string(wanted) + (wanted == 1 ? " type" : " arguments") + ", not " +
+        error(span_from(start), "P0028", "'" + spelling + "' takes " + std::to_string(wanted) + (wanted == 1 ? " type" : " arguments") + ", not " +
               std::to_string(type->m_generic_args.size()));
     } else if (wanted == 0 && type->m_generic_args.empty()) {
-        error(span_from(start), "'@result_of' needs the function type, then the argument types: @result_of<F, A, B>");
+        error(span_from(start), "P0028", "'@result_of' needs the function type, then the argument types: @result_of<F, A, B>");
     }
     for (const GenericArg& arg : type->m_generic_args) {
-        if (arg.m_name != INVALID_SYMBOL_ID) error(span_from(start), "'" + spelling + "' takes types, not named constants");
+        if (arg.m_name != INVALID_SYMBOL_ID) error(span_from(start), "P0028", "'" + spelling + "' takes types, not named constants");
     }
     (void)allow_generic_args;
     type->m_span = span_from(start);
@@ -1296,13 +1520,13 @@ std::vector<GenericParam> Parser::parse_generic_params(bool packs) {
             param.m_pack = match(TokenKind::DotDotDot);   // `Ts: Format...`: every type of the pack meets the bound
         }
         if (param.m_pack) {
-            if (!packs) error(name.m_span, "only a function has a type pack ('" + std::string(name.m_raw_lexeme) + "...'): types that hold packs wait for a Tuple type");
-            else if (seen_pack) error(name.m_span, "a function has at most one type pack");
+            if (!packs) error(name.m_span, "P0029", "only a function has a type pack ('" + std::string(name.m_raw_lexeme) + "...'): types that hold packs wait for a Tuple type");
+            else if (seen_pack) error(name.m_span, "P0029", "a function has at most one type pack");
             seen_pack = true;
         } else if (seen_pack) {
-            error(name.m_span, "the type pack is always the last type parameter");
+            error(name.m_span, "P0029", "the type pack is always the last type parameter");
         }
-        if (param.m_pack && check(TokenKind::Equal)) error_here("a type pack has no default: it holds the types of the values the call gives");
+        if (param.m_pack && check(TokenKind::Equal)) error_here("P0029", "a type pack has no default: it holds the types of the values the call gives");
         if (match(TokenKind::Equal)) {
             // `A = Global` names a type (the parameter is a type parameter); a literal or an expression is a constant's default
             if (check(TokenKind::Identifier) || check(TokenKind::Star) || check(TokenKind::Ampersand) || check(TokenKind::At)) {

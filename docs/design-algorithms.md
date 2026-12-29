@@ -1,6 +1,6 @@
 # Design: algorithms, ranges and math (proposal)
 
-Status: **accepted, every decision settled; `@std:math` (section 5) is built, the rest is not yet.** It lists what the standard library would offer, the shape of each part, and the
+Status: **accepted, every decision settled; `@std:math` (section 5), `@std:range` and `@std:algo` (section 3, see language.md for what is left) are built.** It lists what the standard library would offer, the shape of each part, and the
 decisions that change the language (marked **Decision**). Code starts only after those are settled.
 
 ## 1. What exists today

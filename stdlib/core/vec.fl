@@ -6,10 +6,15 @@
 #import panic;
 #import sort;
 #import span;
+#import view;
 
 impl Vec<T, A> {
     ctor create() {
         self = Vec<T, A>::withAllocator(A::default());
+    }
+
+    @inline(always) static fn default() -> Vec<T, A> {
+        return Vec<T, A>::create();
     }
 
     ctor withCapacity(capacity: usize) {
@@ -44,9 +49,12 @@ impl Vec<T, A> {
     }
 
     fn reserve(capacity: usize) {
-        if (capacity <= self.capacity) {
-            return;
+        if (capacity > self.capacity) {
+            self.reallocTo(capacity);
         }
+    }
+
+    fn reallocTo(capacity: usize) {
         var element: usize = @size_of<T>();
         if (element == 0) {
             self.capacity = capacity;   /* nothing to store: no memory */
@@ -71,19 +79,23 @@ impl Vec<T, A> {
 
     fn push(value: T) -> &Vec<T, A> {
         if (self.length == self.capacity) {
-            if (self.capacity == 0) {
-                self.reserve(4);
-            } else {
-                var doubled: usize = self.capacity * 2;   /* read before `self` is borrowed for the call */
-                if (doubled < self.capacity) {
-                    Panic::abort("Vec::push: the capacity overflows");
-                }
-                self.reserve(doubled);
-            }
+            self.grow();
         }
         @ptr_write(&self.data[self.length], value);   /* the slot is empty: nothing to drop */
         self.length = self.length + 1;
         return self;
+    }
+
+    fn grow() {
+        if (self.capacity == 0) {
+            self.reallocTo(4);
+            return;
+        }
+        var doubled: usize = self.capacity * 2;   /* read before `self` is borrowed for the call */
+        if (doubled < self.capacity) {
+            Panic::abort("Vec::push: the capacity overflows");
+        }
+        self.reallocTo(doubled);
     }
 
     fn pop() -> T {
@@ -129,6 +141,14 @@ impl Vec<T, A> {
 
     fn constIter() -> ConstIter<T> {
         return ConstIter<T>::over(self.data, self.length);
+    }
+
+    fn walk() -> View<Walk<*T>, *T> {
+        return Walk<*T>::over(self.data, self.length);
+    }
+
+    fn walkConst() -> View<Walk<*const T>, *const T> {
+        return Walk<*const T>::over(self.data, self.length);
     }
 
     fn begin(this &self) -> Iter<T> { return Iter<T>::at(self.data, self.length, 0); }
@@ -241,6 +261,115 @@ impl Vec<T, A> {
             @ptr_write(&self.data[a], @ptr_read(&self.data[b]));
             @ptr_write(&self.data[b], held);
         }
+    }
+
+    /* one pass: a kept element moves down to the next free slot, a removed one is dropped where it is */
+    fn retain(keep: fn(&const T) -> bool) -> usize {
+        const count = self.length;
+        var kept: usize = 0;
+        var i: usize = 0;
+        while (i < count) {
+            if (keep(&self.data[i])) {
+                if (kept != i) {
+                    @ptr_write(&self.data[kept], @ptr_read(&self.data[i]));
+                }
+                kept = kept + 1;
+            } else {
+                @drop_in_place(&self.data[i]);
+            }
+            i = i + 1;
+        }
+        self.length = kept;
+        return count - kept;
+    }
+
+    fn insertAt(at: usize, value: T) {
+        if (at > self.length) {
+            Panic::abort("Vec::insertAt: index out of bounds");
+        }
+        const needed = self.length + 1;
+        self.reserve(needed);
+        var i = self.length;
+        while (i > at) {
+            @ptr_write(&self.data[i], @ptr_read(&self.data[i - 1]));
+            i = i - 1;
+        }
+        @ptr_write(&self.data[at], value);
+        self.length = self.length + 1;
+    }
+
+    fn removeAt(at: usize) -> T {
+        if (at >= self.length) {
+            Panic::abort("Vec::removeAt: index out of bounds");
+        }
+        var taken = @ptr_read(&self.data[at]);
+        for (var i = at + 1; i < self.length; i++) {
+            @ptr_write(&self.data[i - 1], @ptr_read(&self.data[i]));
+        }
+        self.length = self.length - 1;
+        return taken;
+    }
+
+    fn removeRange(from: usize, to: usize) {
+        if (from > to || to > self.length) {
+            Panic::abort("Vec::removeRange: the range is past the end or backwards");
+        }
+        for (var i = from; i < to; i++) {
+            @drop_in_place(&self.data[i]);
+        }
+        const gap = to - from;
+        for (var i = to; i < self.length; i++) {
+            @ptr_write(&self.data[i - gap], @ptr_read(&self.data[i]));
+        }
+        self.length = self.length - gap;
+    }
+
+    fn dedup() -> usize {
+        if (self.length < 2) {
+            return 0;
+        }
+        const count = self.length;
+        var kept: usize = 1;
+        for (var i: usize = 1; i < count; i++) {
+            if (same(self.data + i, self.data + (kept - 1))) {
+                @drop_in_place(&self.data[i]);
+            } else {
+                if (kept != i) {
+                    @ptr_write(&self.data[kept], @ptr_read(&self.data[i]));
+                }
+                kept = kept + 1;
+            }
+        }
+        self.length = kept;
+        return count - kept;
+    }
+
+    fn extend(values: Span<T>) {
+        const needed = self.length + values.length;
+        self.reserve(needed);
+        for (var i: usize = 0; i < values.length; i++) {
+            @ptr_write(&self.data[self.length + i], values.ptr[i]);
+        }
+        self.length = self.length + values.length;
+    }
+
+    fn removeIf(drop: fn(&const T) -> bool) -> usize {
+        const count = self.length;
+        var kept: usize = 0;
+        var i: usize = 0;
+        while (i < count) {
+            if (drop(&self.data[i])) {
+                @drop_in_place(&self.data[i]);
+            } else {
+                if (kept != i) {
+                    @ptr_write(&self.data[kept], @ptr_read(&self.data[i]));
+                }
+                kept = kept + 1;
+            }
+            i = i + 1;
+        }
+        self.length = kept;
+        return count - kept;
     }
 
     fn reverse() {

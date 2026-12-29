@@ -1,0 +1,88 @@
+#import @std:core;
+
+fn zip<SA, TA, SB, TB>(a: View<SA, TA>, b: View<SB, TB>) -> View<Zip<SA, TA, SB, TB>, (TA, TB)> {
+    return View<Zip<SA, TA, SB, TB>, (TA, TB)>::of(Zip<SA, TA, SB, TB> { .a = a, .b = b });
+}
+
+fn zip3<SA, TA, SB, TB, SC, TC>(a: View<SA, TA>, b: View<SB, TB>, c: View<SC, TC>) -> View<Zip3<SA, TA, SB, TB, SC, TC>, (TA, TB, TC)> {
+    return View<Zip3<SA, TA, SB, TB, SC, TC>, (TA, TB, TC)>::of(Zip3<SA, TA, SB, TB, SC, TC> { .a = a, .b = b, .c = c });
+}
+
+impl Zip<SA, TA, SB, TB> {
+    fn next() -> (TA, TB)? {
+        const x = self.a.next();
+        if (x == null) {
+            return null;
+        }
+        const y = self.b.next();
+        if (y == null) {
+            return null;
+        }
+        return (x, y);
+    }
+
+    /* `a` pushes, `b` is pulled alongside */
+    fn forEachWhile(f: fn((TA, TB)) -> bool) -> bool {
+        var b = self.b;
+        var stopped = false;
+        var source = self.a;
+        source.forEachWhile((x: TA) -> bool capture=[b, stopped, f] {
+            const y = b.next();
+            if (y == null) {
+                return false;
+            }
+            if (!f((x, y))) {
+                stopped = true;
+                return false;
+            }
+            return true;
+        });
+        self.a = source;
+        self.b = b;
+        return !stopped;
+    }
+}
+
+impl Zip3<SA, TA, SB, TB, SC, TC> {
+    fn next() -> (TA, TB, TC)? {
+        const x = self.a.next();
+        if (x == null) {
+            return null;
+        }
+        const y = self.b.next();
+        if (y == null) {
+            return null;
+        }
+        const z = self.c.next();
+        if (z == null) {
+            return null;
+        }
+        return (x, y, z);
+    }
+
+    fn forEachWhile(f: fn((TA, TB, TC)) -> bool) -> bool {
+        var b = self.b;
+        var c = self.c;
+        var stopped = false;
+        var source = self.a;
+        source.forEachWhile((x: TA) -> bool capture=[b, c, stopped, f] {
+            const y = b.next();
+            if (y == null) {
+                return false;
+            }
+            const z = c.next();
+            if (z == null) {
+                return false;
+            }
+            if (!f((x, y, z))) {
+                stopped = true;
+                return false;
+            }
+            return true;
+        });
+        self.a = source;
+        self.b = b;
+        self.c = c;
+        return !stopped;
+    }
+}

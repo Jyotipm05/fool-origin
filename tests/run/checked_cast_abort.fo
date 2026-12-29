@@ -1,0 +1,15 @@
+/*
+   Run test: `as!` stops the program, with the place, when the number does not fit.
+*/
+// expect-output: 100\n
+// expect-abort: the value does not fit in 'u8' (the 'as!' here)
+#import @std:io;
+
+fn shrink(x: i32) -> u8 {
+    return x as! u8;
+}
+
+fn main() {
+    println("{}", shrink(100));
+    println("{}", shrink(300));
+}

@@ -1,0 +1,10 @@
+/* `@inline` takes nothing, `always` or `never`, and applies to functions only. */
+@inline(sometimes) fn a() {}   // expect-error: '@inline' takes nothing (a hint), 'always' or 'never'
+@inline(always, never) fn b() {}   // expect-error: '@inline' takes nothing (a hint), 'always' or 'never'
+@inline class C {}   // expect-error: '@inline' applies to functions
+@inline fn c() {}
+@inline(always) fn d() {}
+@inline(never) fn e() {}
+fn main() {
+    a(); b(); c(); d(); e();
+}

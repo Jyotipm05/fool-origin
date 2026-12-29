@@ -68,7 +68,7 @@ void print_usage() {
         "  Without files, checks the whole workspace (stdlib/ and examples/) in project mode.\n"
         "\n"
         "options:\n"
-        "  --target <os>-<arch>   target platform (default: linux-x86_64; --build: the host)\n"
+        "  --target <os>-<arch>   target platform (default: the host)\n"
         "  --project              check every module below the search roots as a unit\n"
         "  -I <dir>               add a module search root (project mode)\n"
         "  --std-root <dir>       where '@std:' imports look (default: stdlib)\n"
@@ -115,6 +115,7 @@ void print_usage() {
         "                         files given on the command line are used as codec samples\n"
         "  -q, --quiet            suppress the summary line\n"
         "  -v, --verbose          list the platform files (name@target.fl) left out for the target\n"
+        "  --explain <code>       explain an error code (error[T0046]): what it means, an example and the fix\n"
         "  -h, --help             show this help\n"
         "\n"
         "Files containing '// expect-error: <text>' comments are checked in test mode: the run\n"
@@ -127,6 +128,12 @@ std::optional<int> parse_options(const int argc, char** argv, Options& options) 
         if (std::string arg = argv[i]; arg == "-h" || arg == "--help") {
             print_usage();
             return 0;
+        } else if (arg == "--explain") {
+            if (i + 1 >= argc) {
+                std::cerr << "foolc: --explain needs an error code, such as 'foolc --explain T0046'\n";
+                return 2;
+            }
+            return explain_error(argv[i + 1], std::cout) ? 0 : 1;
         } else if (arg == "--target" && i + 1 < argc) {
             options.m_target_given = true;
             if (!parse_target(argv[++i], options.m_target)) {
@@ -221,7 +228,7 @@ std::optional<int> parse_options(const int argc, char** argv, Options& options) 
                 const std::optional<fool::CheckLevel> level = equals == std::string_view::npos ? std::nullopt : fool::CheckLevels::parse(item.substr(equals + 1));
                 if (!fool::CheckLevels::known(name) || !level.has_value()) {
                     std::cerr << "foolc: --check-level takes name=level pairs, separated by commas: the names are spawn-borrow, sendable, "
-                                 "shareable and await-lock, the levels error, warn and off (not '" << item << "')\n";
+                                 "shareable, await-lock and lambda-escape, the levels error, warn and off (not '" << item << "')\n";
                     return 2;
                 }
                 options.m_checks.set(std::string(name), *level);

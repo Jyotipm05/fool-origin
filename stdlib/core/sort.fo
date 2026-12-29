@@ -35,6 +35,10 @@ pub fn compare<T: Ordered>(a: &const T, b: &const T) -> i32;
 /// `a` comes before `b`.
 pub fn less<T: Ordered>(a: &const T, b: &const T) -> bool;
 
+/// `a` and `b` are equal, without copying either: `a.sameKey(b)` for a type with one (`String`), `a.compare(b) == 0` for one with
+/// `compare`, else `*a == *b`. The algorithms that look for equal elements (`find`, `count`, `unique`, `dedup`, ...) use it.
+pub fn same<T>(a: &const T, b: &const T) -> bool;
+
 /// What the algorithms take: `less(&a, &b)` is true when `a` must come before `b`.
 pub ruleset Comparator<C, T> {
     fn less(this &const self, a: &const T, b: &const T) -> bool;

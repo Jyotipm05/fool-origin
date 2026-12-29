@@ -12,6 +12,7 @@
 #import panic;
 #import sort;
 #import span;
+#import view;
 
 pub class Vec<T, A: Allocator = Global> {
     data: *T;           /* private: only the methods below touch the buffer, its length and its capacity */
@@ -20,6 +21,7 @@ pub class Vec<T, A: Allocator = Global> {
     alloc: A;
 
     pub ctor create(this &out self) requires Default<A>;
+    pub static fn default() -> Vec<T, A> requires Default<A>;   /* the same as `create()`: what the ruleset `Default` asks for */
     pub ctor withCapacity(this &out self, capacity: usize) requires Default<A>;
     pub ctor ~From<InitList<T>>(this &out self, items: InitList<T>) requires Default<A>;   /* `Vec<i32> { 1, 2, 3 }` */
     pub ctor withAllocator(this &out self, alloc: A);
@@ -28,6 +30,8 @@ pub class Vec<T, A: Allocator = Global> {
     pub fn isEmpty(this &const self) -> bool;
     pub fn reserve(this &self, capacity: usize);
     pub fn push(this &self, value: T) -> &Vec<T, A>;
+    fn grow(this &self);                      /* the slow paths, out of line so that `push` and `reserve` stay small enough to inline */
+    fn reallocTo(this &self, capacity: usize);
     pub fn pop(this &self) -> T;
     pub fn get(this &const self, index: usize) -> T;
     pub fn set(this &self, index: usize, value: T);
@@ -52,6 +56,13 @@ pub class Vec<T, A: Allocator = Global> {
     pub fn upperBound(this &const self, key: &const T) -> usize requires Ordered<T>;
     pub fn swap(this &self, a: usize, b: usize);   /* exchanges two elements (checked) */
     pub fn reverse(this &self);
+    pub fn retain(this &self, keep: fn(&const T) -> bool) -> usize;     /* keeps the elements `keep` accepts, in order; gives how many went */
+    pub fn removeIf(this &self, drop: fn(&const T) -> bool) -> usize;   /* removes the elements `drop` accepts, in order; gives how many */
+    pub fn insertAt(this &self, at: usize, value: T);       /* before the element at `at` (`len()` appends); the later ones move up */
+    pub fn removeAt(this &self, at: usize) -> T;            /* takes the element out; the later ones move down */
+    pub fn removeRange(this &self, from: usize, to: usize);   /* drops the elements from `from` up to `to` */
+    pub fn dedup(this &self) -> usize;                      /* drops each element equal to the one before it; gives how many */
+    pub fn extend(this &self, values: Span<T>);             /* appends copies of `values` (numbers and plain structs) */
     dtor(this &self);
 
     /* Operators: `v << a << b` pushes both (it returns the vector), `v += a` pushes one, `v[i]` is the element (checked, and a
@@ -59,6 +70,8 @@ pub class Vec<T, A: Allocator = Global> {
     /* `for (x in v)`: a walk over the elements, able to change them (`iter`, the default) or read-only (`constIter`). */
     pub fn iter(this &self) -> Iter<T>;
     pub fn constIter(this &const self) -> ConstIter<T>;
+    pub fn walk(this &self) -> View<Walk<*T>, *T>;                    /* a view of pointers to the elements (`@std:range`) */
+    pub fn walkConst(this &const self) -> View<Walk<*const T>, *const T>;   /* read-only pointers */
     pub fn begin(this &self) -> Iter<T>;               /* C++-style positions: `for (var it = v.begin(); it != v.end(); ++it)` */
     pub fn begin(this &const self) -> ConstIter<T>;   /* on a const object: the read-only walk (C++'s `begin() const`) */
     pub fn end(this &self) -> Iter<T>;

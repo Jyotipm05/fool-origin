@@ -1,0 +1,64 @@
+/*
+   Run test: a chain of views costs what the loop written by hand costs. The sum of the odd squares below a limit is computed three
+   ways, in a release build: by hand, by a pushed chain (`range(1, n).transform(sq).filter(odd).sum()`) and by a `for` loop over the same
+   chain (which the compiler turns into `forEachWhile`, so it pushes too). The program times them and fails (exit 1) if the chain or
+   the `for` loop takes more than twice as long as the hand loop; the margin is wide so that a busy machine does not fail it, and a
+   chain that is not inlined is far slower.
+*/
+// build-flags: --release
+// expect-output: 9016938923381034880 9016938923381034880 9016938923381034880\n
+
+#import @std:core;
+#import @std:io;
+#import @std:range;
+#import @std:time;
+
+fn sq(x: i64) -> i64 { return x * x; }
+fn odd(x: &const i64) -> bool { return *x % 2 == 1; }
+
+fn byHand(limit: i64) -> i64 {
+    var total: i64 = 0;
+    for (var x: i64 = 1; x < limit; x = x + 1) {
+        const y = x * x;
+        if (y % 2 == 1) {
+            total = total + y;
+        }
+    }
+    return total;
+}
+
+fn pushed(limit: i64) -> i64 {
+    return range(1 as i64, limit).transform(sq).filter(odd).sum();
+}
+
+fn pulled(limit: i64) -> i64 {
+    var total: i64 = 0;
+    for (y in range(1 as i64, limit).transform(sq).filter(odd)) {
+        total = total + y;
+    }
+    return total;
+}
+
+fn main() -> i32 {
+    const limit: i64 = 300000000;
+    const t0 = Instant::now();
+    const a = byHand(limit);
+    const t1 = Instant::now();
+    const b = pushed(limit);
+    const t2 = Instant::now();
+    const c = pulled(limit);
+    const t3 = Instant::now();
+    println("{} {} {}", a, b, c);
+    const hand = (t1 - t0).asNanos();
+    const chain = (t2 - t1).asNanos();
+    const loop = (t3 - t2).asNanos();
+    if (chain > 2 * hand + 20000000) {
+        eprintln("the pushed chain took {} ns, the hand loop {} ns", chain, hand);
+        return 1;
+    }
+    if (loop > 2 * hand + 20000000) {
+        eprintln("the for loop over the chain took {} ns, the hand loop {} ns", loop, hand);
+        return 1;
+    }
+    return 0;
+}

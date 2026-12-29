@@ -62,7 +62,7 @@ struct StaticType {
     bool m_wide{false};                     ///< Int literal above 2^64 - 1: adapts only to `i128` and `u128`
     bool m_const{false};                    ///< Pointer/Reference: the pointee is read-only; Function: a C function pointer (`@extern("C") fn`)
     std::shared_ptr<StaticType> m_pointee;  ///< Pointer/Reference target, the wrapped type of an Optional, the result of a Function (Void when none), the output of a Future (m_name: its async fn)
-    std::vector<StaticType> m_params;       ///< Parameter types of a Function, the elements of a Tuple (m_const: `@c(...)`; m_literal: written `(a, b)` here)
+    std::vector<StaticType> m_params;       ///< Parameter types of a Function, the elements of a Tuple (m_const: `@c(...)`; m_literal: written `(a, b)` here), the type arguments of a Named instance (`Vec<i32>`)
     uint64_t m_length{0};                   ///< Array: N of `[T; N]` (the element is m_pointee); 0 when not known
 
     // 2. Member functions
@@ -95,6 +95,9 @@ struct SymbolBinding {
     bool m_escaped{false};        ///< Its address was taken or a lambda captures it: a call or a write through a pointer may change it
     bool m_unsafe_narrowed{false};   ///< `@unsafe_narrowed var x: T? = ...`: its narrowing survives escapes (the programmer vouches)
     const LambdaExpr* m_lambda{nullptr}; ///< The lambda this variable was initialized with (calls may use its parameter names)
+    const LambdaExpr* m_holds{nullptr};  ///< Holds a lambda that captures locals by address (directly, or in a view or struct)
+    size_t m_holds_level{0};             ///< ... the scope level (1 = outermost) of the innermost local that lambda captures
+    SymbolID m_holds_name{INVALID_SYMBOL_ID};   ///< ... one local it captures there (for messages)
     bool m_is_pack{false};        ///< A pack parameter (`args: Ts...`): only `@for`, `@len` and `args...` use it
     SourceSpan m_span;
 
@@ -171,14 +174,29 @@ class TypeCheckerPass2 {
     CheckLevels m_checks;   ///< levels of the checks that can be turned down (design-async.md 6.3)
     const ExprNode* m_awaited{nullptr};   ///< the operand of the `await` being checked
     std::unordered_map<const ExprNode*, StaticType> m_expr_types;     ///< inferred type of every expression checked
+    std::unordered_set<const ExprNode*> m_narrowed_reads;             ///< a variable read where the flow has narrowed its optional to a value
     std::unordered_map<const TypeNode*, StaticType> m_computed_types; ///< `@type_of(...)` / `@ref_type_of(...)` checked with the names in scope
     std::vector<ResolvedCall> m_resolved_calls;                       ///< in the order the calls were checked
     std::unordered_map<const CallExpr*, size_t> m_resolved_call_index;
     std::deque<CallExpr> m_operator_calls;                            ///< `a + b` of a class read as `a.operator+(b)`: the calls the checker builds (stable addresses)
     std::deque<MemberExpr> m_operator_callees;                        ///< their callees
     std::deque<UnaryExpr> m_operator_references;                      ///< `&b` of an argument whose parameter is a reference
+    /// Where a lambda argument goes, set by check_call for the lambda it checks next (TypeCheckerLambda.cpp)
+    struct LambdaHint {
+        const LambdaExpr* m_lambda{nullptr};
+        StaticType m_expected;        ///< the parameter's type: a Function, whose parts may be Unknown (a generic callee's own `U`)
+        bool m_deferred{false};       ///< not known here (a generic callee, a pack): the lowering, which knows the instance, decides
+    };
+    LambdaHint m_lambda_hint;
     std::unordered_map<const ExprNode*, const CallExpr*> m_operator_call_of;   ///< operator expression -> the call it means
     std::unordered_set<const CallExpr*> m_mutable_deduced_calls;      ///< calls of a `this &auto self` method on an object that can be modified
+    /// values whose place has a known type (a declared variable, a `return`, an assignment, a parameter that is no type parameter of
+    /// its callee's): a type argument that only a callee's result names is taken from it (check_target_type_args)
+    std::unordered_set<const ExprNode*> m_typed_places;
+    void mark_typed_place(const ExprNode* value, const TypeNode* type = nullptr) {
+        // only a call asks (the set stays small); a reference or pointer place tells nothing (the call would make a temporary)
+        if (fast_cast<const CallExpr*>(value) != nullptr && (type == nullptr || !type->is_view())) m_typed_places.insert(value);
+    }
     std::unordered_set<const StmtNode*> m_endless_loops;              ///< `while (true)` / `for (;;)` loops with no `break` of their own: they never end normally
 
 public:
@@ -195,6 +213,18 @@ public:
     /// Opt-in `-Wshadow`: warn when a declaration hides a variable of an enclosing scope or a global.
     void set_warn_shadow(bool enabled) { m_warn_shadow = enabled; }
     void set_checks(CheckLevels checks) { m_checks = std::move(checks); }
+    /// A value that holds a lambda capturing locals by address (the lambda itself, a variable holding one, a view or struct built
+    /// from one): the lambda, the scope level of the innermost local it captures, and that local's name. m_lambda null: none.
+    struct CaptureHold {
+        const LambdaExpr* m_lambda{nullptr};
+        size_t m_level{0};
+        SymbolID m_name{INVALID_SYMBOL_ID};
+    };
+    [[nodiscard]] CaptureHold capture_hold(const ExprNode* e, int depth = 0);
+    [[nodiscard]] size_t scope_level(SymbolID name) const;   ///< 1 for the outermost scope of the current function, 0: not a local
+    void check_lambda_return(const ExprNode* value);          ///< a returned value must not hold a lambda that captures locals
+    /// `place = value`: a variable takes the lambda (when it does not outlive what it captures), a field or element must not
+    void check_lambda_store(const ExprNode* place, const ExprNode* value);
     void check_spawn_borrow(const CallExpr* call, bool awaited);   ///< design-async.md 6.1: a spawned task must not borrow from its caller
     /// The path to a borrow inside a value of `type` (`'.name' is a StringView`), empty when it holds none.
     [[nodiscard]] std::string borrow_in(const StaticType& type, const std::string& path, int depth) const;
@@ -212,9 +242,9 @@ public:
     /// The `sendable` check of `spawn(task(...))`: the task's frame (its arguments, a by-value receiver, its annotated locals) moves to a worker thread.
     void check_spawn_sendable(const CallExpr* inner, const FunctionDeclNode* task);
     /// Reports what the named check refuses, at its level: an error, a warning, or (when it is off) a note under --show-unchecked.
-    void report_check(std::string_view check, SourceSpan span, const std::string& message) {
+    void report_check(std::string_view check, SourceSpan span, std::string_view code, const std::string& message) {
         switch (m_checks.level(check)) {
-            case CheckLevel::Error: m_diag.error(span, message + " [" + std::string(check) + "]"); break;
+            case CheckLevel::Error: m_diag.error(span, code, message + " [" + std::string(check) + "]"); break;
             case CheckLevel::Warn: m_diag.warning(span, message + " [" + std::string(check) + "]"); break;
             case CheckLevel::Off:
                 if (m_checks.m_show_unchecked) m_diag.note(span, "unchecked (" + std::string(check) + " is off): " + message);
@@ -246,6 +276,9 @@ public:
     /// Metadata of every class, struct and enum of the module: serialization attribute, fields, and whether each can be serialized.
     [[nodiscard]] std::string reflection_report() const;
     [[nodiscard]] const StaticType* type_of(const ExprNode* expr) const;
+    /// The variable read here is an optional the flow has narrowed: it stands for its value, also where the checker could not name
+    /// the type (the result of a generic's method: `var n = it.next(); if (n == null) { break; } var x = n; print("{}", n);`).
+    [[nodiscard]] bool reads_narrowed(const ExprNode* read) const { return m_narrowed_reads.contains(read); }
     /// Source-like spelling of a type (`i32`, `&const Buffer`, `integer literal`).
     [[nodiscard]] std::string type_text(const StaticType& type) const { return describe(type); }
 
@@ -253,6 +286,9 @@ private:
     // scopes
     void push_scope();
     void pop_scope();
+    /// The uses of names that resolved nowhere and were not declared later in their block either: with strict names, each is
+    /// "use of undeclared identifier" (called when a function or lambda body ends; cleared afterwards).
+    void report_undeclared(std::vector<UnresolvedUse>& uses);
     SymbolBinding* lookup(SymbolID name);
     SymbolBinding* lookup_in_current_scope(SymbolID name);
     SymbolBinding* declare(SymbolBinding binding);
@@ -311,6 +347,8 @@ private:
     /// `for (x in v)` (a loop with a `m_each` form): the read-only forms walk with `constIter()` when `v` has it; `&x` needs `iter()`
     /// on a mutable `v` and an iterator whose `next()` can change the element.
     void choose_for_each_iterator(const ForStmt* loop);
+    bool take_sequence_loop(const ForStmt* loop, const ClassDeclNode* cls);   ///< a loop over a sequence (`next() -> T?`): rewritten; true when it is one
+    [[nodiscard]] const ClassDeclNode* declared_class_of(const ExprNode* expr);   ///< the class an unchecked call will give, from the declarations
     /// `for (i in a..b)`: both ends must be integers of one type (a literal takes the type of the other end). False: reported.
     [[nodiscard]] bool check_range_loop(const ForStmt* loop);
     /// Checks the expressions inside a type (`@type_of(x + 1)`) with the names in scope, as never evaluated.
@@ -385,11 +423,24 @@ private:
 
     // Static types and named casts (TypeCheckerCasts.cpp)
     [[nodiscard]] StaticType static_type_of(const TypeNode* node) const;
+    /// The result of a method of a generic class called on `receiver` (`Vec<i32>`): its declared type with the class's parameters
+    /// replaced by the receiver's arguments; unknown where a parameter has no known argument
+    [[nodiscard]] StaticType instance_result(const FunctionDeclNode* method, const ClassDeclNode* owner, const StaticType& receiver,
+                                             const std::vector<GenericArg>* written = nullptr) const;
     [[nodiscard]] StaticType infer_type(const ExprNode* expr);       ///< memoized in m_expr_types
     [[nodiscard]] StaticType compute_type(const ExprNode* expr);
     /// Reason `from` cannot be implicitly converted to `to`, or an empty string when it can (or when either is unknown).
     [[nodiscard]] std::string conversion_error(const StaticType& to, const StaticType& from) const;
     void check_literal_range(const StaticType& to, const ExprNode* value, std::string_view what);
+    /// `c ? a : b`: the types of its two sides, each read where the condition's narrowing holds (`x != null ? x : 0`).
+    [[nodiscard]] std::pair<StaticType, StaticType> choice_sides(const IntrinsicCallExpr* pick, bool check);
+    /// The type of `c ? a : b` from its sides: a typed side over a literal, `T?` when one side is `null` or an optional.
+    [[nodiscard]] static StaticType merge_choice(const StaticType& yes, const StaticType& no);
+    void check_choice(const IntrinsicCallExpr* pick);
+    void check_must_unwrap(const IntrinsicCallExpr* must);
+    /// The check a `@pre` / `@post` became (Parser::apply_contracts): its condition is a `bool`.
+    void check_contract(const IntrinsicCallExpr* contract);
+    void check_number_cast(const CastExpr* cast);
     void check_assignable(const StaticType& to, const ExprNode* value, std::string_view what);
     void check_condition(const ExprNode* condition, std::string_view what);
     void check_operands(const BinaryExpr* binary);
@@ -423,6 +474,11 @@ private:
     const CallExpr* make_operator_call(const ExprNode* expr, ExprNode* lhs, ExprNode* rhs, std::string_view operator_name);
     // Lambdas and function values (TypeCheckerLambda.cpp)
     void check_lambda(const LambdaExpr* lambda);
+    /// The type the parameter that argument `index` of `call` goes to expects, for a lambda with inferred types (`(x) => x + 1`)
+    [[nodiscard]] LambdaHint lambda_argument_hint(const CallExpr* call, size_t index, const FunctionDeclNode* target, const ExprNode* receiver);
+    /// Gives the untyped parameters and result of `lambda` the types `expected` has (recorded for static_type_of); reports one that
+    /// has none, unless `deferred`
+    void infer_lambda_types(const LambdaExpr* lambda, const StaticType& expected, bool deferred);
     void check_function_value_call(const CallExpr* call, const StaticType& callee, const LambdaExpr* lambda, const std::string& display);
     [[nodiscard]] bool is_enclosing_variable(SymbolID name) const;   ///< a local of the code around the lambda being checked
     /// Inside a lambda: reports a use of a variable (local of the enclosing code, or mutable global) that is not in the capture list.
@@ -449,6 +505,7 @@ private:
     [[nodiscard]] std::string private_member_advice(const ClassDeclNode* cls, std::string_view use) const;
     void check_struct_literal(const StructLiteralExpr* lit);
     void check_pointer_member(const MemberExpr* member);
+    void check_self_sink(const CallExpr* call, const MemberExpr* member);
     void check_step(const UnaryExpr* unary);
     /// `Type { a, b }`, written by the parser as `Type::list({}(a, b))`: the type must have a list constructor and the values must fit
     /// its elements. False: reported, and the call is not checked further.
@@ -456,6 +513,8 @@ private:
     [[nodiscard]] bool is_pattern_type(const StaticType& type) const;
     void check_pattern_value(const StaticType& to, const ExprNode* value, std::string_view what, const CallExpr* call, const std::vector<size_t>* pack_sources);
     void check_format_pattern(const CallExpr* call, const ExprNode* pattern, const std::vector<size_t>* pack_sources);
+    /// `var x = r.collect();`: a type parameter of `fn` that only its result names, with no typed place for the value to tell it
+    void check_target_type_args(const FunctionDeclNode* fn, const CallExpr* call);
     void bind_arguments(const FunctionDeclNode* fn, const CallExpr* call, std::string_view display_name,
                         const ExprNode* receiver);
     [[nodiscard]] const SymbolBinding* root_binding(const ExprNode* expr);

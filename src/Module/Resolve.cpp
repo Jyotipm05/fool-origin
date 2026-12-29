@@ -122,11 +122,12 @@ std::string render_lock(const std::map<std::string, LockEntry>& entries) {
     return out;
 }
 
-void report_at(DiagnosticEngine& diag, Severity severity, const std::string& file, uint32_t line, uint32_t column, std::string message) {
+void report_at(DiagnosticEngine& diag, Severity severity, const std::string& file, uint32_t line, uint32_t column, std::string message,
+               std::string_view code = {}) {
     const std::string saved = diag.current_file();
     diag.set_current_file(file);
     const SourceLocation where(line, column, 0);
-    diag.report(severity, SourceSpan(where, where), std::move(message));
+    diag.report(severity, SourceSpan(where, where), std::move(message), code);
     diag.set_current_file(saved);
 }
 
@@ -349,7 +350,7 @@ std::optional<Candidate> Resolver::make_candidate(const std::string& name, const
             if (m_reported.insert(candidate.m_key).second) {
                 report_at(m_diag, Severity::Error, (candidate.m_root / "fool.toml").string(), 1, 1,
                           "package folder '" + where + "' is named for version '" + std::string(suffix) + "' but its fool.toml says '" +
-                          stated + "'");
+                          stated + "'", "L0097");
             }
             return std::nullopt;
         }
@@ -533,8 +534,8 @@ void Resolver::fail(const std::string& name, const std::vector<Requirement>& req
     m_failed.insert(name);
     m_failures[name] = message;
     const Dependency* at = reqs.empty() ? nullptr : root_dependency(reqs.front(), name);
-    if (at != nullptr) report_at(m_diag, Severity::Error, at->m_file, at->m_line, at->m_column, message);
-    else m_diag.error(SourceSpan{}, message);
+    if (at != nullptr) report_at(m_diag, Severity::Error, at->m_file, at->m_line, at->m_column, message, "L0096");
+    else m_diag.error(SourceSpan{}, "L0096", message);
 }
 
 void Resolver::greedy() {
@@ -682,7 +683,7 @@ void Resolver::write_locks(const Resolution& result) {
         if (m_options.m_locked) {
             report_at(m_diag, Severity::Error, file, 1, 1,
                       lock.m_exists ? "fool.lock is out of date with fool.toml and the installed packages (--locked); run foolc without --locked to update it"
-                                    : "fool.lock is missing (--locked); run foolc without --locked to write it");
+                                    : "fool.lock is missing (--locked); run foolc without --locked to write it", "L0097");
             continue;
         }
         std::ofstream out(lock.m_file, std::ios::binary | std::ios::trunc);
@@ -705,7 +706,7 @@ Resolution Resolver::run() {
     }
     if (!solve()) {
         if (m_gave_up) {
-            m_diag.error(SourceSpan{}, "package resolution gave up after " + std::to_string(kMaxSteps) +
+            m_diag.error(SourceSpan{}, "L0097", "package resolution gave up after " + std::to_string(kMaxSteps) +
                                        " steps; the conflicts below come from a simpler pass");
         }
         greedy();

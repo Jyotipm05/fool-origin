@@ -66,6 +66,7 @@ public:
     Function build() {
         m_fn.m_name = m_source.m_name;
         m_fn.m_decl = m_source.m_decl;
+        m_fn.m_inline = m_source.m_inline;
         m_fn.m_is_instance = m_source.m_is_instance;
         m_fn.m_is_private_copy = m_source.m_is_private_copy;
         m_fn.m_is_lambda = m_source.m_is_lambda;
@@ -259,6 +260,8 @@ private:
                 Projection projection;
                 projection.m_kind = ProjectionKind::Unwrap;
                 projection.m_type = e.m_type;
+                projection.m_must = e.m_index == 1;   // `opt!`: checked where the place is reached
+                projection.m_span = e.m_span;
                 place.m_projections.push_back(projection);
                 return place;
             }
@@ -368,7 +371,10 @@ private:
                 value.m_kind = RvalueKind::Cast;
                 value.m_cast = e.m_cast;
                 break;
-            case hir::ExprKind::Unwrap: value.m_kind = RvalueKind::Unwrap; break;
+            case hir::ExprKind::Unwrap:
+                value.m_kind = RvalueKind::Unwrap;
+                value.m_index = e.m_index;   // 1: `opt!`, checked
+                break;
             case hir::ExprKind::Wrap: value.m_kind = RvalueKind::Wrap; break;
             case hir::ExprKind::AddrOf:
                 value.m_kind = RvalueKind::AddrOf;
@@ -454,6 +460,7 @@ private:
                 if (e.m_op == TokenKind::AmpAmp || e.m_op == TokenKind::PipePipe) return lower_short_circuit(e);
                 break;
             case hir::ExprKind::Match: return lower_match_value(e);
+            case hir::ExprKind::Select: return lower_select_value(e);
             case hir::ExprKind::Await: return lower_await(e);
             case hir::ExprKind::Assign:
                 lower_assignment(e);
@@ -924,6 +931,26 @@ private:
     }
 
     /// `match` as a value: like the statement, but each arm stores its value in one result temporary before the join.
+    /// `c ? a : b`: a branch on the condition, each side stored into one temporary, which the join reads.
+    Operand lower_select_value(const HirExpr& e) {
+        const LocalId result = temp(e.m_type);
+        Operand test = lower_value(*e.m_operands[0]);
+        const BlockId yes = new_block();
+        const BlockId no = new_block();
+        const BlockId join = new_block();
+        branch(std::move(test), yes, no, e.m_span);
+        for (size_t i = 1; i <= 2; ++i) {
+            m_cur = i == 1 ? yes : no;
+            const HirExpr& side = *e.m_operands[i];
+            Operand value = lower_value(side);
+            if (never(side.m_type)) continue;   // that side ended: nothing arrives at the join from it
+            assign(local_place(result), use(std::move(value)), side.m_span);
+            jump(join);
+        }
+        m_cur = join;
+        return read(local_place(result));
+    }
+
     Operand lower_match_value(const HirExpr& e) {
         const HirExpr& subject_expr = *e.m_operands[0];
         Operand subject = spill(lower_value(subject_expr), e.m_span);
@@ -1025,6 +1052,7 @@ Module lower(const hir::Module& module) {
             skipped.m_name = source.m_name;
             skipped.m_decl = source.m_decl;
             skipped.m_reason = source.m_reason;
+            skipped.m_reason_code = source.m_reason_code;
             skipped.m_reason_span = source.m_reason_span;
             out.m_functions.push_back(std::move(skipped));
             continue;

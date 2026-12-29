@@ -1,6 +1,8 @@
 #import allocator;
 #import iter;
+#import panic;
 #import sort;
+#import view;
 
 impl Span<T> {
     fn iter() -> Iter<T> {
@@ -9,6 +11,28 @@ impl Span<T> {
 
     fn constIter() -> ConstIter<T> {
         return ConstIter<T>::over(self.ptr, self.length);
+    }
+
+    fn walk() -> View<Walk<*T>, *T> {
+        return Walk<*T>::over(self.ptr, self.length);
+    }
+
+    fn walkConst() -> View<Walk<*const T>, *const T> {
+        return Walk<*const T>::over(self.ptr, self.length);
+    }
+
+    fn windows(n: usize) -> View<Windows<T>, Span<T>> {
+        if (n == 0) {
+            Panic::abort("Span: windows(0)");
+        }
+        return View<Windows<T>, Span<T>>::of(Windows<T> { .ptr = self.ptr, .length = self.length, .size = n, .at = 0 });
+    }
+
+    fn chunks(n: usize) -> View<Chunks<T>, Span<T>> {
+        if (n == 0) {
+            Panic::abort("Span: chunks(0)");
+        }
+        return View<Chunks<T>, Span<T>>::of(Chunks<T> { .ptr = self.ptr, .length = self.length, .size = n, .at = 0 });
     }
 
     fn begin(this &self) -> Iter<T> { return Iter<T>::at(self.ptr, self.length, 0); }
@@ -38,17 +62,16 @@ impl Span<T> {
 
     fn get(index: usize) -> &const T {
         if index >= self.length {
-            // Triggers bounds diagnostic in debug mode
-            return self.ptr[0];
+            Panic::abort("Span::get: index out of bounds");
         }
-        return self.ptr[index];
+        return &self.ptr[index];
     }
 
     fn getMut(index: usize) -> &T {
         if index >= self.length {
-            return self.ptr[0];
+            Panic::abort("Span::getMut: index out of bounds");
         }
-        return self.ptr[index];
+        return &self.ptr[index];
     }
 
     fn slice(start: usize, end: usize) -> Span<T> {
@@ -57,6 +80,70 @@ impl Span<T> {
         }
         var sub_ptr = (self.ptr as usize + start * @size_of<T>()) as *T;
         return Span<T>::fromParts(sub_ptr, end - start);
+    }
+
+    fn front() -> &T {
+        if self.length == 0 {
+            Panic::abort("Span::front: the span is empty");
+        }
+        return &self.ptr[0];
+    }
+
+    fn back() -> &T {
+        if self.length == 0 {
+            Panic::abort("Span::back: the span is empty");
+        }
+        return &self.ptr[self.length - 1];
+    }
+
+    fn first(n: usize) -> Span<T> {
+        if n > self.length {
+            Panic::abort("Span::first: more elements than the span holds");
+        }
+        return Span<T>::fromParts(self.ptr, n);
+    }
+
+    fn last(n: usize) -> Span<T> {
+        if n > self.length {
+            Panic::abort("Span::last: more elements than the span holds");
+        }
+        return Span<T>::fromParts(&self.ptr[self.length - n], n);
+    }
+
+    fn dropFront(n: usize) -> Span<T> {
+        if n > self.length {
+            Panic::abort("Span::dropFront: more elements than the span holds");
+        }
+        return Span<T>::fromParts(&self.ptr[n], self.length - n);
+    }
+
+    fn dropBack(n: usize) -> Span<T> {
+        if n > self.length {
+            Panic::abort("Span::dropBack: more elements than the span holds");
+        }
+        return Span<T>::fromParts(self.ptr, self.length - n);
+    }
+
+    fn splitAt(at: usize) -> (Span<T>, Span<T>) {
+        if at > self.length {
+            Panic::abort("Span::splitAt: past the end of the span");
+        }
+        return (Span<T>::fromParts(self.ptr, at), Span<T>::fromParts(&self.ptr[at], self.length - at));
+    }
+
+    fn swap(a: usize, b: usize) {
+        if a >= self.length || b >= self.length {
+            Panic::abort("Span::swap: index out of bounds");
+        }
+        if a != b {
+            var held = @ptr_read(&self.ptr[a]);
+            @ptr_write(&self.ptr[a], @ptr_read(&self.ptr[b]));
+            @ptr_write(&self.ptr[b], held);
+        }
+    }
+
+    fn asSpan() -> Span<T> {
+        return Span<T>::fromParts(self.ptr, self.length);
     }
 }
 
@@ -105,5 +192,61 @@ impl Span<T> {
     fn upperBound(key: &const T) -> usize {
         var order = NaturalOrder<T> {};
         return upperBoundWith(self.ptr, self.length, key, &order);
+    }
+}
+
+impl Windows<T> {
+    fn next() -> Span<T>? {
+        if (self.size > self.length || self.at > self.length - self.size) {
+            return null;
+        }
+        const at = self.at;
+        self.at = at + 1;
+        return Span<T> { .ptr = self.ptr + at, .length = self.size };
+    }
+
+    fn forEachWhile(f: fn(Span<T>) -> bool) -> bool {
+        if (self.size > self.length) {
+            return true;
+        }
+        const last = self.length - self.size;
+        while (self.at <= last) {
+            const at = self.at;
+            self.at = at + 1;
+            if (!f(Span<T> { .ptr = self.ptr + at, .length = self.size })) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+impl Chunks<T> {
+    fn next() -> Span<T>? {
+        if (self.at >= self.length) {
+            return null;
+        }
+        const at = self.at;
+        var size = self.size;
+        if (size > self.length - at) {
+            size = self.length - at;
+        }
+        self.at = at + size;
+        return Span<T> { .ptr = self.ptr + at, .length = size };
+    }
+
+    fn forEachWhile(f: fn(Span<T>) -> bool) -> bool {
+        while (self.at < self.length) {
+            const at = self.at;
+            var size = self.size;
+            if (size > self.length - at) {
+                size = self.length - at;
+            }
+            self.at = at + size;
+            if (!f(Span<T> { .ptr = self.ptr + at, .length = size })) {
+                return false;
+            }
+        }
+        return true;
     }
 }

@@ -12,6 +12,7 @@
 #import panic;
 #import string_view;
 #import vec;
+#import view;
 
 pub class String<A: Allocator = Global> {
     data: *char8;
@@ -20,6 +21,7 @@ pub class String<A: Allocator = Global> {
     alloc: A;
 
     pub ctor create(this &out self) requires Default<A>;
+    pub static fn default() -> String<A> requires Default<A>;   /* the same as `create()`: what the ruleset `Default` asks for */
     pub ctor fromView(this &out self, view: StringView);
     pub ctor ~From<StringView>(this &out self, view: StringView);   /* `var s: String = "text";` converts by itself */
     pub ctor withAllocator(this &out self, alloc: A);
@@ -31,6 +33,8 @@ pub class String<A: Allocator = Global> {
     pub fn append(this &self, view: StringView) -> &String<A>;
     pub fn asView(this &const self) -> StringView;
     pub fn asCStr(this &self) -> *const char8;
+    pub fn walk(this &self) -> View<Walk<*char8>, *char8>;               /* a view of pointers to the bytes (`@std:range`) */
+    pub fn walkConst(this &const self) -> View<Walk<*const char8>, *const char8>;
     pub fn appendU64(this &self, value: u64) -> &String<A>;
     pub fn appendI64(this &self, value: i64) -> &String<A>;
     pub fn appendU128(this &self, value: u128) -> &String<A>;

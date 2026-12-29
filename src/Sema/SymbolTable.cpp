@@ -334,7 +334,7 @@ void SymbolTablePass0::define_parameters(const std::vector<ModuleParam>& params,
             continue;
         }
         if (param.m_default_value == nullptr) {
-            m_diag.error(SourceSpan{}, "module parameter '" + std::string(text_of(param.m_name)) +
+            m_diag.error(SourceSpan{}, "T0009", "module parameter '" + std::string(text_of(param.m_name)) +
                                        "' has no default value and no argument was supplied");
             continue;
         }
@@ -348,72 +348,79 @@ void SymbolTablePass0::validate_attributes(const DeclNode* decl) {
         if (name == "target") {
             for (const AttributeArg& arg : attr.m_args) {
                 if (arg.m_key == INVALID_SYMBOL_ID) {
-                    m_diag.error(attr.m_span, "@target arguments must be 'key = \"value\"' pairs");
+                    m_diag.error(attr.m_span, "T0010", "@target arguments must be 'key = \"value\"' pairs");
                     continue;
                 }
                 std::string_view key = text_of(arg.m_key);
                 if (key != "os" && key != "arch" && key != "pointer_width") {
-                    m_diag.error(attr.m_span, "unknown @target key '" + std::string(key) +
+                    m_diag.error(attr.m_span, "T0010", "unknown @target key '" + std::string(key) +
                                               "' (expected os, arch or pointer_width)");
                 }
             }
         } else if (name == "extern") {
             if (attr.m_args.empty()) {
-                m_diag.error(attr.m_span, "@extern requires an ABI name, e.g. @extern(\"C\")");
+                m_diag.error(attr.m_span, "T0010", "@extern requires an ABI name, e.g. @extern(\"C\")");
             }
             if (const auto* fn = fast_cast<const FunctionDeclNode*>(decl)) {
                 // C never passes an array by value: an `int a[16]` parameter is an `int*`, and a C function cannot return one
                 for (const ParameterDecl& param : fn->m_params) {
                     if (param.m_type != nullptr && param.m_type->m_kind == TypeNodeKind::Array) {
-                        m_diag.error(param.m_type->m_span, "C takes an array as a pointer to its first element: declare '*" + type_to_string(param.m_type->m_inner) +
+                        m_diag.error(param.m_type->m_span, "T0010", "C takes an array as a pointer to its first element: declare '*" + type_to_string(param.m_type->m_inner) +
                                                                "' (and the length if the function needs it), and pass 'a.data()'");
                     }
                 }
                 if (fn->m_return_type != nullptr && fn->m_return_type->m_kind == TypeNodeKind::Array) {
-                    m_diag.error(fn->m_return_type->m_span, "a C function cannot return an array; return a pointer, or a struct that holds the array");
+                    m_diag.error(fn->m_return_type->m_span, "T0010", "a C function cannot return an array; return a pointer, or a struct that holds the array");
                 }
             }
         } else if (name == "intrinsic") {
             // `@intrinsic("llvm.sqrt") pub constx fn sqrt<T: IsFloat>(x: T) -> T;`: the backend emits LLVM's own operation, and a
             // constant evaluation runs foolc's portable one. Only the standard library declares them (they bind the compiler's names).
             if (!is_standard(decl)) {
-                m_diag.error(attr.m_span, "'@intrinsic' is for the standard library: call the functions of '@std:math' instead");
+                m_diag.error(attr.m_span, "T0010", "'@intrinsic' is for the standard library: call the functions of '@std:math' instead");
             }
             if (attr.m_args.size() != 1 || attr.m_args[0].m_key != INVALID_SYMBOL_ID || !(attr.m_args[0].m_value.starts_with("llvm.") || attr.m_args[0].m_value.starts_with("libm."))) {
-                m_diag.error(attr.m_span, "'@intrinsic' takes an LLVM intrinsic ('@intrinsic(\"llvm.sqrt\")') or a C math function ('@intrinsic(\"libm.atan2\")')");
+                m_diag.error(attr.m_span, "T0010", "'@intrinsic' takes an LLVM intrinsic ('@intrinsic(\"llvm.sqrt\")') or a C math function ('@intrinsic(\"libm.atan2\")')");
             }
             const auto* fn = fast_cast<const FunctionDeclNode*>(decl);
-            if (fn == nullptr || fn->m_has_body) m_diag.error(attr.m_span, "'@intrinsic' applies to a function declared without a body");
+            if (fn == nullptr || fn->m_has_body) m_diag.error(attr.m_span, "T0010", "'@intrinsic' applies to a function declared without a body");
         } else if (name == "serialize") {
             if (fast_cast<const ClassDeclNode*>(decl) == nullptr && fast_cast<const EnumDeclNode*>(decl) == nullptr) {
-                m_diag.error(attr.m_span, "$serialize applies to classes, structs and enums");
+                m_diag.error(attr.m_span, "T0010", "$serialize applies to classes, structs and enums");
             }
             for (const AttributeArg& arg : attr.m_args) {
                 if (arg.m_key == INVALID_SYMBOL_ID || text_of(arg.m_key) != "format") {
-                    m_diag.error(attr.m_span, "$serialize accepts only 'format = \"json\"', 'format = \"binary\"' or 'format = \"text\"'");
+                    m_diag.error(attr.m_span, "T0010", "$serialize accepts only 'format = \"json\"', 'format = \"binary\"' or 'format = \"text\"'");
                 } else if (arg.m_value != "json" && arg.m_value != "binary" && arg.m_value != "text") {
-                    m_diag.error(attr.m_span, "unknown $serialize format '" + std::string(arg.m_value) + "' (expected json, binary or text)");
+                    m_diag.error(attr.m_span, "T0010", "unknown $serialize format '" + std::string(arg.m_value) + "' (expected json, binary or text)");
                 }
             }
         } else if (name == "pinned") {
             // `@pinned class S { ... }`: a value of S stays where it was built (it points into itself)
-            if (fast_cast<const ClassDeclNode*>(decl) == nullptr) m_diag.error(attr.m_span, "'@pinned' applies to classes and structs");
-            if (!attr.m_args.empty()) m_diag.error(attr.m_span, "'@pinned' takes no arguments");
+            if (fast_cast<const ClassDeclNode*>(decl) == nullptr) m_diag.error(attr.m_span, "T0010", "'@pinned' applies to classes and structs");
+            if (!attr.m_args.empty()) m_diag.error(attr.m_span, "T0010", "'@pinned' takes no arguments");
         } else if (name == "no_copy") {
             // `@no_copy struct Handle { ... }`: a value of Handle is moved, never copied, though it has no destructor
-            if (fast_cast<const ClassDeclNode*>(decl) == nullptr) m_diag.error(attr.m_span, "'@no_copy' applies to classes and structs");
-            if (!attr.m_args.empty()) m_diag.error(attr.m_span, "'@no_copy' takes no arguments");
+            if (fast_cast<const ClassDeclNode*>(decl) == nullptr) m_diag.error(attr.m_span, "T0010", "'@no_copy' applies to classes and structs");
+            if (!attr.m_args.empty()) m_diag.error(attr.m_span, "T0010", "'@no_copy' takes no arguments");
         } else if (name == "unsafe_sendable") {
             // `@unsafe_sendable class Handle { ... }`: the programmer vouches that a Handle (and a `*Handle`) may move to another thread
-            if (fast_cast<const ClassDeclNode*>(decl) == nullptr) m_diag.error(attr.m_span, "'@unsafe_sendable' applies to classes and structs");
-            if (!attr.m_args.empty()) m_diag.error(attr.m_span, "'@unsafe_sendable' takes no arguments");
+            if (fast_cast<const ClassDeclNode*>(decl) == nullptr) m_diag.error(attr.m_span, "T0010", "'@unsafe_sendable' applies to classes and structs");
+            if (!attr.m_args.empty()) m_diag.error(attr.m_span, "T0010", "'@unsafe_sendable' takes no arguments");
         } else if (name == "format_pattern") {
             // `@format_pattern struct FormatPattern { ... }`: a value of the type is a format pattern, made from a string literal (checked
             // while compiling, against the values that follow it in a call) or from text named as a run-time pattern
-            if (fast_cast<const ClassDeclNode*>(decl) == nullptr) m_diag.error(attr.m_span, "'@format_pattern' applies to classes and structs");
-            if (!attr.m_args.empty()) m_diag.error(attr.m_span, "'@format_pattern' takes no arguments");
-        } else if (name != "inline" && name != "align_as") {
-            m_diag.error(attr.m_span, "unknown attribute '@" + std::string(name) +
+            if (fast_cast<const ClassDeclNode*>(decl) == nullptr) m_diag.error(attr.m_span, "T0010", "'@format_pattern' applies to classes and structs");
+            if (!attr.m_args.empty()) m_diag.error(attr.m_span, "T0010", "'@format_pattern' takes no arguments");
+        } else if (name == "inline") {
+            // `@inline` (a hint), `@inline(always)`, `@inline(never)`
+            if (fast_cast<const FunctionDeclNode*>(decl) == nullptr) m_diag.error(attr.m_span, "T0010", "'@inline' applies to functions");
+            if (attr.m_args.size() > 1 || (attr.m_args.size() == 1 && (attr.m_args[0].m_key != INVALID_SYMBOL_ID ||
+                                                                       (attr.m_args[0].m_value != "always" && attr.m_args[0].m_value != "never")))) {
+                m_diag.error(attr.m_span, "T0010", "'@inline' takes nothing (a hint), 'always' or 'never': '@inline(always)'");
+            }
+        } else if (name != "align_as") {
+            m_diag.error(attr.m_span, "T0010", "unknown attribute '@" + std::string(name) +
                                       "' (expected target, extern, intrinsic, inline, align_as, pinned, no_copy, unsafe_sendable or format_pattern)");
         }
     }
@@ -478,7 +485,7 @@ void SymbolTablePass0::resolve_inherited_receivers() {
                 const bool has_pair = std::ranges::any_of(cls->m_methods, [&](const FunctionDeclNode* method) { return method->m_name == paired; });
                 if (has_pair && fn->m_receiver.m_kind == ReceiverKind::Inherited) {
                     if (!fn->m_file.empty()) m_diag.set_current_file(std::string(fn->m_file));
-                    m_diag.error(fn->m_span, "'" + std::string(StringInterner::get().resolve(fn->m_name)) +
+                    m_diag.error(fn->m_span, "T0011", "'" + std::string(StringInterner::get().resolve(fn->m_name)) +
                                                  "' is a const pair: write the receiver of this definition ('this &self' or 'this &const self')");
                     fn->m_receiver = ReceiverDecl{ReceiverKind::ByMutRef, StringInterner::get().intern("self")};
                     continue;
@@ -501,6 +508,39 @@ void SymbolTablePass0::resolve_inherited_receivers() {
             fn->m_receiver = declared != nullptr ? declared->m_receiver : ReceiverDecl{ReceiverKind::ByMutRef, StringInterner::get().intern("self")};
         }
     }
+}
+
+std::vector<FunctionDeclNode*> SymbolTablePass0::inherit_contracts() {
+    std::vector<FunctionDeclNode*> out;
+    const auto take = [&](FunctionDeclNode* definition, const std::vector<FunctionDeclNode*>& group, const ClassDeclNode* cls) {
+        if (!definition->m_has_body) return;
+        if (definition->m_contracts.empty()) {
+            const auto matches = [&](const FunctionDeclNode* declared) {
+                return declared != definition && !declared->m_has_body && !declared->m_contracts.empty() && declared->m_name == definition->m_name &&
+                       declared->m_params.size() == definition->m_params.size() && declared->m_namespace == definition->m_namespace;
+            };
+            for (const FunctionDeclNode* declared : group) {
+                if (matches(declared)) { definition->m_contracts = declared->m_contracts; break; }
+            }
+            if (definition->m_contracts.empty() && cls != nullptr) {
+                for (const FunctionDeclNode* declared : cls->m_methods) {
+                    if (matches(declared)) { definition->m_contracts = declared->m_contracts; break; }
+                }
+            }
+        }
+        if (!definition->m_contracts.empty() && !definition->m_contracts_applied) out.push_back(definition);
+    };
+    for (auto& [name, group] : m_functions) {
+        for (FunctionDeclNode* fn : group) take(fn, group, nullptr);
+    }
+    for (auto& [owner, group] : m_methods) {
+        const ClassDeclNode* cls = find_class(owner);
+        for (FunctionDeclNode* fn : group) take(fn, group, cls);
+    }
+    // one function may be listed under two names: keep the first
+    std::ranges::sort(out);
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
 }
 
 void SymbolTablePass0::collect_one(DeclNode* decl, SymbolID section) {
@@ -546,7 +586,7 @@ void SymbolTablePass0::collect_one(DeclNode* decl, SymbolID section) {
 void SymbolTablePass0::register_declaration(DeclNode* decl) {
     ++s_generation;   // the lookups through views may answer differently now
     auto redefinition = [&](const char* what, SymbolID name) {
-        m_diag.error(decl->m_span, std::string("redefinition of ") + what + " '" + std::string(text_of(name)) + "'");
+        m_diag.error(decl->m_span, "T0012", std::string("redefinition of ") + what + " '" + std::string(text_of(name)) + "'");
     };
 
     if (auto* fn = fast_cast<FunctionDeclNode*>(decl)) {
@@ -557,7 +597,7 @@ void SymbolTablePass0::register_declaration(DeclNode* decl) {
             if (suffix.ends_with(" f64")) suffix.remove_suffix(4);
             static constexpr std::string_view NUMBER_TYPES[] = {"i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64", "f128"};
             if (!suffix.starts_with('_') && !std::ranges::contains(NUMBER_TYPES, suffix) && !is_standard(fn)) {   // (a number type is reported already)
-                m_diag.error(fn->m_span, "a literal suffix of your own starts with '_': 'post literal fn _" + std::string(suffix) +
+                m_diag.error(fn->m_span, "T0012", "a literal suffix of your own starts with '_': 'post literal fn _" + std::string(suffix) +
                                              "(...)', written '10_" + std::string(suffix) + "' (the suffixes without one belong to the standard library)");
             }
         }
@@ -586,13 +626,13 @@ void SymbolTablePass0::register_declaration(DeclNode* decl) {
         if (!m_enums.emplace(en->m_name, en).second) redefinition("enum", en->m_name);
     } else if (auto* alias = fast_cast<TypeAliasDeclNode*>(decl)) {
         if (alias->m_namespace != INVALID_SYMBOL_ID) {
-            m_diag.error(alias->m_span, "'type' is written at the top level of a file for now, not inside a namespace");
+            m_diag.error(alias->m_span, "T0012", "'type' is written at the top level of a file for now, not inside a namespace");
         } else if (!m_type_aliases.try_emplace(alias->m_name, alias).second) {
-            m_diag.error(alias->m_span, "the type alias '" + std::string(text_of(alias->m_name)) + "' is declared twice");
+            m_diag.error(alias->m_span, "T0012", "the type alias '" + std::string(text_of(alias->m_name)) + "' is declared twice");
         }
     } else if (auto* use_decl = fast_cast<UseDeclNode*>(decl)) {
         if (use_decl->m_namespace != INVALID_SYMBOL_ID) {
-            m_diag.error(use_decl->m_span, "'use' is written at the top level of a file for now, not inside a namespace");
+            m_diag.error(use_decl->m_span, "T0012", "'use' is written at the top level of a file for now, not inside a namespace");
         } else {
             m_use_decls.push_back(use_decl);
         }
@@ -846,10 +886,10 @@ void SymbolTablePass0::apply_uses() {
             if (use->m_is_pub) m_exports.push_back(copy);
         }
         if (!prefix_found) {
-            m_diag.error(use->m_span, "'" + prefix + "' is not the prefix of an import of this module; 'use' takes names from an import "
+            m_diag.error(use->m_span, "T0013", "'" + prefix + "' is not the prefix of an import of this module; 'use' takes names from an import "
                                       "('#import geo; use geometry::area;')");
         } else if (!name_found) {
-            m_diag.error(use->m_span, "'" + std::string(text_of(name)) + "' is not exported under '" + prefix + "'");
+            m_diag.error(use->m_span, "T0013", "'" + std::string(text_of(name)) + "' is not exported under '" + prefix + "'");
         }
     }
 }
@@ -912,12 +952,12 @@ void SymbolTablePass0::check_selective_imports() const {
             }
             const std::string spelled(text_of(name));
             if (!exists) {
-                m_diag.error(decl->m_span, "'" + spelled + "' is not declared in '" + std::string(text_of(decl->m_module_path)) + "'");
+                m_diag.error(decl->m_span, "T0014", "'" + spelled + "' is not declared in '" + std::string(text_of(decl->m_module_path)) + "'");
             } else if (!usable && !private_macro_file.empty()) {
-                m_diag.error(decl->m_span, "the macro '" + spelled + "' is private to '" + std::filesystem::path(private_macro_file).filename().string() +
+                m_diag.error(decl->m_span, "T0014", "the macro '" + spelled + "' is private to '" + std::filesystem::path(private_macro_file).filename().string() +
                                            "'; declare it `pub macro` to import it");
             } else if (!usable && private_hit != nullptr) {
-                m_diag.error(decl->m_span, "'" + spelled + "' is private to '" + std::filesystem::path(std::string(private_hit->m_file)).filename().string() +
+                m_diag.error(decl->m_span, "T0014", "'" + spelled + "' is private to '" + std::filesystem::path(std::string(private_hit->m_file)).filename().string() +
                                            "'; declare it `pub` to import it");
                 m_diag.set_current_file(std::string(private_hit->m_file));
                 m_diag.note(private_hit->m_span, "'" + spelled + "' is declared here without `pub`");
@@ -1199,11 +1239,11 @@ void SymbolTablePass0::expand_and_resolve(TypeNode* type, const std::string& fil
         while (const TypeAliasDeclNode* alias = alias_named_by(type)) {
             const std::string name(text_of(alias->m_name));
             if (++depth > 32) {
-                m_diag.error(type->m_span, "the type alias '" + name + "' stands for itself (directly or through other aliases)");
+                m_diag.error(type->m_span, "T0015", "the type alias '" + name + "' stands for itself (directly or through other aliases)");
                 return;
             }
             if (const SymbolTablePass0* owner = table_of(alias->m_module); owner != nullptr && owner != this && !owner->is_accessible(alias, file)) {
-                m_diag.error(type->m_span, "the type alias '" + name + "' is private to '" +
+                m_diag.error(type->m_span, "T0015", "the type alias '" + name + "' is private to '" +
                                            std::filesystem::path(std::string(alias->m_file)).filename().string() + "'; declare it `pub` to use it from another module");
                 return;
             }
@@ -1212,7 +1252,7 @@ void SymbolTablePass0::expand_and_resolve(TypeNode* type, const std::string& fil
                 if (arg.m_type != nullptr) given.push_back(arg.m_type);
             }
             if (given.size() != alias->m_type_params.size() || given.size() != type->m_generic_args.size()) {
-                m_diag.error(type->m_span, "the type alias '" + name + "' takes " + std::to_string(alias->m_type_params.size()) +
+                m_diag.error(type->m_span, "T0015", "the type alias '" + name + "' takes " + std::to_string(alias->m_type_params.size()) +
                                            " type argument(s), not " + std::to_string(type->m_generic_args.size()));
                 return;
             }
@@ -1282,7 +1322,7 @@ void SymbolTablePass0::resolve_expr_path(PathExpr* path) const {
         if (decl == nullptr) decl = imp.m_table->find_local_enum(name);
         if (decl == nullptr || !imp.admits(name, decl, true)) continue;
         if (!path->m_generic_args.empty() && path->m_generic_at < prefix) {
-            m_diag.error(path->m_span, "type arguments follow the type's name, not the prefix: '" + std::string(text_of(path->m_segments[path->m_generic_at])) +
+            m_diag.error(path->m_span, "T0016", "type arguments follow the type's name, not the prefix: '" + std::string(text_of(path->m_segments[path->m_generic_at])) +
                                        "::...::" + std::string(text_of(name)) + "<...>'");
             path->m_generic_args.clear();   // reported: the path still names the type, so nothing else is reported about it
         }
@@ -1299,11 +1339,11 @@ void SymbolTablePass0::resolve_array_length(TypeNode* type) const {
     const ConstEvaluator evaluator(m_definitions, m_diag, m_target.m_pointer_width);
     const std::optional<ConstValue> value = evaluator.evaluate(type->m_expr, false);
     if (!value || value->m_kind != ConstValue::Kind::Int || value->m_wide) {
-        m_diag.error(type->m_expr->m_span, "the length of an array is a constant integer: a literal, a 'constx' or arithmetic on them, as in [u8; 16]");
+        m_diag.error(type->m_expr->m_span, "T0017", "the length of an array is a constant integer: a literal, a 'constx' or arithmetic on them, as in [u8; 16]");
         return;
     }
     if ((!value->m_unsigned && value->m_int <= 0) || (value->m_unsigned && value->m_int == 0)) {
-        m_diag.error(type->m_expr->m_span, "an array holds at least one element");
+        m_diag.error(type->m_expr->m_span, "T0017", "an array holds at least one element");
         return;
     }
     type->m_array_length = static_cast<uint64_t>(value->m_int);

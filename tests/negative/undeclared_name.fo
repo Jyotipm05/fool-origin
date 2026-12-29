@@ -1,0 +1,23 @@
+/* A name that resolves nowhere is an error in a file without imports too: in a body, a condition, a lambda and a `@pre`. */
+
+fn plain(n: i32) -> i32 {
+    return n + missing;                            // expect-error: use of undeclared identifier 'missing'
+}
+
+fn branch(n: i32) -> i32 {
+    if (absent > n) { return 1; }                  // expect-error: use of undeclared identifier 'absent'
+    return n;
+}
+
+fn inner() -> i32 {
+    const f = (x: i32) -> i32 { return x + gone; };   // expect-error: use of undeclared identifier 'gone'
+    return f(1);
+}
+
+fn checked(n: i32) -> i32 @pre(result > 0) {      // expect-error: use of undeclared identifier 'result'
+    return n;
+}
+
+fn main() -> i32 {
+    return plain(1) + branch(2) + inner() + checked(3);
+}

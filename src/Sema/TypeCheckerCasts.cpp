@@ -5,7 +5,8 @@
 /**
  * @file TypeCheckerCasts.cpp
  * @brief Lightweight static types and validation of the named casts
- *        `@static_cast<T>`, `@dynamic_cast<T>`, `@reinterpret_cast<T>` and `@bit_cast<T>`.
+ *        `@static_cast<T>`, `@dynamic_cast<T>`, `@reinterpret_cast<T>` and `@bit_cast<T>`, and the checked number
+ *        conversions `x as? T` and `x as! T`.
  *
  * The checker has no full type system yet, so inference is deliberately partial: whenever a type
  * can not be determined (generics, other modules' functions) the corresponding check is skipped
@@ -15,6 +16,7 @@
 module;
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -118,8 +120,9 @@ bool is_pointee_void(const StaticType& view) { return view.m_pointee && view.m_p
 
 StaticType TypeCheckerPass2::static_type_of(const TypeNode* node) const {
     if (node == nullptr) return {};
-    if (node->m_kind == TypeNodeKind::TypeOf) {
+    if (node->m_kind == TypeNodeKind::TypeOf || is_inferred_type(node)) {
         // The type check_type_expressions recorded with the names in scope; unknown until then (or inside a generic: after instantiation).
+        // A lambda's parameter or result written without a type: what check_lambda inferred for it (unknown: decided when lowered).
         const auto recorded = m_computed_types.find(node);
         return recorded == m_computed_types.end() ? StaticType{} : recorded->second;
     }
@@ -201,9 +204,53 @@ StaticType TypeCheckerPass2::static_type_of(const TypeNode* node) const {
     named.m_kind = StaticType::Kind::Named;
     named.m_name = node->m_path.back();
     named.m_module = node->m_decl_module;
-    if (!node->m_generic_args.empty()) named.m_name = INVALID_SYMBOL_ID; // generic instances: layout unknown
     if (named.m_name == INVALID_SYMBOL_ID) return {};
+    // a generic instance keeps its arguments (`Vec<i32>`): the results of its methods are known through them (instance_result)
+    for (const GenericArg& arg : node->m_generic_args) named.m_params.push_back(arg.m_type != nullptr ? static_type_of(arg.m_type) : StaticType{});
     return named;
+}
+
+namespace {
+/// `type` with each Named that is one of `names` (and has no arguments) replaced by the matching type; `missing` is set when a
+/// name has no known type
+StaticType substitute_params(const StaticType& type, const std::vector<SymbolID>& names, const std::vector<StaticType>& types, bool& missing) {
+    if (type.m_kind == StaticType::Kind::Named && type.m_params.empty()) {
+        for (size_t i = 0; i < names.size(); ++i) {
+            if (names[i] != type.m_name) continue;
+            if (i >= types.size() || !types[i].known()) missing = true;
+            return i < types.size() ? types[i] : StaticType{};
+        }
+        return type;
+    }
+    StaticType copy = type;
+    if (copy.m_pointee) copy.m_pointee = std::make_shared<StaticType>(substitute_params(*copy.m_pointee, names, types, missing));
+    for (StaticType& param : copy.m_params) param = substitute_params(param, names, types, missing);
+    return copy;
+}
+} // namespace
+
+StaticType TypeCheckerPass2::instance_result(const FunctionDeclNode* method, const ClassDeclNode* owner, const StaticType& receiver,
+                                             const std::vector<GenericArg>* written) const {
+    if (method->m_return_type == nullptr || method->m_return_type->m_is_auto) return {};
+    std::vector<SymbolID> names;
+    for (const GenericParam& param : owner->m_type_params) {
+        if (param.m_pack) return {};
+        names.push_back(param.m_name);
+    }
+    std::vector<StaticType> types = receiver.m_params;
+    // a parameter left out takes its default when that names no other parameter (`A: Allocator = Global`)
+    for (size_t i = types.size(); i < owner->m_type_params.size(); ++i) {
+        const TypeNode* fallback = owner->m_type_params[i].m_default_type;
+        types.push_back(fallback != nullptr && fallback->m_generic_args.empty() ? static_type_of(fallback) : StaticType{});
+    }
+    for (size_t k = 0; k < method->m_type_params.size(); ++k) {   // the method's own parameters: only those written at the call
+        names.push_back(method->m_type_params[k].m_name);
+        const TypeNode* given = written != nullptr && k < written->size() ? (*written)[k].m_type : nullptr;
+        types.push_back(given != nullptr ? static_type_of(given) : StaticType{});
+    }
+    bool missing = false;
+    StaticType result = substitute_params(static_type_of(method->m_return_type), names, types, missing);
+    return missing ? StaticType{} : result;
 }
 
 StaticType TypeCheckerPass2::infer_type(const ExprNode* expr) {
@@ -265,7 +312,14 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
         }
         return {};
     }
-    if (const auto* cast = fast_cast<const CastExpr*>(expr)) return static_type_of(cast->m_target);
+    if (const auto* cast = fast_cast<const CastExpr*>(expr)) {
+        StaticType target = static_type_of(cast->m_target);
+        if (cast->m_cast_kind != CastKind::Try || !target.known() || target.is_optional()) return target;   // (`as? T?` is reported)
+        StaticType optional;   // `x as? u8` is a `u8?`
+        optional.m_kind = Kind::Optional;
+        optional.m_pointee = std::make_shared<StaticType>(std::move(target));
+        return optional;
+    }
     if (const auto* unary = fast_cast<const UnaryExpr*>(expr)) {
         StaticType operand = infer_type(unary->m_operand);
         switch (unary->m_op) {
@@ -413,6 +467,19 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
                 result->m_generic_args.empty() || result->m_generic_args.front().m_type == nullptr) return {};
             return static_type_of(result->m_generic_args.front().m_type);
         }
+        if (intrinsic->m_type == nullptr && text_of(intrinsic->m_name) == "contract check") {
+            StaticType none;
+            none.m_kind = Kind::Void;
+            return none;
+        }
+        if (intrinsic->m_type == nullptr && text_of(intrinsic->m_name) == "?:" && intrinsic->m_args.size() == 3) {
+            const auto [yes, no] = choice_sides(intrinsic, false);
+            return merge_choice(yes, no);
+        }
+        if (intrinsic->m_type == nullptr && text_of(intrinsic->m_name) == "!" && intrinsic->m_args.size() == 1) {
+            const StaticType optional = infer_type(intrinsic->m_args.front());   // `opt!`: the value inside
+            return optional.is_optional() && optional.m_pointee ? *optional.m_pointee : StaticType{};
+        }
         return reflection_result_type(intrinsic);
     }
     if (const auto* call = fast_cast<const CallExpr*>(expr)) {
@@ -455,6 +522,17 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
                     pointer.m_pointee = base.m_pointee;
                     return pointer;
                 }
+                if (method == "asSpan") {
+                    // `a.asSpan()`: a `Span<T>` of @std:core over the elements, so the span's own methods resolve on it
+                    static const SymbolID span_name = StringInterner::get().intern("Span");
+                    if (m_pass0.find_class(span_name) != nullptr) {
+                        StaticType span;
+                        span.m_kind = Kind::Named;
+                        span.m_name = span_name;
+                        span.m_params.push_back(*base.m_pointee);
+                        return span;
+                    }
+                }
             }
         }
         const FunctionDeclNode* fn = resolve_callee(call);
@@ -467,7 +545,24 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
                     // a method declared in its class's body carries no owner name: the class is the receiver's
                     owner = receiver_class(resolved->m_receiver);
                 }
-                if (owner == nullptr || owner->m_type_params.empty()) fn = resolved->m_callee;
+                if (owner == nullptr || owner->m_type_params.empty()) {
+                    fn = resolved->m_callee;
+                } else if (const auto* member = fast_cast<const MemberExpr*>(call->m_callee); member != nullptr && !resolved->m_callee->m_is_async) {
+                    // a method of a generic class: its result through the receiver's type arguments
+                    StaticType receiver = infer_type(member->m_object);
+                    while (receiver.is_view() && receiver.m_pointee) receiver = StaticType(*receiver.m_pointee);
+                    if (receiver.m_kind == Kind::Named && receiver.m_name == owner->m_name) {
+                        StaticType result = instance_result(resolved->m_callee, owner, receiver, &member->m_generic_args);
+                        if (result.m_kind == Kind::Void) return {};
+                        return result;
+                    }
+                    if (!member->m_generic_args.empty()) {
+                        // `chain.collect<Vec<i32>>()` of a chain whose type is not known here: a result that names only the method's
+                        // own written parameters (`-> C`) is known all the same
+                        StaticType result = instance_result(resolved->m_callee, owner, StaticType{}, &member->m_generic_args);
+                        if (result.m_kind != Kind::Void) return result;
+                    }
+                }
             }
         }
         if (fn != nullptr && fn->m_is_async) {
@@ -481,6 +576,21 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
             return future;
         }
         if (fn == nullptr || !fn->m_type_params.empty() || fn->m_return_type == nullptr) return {};
+        if (const auto* path = fast_cast<const PathExpr*>(call->m_callee); path != nullptr && path->m_segments.size() >= 2) {
+            // `Vec<i32>::create()`: a static function or constructor of a generic class, through the arguments written on the path
+            const SymbolID owner_name = path->m_segments[path->m_segments.size() - 2];
+            if (const ClassDeclNode* owner = m_pass0.find_class(owner_name, path->m_decl_module); owner != nullptr && !owner->m_type_params.empty()) {
+                StaticType receiver;
+                receiver.m_kind = Kind::Named;
+                receiver.m_name = owner->m_name;
+                if (path->m_generic_at + 2 == path->m_segments.size()) {
+                    for (const GenericArg& arg : path->m_generic_args) receiver.m_params.push_back(arg.m_type != nullptr ? static_type_of(arg.m_type) : StaticType{});
+                }
+                if (receiver.m_params.empty()) return {};   // `Vec::create()`: the arguments come from the context
+                StaticType result = instance_result(fn, owner, receiver);
+                return result.m_kind == Kind::Void ? StaticType{} : result;
+            }
+        }
         StaticType result = static_type_of(fn->m_return_type);
         if (fn->m_return_type->m_is_auto) result.m_const = !deduced_call_is_mutable(call);   // `&auto T`: the receiver decides
         return result;
@@ -550,7 +660,11 @@ std::string TypeCheckerPass2::describe(const StaticType& type) const {
         case StaticType::Kind::Float: return type.m_literal ? "floating-point literal" : std::string(text_of(type.m_name));
         case StaticType::Kind::Bool: return "bool";
         case StaticType::Kind::Void: return "void";
-        case StaticType::Kind::Named: return std::string(text_of(type.m_name));
+        case StaticType::Kind::Named: {
+            std::string text(text_of(type.m_name));
+            if (!type.m_params.empty()) text += "<" + join(type.m_params, ", ", [this](const StaticType& arg) { return arg.known() ? describe(arg) : std::string("_"); }) + ">";
+            return text;
+        }
         case StaticType::Kind::Null: return "null";
         case StaticType::Kind::Function: {
             std::string text = type.m_const ? "@extern(\"C\") fn(" : "fn(";
@@ -724,6 +838,12 @@ std::string TypeCheckerPass2::conversion_error(const StaticType& to, const Stati
 /// An integer literal (`300`, `-1`) that becomes an integer type must be in its range: `take(300)` for a `u8` parameter would
 /// otherwise keep only the low bits. A character literal is checked where it is typed (`char8`, `char`).
 void TypeCheckerPass2::check_literal_range(const StaticType& to, const ExprNode* value, std::string_view what) {
+    if (const auto* pick = fast_cast<const IntrinsicCallExpr*>(value); pick != nullptr && pick->m_type == nullptr && pick->m_args.size() == 3 &&
+                                                                       text_of(pick->m_name) == "?:") {
+        check_literal_range(to, pick->m_args[1], what);   // `var b: u8 = c ? 1 : 300;`: each side becomes the type
+        check_literal_range(to, pick->m_args[2], what);
+        return;
+    }
     if (to.m_kind != StaticType::Kind::Int || to.m_literal || to.m_char || to.m_bits == 0) return;
     bool negative = false;
     const auto* literal = fast_cast<const IntegerLiteralExpr*>(value);
@@ -737,7 +857,7 @@ void TypeCheckerPass2::check_literal_range(const StaticType& to, const ExprNode*
     const bool fits = negative ? !Wide128::of_unsigned(1).shl(127).less_unsigned(magnitude) && (-magnitude).fits(to.m_bits, true, to.m_signed)
                                : magnitude.fits(to.m_bits, false, to.m_signed);
     if (fits) return;
-    m_diag.error(value->m_span, "value " + std::string(negative ? "-" : "") + magnitude.to_string(false) + " does not fit in '" + describe(to) + "' in " +
+    m_diag.error(value->m_span, "T0044", "value " + std::string(negative ? "-" : "") + magnitude.to_string(false) + " does not fit in '" + describe(to) + "' in " +
                                     std::string(what));
 }
 
@@ -749,7 +869,7 @@ void TypeCheckerPass2::check_assignable(const StaticType& to, const ExprNode* va
         // a named function as a C function pointer: one address, so not a generic one, and its signature must be the same
         if (const FunctionDeclNode* fn = m_pass0.find_function_from(m_namespace, id->m_identifier)) {
             if (!fn->m_type_params.empty()) {
-                m_diag.error(value->m_span, "'" + std::string(text_of(fn->m_name)) + "' is generic, so it has no single address to use as '" + describe(*c_pointer) + "'");
+                m_diag.error(value->m_span, "T0045", "'" + std::string(text_of(fn->m_name)) + "' is generic, so it has no single address to use as '" + describe(*c_pointer) + "'");
                 return;
             }
             StaticType signature;
@@ -762,7 +882,7 @@ void TypeCheckerPass2::check_assignable(const StaticType& to, const ExprNode* va
             signature.m_pointee = std::make_shared<StaticType>(std::move(result));
             if (fn->m_is_async || !same_type(signature, *c_pointer)) {
                 signature.m_const = false;
-                m_diag.error(value->m_span, "cannot use '" + std::string(text_of(fn->m_name)) + "' (" + (fn->m_is_async ? "an async fn" : describe(signature)) + ") as '" +
+                m_diag.error(value->m_span, "T0045", "cannot use '" + std::string(text_of(fn->m_name)) + "' (" + (fn->m_is_async ? "an async fn" : describe(signature)) + ") as '" +
                                                 describe(*c_pointer) + "' in " + std::string(what) + ": the parameters and the result must be the same");
             }
             return;
@@ -777,12 +897,12 @@ void TypeCheckerPass2::check_assignable(const StaticType& to, const ExprNode* va
         if ((braces != nullptr && braces->m_type == nullptr) || list != nullptr) {
             // `{ 1, 2, 3 }` fills the array in order, every element given; `{}` is all zeros
             if (braces != nullptr && !braces->m_fields.empty()) {
-                m_diag.error(value->m_span, "an array is filled with values in braces ('{ 1, 2, 3 }'), not named fields, in " + std::string(what));
+                m_diag.error(value->m_span, "T0045", "an array is filled with values in braces ('{ 1, 2, 3 }'), not named fields, in " + std::string(what));
                 return;
             }
             const std::vector<ExprNode*>& values = braces != nullptr ? braces->m_values : list->m_args;
             if (!values.empty() && to.m_length != 0 && values.size() != to.m_length) {
-                m_diag.error(value->m_span, "'" + describe(to) + "' holds " + std::to_string(to.m_length) + " values, and the braces give " +
+                m_diag.error(value->m_span, "T0045", "'" + describe(to) + "' holds " + std::to_string(to.m_length) + " values, and the braces give " +
                                                 std::to_string(values.size()) + " in " + std::string(what) + " (write all of them, or '{}' for zeros)");
                 return;
             }
@@ -812,13 +932,13 @@ void TypeCheckerPass2::check_assignable(const StaticType& to, const ExprNode* va
             }
             if (fits.size() == 1) return;
             if (fits.size() > 1) {
-                m_diag.error(value->m_span, "'" + describe(from) + "' converts to '" + describe(to) + "' through more than one constructor (" +
+                m_diag.error(value->m_span, "T0045", "'" + describe(from) + "' converts to '" + describe(to) + "' through more than one constructor (" +
                                                 join(fits, ", ", [](const std::string& name) { return name; }) + ") in " + std::string(what) + ": convert it yourself first");
                 return;
             }
         }
     }
-    m_diag.error(value->m_span, reason + " in " + std::string(what));
+    m_diag.error(value->m_span, "T0045", reason + " in " + std::string(what));
 }
 
 void TypeCheckerPass2::check_condition(const ExprNode* condition, std::string_view what) {
@@ -826,7 +946,7 @@ void TypeCheckerPass2::check_condition(const ExprNode* condition, std::string_vi
     if (condition == nullptr) return;
     const StaticType type = infer_type(condition);
     if (!type.known() || type.m_kind == Kind::Bool || type.is_view() || type.is_optional() || (type.m_kind == Kind::Named && !is_nominal(type))) return;
-    m_diag.error(condition->m_span, "the condition of '" + std::string(what) + "' must be 'bool', found '" + describe(type) +
+    m_diag.error(condition->m_span, "T0046", "the condition of '" + std::string(what) + "' must be 'bool', found '" + describe(type) +
                                     "'" + (type.is_numeric() ? "; compare explicitly, e.g. 'x != 0'" : ""));
 }
 
@@ -858,7 +978,7 @@ void TypeCheckerPass2::check_operands(const BinaryExpr* binary) {
         }();
         if (logical) {
             for (const auto& [operand, node] : {std::pair{&lhs, binary->m_lhs}, std::pair{&rhs, binary->m_rhs}}) {
-                if (operand->m_kind == Kind::Null) m_diag.error(node->m_span, "operand of '" + std::string(text) + "' cannot be 'null'");
+                if (operand->m_kind == Kind::Null) m_diag.error(node->m_span, "T0047", "operand of '" + std::string(text) + "' cannot be 'null'");
             }
             return;
         }
@@ -867,12 +987,12 @@ void TypeCheckerPass2::check_operands(const BinaryExpr* binary) {
         if (equality && (lhs_null != rhs_null)) {
             const StaticType& other = lhs_null ? rhs : lhs;
             if (!other.is_optional()) {
-                m_diag.error(binary->m_span, "cannot compare '" + describe(other) + "' with 'null': it is not an optional type, so it is never null");
+                m_diag.error(binary->m_span, "T0047", "cannot compare '" + describe(other) + "' with 'null': it is not an optional type, so it is never null");
             }
             return;
         }
         if (equality && lhs_null && rhs_null) return;
-        m_diag.error(binary->m_span, "operator '" + std::string(text) + "' cannot be applied to '" + describe(lhs) + "' and '" +
+        m_diag.error(binary->m_span, "T0047", "operator '" + std::string(text) + "' cannot be applied to '" + describe(lhs) + "' and '" +
                                      describe(rhs) + "'" +
                                      (equality ? "; compare with 'null', or check the value with 'if (x)' and compare the plain value"
                                                : "; check the optional with 'if (x)' first") +
@@ -899,27 +1019,27 @@ void TypeCheckerPass2::check_operands(const BinaryExpr* binary) {
     if (logical) {
         for (const auto& [operand, node] : {std::pair{&lhs, binary->m_lhs}, std::pair{&rhs, binary->m_rhs}}) {
             if (operand->m_kind != Kind::Bool) {
-                m_diag.error(node->m_span, "operand of '" + symbol + "' must be 'bool', found '" + describe(*operand) + "'");
+                m_diag.error(node->m_span, "T0047", "operand of '" + symbol + "' must be 'bool', found '" + describe(*operand) + "'");
             }
         }
         return;
     }
     if (lhs.m_kind == Kind::Bool || rhs.m_kind == Kind::Bool) {
         if (equality && lhs.m_kind == Kind::Bool && rhs.m_kind == Kind::Bool) return;
-        m_diag.error(binary->m_span, "operator '" + symbol + "' cannot be applied to '" + describe(lhs) + "' and '" +
+        m_diag.error(binary->m_span, "T0047", "operator '" + symbol + "' cannot be applied to '" + describe(lhs) + "' and '" +
                                      describe(rhs) + "'");
         return;
     }
     if ((lhs.m_kind == Kind::Int && lhs.m_char) || (rhs.m_kind == Kind::Int && rhs.m_char)) {
         if (arithmetic) {
-            m_diag.error(binary->m_span, "operator '" + symbol + "' cannot be applied to '" + describe(lhs) + "' and '" + describe(rhs) +
+            m_diag.error(binary->m_span, "T0047", "operator '" + symbol + "' cannot be applied to '" + describe(lhs) + "' and '" + describe(rhs) +
                                          "': arithmetic is not defined on characters; cast to an integer first (for example 'c as u32')");
             return;
         }
     }
     // Both numeric: one side must convert to the other without loss (literals adapt).
     if (!conversion_error(lhs, rhs).empty() && !conversion_error(rhs, lhs).empty()) {
-        m_diag.error(binary->m_span, "mismatched operand types for '" + symbol + "': '" + describe(lhs) + "' and '" +
+        m_diag.error(binary->m_span, "T0047", "mismatched operand types for '" + symbol + "': '" + describe(lhs) + "' and '" +
                                      describe(rhs) + "'; convert one side with @static_cast");
     }
 }
@@ -930,7 +1050,7 @@ void TypeCheckerPass2::check_pointer_arithmetic(const BinaryExpr* binary, const 
     const std::string symbol = op == TokenKind::Plus ? "+" : op == TokenKind::Minus ? "-" : op == TokenKind::Star ? "*" : op == TokenKind::Slash ? "/" : "%";
     const std::string shown = "'" + describe(lhs) + "' and '" + describe(rhs) + "'";
     if (lhs.m_kind == Kind::Reference || rhs.m_kind == Kind::Reference) {
-        m_diag.error(binary->m_span, "operator '" + symbol + "' cannot be applied to " + shown +
+        m_diag.error(binary->m_span, "T0048", "operator '" + symbol + "' cannot be applied to " + shown +
                                          ": a reference names one object; use a pointer ('*T') to move through memory");
         return;
     }
@@ -938,18 +1058,18 @@ void TypeCheckerPass2::check_pointer_arithmetic(const BinaryExpr* binary, const 
     const bool distance = lhs.m_kind == Kind::Pointer && rhs.m_kind == Kind::Pointer && op == TokenKind::Minus;
     if (!offset && !distance) {
         const bool swapped = op == TokenKind::Plus && rhs.m_kind == Kind::Pointer && lhs.m_kind == Kind::Int;
-        m_diag.error(binary->m_span, "operator '" + symbol + "' cannot be applied to " + shown +
+        m_diag.error(binary->m_span, "T0048", "operator '" + symbol + "' cannot be applied to " + shown +
                                          (swapped ? ": write the pointer first ('p + n')"
                                                   : ": pointer arithmetic is 'p + n' and 'p - n' (n an integer, counted in elements) and 'p - q' (two pointers to one type)"));
         return;
     }
     const StaticType pointee = lhs.m_pointee ? *lhs.m_pointee : StaticType{};
     if (pointee.m_kind == Kind::Void) {
-        m_diag.error(binary->m_span, "pointer arithmetic on '" + describe(lhs) + "': 'void' has no size; cast to '*u8' to count in bytes");
+        m_diag.error(binary->m_span, "T0048", "pointer arithmetic on '" + describe(lhs) + "': 'void' has no size; cast to '*u8' to count in bytes");
         return;
     }
     if (distance && rhs.m_pointee && pointee.known() && rhs.m_pointee->known() && describe(pointee) != describe(*rhs.m_pointee)) {
-        m_diag.error(binary->m_span, "'p - q' needs two pointers to one type, found " + shown);
+        m_diag.error(binary->m_span, "T0048", "'p - q' needs two pointers to one type, found " + shown);
     }
 }
 
@@ -969,20 +1089,20 @@ bool TypeCheckerPass2::check_enum_cast(const CastExpr* cast) {
 
     if (to != nullptr) {
         if (from != to) {
-            m_diag.error(cast->m_span, spelling + " cannot produce enum '" + std::string(text_of(to->m_name)) + "' from '" + describe(source) +
+            m_diag.error(cast->m_span, "T0049", spelling + " cannot produce enum '" + std::string(text_of(to->m_name)) + "' from '" + describe(source) +
                                            "': not every value names a variant");
         }
         return true;
     }
     for (const EnumVariant& variant : from->m_variants) {
         if (!variant.m_payload.empty()) {
-            m_diag.error(cast->m_span, "enum '" + std::string(text_of(from->m_name)) + "' has variants with a payload and cannot be cast to a number; use 'match'");
+            m_diag.error(cast->m_span, "T0049", "enum '" + std::string(text_of(from->m_name)) + "' has variants with a payload and cannot be cast to a number; use 'match'");
             return true;
         }
     }
     if (!target.known()) return true;   // a generic parameter: checked after instantiation
     if (target.m_kind != Kind::Int || target.m_literal) {
-        m_diag.error(cast->m_span, spelling + " can turn enum '" + std::string(text_of(from->m_name)) + "' only into an integer type, found '" + describe(target) + "'");
+        m_diag.error(cast->m_span, "T0049", spelling + " can turn enum '" + std::string(text_of(from->m_name)) + "' only into an integer type, found '" + describe(target) + "'");
         return true;
     }
     if (cast->m_cast_kind == CastKind::Static) {
@@ -993,7 +1113,7 @@ bool TypeCheckerPass2::check_enum_cast(const CastExpr* cast) {
             ConstValue value = ConstValue::from_int(values.m_values[i]);
             value.m_unsigned = values.m_unsigned;
             if (!value.fits(target.m_bits, target.m_signed)) {
-                m_diag.error(cast->m_span, "@static_cast of enum '" + std::string(text_of(from->m_name)) + "' to '" + describe(target) + "' would lose the value " +
+                m_diag.error(cast->m_span, "T0049", "@static_cast of enum '" + std::string(text_of(from->m_name)) + "' to '" + describe(target) + "' would lose the value " +
                                                value.to_string() + " of variant '" + std::string(text_of(from->m_variants[i].m_name)) + "'; use 'as' to wrap explicitly");
                 break;
             }
@@ -1014,10 +1134,12 @@ void TypeCheckerPass2::check_named_cast(const CastExpr* cast) {
         case CastKind::Dynamic: spelling = "@dynamic_cast"; break;
         case CastKind::Reinterpret: spelling = "@reinterpret_cast"; break;
         case CastKind::Bit: spelling = "@bit_cast"; break;
+        case CastKind::Try: spelling = "'as?'"; break;
+        case CastKind::Must: spelling = "'as!'"; break;
         default: break;
     }
     const std::string name = spelling;
-    auto fail = [&](const std::string& message) { m_diag.error(span, message); };
+    auto fail = [&](const std::string& message) { m_diag.error(span, "T0050", message); };
     auto would_discard_const = [&] { return source.is_view() && source.m_const && target.is_view() && !target.m_const; };
 
     if (cast->m_target != nullptr && cast->m_target->m_kind == TypeNodeKind::Never) {
@@ -1028,7 +1150,8 @@ void TypeCheckerPass2::check_named_cast(const CastExpr* cast) {
     if (target.is_optional()) {
         if (cast->m_cast_kind != CastKind::Dynamic) {
             fail(name + " can not produce the optional type '" + describe(target) + "'; cast to '" +
-                 (target.m_pointee ? describe(*target.m_pointee) : std::string("T")) + "' and let it convert implicitly");
+                 (target.m_pointee ? describe(*target.m_pointee) : std::string("T")) + "'" +
+                 (cast->m_cast_kind == CastKind::Try ? " ('as?' already gives an optional)" : " and let it convert implicitly"));
             return;
         }
         if (target.m_pointee) target = StaticType(*target.m_pointee);
@@ -1159,6 +1282,38 @@ void TypeCheckerPass2::check_named_cast(const CastExpr* cast) {
             fail(name + " requires types of the same size: '" + describe(source) + "' is " + std::to_string(*source_size) +
                  " byte(s) but '" + describe(target) + "' is " + std::to_string(*target_size) + " byte(s)");
         }
+        return;
+    }
+    // -----------------------------------------------------------------------------------------
+    case CastKind::Try:
+    case CastKind::Must: {
+        if (!target.known() || !source.known()) return;
+        if (!source.is_numeric() || !target.is_numeric()) {
+            if (source.is_view() || target.is_view() || source.m_kind == Kind::Named || target.m_kind == Kind::Named) {
+                fail(name + " converts between number types, not '" + describe(source) + "' to '" + describe(target) +
+                     "': a reference to a derived class already converts to its base, and a checked cast down to a derived class needs the "
+                     "class tables of 'virtual', which are not there yet");
+            } else {
+                fail(name + " converts between number types (integers and floats), not '" + describe(source) + "' to '" + describe(target) + "'" +
+                     (target.m_kind == Kind::Bool || source.m_kind == Kind::Bool ? "; compare explicitly, e.g. 'x != 0'" : ""));
+            }
+            return;
+        }
+        if (cast->m_cast_kind != CastKind::Must || target.m_kind != Kind::Int || target.m_literal) return;
+        // a constant that never converts would stop the program every time: say so now
+        const ConstTable constants = visible_constants();
+        const ConstEvaluator evaluator(constants, m_diag, pointer_bits, m_namespace);
+        const auto value = evaluator.evaluate(cast->m_operand, /*report=*/false);
+        if (!value) return;
+        bool fits = true;
+        if (value->m_kind == ConstValue::Kind::Float) {
+            const double real = value->m_float;
+            fits = std::isfinite(real) && std::trunc(real) == real && std::fabs(real) < 9.2e18 &&
+                   ConstValue::from_int(static_cast<int64_t>(real)).fits(target.m_bits, target.m_signed);
+        } else if (value->m_kind == ConstValue::Kind::Int) {
+            fits = value->fits(target.m_bits, target.m_signed);
+        }
+        if (!fits) fail("the constant " + value->to_string() + " does not fit in '" + describe(target) + "', so 'as!' would always stop the program");
         return;
     }
     default: return;

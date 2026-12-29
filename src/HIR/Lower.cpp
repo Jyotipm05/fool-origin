@@ -102,23 +102,23 @@ ExprPtr Lowerer::destructor_call(TypeId class_type, ExprPtr address, SourceSpan 
     for (const FunctionDeclNode* method : cls.m_decl->m_methods) {
         if (method->m_is_dtor) declaration = method;
     }
-    if (declaration == nullptr) fail("'" + m_module.m_types.text(class_type) + "' has no destructor", span);
+    if (declaration == nullptr) fail("L0013", "'" + m_module.m_types.text(class_type) + "' has no destructor", span);
     const FunctionDeclNode* callee = find_definition(declaration);
-    if (callee == nullptr) fail("the destructor of '" + m_module.m_types.text(class_type) + "' has no definition", span);
+    if (callee == nullptr) fail("L0013", "the destructor of '" + m_module.m_types.text(class_type) + "' has no definition", span);
     std::string display = canonical_name(callee, cls.m_decl);
     if (!cls.m_decl->m_type_params.empty()) {
         std::vector<SymbolID> owner_params;   // the owner's parameters as the definition spells them
         if (!callee->m_owner_args.empty()) {
             for (const GenericArg& arg : callee->m_owner_args) {
                 if (arg.m_type == nullptr || arg.m_type->m_kind != TypeNodeKind::Path || arg.m_type->m_path.size() != 1) {
-                    fail("destructor of a generic type whose owner arguments are not plain type parameters", span);
+                    fail("L0013", "destructor of a generic type whose owner arguments are not plain type parameters", span);
                 }
                 owner_params.push_back(arg.m_type->m_path[0]);
             }
         } else {
             for (const GenericParam& param : cls.m_decl->m_type_params) owner_params.push_back(param.m_name);
         }
-        if (owner_params.size() != cls.m_args.size()) fail("owner arguments of the destructor do not match the type's parameters", span);
+        if (owner_params.size() != cls.m_args.size()) fail("L0013", "owner arguments of the destructor do not match the type's parameters", span);
         Bindings bindings;
         for (const auto& [name, arg] : std::views::zip(owner_params, cls.m_args)) bindings[name] = arg;
         display = m_module.m_types.text(class_type) + "::dtor";
@@ -148,8 +148,9 @@ void Lowerer::index_declarations(const ModuleContext& context) {
 
 namespace fool::hir {
 
-Module lower_module(const TypeCheckerPass2& checker, const SymbolTablePass0& pass0, std::span<const ModuleContext> imported) {
+Module lower_module(const TypeCheckerPass2& checker, const SymbolTablePass0& pass0, std::span<const ModuleContext> imported, bool contracts) {
     Module module;
+    module.m_contracts = contracts;
     lower_detail::Lowerer(checker, pass0, imported, module).run();
     return module;
 }

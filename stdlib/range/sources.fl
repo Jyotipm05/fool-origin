@@ -1,0 +1,260 @@
+#import @std:core;
+
+fn range<T: IsInteger>(from: T, to: T) -> View<Range<T>, T> {
+    return View<Range<T>, T>::of(Range<T> { .low = from, .high = to, .backwards = false });
+}
+
+fn rangeInclusive<T: IsInteger>(from: T, to: T) -> View<RangeInclusive<T>, T> {
+    return View<RangeInclusive<T>, T>::of(RangeInclusive<T> { .at = from, .last = to, .done = to < from });
+}
+
+fn rangeStep<T: IsInteger>(from: T, to: T, step: T) -> View<RangeStep<T>, T> {
+    if (step == (0 as T)) {
+        Panic::abort("rangeStep: a step of 0");
+    }
+    return View<RangeStep<T>, T>::of(RangeStep<T> { .at = from, .end = to, .step = step });
+}
+
+fn repeat<T>(value: T) -> View<Repeat<T>, T> {
+    return View<Repeat<T>, T>::of(Repeat<T> { .value = value });
+}
+
+fn repeatN<T>(value: T, n: usize) -> View<RepeatN<T>, T> {
+    return View<RepeatN<T>, T>::of(RepeatN<T> { .value = value, .left = n });
+}
+
+fn generate<T>(f: fn() -> T?) -> View<Generate<T>, T> {
+    return View<Generate<T>, T>::of(Generate<T> { .f = f, .done = false });
+}
+
+fn valueOf<T>(x: T?) -> T {
+    if (x != null) {
+        return x;
+    }
+    Panic::abort("valueOf: null");
+}
+
+fn view<S>(seq: S) -> View<Pulled<S, @type_of(valueOf(@declval<S>().next()))>, @type_of(valueOf(@declval<S>().next()))> {
+    return { .src = { .seq = seq } };
+}
+
+/* `high - low` for any integer type: the difference in 128 bits wraps to the right count, which is then capped to a usize */
+fn distance<T>(low: T, high: T) -> usize {
+    if (!(low < high)) {
+        return 0;
+    }
+    const d = (high as u128) - (low as u128);
+    const most: usize = ~(0 as usize);
+    if (d > most as u128) {
+        return most;
+    }
+    return d as usize;
+}
+
+impl Range<T> {
+    fn exactLen() -> usize {
+        return distance(self.low, self.high);
+    }
+
+    fn next() -> T? {
+        if (!(self.low < self.high)) {
+            return null;
+        }
+        if (self.backwards) {
+            self.high = self.high - (1 as T);
+            return self.high;
+        }
+        const at = self.low;
+        self.low = at + (1 as T);
+        return at;
+    }
+
+    fn forEachWhile(f: fn(T) -> bool) -> bool {
+        if (self.backwards) {
+            var i = self.high;
+            const stop = self.low;
+            while (stop < i) {
+                i = i - (1 as T);
+                if (!f(i)) {
+                    self.high = i;
+                    return false;
+                }
+            }
+            self.high = i;
+            return true;
+        }
+        var i = self.low;
+        const stop = self.high;
+        while (i < stop) {
+            const at = i;
+            i = at + (1 as T);
+            if (!f(at)) {
+                self.low = i;
+                return false;
+            }
+        }
+        self.low = i;
+        return true;
+    }
+
+    fn reversed() -> Range<T> {
+        return Range<T> { .low = self.low, .high = self.high, .backwards = !self.backwards };
+    }
+}
+
+impl RangeInclusive<T> {
+    fn next() -> T? {
+        if (self.done) {
+            return null;
+        }
+        const at = self.at;
+        if (at == self.last) {
+            self.done = true;
+        } else {
+            self.at = at + (1 as T);
+        }
+        return at;
+    }
+
+    fn forEachWhile(f: fn(T) -> bool) -> bool {
+        if (self.done) {
+            return true;
+        }
+        var i = self.at;
+        const last = self.last;
+        while (i < last) {
+            const at = i;
+            i = at + (1 as T);
+            if (!f(at)) {
+                self.at = i;
+                return false;
+            }
+        }
+        self.done = true;
+        return f(last);
+    }
+}
+
+impl RangeStep<T> {
+    fn next() -> T? {
+        const at = self.at;
+        if (self.step > (0 as T)) {
+            if (!(at < self.end)) {
+                return null;
+            }
+            if (self.end - at <= self.step) {
+                self.at = self.end;
+            } else {
+                self.at = at + self.step;
+            }
+        } else {
+            if (!(self.end < at)) {
+                return null;
+            }
+            if (at - self.end <= (0 as T) - self.step) {
+                self.at = self.end;
+            } else {
+                self.at = at + self.step;
+            }
+        }
+        return at;
+    }
+
+    fn forEachWhile(f: fn(T) -> bool) -> bool {
+        while (true) {
+            const at = self.next();
+            if (at == null) {
+                return true;
+            }
+            if (!f(at)) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+impl Repeat<T> {
+    fn next() -> T? {
+        return self.value;
+    }
+
+    fn forEachWhile(f: fn(T) -> bool) -> bool {
+        while (f(self.value)) {
+        }
+        return false;
+    }
+}
+
+impl RepeatN<T> {
+    fn exactLen() -> usize {
+        return self.left;
+    }
+
+    fn next() -> T? {
+        if (self.left == 0) {
+            return null;
+        }
+        self.left = self.left - 1;
+        return self.value;
+    }
+
+    fn forEachWhile(f: fn(T) -> bool) -> bool {
+        while (self.left > 0) {
+            self.left = self.left - 1;
+            if (!f(self.value)) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+impl Generate<T> {
+    fn next() -> T? {
+        if (self.done) {
+            return null;
+        }
+        const x = self.f();
+        if (x == null) {
+            self.done = true;
+        }
+        return x;
+    }
+
+    fn forEachWhile(g: fn(T) -> bool) -> bool {
+        if (self.done) {
+            return true;
+        }
+        while (true) {
+            const x = self.f();
+            if (x == null) {
+                self.done = true;
+                return true;
+            }
+            if (!g(x)) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+impl Pulled<Q, T> {
+    fn next() -> T? {
+        return self.seq.next();
+    }
+
+    fn forEachWhile(f: fn(T) -> bool) -> bool {
+        while (true) {
+            const x = self.seq.next();
+            if (x == null) {
+                return true;
+            }
+            if (!f(x)) {
+                return false;
+            }
+        }
+        return true;
+    }
+}

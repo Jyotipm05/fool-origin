@@ -39,6 +39,8 @@ struct EmitOptions {
     bool m_release{false};                ///< `@unreachable()` is a promise to the optimizer; otherwise reaching it stops the program
     bool m_debug_info{false};             ///< debug metadata: CodeView on Windows, DWARF elsewhere (lines, functions, locals and their types)
     std::string m_compile_dir;            ///< with debug info: the folder relative source paths start from
+    std::string m_std_root;               ///< with debug info: the standard library's folder (absolute); its functions are marked artificial,
+                                          ///< so stepping into `for (x in view)` lands in the loop body, not in View::forEachWhile
     int m_init_priority{1000};            ///< `@llvm.global_ctors` priority of `__init_globals` (lower runs first; 0-100 are reserved)
 };
 
@@ -48,6 +50,7 @@ struct SkippedFunction {
     std::string m_name;
     std::string m_reason;
     std::string m_symbol;                     ///< its symbol, `<module>.<name>`, as another module would call it
+    std::string_view m_code;                  ///< the reason's entry in docs/errors.md (empty: a limit of the backend)
 };
 
 /// A function that is in the IR and the functions it calls (symbols as written in the IR, without the `@` and the quotes).

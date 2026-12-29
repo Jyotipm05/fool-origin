@@ -22,8 +22,10 @@
 module;
 
 #include <cstddef>
+#include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 module fool.sema;
@@ -77,7 +79,8 @@ void TypeCheckerPass2::collect_narrowing(const ExprNode* condition, bool when_tr
             if (id == nullptr) return;
             const bool holds_value = (binary->m_op == TokenKind::ExclaimEqual) == when_true; // `a != null` true, `a == null` false
             const SymbolBinding* binding = lookup(id->m_identifier);
-            if (holds_value && binding != nullptr && binding->m_static_type.is_optional()) out.push_back(id->m_identifier);
+            // compared with null, so an optional also when its type is not known here (the result of a generic's method)
+            if (holds_value && binding != nullptr && (binding->m_static_type.is_optional() || !binding->m_static_type.known())) out.push_back(id->m_identifier);
             return;
         }
         default: return;
@@ -220,10 +223,97 @@ void TypeCheckerPass2::require_non_null(const ExprNode* object, SourceSpan span)
     const StaticType type = infer_type(object);
     if (!type.is_optional()) return;
     if (const auto* id = as_identifier(object)) {
-        m_diag.error(span, "'" + name_of(id->m_identifier) + "' may be null: check it first with 'if (" + name_of(id->m_identifier) + ")'" + escape_hint(object));
+        m_diag.error(span, "T0075", "'" + name_of(id->m_identifier) + "' may be null: check it first with 'if (" + name_of(id->m_identifier) + ")'" + escape_hint(object));
     } else {
-        m_diag.error(span, "a value of type '" + describe(type) + "' may be null: store it in a variable and check it first with 'if (...)'");
+        m_diag.error(span, "T0075", "a value of type '" + describe(type) + "' may be null: store it in a variable and check it first with 'if (...)'");
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// `c ? a : b` and `opt!`
+// ---------------------------------------------------------------------------------------------
+
+std::pair<StaticType, StaticType> TypeCheckerPass2::choice_sides(const IntrinsicCallExpr* pick, bool check) {
+    std::pair<StaticType, StaticType> sides;
+    for (const bool first : {true, false}) {
+        // the first side runs where the condition is true, the second where it is false: `p != null ? p.size() : 0`
+        std::vector<SymbolID> holds_value;
+        collect_narrowing(pick->m_args[0], first, holds_value);
+        const size_t mark = m_narrow_log.size();
+        narrow(holds_value);
+        const ExprNode* side = pick->m_args[first ? 1 : 2];
+        if (check) check_expression(side);
+        (first ? sides.first : sides.second) = infer_type(side);
+        unnarrow_to(mark);
+    }
+    return sides;
+}
+
+StaticType TypeCheckerPass2::merge_choice(const StaticType& yes, const StaticType& no) {
+    using Kind = StaticType::Kind;
+    if (!yes.known() || !no.known()) return {};
+    const bool yes_null = yes.m_kind == Kind::Null;
+    const bool no_null = no.m_kind == Kind::Null;
+    if (yes_null && no_null) return yes;
+    if (yes_null || no_null) {
+        const StaticType& value = yes_null ? no : yes;   // `c ? x : null` is an optional
+        if (value.is_optional()) return value;
+        StaticType optional;
+        optional.m_kind = Kind::Optional;
+        optional.m_pointee = std::make_shared<StaticType>(value);
+        return optional;
+    }
+    if (yes.is_optional() != no.is_optional()) return yes.is_optional() ? yes : no;
+    if (yes.m_literal != no.m_literal) return yes.m_literal ? no : yes;   // a typed side decides the type of a literal one
+    if (yes.m_literal) return no.m_kind == Kind::Float ? no : yes;         // `c ? 1 : 2.5` is a float
+    return yes;
+}
+
+void TypeCheckerPass2::check_choice(const IntrinsicCallExpr* pick) {
+    using Kind = StaticType::Kind;
+    const ExprNode* condition = pick->m_args[0];
+    check_expression(condition);
+    if (const StaticType test = infer_type(condition); test.known() && test.m_kind != Kind::Bool && !test.is_optional()) {
+        m_diag.error(condition->m_span, "T0051", "the condition of '?:' is a 'bool' or an optional, found '" + describe(test) + "'" +
+                                                 (test.m_kind == Kind::Int ? ": compare it, e.g. 'n != 0 ? a : b'" : ""));
+    }
+    const auto [yes, no] = choice_sides(pick, true);
+    StaticType merged = merge_choice(yes, no);
+    if (merged.m_kind == Kind::Void) {
+        m_diag.error(pick->m_span, "T0051", "'?:' chooses a value, and its sides give none: write an 'if' statement");
+    } else if (merged.known()) {
+        for (const auto& [side, type] : {std::pair{pick->m_args[1], yes}, std::pair{pick->m_args[2], no}}) {
+            if (!type.known() || type.m_kind == Kind::Null) continue;
+            if (const std::string reason = conversion_error(merged, type); !reason.empty()) {
+                m_diag.error(side->m_span, "T0051", "the two sides of '?:' give different types: " + reason);
+                merged = {};   // reported once: where the value goes says nothing more
+                break;
+            }
+        }
+    }
+    m_expr_types[pick] = merged;   // assign: an earlier query may have read the sides before they were checked
+}
+
+void TypeCheckerPass2::check_must_unwrap(const IntrinsicCallExpr* must) {
+    const ExprNode* operand = must->m_args.front();
+    check_expression(operand);
+    const StaticType type = infer_type(operand);
+    if (!type.known() || type.is_optional()) return;
+    if (const auto* id = as_identifier(operand)) {
+        // an optional the flow has already checked: `!` is allowed and costs nothing
+        if (const SymbolBinding* binding = lookup(id->m_identifier); binding != nullptr && binding->m_static_type.is_optional()) return;
+    }
+    m_diag.error(must->m_span, "T0051", "'!' takes the value out of an optional, and '" + describe(type) + "' is not one");
+}
+
+void TypeCheckerPass2::check_contract(const IntrinsicCallExpr* contract) {
+    const ExprNode* condition = contract->m_args.front();
+    check_expression(condition);
+    const StaticType type = infer_type(condition);
+    if (!type.known() || type.m_kind == StaticType::Kind::Bool) return;
+    const auto* message = fast_cast<const StringLiteralExpr*>(contract->m_args.back());
+    const bool post = message != nullptr && message->m_value.starts_with("\"@post");
+    m_diag.error(contract->m_span, "T0079", std::string("the condition of '") + (post ? "@post" : "@pre") + "' is a 'bool', found '" + describe(type) + "'");
 }
 
 } // namespace fool

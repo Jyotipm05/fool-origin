@@ -5,6 +5,7 @@
 #import panic;
 #import string_view;
 #import vec;
+#import view;
 
 /* The count of decimal digits of `value` (1 for 0): a few comparisons, not a division per digit. */
 fn decimalDigits(value: u64) -> i32 {
@@ -47,6 +48,10 @@ fn decimalDigits(value: u64) -> i32 {
 impl String<A> {
     ctor create() {
         self = String<A>::withAllocator(A::default());
+    }
+
+    @inline(always) static fn default() -> String<A> {
+        return String<A>::create();
     }
 
     ctor withAllocator(alloc: A) {
@@ -125,6 +130,14 @@ impl String<A> {
 
     fn asView() -> StringView {
         return StringView::fromRaw(self.data, self.length);
+    }
+
+    fn walk() -> View<Walk<*char8>, *char8> {
+        return Walk<*char8>::over(self.data, self.length);
+    }
+
+    fn walkConst() -> View<Walk<*const char8>, *const char8> {
+        return Walk<*const char8>::over(self.data, self.length);
     }
 
     fn asCStr() -> *const char8 {

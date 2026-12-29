@@ -1,0 +1,30 @@
+/*
+   Run test: `x as? T` gives `T?`, null when the number does not convert exactly; `x as! T` gives `T`.
+*/
+// expect-exit: 0
+
+fn fits(x: i32) -> bool { return (x as? u8) != null; }
+fn whole(x: f64) -> bool { return (x as? i32) != null; }
+fn exact(x: i64) -> bool { return (x as? f32) != null; }
+fn narrow(x: f64) -> bool { return (x as? f32) != null; }
+
+fn main() -> i32 {
+    var failures: i32 = 0;
+    if (!fits(0) || !fits(255) || fits(256) || fits(-1)) { failures = failures + 1; }
+    const big: u32 = 3000000000;
+    if ((big as? i32) != null) { failures = failures + 1; }
+    const minus: i8 = -5;
+    if ((minus as? u64) != null || (minus as? i64) == null) { failures = failures + 1; }
+    if (!whole(42.0) || whole(2.5) || whole(3.0e10) || whole(-2147483648.0) == false) { failures = failures + 1; }
+    const nan: f64 = 0.0 / 0.0;
+    if (whole(nan)) { failures = failures + 1; }
+    if (!exact(16777216) || exact(16777217)) { failures = failures + 1; }
+    if (!narrow(0.5) || narrow(0.1) || !narrow(nan)) { failures = failures + 1; }
+    const value: i64 = 200;
+    const byte: u8 = value as! u8;
+    if (byte != 200) { failures = failures + 1; }
+    const got: u8? = value as? u8;
+    if (got == null) { failures = failures + 1; }
+    if (got) { if (got != 200) { failures = failures + 1; } }
+    return failures;
+}

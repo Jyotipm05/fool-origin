@@ -1,13 +1,16 @@
 ; ModuleID = 'globals'
 source_filename = "globals"
 
-@.str.0 = private unnamed_addr constant [3 x i8] c"hi\00"
+@.str.0 = private unnamed_addr constant [46 x i8] c"tests/llvm/globals.fo:38:5: integer overflow\0A\00"
+@.str.1 = private unnamed_addr constant [47 x i8] c"tests/llvm/globals.fo:47:12: integer overflow\0A\00"
+@.str.2 = private unnamed_addr constant [46 x i8] c"tests/llvm/globals.fo:59:5: integer overflow\0A\00"
+@.str.3 = private unnamed_addr constant [3 x i8] c"hi\00"
 
 @"globals.MAX" = constant i32 100
 @"globals.OFFSET" = constant i32 -5
 @"globals.SCALE" = constant double 0x4004000000000000
 @"globals.READY" = constant i1 true
-@"globals.GREETING" = constant ptr @.str.0
+@"globals.GREETING" = constant ptr @.str.3
 @"globals.counter" = global i32 0
 @"globals.total" = global i64 7
 @"globals.cursor" = global ptr null
@@ -17,6 +20,11 @@ source_filename = "globals"
 @"globals.RATIO" = constant double 0x3FF8000000000000
 @"globals.READY_NOT" = constant i1 false
 @"globals.WIDE" = constant i1 true
+
+declare void @abort()
+declare { i32, i1 } @llvm.sadd.with.overflow.i32(i32, i32)
+declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)
+declare i64 @write(i32, ptr, i64)
 
 define i32 @"globals.area"() {
 entry:
@@ -47,10 +55,18 @@ entry:
   br label %bb0
 bb0:
   %t0 = load i32, ptr @"globals.counter"
-  %t1 = add i32 %t0, 1
+  %t2 = call { i32, i1 } @llvm.sadd.with.overflow.i32(i32 %t0, i32 1)
+  %t1 = extractvalue { i32, i1 } %t2, 0
+  %t3 = extractvalue { i32, i1 } %t2, 1
+  %t4 = xor i1 %t3, true
+  br i1 %t4, label %in.0, label %out.0
+out.0:
+  call void @fool.index_failed(ptr @.str.0, i64 45)
+  unreachable
+in.0:
   store i32 %t1, ptr @"globals.counter"
-  %t2 = load i32, ptr @"globals.counter"
-  ret i32 %t2
+  %t5 = load i32, ptr @"globals.counter"
+  ret i32 %t5
 }
 
 define double @"globals.scaled"(double %p0) {
@@ -68,7 +84,15 @@ entry:
 bb0:
   %t0 = load i32, ptr @"globals.MAX"
   %t1 = load i32, ptr @"globals.OFFSET"
-  %t2 = add i32 %t0, %t1
+  %t3 = call { i32, i1 } @llvm.sadd.with.overflow.i32(i32 %t0, i32 %t1)
+  %t2 = extractvalue { i32, i1 } %t3, 0
+  %t4 = extractvalue { i32, i1 } %t3, 1
+  %t5 = xor i1 %t4, true
+  br i1 %t5, label %in.1, label %out.1
+out.1:
+  call void @fool.index_failed(ptr @.str.1, i64 46)
+  unreachable
+in.1:
   ret i32 %t2
 }
 
@@ -93,10 +117,18 @@ entry:
   br label %bb0
 bb0:
   %t0 = load i64, ptr @"globals.total"
-  %t1 = add i64 %t0, %p0
+  %t2 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t0, i64 %p0)
+  %t1 = extractvalue { i64, i1 } %t2, 0
+  %t3 = extractvalue { i64, i1 } %t2, 1
+  %t4 = xor i1 %t3, true
+  br i1 %t4, label %in.2, label %out.2
+out.2:
+  call void @fool.index_failed(ptr @.str.2, i64 45)
+  unreachable
+in.2:
   store i64 %t1, ptr @"globals.total"
-  %t2 = load i64, ptr @"globals.total"
-  ret i64 %t2
+  %t5 = load i64, ptr @"globals.total"
+  ret i64 %t5
 }
 
 define i1 @"globals.has_cursor"() {
@@ -106,5 +138,13 @@ bb0:
   %t0 = load ptr, ptr @"globals.cursor"
   %t1 = icmp ne ptr %t0, null
   ret i1 %t1
+}
+
+$fool.index_failed = comdat any
+define linkonce_odr void @fool.index_failed(ptr %text, i64 %length) cold noreturn nounwind comdat {
+entry:
+  %w = call i64 @write(i32 2, ptr %text, i64 %length)
+  call void @abort()
+  unreachable
 }
 

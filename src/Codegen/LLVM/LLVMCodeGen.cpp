@@ -16,6 +16,8 @@ module;
 #include <iterator>
 #include <memory>
 #include <string_view>
+#include <cctype>
+#include <cmath>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -67,6 +69,9 @@ std::string decode_string(std::string_view literal) {
     if (!decode_string_body(body, bytes, error)) throw Unsupported("a string literal with " + error);
     return bytes;
 }
+
+/// What `opt!` reports when the optional holds no value.
+constexpr const char* NO_VALUE = "'!' found no value (the optional is null)";
 
 /// LLVM spells a floating-point constant as the hex of its double-precision bits (a `float` constant is first rounded to float).
 std::string float_constant(double value, unsigned bits) {
@@ -123,6 +128,7 @@ class Emitter {
     std::map<std::string, std::string> m_thunks;        ///< symbol of a function used as a value -> the definition of its `.fv` thunk
     bool m_index_check_used{false};                     ///< an array index is checked: the module defines `fool.index_failed`
     unsigned m_next_check{0};                           ///< numbers the labels of the index checks
+    SourceSpan m_stmt_span;                             ///< the statement being emitted: where an overflow or a division by zero is reported
 
     // Debug info (see "debug info" below)
     std::vector<std::string> m_md;                          ///< the body of each metadata node `!N`
@@ -131,6 +137,7 @@ class Emitter {
     std::unordered_map<std::string, std::string> m_di_files;
     std::unordered_map<TypeId, std::string> m_di_types;
     std::string m_dbg_scope;   ///< the DISubprogram of the function being written (empty: it has no debug info)
+    std::unordered_map<std::string, bool> m_std_files;   ///< in_std() of each source file seen
     std::string m_dbg_file;    ///< its DIFile
     std::string m_dbg_start;   ///< the location of its first line
     std::string m_dbg_loc;     ///< the `!dbg` of the instructions written next
@@ -175,7 +182,7 @@ public:
         std::string functions;
         for (const mir::Function& fn : m_module.m_functions) {
             if (!fn.m_lowered) {
-                m_result.m_skipped.push_back({fn.m_name, fn.m_reason, raw_symbol(fn.m_decl, fn.m_name)});
+                m_result.m_skipped.push_back({fn.m_name, fn.m_reason, raw_symbol(fn.m_decl, fn.m_name), fn.m_reason_code});
                 continue;
             }
             try {
@@ -478,6 +485,21 @@ private:
         if (!m_dbg_scope.empty() && known(span)) m_dbg_loc = di_location(span.m_start.m_line, span.m_start.m_column);
     }
 
+    /// Whether a source file is in the standard library (`m_std_root`); remembered per file.
+    bool in_std(std::string_view path) {
+        if (m_options.m_std_root.empty() || path.empty()) return false;
+        const auto [it, added] = m_std_files.try_emplace(std::string(path), false);
+        if (added) {
+            // a relative path starts at the compile folder; both are compared with '/' and in lower case (the driver does the same)
+            const bool absolute = path.starts_with('/') || path.starts_with('\\') || (path.size() > 1 && path[1] == ':');
+            std::string full = absolute ? std::string(path) : m_options.m_compile_dir + "/" + std::string(path);
+            for (char& c : full) c = c == '\\' ? '/' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            while (full.find("/./") != std::string::npos) full.replace(full.find("/./"), 3, "/");
+            it->second = full.starts_with(m_options.m_std_root);
+        }
+        return it->second;
+    }
+
     /// The DISubprogram of the function about to be written; its first line is where the instructions start.
     void begin_debug(const mir::Function& fn, const std::string& display) {
         m_dbg_scope.clear();
@@ -498,10 +520,11 @@ private:
         }
         const std::string signature = md("!DISubroutineType(types: !{" + types + "})");
         const bool local = fn.m_is_lambda || fn.m_is_private_copy;
+        const bool artificial = in_std(path);
         const std::string line_text = std::to_string(first);
         m_dbg_scope = md("!DISubprogram(name: " + quoted(display) + ", linkageName: " + quoted(raw_symbol(fn.m_decl, display)) + ", scope: " + m_dbg_file +
                              ", file: " + m_dbg_file + ", line: " + line_text + ", type: " + signature + ", scopeLine: " + line_text +
-                             ", flags: DIFlagPrototyped, spFlags: DISPFlagDefinition" + (local ? " | DISPFlagLocalToUnit" : "") +
+                             ", flags: DIFlagPrototyped" + (artificial ? " | DIFlagArtificial" : "") + ", spFlags: DISPFlagDefinition" + (local ? " | DISPFlagLocalToUnit" : "") +
                              (m_options.m_release ? " | DISPFlagOptimized" : "") + ", unit: !0, retainedNodes: !{})",
                          true);
         m_dbg_start = di_location(first, 1);
@@ -563,6 +586,23 @@ private:
 
     /// `index < length`, else the program stops with "<file>:<line>:<column>: index out of bounds" on stderr.
     void check_index(const std::string& index, const std::string& index_type, size_t length, const SourceSpan& span) {
+        const std::string ok = temp();
+        line(ok + " = icmp ult " + index_type + " " + index + ", " + std::to_string(length));
+        stop_unless(ok, "index out of bounds (the array holds " + std::to_string(length) + ")", span);
+    }
+
+    /// The i1 `ok`, else the program stops with "<file>:<line>:<column>: <what>" on stderr (through `fool.index_failed`).
+    void stop_unless(const std::string& ok, const std::string& what, const SourceSpan& span) {
+        const std::string number = std::to_string(m_next_check++);
+        line("br i1 " + ok + ", label %in." + number + ", label %out." + number);
+        start_label("out." + number);
+        stop_with(what, span);
+        line("unreachable");
+        start_label("in." + number);
+    }
+
+    /// Writes `file:line:column: what` to stderr and aborts (`fool.index_failed`); the caller ends the block.
+    void stop_with(const std::string& what, const SourceSpan& span) {
         if (!m_index_check_used) {
             // what `fool.index_failed` calls; declared now, since the declarations are written before the functions
             const std::string size_t_type = pointer_bytes() == 4 ? "i32" : "i64";
@@ -571,18 +611,10 @@ private:
             else m_externs.emplace("write", "declare " + size_t_type + " @write(i32, ptr, " + size_t_type + ")");
         }
         m_index_check_used = true;
-        const std::string number = std::to_string(m_next_check++);
-        const std::string ok = temp();
-        line(ok + " = icmp ult " + index_type + " " + index + ", " + std::to_string(length));
-        line("br i1 " + ok + ", label %in." + number + ", label %out." + number);
-        start_label("out." + number);
         const std::string where = std::string(m_fn->m_decl != nullptr && !m_fn->m_decl->m_file.empty() ? m_fn->m_decl->m_file : std::string_view(m_options.m_module_name)) +
-                                  ":" + std::to_string(span.m_start.m_line) + ":" + std::to_string(span.m_start.m_column) + ": index out of bounds (the array holds " +
-                                  std::to_string(length) + ")\n";
+                                  ":" + std::to_string(span.m_start.m_line) + ":" + std::to_string(span.m_start.m_column) + ": " + what + "\n";
         const size_t text = string_global(where);
         line("call void @fool.index_failed(ptr @.str." + std::to_string(text) + ", i64 " + std::to_string(where.size()) + ")");
-        line("unreachable");
-        start_label("in." + number);
     }
 
     /// The function the checks call: writes the message to stderr (fd 2) and aborts. Each module that checks has its copy; the linker keeps one.
@@ -772,6 +804,7 @@ private:
     }
 
     std::set<SymbolID> m_frames_in_progress;
+    std::set<std::string> m_layouts_in_progress;   ///< classes and enums whose LLVM body is being built (one holding itself has no end)
 
     /// `%"frame.<module>.<fn>"`: a struct of the frame's locals (the state among them). Defined from the async fn's MIR.
     [[nodiscard]] std::string frame_type(TypeId id) {
@@ -854,16 +887,32 @@ private:
         return out;
     }
 
+    /// Marks the layout of `name` as being built; meeting it again inside its own fields means the type holds itself by value.
+    void enter_layout(const std::string& name, TypeId id) {
+        if (!m_layouts_in_progress.insert(name).second) {
+            const std::string text = m_module.m_types.text(id);
+            throw Unsupported("'" + text + "' holds itself by value (a field of type '" + text + "' or '" + text + "?'), so it would have no end: hold it through 'Box<" +
+                              text + ">' or a pointer");
+        }
+    }
+
     [[nodiscard]] std::string named_type(TypeId id) {
         const hir::Type& t = m_module.m_types.get(id);
         if (const hir::EnumInfo* en = m_module.find_enum(t)) {
             if (en->is_plain()) return tag_type(*en);
             const std::string name = "%" + quoted(qualified(en->m_decl, en->m_name));
             if (!m_type_defs.contains(name)) {
+                enter_layout(name, id);
                 std::string body = "{ " + tag_type(*en);
-                for (const hir::EnumVariantInfo& variant : en->m_variants) {
-                    for (const TypeId payload : variant.m_payload) body += ", " + type(payload);
+                try {
+                    for (const hir::EnumVariantInfo& variant : en->m_variants) {
+                        for (const TypeId payload : variant.m_payload) body += ", " + type(payload);
+                    }
+                } catch (...) {
+                    m_layouts_in_progress.erase(name);
+                    throw;
                 }
+                m_layouts_in_progress.erase(name);
                 m_type_defs[name] = body + " }";
             }
             return name;
@@ -872,12 +921,15 @@ private:
             if (!cls->m_problem.empty()) throw Unsupported("the type '" + m_module.m_types.text(id) + "' has a field that cannot be lowered: " + cls->m_problem);
             const std::string name = "%" + quoted(qualified(cls->m_decl, cls->m_name));
             if (!m_type_defs.contains(name)) {
+                enter_layout(name, id);
                 std::string body = "{ ";
                 try {
                     body += join(cls->m_fields, ", ", [this](const hir::ClassFieldInfo& field) { return type(field.m_type); });
                 } catch (const Unsupported& problem) {
+                    m_layouts_in_progress.erase(name);
                     throw Unsupported("the type '" + m_module.m_types.text(id) + "' has a field that is not emitted yet: " + problem.what());
                 }
+                m_layouts_in_progress.erase(name);
                 m_type_defs[name] = body + (cls->m_fields.empty() ? "}" : " }");
             }
             return name;
@@ -1323,6 +1375,20 @@ private:
                     break;
                 }
                 case mir::ProjectionKind::Unwrap: {
+                    if (projection.m_must) {
+                        // `opt!`: the optional holds a value, else the program stops here
+                        const std::string ok = temp();
+                        if (is_nullable_pointer(current_type)) {
+                            const std::string pointer = temp();
+                            line(pointer + " = load ptr, ptr " + current);
+                            line(ok + " = icmp ne ptr " + pointer + ", null");
+                        } else {
+                            const std::string flag = temp();
+                            line(flag + " = getelementptr " + type(current_type) + ", ptr " + current + ", i32 0, i32 0");
+                            line(ok + " = load i1, ptr " + flag);
+                        }
+                        stop_unless(ok, NO_VALUE, projection.m_span);
+                    }
                     // a nullable pointer is stored as the pointer itself; any other optional as { i1, T }, the value second
                     if (is_nullable_pointer(current_type)) break;
                     const std::string element = temp();
@@ -1411,6 +1477,13 @@ private:
     Value unwrap(const mir::Rvalue& rv) {
         const mir::Operand& operand = rv.m_operands[0];
         const std::string v = value(operand);
+        if (rv.m_index == 1) {
+            // `opt!`: the program stops when it holds no value
+            const std::string ok = temp();
+            if (is_nullable_pointer(operand.m_type)) line(ok + " = icmp ne ptr " + v + ", null");
+            else line(ok + " = extractvalue " + type(operand.m_type) + " " + v + ", 0");
+            stop_unless(ok, NO_VALUE, m_stmt_span);
+        }
         if (is_nullable_pointer(operand.m_type)) return {v};
         const std::string inner = temp();
         line(inner + " = extractvalue " + type(operand.m_type) + " " + v + ", 1");
@@ -1504,12 +1577,50 @@ private:
             line(result + " = xor i1 " + v + ", true");
         } else if (is_float(operand.m_type)) {
             line(result + " = fneg " + type(operand.m_type) + " " + v);
+        } else if (is_int(operand.m_type) && is_signed(operand.m_type) && !m_options.m_release && operand.m_kind != mir::OperandKind::Int) {
+            // `-x` of the smallest value: a debug build stops. A constant is not checked: `-128` as an `i8` negates the wrapped 128.
+            checked_arithmetic("ssub", type(operand.m_type), "0", v, result);
         } else if (is_int(operand.m_type)) {
             line(result + " = sub " + type(operand.m_type) + " 0, " + v);
         } else {
             throw Unsupported("a unary operator on '" + m_module.m_types.text(operand.m_type) + "'");
         }
         return {result};
+    }
+
+    /// `result = a <op> b` through `llvm.<op>.with.overflow` (sadd, ssub, smul): on overflow the program stops with a message.
+    void checked_arithmetic(const char* op, const std::string& t, const std::string& a, const std::string& b, const std::string& result) {
+        const std::string intrinsic = std::string("llvm.") + op + ".with.overflow." + t;
+        const std::string pair_type = "{ " + t + ", i1 }";
+        m_externs.emplace(intrinsic, "declare " + pair_type + " @" + intrinsic + "(" + t + ", " + t + ")");
+        const std::string pair = temp();
+        line(pair + " = call " + pair_type + " @" + intrinsic + "(" + t + " " + a + ", " + t + " " + b + ")");
+        line(result + " = extractvalue " + pair_type + " " + pair + ", 0");
+        const std::string overflow = temp();
+        line(overflow + " = extractvalue " + pair_type + " " + pair + ", 1");
+        const std::string ok = temp();
+        line(ok + " = xor i1 " + overflow + ", true");
+        stop_unless(ok, "integer overflow", m_stmt_span);
+    }
+
+    /// Before `a / b` or `a % b` of integers: `b` is not zero, and for a signed type `a / b` is not the smallest value by -1.
+    void check_division(const std::string& t, const std::string& a, const std::string& b, bool sign, unsigned bits) {
+        const std::string nonzero = temp();
+        line(nonzero + " = icmp ne " + t + " " + b + ", 0");
+        stop_unless(nonzero, "division by zero", m_stmt_span);
+        if (!sign) return;
+        const std::string smallest = bits >= 128 ? "-170141183460469231731687303715884105728"
+                                   : bits >= 64  ? "-9223372036854775808"
+                                                 : std::to_string(-(static_cast<int64_t>(1) << (bits - 1)));
+        const std::string is_min = temp();
+        const std::string by_minus_one = temp();
+        const std::string both = temp();
+        const std::string ok = temp();
+        line(is_min + " = icmp eq " + t + " " + a + ", " + smallest);
+        line(by_minus_one + " = icmp eq " + t + " " + b + ", -1");
+        line(both + " = and i1 " + is_min + ", " + by_minus_one);
+        line(ok + " = xor i1 " + both + ", true");
+        stop_unless(ok, "integer overflow (the smallest value divided by -1)", m_stmt_span);
     }
 
     Value binary(const mir::Rvalue& rv) {
@@ -1539,12 +1650,21 @@ private:
             if (floating) line(result + " = fcmp " + float_pred + " " + t + " " + a + ", " + b);
             else line(result + " = icmp " + (sign ? signed_pred : unsigned_pred) + " " + t + " " + a + ", " + b);
         };
+        // Signed `+ - *` stop the program on overflow in a debug build (unsigned arithmetic wraps, as in C); a division or a
+        // remainder by zero, and the smallest signed value divided by -1, stop it in every build (LLVM leaves them undefined).
+        const bool checked = integer && sign && !m_options.m_release;
         switch (rv.m_op) {
-            case TokenKind::Plus: arithmetic("add", "fadd"); break;
-            case TokenKind::Minus: arithmetic("sub", "fsub"); break;
-            case TokenKind::Star: arithmetic("mul", "fmul"); break;
-            case TokenKind::Slash: arithmetic(sign ? "sdiv" : "udiv", "fdiv"); break;
-            case TokenKind::Percent: arithmetic(sign ? "srem" : "urem", "frem"); break;
+            case TokenKind::Plus: checked ? checked_arithmetic("sadd", t, a, b, result) : arithmetic("add", "fadd"); break;
+            case TokenKind::Minus: checked ? checked_arithmetic("ssub", t, a, b, result) : arithmetic("sub", "fsub"); break;
+            case TokenKind::Star: checked ? checked_arithmetic("smul", t, a, b, result) : arithmetic("mul", "fmul"); break;
+            case TokenKind::Slash:
+                if (integer) check_division(t, a, b, sign, info(operand_type).m_bits);
+                arithmetic(sign ? "sdiv" : "udiv", "fdiv");
+                break;
+            case TokenKind::Percent:
+                if (integer) check_division(t, a, b, sign, info(operand_type).m_bits);
+                arithmetic(sign ? "srem" : "urem", "frem");
+                break;
             case TokenKind::Ampersand: bitwise("and"); break;
             case TokenKind::Pipe: bitwise("or"); break;
             case TokenKind::Caret: bitwise("xor"); break;
@@ -1568,8 +1688,89 @@ private:
         return {result};
     }
 
+    /// `llvm.fptosi.sat` / `llvm.fptoui.sat`: a float to an integer, the nearest end of the range when it is outside (never poison).
+    std::string saturating_to_int(bool is_signed, const std::string& int_type, const std::string& float_type, const std::string& v) {
+        const std::string name = std::string("llvm.fpto") + (is_signed ? "si" : "ui") + ".sat." + int_type + "." + (float_type == "double" ? "f64" : "f32");
+        m_externs.emplace(name, "declare " + int_type + " @" + name + "(" + float_type + ")");
+        const std::string result = temp();
+        line(result + " = call " + int_type + " @" + name + "(" + float_type + " " + v + ")");
+        return result;
+    }
+
+    /// `x as? T` and `x as! T` between numbers: the value in the other type when it converts exactly (an integer in range, a
+    /// float that is whole and in range, an integer the float holds exactly, a float the narrower float holds). `as?` gives a
+    /// `T?` (null otherwise), `as!` stops the program.
+    Value checked_convert(const mir::Rvalue& rv) {
+        const mir::Operand& operand = rv.m_operands[0];
+        const bool optional = rv.m_cast == CastKind::Try;
+        const TypeId from = operand.m_type;
+        const TypeId to = optional ? info(rv.m_type).m_inner : rv.m_type;
+        const hir::Type& f = info(from);
+        const hir::Type& t = info(to);
+        const std::string v = value(operand);
+        const std::string src = type(from);
+        const std::string dst = type(to);
+        const auto emit = [&](const std::string& text) {
+            const std::string result = temp();
+            line(result + " = " + text);
+            return result;
+        };
+        const auto both = [&](const std::string& a, const std::string& b) { return emit("and i1 " + a + ", " + b); };
+        const auto power = [](unsigned exponent, unsigned float_bits) { return float_constant(std::ldexp(1.0, static_cast<int>(exponent)), float_bits); };
+        std::string converted = v;
+        std::string ok = "true";
+        if (from == to) {
+            // nothing to convert
+        } else if (f.m_kind == hir::TypeKind::Int && t.m_kind == hir::TypeKind::Int) {
+            // read back in the source type it is the same value, and no sign flips between signed and unsigned
+            if (f.m_bits > t.m_bits) converted = emit("trunc " + src + " " + v + " to " + dst);
+            else if (f.m_bits < t.m_bits) converted = emit(std::string(f.m_signed ? "sext " : "zext ") + src + " " + v + " to " + dst);
+            if (f.m_bits > t.m_bits) {
+                const std::string back = emit(std::string(t.m_signed ? "sext " : "zext ") + dst + " " + converted + " to " + src);
+                ok = emit("icmp eq " + src + " " + back + ", " + v);
+            }
+            if (f.m_signed != t.m_signed) {
+                const std::string sign = f.m_signed ? emit("icmp sge " + src + " " + v + ", 0") : emit("icmp sge " + dst + " " + converted + ", 0");
+                ok = ok == "true" ? sign : both(ok, sign);
+            }
+        } else if (f.m_kind == hir::TypeKind::Float && t.m_kind == hir::TypeKind::Int) {
+            // in range (-2^(n-1) <= v < 2^(n-1), or 0 <= v < 2^n), then whole: read back, the same float (NaN fails both)
+            const std::string low = t.m_signed ? float_constant(-std::ldexp(1.0, static_cast<int>(t.m_bits - 1)), f.m_bits) : float_constant(0.0, f.m_bits);
+            const std::string above = emit("fcmp oge " + src + " " + v + ", " + low);
+            const std::string below = emit("fcmp olt " + src + " " + v + ", " + power(t.m_signed ? t.m_bits - 1 : t.m_bits, f.m_bits));
+            converted = saturating_to_int(t.m_signed, dst, src, v);
+            const std::string back = emit(std::string(t.m_signed ? "sitofp " : "uitofp ") + dst + " " + converted + " to " + src);
+            ok = both(both(above, below), emit("fcmp oeq " + src + " " + back + ", " + v));
+        } else if (f.m_kind == hir::TypeKind::Int && t.m_kind == hir::TypeKind::Float) {
+            // the float holds the integer exactly: below 2^n (rounding may reach it) and read back the same
+            converted = emit(std::string(f.m_signed ? "sitofp " : "uitofp ") + src + " " + v + " to " + dst);
+            const std::string below = emit("fcmp olt " + dst + " " + converted + ", " + power(f.m_signed ? f.m_bits - 1 : f.m_bits, t.m_bits));
+            const std::string back = saturating_to_int(f.m_signed, src, dst, converted);
+            ok = both(below, emit("icmp eq " + src + " " + back + ", " + v));
+        } else if (f.m_kind == hir::TypeKind::Float && t.m_kind == hir::TypeKind::Float) {
+            if (f.m_bits < t.m_bits) {
+                converted = emit("fpext " + src + " " + v + " to " + dst);
+            } else if (f.m_bits > t.m_bits) {
+                // the narrower float holds it when it reads back the same; NaN stays NaN
+                converted = emit("fptrunc " + src + " " + v + " to " + dst);
+                const std::string back = emit("fpext " + dst + " " + converted + " to " + src);
+                ok = emit("or i1 " + emit("fcmp oeq " + src + " " + back + ", " + v) + ", " + emit("fcmp uno " + src + " " + v + ", " + v));
+            }
+        } else {
+            throw Unsupported("a checked conversion from '" + m_module.m_types.text(from) + "' to '" + m_module.m_types.text(to) + "'");
+        }
+        if (!optional) {
+            if (ok != "true") stop_unless(ok, "the value does not fit in '" + m_module.m_types.text(to) + "' (the 'as!' here)", m_stmt_span);
+            return {converted};
+        }
+        const std::string optional_type = type(rv.m_type);
+        const std::string flagged = emit("insertvalue " + optional_type + " undef, i1 " + ok + ", 0");
+        return {emit("insertvalue " + optional_type + " " + flagged + ", " + dst + " " + converted + ", 1")};
+    }
+
     /// An implicit conversion or a cast between integers, floats, bools and pointers.
     Value convert(const mir::Rvalue& rv) {
+        if (rv.m_kind == mir::RvalueKind::Cast && (rv.m_cast == CastKind::Try || rv.m_cast == CastKind::Must)) return checked_convert(rv);
         const mir::Operand& operand = rv.m_operands[0];
         const TypeId from = operand.m_type;
         const TypeId to = rv.m_type;
@@ -1638,6 +1839,10 @@ private:
 
     /// `destination`: for a constructor of a @pinned type, the address it builds the object at (a fresh slot when empty).
     Value call(const mir::Rvalue& rv, std::string destination = {}) {
+        if (rv.m_callee == nullptr && rv.m_text.starts_with("@stop ")) {
+            stop_with(rv.m_text.substr(6), m_stmt_span);   // a failed `@pre` / `@post`: the block ends with `unreachable` after it
+            return {};
+        }
         std::vector<std::string> args;
         std::vector<std::string> types;
         if (is_pinned_ctor(rv.m_callee, rv.m_type)) {
@@ -1996,6 +2201,7 @@ private:
 
     void statement(const mir::Statement& s) {
         set_location(s.m_span);
+        m_stmt_span = s.m_span;
         if (s.m_kind == mir::StatementKind::Eval) {
             (void)rvalue(s.m_value);
             return;
@@ -2177,7 +2383,10 @@ private:
         if (in_comdat) out += "$" + symbol.substr(1) + " = comdat any\n";
         // A forwarding function (`fn f(a: i32) = g(a, 1);`) is always inlined, at -O0 too: its callers call the target.
         const bool forward = fn.m_decl != nullptr && fn.m_decl->m_is_forward && !is_entry(fn);
-        out += std::string("define ") + linkage + ret + " " + symbol + "(" + params + ")" + (forward ? " alwaysinline" : "") + (in_comdat ? " comdat" : "") +
+        // `@inline`: a hint, `always` or `never` (mir::Function::m_inline)
+        constexpr std::string_view INLINING[] = {"", " inlinehint", " alwaysinline", " noinline"};
+        const std::string_view inlining = forward ? INLINING[2] : is_entry(fn) || fn.m_inline > 3 ? INLINING[0] : INLINING[fn.m_inline];
+        out += std::string("define ") + linkage + ret + " " + symbol + "(" + params + ")" + std::string(inlining) + (in_comdat ? " comdat" : "") +
                (subprogram.empty() ? "" : " !dbg " + subprogram) + " {\n" + m_body + "}\n\n";
         if (is_entry(fn)) out += entry_wrapper(fn, symbol);
         return out;

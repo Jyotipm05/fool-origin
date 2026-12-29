@@ -41,12 +41,12 @@ std::vector<TypeId> Lowerer::lower_type_arguments(const DeclNode* owner, const s
                                 std::ranges::all_of(params | std::views::drop(written.size()), [](const GenericParam& p) { return p.m_default_type != nullptr; });
     if (written.size() > params.size() || !defaults_cover) {
         const size_t required = static_cast<size_t>(std::ranges::count_if(params, [](const GenericParam& p) { return p.m_default_type == nullptr; }));
-        fail("generic type '" + text + "' takes " + (required == params.size() ? std::to_string(required) : std::to_string(required) + " to " + std::to_string(params.size())) +
+        fail("L0047", "generic type '" + text + "' takes " + (required == params.size() ? std::to_string(required) : std::to_string(required) + " to " + std::to_string(params.size())) +
                  " type argument(s)", span);
     }
     std::vector<TypeId> args;
     for (const GenericArg& arg : written) {
-        if (arg.m_type == nullptr || arg.m_name != INVALID_SYMBOL_ID) fail("constant generic arguments of '" + text + "' (not lowerable yet)", span);
+        if (arg.m_type == nullptr || arg.m_name != INVALID_SYMBOL_ID) fail("L0047", "constant generic arguments of '" + text + "' (not lowerable yet)", span);
         args.push_back(lower_type(arg.m_type));
     }
     for (size_t k = args.size(); k < params.size(); ++k) {
@@ -113,7 +113,7 @@ void Lowerer::require_bounds(const std::vector<GenericParam>& params, const std:
         if (cls == nullptr || cls->m_decl == nullptr) continue;
         for (const AttributeNode& attribute : cls->m_decl->m_attributes) {
             if (name_of(attribute.m_name) == "pinned") {
-                fail("'" + m_module.m_types.text(arg) + "' is @pinned, so it cannot be a type argument of " + what +
+                fail("L0048", "'" + m_module.m_types.text(arg) + "' is @pinned, so it cannot be a type argument of " + what +
                      ": generic code may move its values; use a pointer to it", span);
             }
         }
@@ -134,7 +134,7 @@ void Lowerer::require_bounds(const std::vector<GenericParam>& params, const std:
             }
             std::string why;
             if (!satisfies_ruleset(ruleset, ruleset_args, why)) {
-                fail("type '" + m_module.m_types.text(args[k]) + "' does not meet ruleset '" + type_to_string(bound) + "', which " +
+                fail("L0048", "type '" + m_module.m_types.text(args[k]) + "' does not meet ruleset '" + type_to_string(bound) + "', which " +
                          param_role(params[k].m_name) + " of " + what + " requires: " + why, span);
             }
             continue;
@@ -142,7 +142,7 @@ void Lowerer::require_bounds(const std::vector<GenericParam>& params, const std:
         const InterfaceDeclNode* interface = m_pass0->header_interface(bound);
         if (interface == nullptr) {
             if (const std::optional<bool> met = builtin_ruleset(name_of(bound->m_path.back()), {args[k]}); met.has_value() && !*met) {
-                fail("type '" + m_module.m_types.text(args[k]) + "' does not meet ruleset '" + type_to_string(bound) + "', which " + param_role(params[k].m_name) + " of " +
+                fail("L0048", "type '" + m_module.m_types.text(args[k]) + "' does not meet ruleset '" + type_to_string(bound) + "', which " + param_role(params[k].m_name) + " of " +
                          what + " requires", span);
             }
             continue;
@@ -157,7 +157,7 @@ void Lowerer::require_bounds(const std::vector<GenericParam>& params, const std:
             }
         }
         if (!implements(args[k], interface, interface_args)) {
-            fail("type '" + m_module.m_types.text(args[k]) + "' does not implement interface '" + type_to_string(bound) + "', which " + param_role(params[k].m_name) +
+            fail("L0048", "type '" + m_module.m_types.text(args[k]) + "' does not implement interface '" + type_to_string(bound) + "', which " + param_role(params[k].m_name) +
                      " of " + what + " requires" + interface_advice(args[k], type_to_string(bound)),
                  span);
         }
@@ -187,7 +187,7 @@ std::string Lowerer::constraint_text(const ConstraintNode* c) {
 bool Lowerer::satisfies_named(SymbolID name, const std::vector<TypeId>& types, std::string& why, SourceSpan span) {
     if (const RulesetDeclNode* ruleset = m_pass0->find_ruleset(name)) return satisfies_ruleset(ruleset, types, why);
     if (const InterfaceDeclNode* interface = m_pass0->find_interface(name)) {   // `T: Shape`, `T: Convert<i32>`
-        if (types.empty()) fail("interface '" + name_of(name) + "' needs the type that implements it", span);
+        if (types.empty()) fail("L0049", "interface '" + name_of(name) + "' needs the type that implements it", span);
         if (implements(types.front(), interface, std::vector<TypeId>(types.begin() + 1, types.end()))) return true;
         why = "type '" + m_module.m_types.text(types.front()) + "' does not implement interface '" + name_of(name) + "'";
         return false;
@@ -198,14 +198,14 @@ bool Lowerer::satisfies_named(SymbolID name, const std::vector<TypeId>& types, s
         else why = "it is '" + m_module.m_types.text(types.front()) + "'";
         return false;
     }
-    fail("'" + name_of(name) + "' is not a ruleset", span);
+    fail("L0049", "'" + name_of(name) + "' is not a ruleset", span);
 }
 
 bool Lowerer::satisfies(const ConstraintNode* c, std::string& why) {
     if (c == nullptr || !c->m_each) return satisfies_one(c, why);
     // `Implements<Ts, Shape>...` / `Ts: Shape...`: the condition for each type of the pack it is about (its first type)
     const TypeNode* subject = c->m_kind == ConstraintKind::Implements ? c->m_type : (c->m_args.empty() ? nullptr : c->m_args.front().m_type);
-    if (subject == nullptr || subject->m_kind != TypeNodeKind::Path || subject->m_path.size() != 1) fail("'" + constraint_text(c) + "...' is not about a type pack", c->m_span);
+    if (subject == nullptr || subject->m_kind != TypeNodeKind::Path || subject->m_path.size() != 1) fail("L0050", "'" + constraint_text(c) + "...' is not about a type pack", c->m_span);
     const SymbolID pack = subject->m_path[0];
     const size_t count = pack_size(pack);
     for (size_t k = 0; k < count; ++k) {
@@ -226,7 +226,7 @@ bool Lowerer::satisfies_one(const ConstraintNode* c, std::string& why) {
     auto lower_args = [this](const std::vector<GenericArg>& list, SourceSpan span) {
         std::vector<TypeId> out;
         for (const GenericArg& arg : list) {
-            if (arg.m_type == nullptr) fail("a condition on types takes types, not named constants", span);
+            if (arg.m_type == nullptr) fail("L0051", "a condition on types takes types, not named constants", span);
             out.push_back(lower_type(arg.m_type));
         }
         return out;
@@ -236,14 +236,14 @@ bool Lowerer::satisfies_one(const ConstraintNode* c, std::string& why) {
             std::string inner;
             if (m_pass0->find_ruleset(c->m_name) == nullptr) {
                 if (m_pass0->find_interface(c->m_name) != nullptr) {
-                    fail("'" + name_of(c->m_name) + "' is an interface, not a ruleset: write 'Implements<" +
+                    fail("L0051", "'" + name_of(c->m_name) + "' is an interface, not a ruleset: write 'Implements<" +
                              (c->m_args.empty() || c->m_args.front().m_type == nullptr ? std::string("T") : type_to_string(c->m_args.front().m_type)) + ", " + name_of(c->m_name) + ">'", c->m_span);
                 }
                 if (name_of(c->m_name) == "Implements") {
-                    if (c->m_args.size() != 2 || c->m_args[0].m_type == nullptr || c->m_args[1].m_type == nullptr) fail("'Implements' takes a type and an interface", c->m_span);
+                    if (c->m_args.size() != 2 || c->m_args[0].m_type == nullptr || c->m_args[1].m_type == nullptr) fail("L0051", "'Implements' takes a type and an interface", c->m_span);
                     const TypeNode* wanted = c->m_args[1].m_type;
                     const InterfaceDeclNode* interface = m_pass0->header_interface(wanted);
-                    if (interface == nullptr) fail("'" + type_to_string(wanted) + "' is not an interface", c->m_span);
+                    if (interface == nullptr) fail("L0051", "'" + type_to_string(wanted) + "' is not an interface", c->m_span);
                     const TypeId subject = lower_type(c->m_args[0].m_type);
                     if (implements(subject, interface, lower_args(wanted->m_generic_args, c->m_span))) return true;
                     why = "type '" + m_module.m_types.text(subject) + "' does not implement interface '" + type_to_string(wanted) + "'";
@@ -268,7 +268,7 @@ bool Lowerer::satisfies_one(const ConstraintNode* c, std::string& why) {
                 const ExprPtr condition = lower_expr(c->m_expr, bool_type());
                 value = fold_constant(*condition);
             });
-            if (!value.has_value()) fail("the condition '" + constraint_text(c) + "' is not a constant known at compile time ('@size_of' cannot be part of it yet)", c->m_span);
+            if (!value.has_value()) fail("L0051", "the condition '" + constraint_text(c) + "' is not a constant known at compile time ('@size_of' cannot be part of it yet)", c->m_span);
             if (*value != 0) return true;
             why = "'" + constraint_text(c) + "' is false";
             return false;
@@ -305,17 +305,14 @@ bool Lowerer::satisfies_ruleset(const RulesetDeclNode* ruleset, const std::vecto
     }
     m_ruleset_checking.insert(key);
     std::string reason;
-    try {
+    {
+        const OnExit undo{[&] { m_ruleset_checking.erase(key); }};   // also when lowering fails
         Bindings bindings;
         for (size_t k = 0; k < args.size(); ++k) bindings[ruleset->m_type_params[k].m_name] = args[k];
         const ContextScope context(*this, ruleset);
         const SubstScope scope(*this, std::move(bindings));
         check_ruleset_requirements(ruleset, reason);
-    } catch (...) {
-        m_ruleset_checking.erase(key);
-        throw;
     }
-    m_ruleset_checking.erase(key);
     m_ruleset_results[key] = reason;
     why = reason;
     return reason.empty();
@@ -349,6 +346,23 @@ bool Lowerer::has_function(const RulesetDeclNode* ruleset, const FunctionDeclNod
     const std::string type_text = m_module.m_types.text(written);
     const std::string where = "function '" + name_of(wanted->m_name) + "'";
     const std::optional<ClassView> view = lookup_class(subject);
+    if (!view.has_value() && ty(subject).m_kind == TypeKind::Array && wanted->m_receiver.m_kind != ReceiverKind::None && wanted->m_params.empty() &&
+        wanted->m_type_params.empty()) {
+        // an array's own `len()`, `data()` and `asSpan()`: a `Contiguous` container like any other
+        if (const TypeId given = member_result(subject, wanted->m_name); given != NO_TYPE) {
+            TypeId asked = NO_TYPE;
+            {
+                Bindings with_self = m_subst;
+                with_self[self] = subject;
+                const SubstScope scope(*this, std::move(with_self));
+                const SignatureScope signature(*this, wanted, subject);
+                asked = lower_type(wanted->m_return_type);
+            }
+            if (asked == given) return true;
+            reason = where + ": '" + type_text + "' has it with the result '" + m_module.m_types.text(given) + "', not '" + m_module.m_types.text(asked) + "'";
+            return false;
+        }
+    }
     if (!view.has_value()) {
         reason = where + ": '" + type_text + "' is not a class or struct, so it has no member functions";
         return false;
@@ -508,6 +522,7 @@ TypeId Lowerer::instance_of(const ClassDeclNode* cls, const std::vector<TypeId>&
 void Lowerer::register_class(const ClassDeclNode* cls, SymbolID name, const std::vector<TypeId>& args) {
     if (m_module.find_class(name, cls->m_module) != nullptr || m_registering_classes.contains(name)) return;
     m_registering_classes.insert(name);   // a field may point to the class itself
+    const OnExit undo{[&] { m_registering_classes.erase(name); }};
     const ContextScope context(*this, cls);   // the field types are spelled in the module that declares the class
     ClassInfo info;
     info.m_name = name;
@@ -525,11 +540,7 @@ void Lowerer::register_class(const ClassDeclNode* cls, SymbolID name, const std:
         }
     } catch (const NotLowerable& problem) {
         info.m_problem = problem.m_reason;
-    } catch (...) {
-        m_registering_classes.erase(name);
-        throw;
     }
-    m_registering_classes.erase(name);
     m_module.m_classes.push_back(std::move(info));
 }
 
@@ -558,8 +569,8 @@ std::optional<ClassView> Lowerer::lookup_class(TypeId value_type) const {
 ClassView Lowerer::class_view(TypeId value_type, SourceSpan span) const {
     if (const auto result = lookup_class(value_type)) return *result;
     const Type& type = ty(value_type);
-    if (type.m_kind != TypeKind::Named) fail("member access on a value of type '" + m_module.m_types.text(value_type) + "'", span);
-    fail("'" + name_of(type.m_name) + "' is not a class or struct (enum members are not lowerable yet)", span);
+    if (type.m_kind != TypeKind::Named) fail("L0052", "member access on a value of type '" + m_module.m_types.text(value_type) + "'", span);
+    fail("L0052", "'" + name_of(type.m_name) + "' is not a class or struct (enum members are not lowerable yet)", span);
 }
 
 TypeId Lowerer::value_type(TypeId id) const {
@@ -758,7 +769,7 @@ const ResolvedCall* Lowerer::bind_expanded(const CallExpr* call, const FunctionD
             continue;
         }
         const auto* id = fast_cast<const IdentifierExpr*>(spread->m_operand);
-        if (id == nullptr || !m_pack.has_value() || id->m_identifier != m_pack->m_values) fail("'...' passes on the pack parameter of the function it is written in", spread->m_span);
+        if (id == nullptr || !m_pack.has_value() || id->m_identifier != m_pack->m_values) fail("L0053", "'...' passes on the pack parameter of the function it is written in", spread->m_span);
         for (size_t e = 0; e < m_pack->m_size; ++e) {
             auto value = std::make_unique<IdentifierExpr>(pack_element(m_pack->m_values, e));
             value->m_span = spread->m_span;
@@ -786,8 +797,8 @@ const ResolvedCall* Lowerer::bind_expanded(const CallExpr* call, const FunctionD
                 if (params[i].m_name == arg.m_label) index = i;
             }
         }
-        if (index >= fixed) fail("call of '" + display + "' has more arguments than it takes (" + std::to_string(arguments.size()) + " with the pack written out)", call->m_span);
-        if (source_of[index] != nullptr) fail("call of '" + display + "' has two values for parameter '" + name_of(params[index].m_name) + "'", call->m_span);
+        if (index >= fixed) fail("L0053", "call of '" + display + "' has more arguments than it takes (" + std::to_string(arguments.size()) + " with the pack written out)", call->m_span);
+        if (source_of[index] != nullptr) fail("L0053", "call of '" + display + "' has two values for parameter '" + name_of(params[index].m_name) + "'", call->m_span);
         source_of[index] = &arg;
     }
     ResolvedCall& resolved = m_late_calls.emplace_back();
@@ -804,7 +815,7 @@ const ResolvedCall* Lowerer::bind_expanded(const CallExpr* call, const FunctionD
             slot.m_is_default = true;
             slot.m_value = params[i].m_default_value;
         } else {
-            fail("call of '" + display + "' is missing the argument for parameter '" + name_of(params[i].m_name) + "'" +
+            fail("L0053", "call of '" + display + "' is missing the argument for parameter '" + name_of(params[i].m_name) + "'" +
                      (m_pack.has_value() ? " (the pack passed on holds " + std::to_string(m_pack->m_size) + " value(s))" : std::string()), call->m_span);
         }
         resolved.m_slots.push_back(slot);
@@ -822,7 +833,7 @@ void Lowerer::request_instance(const FunctionDeclNode* decl, const ClassDeclNode
     for (const Instantiation& known : m_queue) {
         if (known.m_decl == decl && known.m_name == name) return;
     }
-    if (m_queue.size() >= 1024) fail("more than 1024 instantiations (recursive generic instantiation?)", span);
+    if (m_queue.size() >= 1024) fail("L0054", "more than 1024 instantiations (recursive generic instantiation?)", span);
     Instantiation instantiation;
     instantiation.m_decl = decl;
     instantiation.m_owner = owner;
@@ -835,6 +846,75 @@ void Lowerer::request_instance(const FunctionDeclNode* decl, const ClassDeclNode
 } // namespace fool::hir::lower_detail
 
 namespace fool::hir::lower_detail {
+
+TypeId Lowerer::member_result(TypeId subject, SymbolID name) {
+    const Type& shape = ty(subject);
+    if (shape.m_kind == TypeKind::Array) {
+        const std::string_view method = name_of(name);
+        if (method == "len") return prim("usize");
+        if (method == "data") return view(TypeKind::Pointer, false, shape.m_inner);
+        if (method == "asSpan") {
+            const ClassDeclNode* span = m_pass0->find_class(StringInterner::get().intern("Span"));
+            return span != nullptr ? instance_of(span, {shape.m_inner}) : NO_TYPE;
+        }
+        return NO_TYPE;
+    }
+    const std::optional<ClassView> found = lookup_class(subject);
+    if (!found.has_value()) return NO_TYPE;
+    for (const FunctionDeclNode* method : found->m_decl->m_methods) {
+        if (method->m_name != name || method->m_is_ctor || method->m_is_dtor || !method->m_type_params.empty() || method->m_return_type == nullptr) continue;
+        Bindings own = found->m_bindings;
+        own[StringInterner::get().intern("Self")] = subject;
+        const ContextScope context(*this, found->m_decl);
+        const SubstScope scope(*this, std::move(own));
+        const SignatureScope signature(*this, method, subject);
+        return lower_type(method->m_return_type);
+    }
+    return NO_TYPE;
+}
+
+void Lowerer::infer_from_condition(const ConstraintNode* where, Bindings& bound, const std::unordered_set<SymbolID>& generics) {
+    if (where == nullptr) return;
+    if (where->m_kind == ConstraintKind::And) {
+        infer_from_condition(where->m_lhs, bound, generics);
+        infer_from_condition(where->m_rhs, bound, generics);
+        return;
+    }
+    if (where->m_kind != ConstraintKind::Ruleset || where->m_args.size() < 2) return;
+    const RulesetDeclNode* ruleset = m_pass0->find_ruleset(where->m_name);
+    if (ruleset == nullptr || ruleset->m_type_params.size() != where->m_args.size()) return;
+    // the subject (the first argument) is known, and some later argument is a type parameter still to find
+    const auto single = [](const GenericArg& arg) {
+        const TypeNode* t = arg.m_type;
+        return t != nullptr && t->m_kind == TypeNodeKind::Path && t->m_path.size() == 1 && t->m_generic_args.empty() ? t->m_path[0] : INVALID_SYMBOL_ID;
+    };
+    const SymbolID subject_name = single(where->m_args[0]);
+    const auto subject = bound.find(subject_name);
+    if (subject_name == INVALID_SYMBOL_ID || subject == bound.end()) return;
+    bool wanted = false;
+    for (size_t k = 1; k < where->m_args.size(); ++k) {
+        const SymbolID name = single(where->m_args[k]);
+        wanted = wanted || (name != INVALID_SYMBOL_ID && generics.contains(name) && !bound.contains(name));
+    }
+    if (!wanted) return;
+    const TypeId type = value_type(subject->second);
+    Bindings found;
+    found[ruleset->m_type_params[0].m_name] = type;
+    std::unordered_set<SymbolID> unknown;
+    for (size_t k = 1; k < ruleset->m_type_params.size(); ++k) unknown.insert(ruleset->m_type_params[k].m_name);
+    for (const FunctionDeclNode* fn : ruleset->m_methods) {
+        if (fn->m_receiver.m_kind == ReceiverKind::None || !fn->m_params.empty() || !fn->m_type_params.empty() || fn->m_return_type == nullptr) continue;
+        const TypeId given = member_result(type, fn->m_name);
+        if (given == NO_TYPE) continue;
+        const ContextScope context(*this, ruleset);
+        infer(fn->m_return_type, given, found, unknown);
+    }
+    for (size_t k = 1; k < where->m_args.size(); ++k) {
+        const SymbolID name = single(where->m_args[k]);
+        const auto value = found.find(ruleset->m_type_params[k].m_name);
+        if (name != INVALID_SYMBOL_ID && generics.contains(name) && !bound.contains(name) && value != found.end()) bound[name] = value->second;
+    }
+}
 
 void Lowerer::infer_from_bounds(const std::vector<GenericParam>& params, Bindings& bound, const std::unordered_set<SymbolID>& generics) {
     for (const GenericParam& param : params) {

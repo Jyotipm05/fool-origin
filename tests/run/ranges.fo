@@ -1,0 +1,367 @@
+/*
+   Run test: views (`@std:core` `core:view`) and `@std:range`. Sources (ranges, walks of vectors, arrays, spans and strings,
+   windows, chunks, repeat, generate, a sequence of the program's own), every adapter, every consumer, `zip`, `for` over a view
+   and over a sequence (with a tuple taken apart in the header), the range literals `a..b` / `a..=b` as values, `@list(...)`,
+   and the difference between `walk()` (pointers that change the elements) and `walkConst()` (read-only ones). Then the sinks
+   (`appendTo`, `refill`, `writeTo`), the length hints and `Vec`'s `retain` / `removeIf`.
+*/
+// expect-output: sources: 0 1 2 3 4 | 1 2 3 4 5 | 10 7 4 1 | 0 3 6 9 | 4 3 2 1 0\n
+// expect-output: literals: 45 55 4 0 2 4 6 8\n
+// expect-output: adapters: 0 4 16 36 64 | 3 5 | 2 3 | 0 1 2 | 5 6 7 | 0:a 1:b 2:c | 1 2 3 7 8 | 0 3 6 9 | seen 3\n
+// expect-output: consumers: 10 45 120 0 9 1 4 | 3 1 | 285 15 | 0 9 6 | 2 | true false true false\n
+// expect-output: empty: 0 0 1 null null null null\n
+// expect-output: walk: 2 4 6 8 | 8 6 4 2 | 20 | 104 105 | 3\n
+// expect-output: array: 9 1 3 | 10 2 4 | 4 2 10 | 18\n
+// expect-output: spans: 6 9 12 | 3 3 1 | 3\n
+// expect-output: others: 7 7 7 | 16 | 1 2 3 4 | 3 2 1 0 | 6\n
+// expect-output: zip: 11 22 33 | 0:1:5 1:2:6 | 2\n
+// expect-output: for: 0 2 4 6 | 3 2 1 0 | a=1 b=2 | 4 3\n
+// expect-output: collect: 1 4 9 16 | hello\n
+// expect-output: sinks: 5 5 10 | 2 2 3 | 3 10 11 12 | 4 8\n
+// expect-output: hints: 7 3 3 4000000000 0 255 3 9 -1 -1\n
+// expect-output: retain: 3 2 4 6 | 2 2 | 2 4 6\n
+
+#import @std:core;
+#import @std:io;
+#import @std:range;
+
+/* a sequence of the program's own: `next() -> T?` is all it needs */
+class Countdown {
+    pub left: i32;
+    pub fn next(this &self) -> i32?;
+}
+
+impl Countdown {
+    fn next() -> i32? {
+        if (self.left == 0) {
+            return null;
+        }
+        self.left = self.left - 1;
+        return self.left;
+    }
+}
+
+fn isEven(x: &const i32) -> bool { return *x % 2 == 0; }
+fn square(x: i32) -> i32 { return x * x; }
+fn deref(p: *const i32) -> i32 { return *p; }
+
+fn show(label: StringView, v: View<Walk<*const i32>, *const i32>) {
+    print("{}", label);
+    v.forEach((p: *const i32) { print(" {}", *p); });
+}
+
+fn printAll<S>(v: View<S, i32>) requires PushSeq<S, i32> {
+    var first = true;
+    v.forEach((x: i32) capture=[first] {
+        if (!first) {
+            print(" ");
+        }
+        first = false;
+        print("{}", x);
+    });
+}
+
+fn sources() {
+    print("sources: ");
+    printAll(range(0, 5));
+    print(" | ");
+    printAll(rangeInclusive(1, 5));
+    print(" | ");
+    printAll(rangeStep(10, 0, -3));
+    print(" | ");
+    printAll(rangeStep(0, 10, 3));
+    print(" | ");
+    printAll(range(0, 5).rev());
+    println("");
+}
+
+fn literals() {
+    const wide = (0..10).sum();
+    const closed = (1..=10).sum();
+    const odd = (0..8).filter((x: &const i32) -> bool { return *x % 2 == 1; }).count();
+    print("literals: {} {} {} ", wide, closed, odd);
+    printAll((0..10).stepBy(2));
+    println("");
+}
+
+fn adapters() {
+    print("adapters: ");
+    printAll(range(0, 10).filter(isEven).transform(square));
+    print(" | ");
+    printAll(range(0, 10).filterTransform((x: i32) -> i32? { if (x == 3 || x == 5) { return x; } return null; }));
+    print(" | ");
+    printAll(range(0, 10).skip(2).take(2));
+    print(" | ");
+    printAll(range(0, 10).takeWhile((x: &const i32) -> bool { return *x < 3; }));
+    print(" | ");
+    printAll(range(0, 8).skipWhile((x: &const i32) -> bool { return *x < 5; }));
+    print(" | ");
+    var letters = String::fromView("abc");
+    var sep = "";
+    letters.walkConst().enumerate().forEach((e: (usize, *const char8)) capture=[sep] {
+        print("{}{}:", sep, e.0);
+        var one = String::create();
+        one.push(*e.1);
+        print("{}", one.asView());
+        sep = " ";
+    });
+    print(" | ");
+    printAll(range(1, 4).chain(range(7, 9)));
+    print(" | ");
+    printAll(range(0, 10).stepBy(3));
+    print(" | ");
+    var seen = 0;
+    const kept = range(0, 6).inspect((x: &const i32) capture=[seen] { seen = seen + 1; }).take(3).count();
+    println("seen {}", seen + (kept as i32) - 3);
+}
+
+fn consumers() {
+    const r = range(0, 10);
+    const lowest = r.min();
+    const highest = r.max();
+    const firstOdd = r.find((x: &const i32) -> bool { return *x % 2 == 1; });
+    const at = r.position((x: &const i32) -> bool { return *x == 4; });
+    if (lowest == null || highest == null || firstOdd == null || at == null) {
+        println("a consumer gave null");
+        return;
+    }
+    print("consumers: {} {} {} {} {} {} {}", r.count(), r.sum(), range(1, 6).product(), lowest, highest, firstOdd, at);
+    const shortest = range(3, 8).minBy((a: &const i32, b: &const i32) -> bool { return (*a % 4) < (*b % 4); });
+    const longest = range(3, 8).maxBy((a: &const i32, b: &const i32) -> bool { return (*a % 4) < (*b % 4); });
+    if (shortest == null || longest == null) {
+        return;
+    }
+    print(" | {} {}", longest, shortest - 3);
+    const squares = r.fold(0, (total: i32, x: i32) -> i32 { return total + x * x; });
+    const reduced = range(1, 6).reduce((a: i32, b: i32) -> i32 { return a + b; });
+    if (reduced == null) {
+        return;
+    }
+    print(" | {} {}", squares, reduced);
+    const head = r.first();
+    const tail = r.last();
+    const sixth = r.nth(6);
+    if (head == null || tail == null || sixth == null) {
+        return;
+    }
+    print(" | {} {} {}", head, tail, sixth);
+    const secondEven = range(0, 10).filter(isEven).nth(1);
+    if (secondEven == null) {
+        return;
+    }
+    print(" | {}", secondEven);
+    println(" | {} {} {} {}", r.any((x: &const i32) -> bool { return *x == 9; }), r.any((x: &const i32) -> bool { return *x > 9; }),
+            r.all((x: &const i32) -> bool { return *x < 10; }), r.all(isEven));
+}
+
+fn nullText(isNull: bool) -> StringView {
+    if (isNull) {
+        return "null";
+    }
+    return "value";
+}
+
+fn empty() {
+    const none = range(5, 5);
+    print("empty: {} {} {}", none.count(), none.sum(), none.product());
+    println(" {} {} {} {}", nullText(none.min() == null), nullText(none.max() == null), nullText(none.last() == null),
+            nullText(none.reduce((a: i32, b: i32) -> i32 { return a + b; }) == null));
+}
+
+fn walks() {
+    var v = Vec<i32> { 1, 2, 3, 4 };
+    v.walk().forEach((p: *i32) { *p = *p * 2; });        // walk(): pointers that change the elements
+    show("walk:", v.walkConst());
+    print(" |");
+    v.walkConst().rev().forEach((p: *const i32) { print(" {}", *p); });
+    print(" | {} |", v.walkConst().transform(deref).sum());
+    var text = String::fromView("hi");
+    text.walkConst().forEach((c: *const char8) { print(" {}", *c as i32); });
+    var count = 0;
+    for (p in v.walkConst()) {
+        if (*p > 2) {
+            count = count + 1;
+        }
+    }
+    println(" | {}", count);
+}
+
+fn arrays() {
+    var a = @list(9, 1, 3);
+    show("array:", a.walkConst());
+    a.walk().forEach((p: *i32) { *p = *p + 1; });
+    show(" |", a.walkConst());
+    show(" |", a.walkConst().rev());
+    const top = @list(3, 1, 4).walkConst().max();
+    if (top == null) {
+        return;
+    }
+    const wide: i64 = 6;
+    const mixed = @list(2, wide, 10);       // the type of `wide`: [i64; 3]
+    var total: i64 = 0;
+    for (p in mixed.walkConst()) {
+        total = total + *p;
+    }
+    println(" | {}", total);
+}
+
+fn spans() {
+    var v = Vec<i32> { 1, 2, 3, 4, 5 };
+    print("spans:");
+    v.asSpan().windows(3).forEach((w: Span<i32>) { print(" {}", w.walkConst().transform(deref).sum() - w.len() as i32 * 0); });
+    print(" |");
+    var w = Vec<i32> { 1, 2, 3, 4, 5, 6, 7 };
+    w.asSpan().chunks(3).forEach((c: Span<i32>) { print(" {}", c.len()); });
+    println(" | {}", v.asSpan().windows(3).count());
+}
+
+fn others() {
+    print("others: ");
+    printAll(repeat(7).take(3));
+    print(" | {} | ", repeatN(2, 4).product());
+    var k = 0;
+    printAll(generate(() -> i32? capture=[k] {
+        k = k + 1;
+        if (k > 4) {
+            return null;
+        }
+        return k;
+    }));
+    print(" | ");
+    printAll(view(Countdown { .left = 4 }));
+    println(" | {}", view(Countdown { .left = 4 }).sum());
+}
+
+fn zips() {
+    var xs = Vec<i32> { 1, 2, 3 };
+    var ys = Vec<i32> { 10, 20, 30, 40 };
+    zip(xs.walk(), ys.walkConst()).forEach((p: (*i32, *const i32)) { *p.0 = *p.0 + *p.1; });
+    print("zip: {} {} {} |", xs[0], xs[1], xs[2]);
+    var zs = Vec<i32> { 5, 6 };
+    var ones = Vec<i32> { 1, 2, 3 };
+    zip3(range(0, 9), ones.walkConst(), zs.walkConst()).forEach((t: (i32, *const i32, *const i32)) {
+        print(" {}:{}:{}", t.0, *t.1, *t.2);
+    });
+    println(" | {}", zip(range(0, 2), range(0, 100)).count());
+}
+
+fn loops() {
+    print("for:");
+    for (x in range(0, 20).filter(isEven).take(4)) {
+        print(" {}", x);
+    }
+    print(" |");
+    for (const x in Countdown { .left = 4 }) {
+        print(" {}", x);
+    }
+    print(" |");
+    var names = Vec<StringView> { "a", "b" };
+    for ((i, name) in names.walkConst().enumerate()) {
+        print(" {}={}", *name, i + 1);
+    }
+    print(" |");
+    var hits = 0;
+    for (i in (0..100).stepBy(25)) {
+        if (i == 75) {
+            break;
+        }
+        hits = hits + 1;
+    }
+    var fours = 0;
+    for (i in (0..12).rev()) {
+        if (i % 4 != 0) {
+            continue;
+        }
+        fours = fours + 1;
+    }
+    println(" {} {}", hits + 1, fours);
+}
+
+fn collects() {
+    const squares: Vec<i32> = range(1, 5).transform(square).collectInto(Vec<i32>::create());
+    print("collect:");
+    for (p in squares.walkConst()) {
+        print(" {}", *p);
+    }
+    var word = String::fromView("hello world");
+    const head = word.walkConst().takeWhile((c: &const *const char8) -> bool { return **c != ' ' as char8; })
+                     .transform((c: *const char8) -> char8 { return *c; }).collectInto(String::create());
+    println(" | {}", head.asView());
+}
+
+fn isOdd(x: &const i32) -> bool {
+    return *x % 2 == 1;
+}
+
+fn sinks() {
+    var v = Vec<i32>::create();
+    const pushed = range(0, 5).transform(square).appendTo(&v);
+    const odds = range(0, 10).filter(isOdd).appendTo(&v);
+    print("sinks: {} {} {}", pushed, odds, v.len());
+    const kept = range(2, 4).refill(&v);
+    print(" | {} {} {}", kept, v.len(), v.get(v.len() - 1));
+    var w = Vec<i32>::create();
+    w.resize(3, 0);
+    print(" | {}", range(10, 20).writeTo(w.asSpan()));
+    for (p in w.walkConst()) {
+        print(" {}", *p);
+    }
+    var small = Vec<i32>::create();
+    small.resize(4, 0);
+    const wrote = range(0, 2).chain(range(7, 10)).writeTo(small.asSpan());
+    println(" | {} {}", wrote, small.get(3));
+}
+
+fn hint(n: usize?) -> i64 {
+    if (n == null) {
+        return -1;
+    }
+    return n as i64;
+}
+
+fn hints() {
+    var v = Vec<i32> { 1, 2, 3, 4 };
+    print("hints: {} {} {}", hint(range(0, 7).transform(square).sizeHint()), hint(range(0, 100).skip(97).sizeHint()),
+          hint(range(0, 100).take(3).enumerate().sizeHint()));
+    print(" {} {} {}", hint(range(-2000000000, 2000000000).sizeHint()), hint(range(5, 1).sizeHint()), hint(range(0 as u8, 255 as u8).sizeHint()));
+    print(" {} {}", hint(v.walkConst().skip(1).sizeHint()), hint(repeatN(7, 9).sizeHint()));
+    println(" {} {}", hint(range(0, 9).filter(isOdd).sizeHint()), hint(repeat(1).sizeHint()));
+}
+
+fn retains() {
+    var v = Vec<i32> { 1, 2, 3, 4, 5, 6 };
+    print("retain: {}", v.retain((x: &const i32) -> bool { return *x % 2 == 0; }));
+    for (p in v.walkConst()) {
+        print(" {}", *p);
+    }
+    var names = Vec<String>::create();
+    names.push(String::fromView("a"));
+    names.push(String::fromView("long"));
+    names.push(String::fromView("bb"));
+    names.push(String::fromView("longer"));
+    print(" | {} {}", names.removeIf((s: &const String) -> bool { return s.len() < 3; }), names.len());
+    print(" |");
+    for (p in v.walkConst()) {
+        print(" {}", *p);
+    }
+    println("");
+}
+
+fn main() -> i32 {
+    sources();
+    literals();
+    adapters();
+    consumers();
+    empty();
+    walks();
+    arrays();
+    spans();
+    others();
+    zips();
+    loops();
+    collects();
+    sinks();
+    hints();
+    retains();
+    return 0;
+}

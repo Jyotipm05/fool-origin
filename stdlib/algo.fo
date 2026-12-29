@@ -1,0 +1,7 @@
+// The module '@std:algo': eager algorithms over the elements of a container that keeps them side by side. It re-exports every
+// module of the folder algo/, so '#import @std:algo;' sees all their public names. Import one of them ('#import @std:algo:query;')
+// to take only that one.
+pub #import algo:query;
+pub #import algo:modify;
+pub #import algo:produce;
+pub #import algo:numeric;

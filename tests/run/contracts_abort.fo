@@ -1,0 +1,15 @@
+/*
+   Run test: a `@pre` that does not hold stops a debug build with the condition's text and the place.
+*/
+// expect-output: 2\n
+// expect-abort: @pre(divisor != 0) failed
+#import @std:io;
+
+fn divide(n: i32, divisor: i32) -> i32 @pre(divisor != 0) {
+    return n / divisor;
+}
+
+fn main() {
+    println("{}", divide(4, 2));
+    println("{}", divide(4, 0));
+}

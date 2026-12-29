@@ -1,0 +1,15 @@
+/* What a view and the `for` loop over one cannot do. */
+
+#import @std:core;
+#import @std:range;
+
+fn readOnly(a: &const [i32; 3]) {
+    a.walk().forEach((p: *i32) { *p = 0; });          // expect-error: this array is read-only here: write 'walkConst()'
+}
+
+fn main() -> i32 {
+    var v = Vec<i32> { 1, 2, 3 };
+    for (&x in range(0, 3)) { }                       // expect-error: cannot loop with '&x' over 'View'
+    for (&const x in v.walkConst()) { }               // expect-error: a sequence gives values
+    return 0;
+}

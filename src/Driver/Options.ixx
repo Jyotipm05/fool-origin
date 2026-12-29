@@ -14,6 +14,7 @@ module;
 #include <memory>
 #include <optional>
 #include <string>
+#include <ostream>
 #include <string_view>
 #include <vector>
 
@@ -38,7 +39,7 @@ struct ModuleIR {
 struct Options {
     // 1. Member variables FIRST
     fool::TargetConfig m_target;
-    bool m_target_given{false};            ///< `--target` was given (else `--build` targets the host)
+    bool m_target_given{false};            ///< `--target` was given (else the host is the target)
     std::vector<std::filesystem::path> m_files;
     std::vector<std::filesystem::path> m_roots;
     std::filesystem::path m_std_root{"stdlib"};
@@ -91,6 +92,10 @@ struct Options {
 std::optional<int> parse_options(int argc, char** argv, Options& options);
 
 void print_usage();
+
+/// `foolc --explain T0046`: prints the section of docs/errors.md for the code (built into foolc, src/Driver/Explain.cpp).
+/// False, with a message on `out`, for a code that has none.
+bool explain_error(std::string_view code, std::ostream& out);
 
 /// The platform foolc runs on: what `--build` targets unless `--target` says otherwise, because clang links for the host. Checking
 /// keeps the fixed default (linux-x86_64) so that a check gives the same answer on every machine.

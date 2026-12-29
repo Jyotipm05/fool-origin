@@ -10,6 +10,11 @@ Contents: [1. Source files](#1-source-files) · [2. Lexical structure](#2-lexica
 [8. Directives](#8-directives) · [9. Implicit conversions](#9-implicit-conversions) · [The standard library](#the-standard-library) ·
 [10. What does not exist yet](#10-what-does-not-exist-yet)
 
+**Errors** carry a code, `main.fo:3:7: error[T0046]: the condition of 'if' must be 'bool', found 'i32'`: P for reading the
+source, T for checking, L for lowering, linking and packages. [errors.md](errors.md) explains each one with an example and
+the fix, and `foolc --explain T0046` prints that section. A test's `// expect-error:` may start with the code
+(`// expect-error: [T0046] the condition`).
+
 ---
 
 ## 1. Source files
@@ -913,6 +918,22 @@ var h: Holder<i32> = Holder<i32> { .value = 5, .extra = Plain { .marker = 9 } };
 ```
 
 A default may name the parameters before it (`B = Vec<A>`) and is spelled in the module that declares the type.
+
+A type parameter that only the **result** names (`fn fresh<T>() -> T requires Default<T>`, a view's `collect<C>() -> C`) is
+taken from the type the call's value goes to: a declared variable (`const v: Vec<i32> = r.collect();`), a parameter of a
+known type (`total(r.collect())` with `total(v: Vec<i32>)`), a `return` (the function's result type) and an assignment to
+an existing variable (`v = r.collect();`).
+
+- The arguments come first: only what they (and the bounds they lead to) leave open is taken from the target, and the target never
+  changes what they decided (`const s: String = same(4);` with `fn same<T>(x: T) -> T` is an `i32` that does not convert).
+- A target `T?` gives `T` to a result that is not an optional itself (`var o: Vec<i32>? = r.collect();`). A reference or pointer
+  target gives nothing to a result that is a value (the call would make a temporary to point at).
+- With no typed place (`var x = r.collect();`, an argument to a parameter that is itself a type parameter) it is an error that
+  asks for the type: `cannot tell the type argument 'C' of 'collect': give the variable a type ...`, or write the type
+  arguments at the call, on a function (`fresh<Seven>()`) or a method (`r.collect<Vec<i32>>()`, the method's own parameters;
+  those of its class come from the receiver).
+- A target that does not meet the requirements is reported like any other type argument (`const n: i32 = r.collect();`:
+  `'collect' can only be called when ...`).
 A method called on a value whose type is a type parameter (`key.message()` with `K: HasMessage`) is bound when the generic is
 instantiated, to the method of the type argument (a class or struct); the instantiation happens in HIR
 lowering. Before that, the body is checked once where it is written, against the bounds of its type parameters: a method
@@ -1163,6 +1184,26 @@ async fn fetch(id: i32) -> i32;                     // an async function: see "A
 
 Functions and lambdas share one syntax, `(params) -> result { body }`; giving it a name makes a function:
 `double_it = (x: i32) -> i32 { return x * 2; };`.
+
+### Contracts: `@pre` and `@post`
+
+```fool
+pub fn isqrt(n: u32) -> u32 @pre(n < 65536) @post(result * result <= n);
+pub fn top(this &const self) -> T @pre(self.len() > 0);
+```
+
+After the signature (and its `requires`), `@pre(condition)` states what a caller must make true, and `@post(condition)` what the
+function promises; in a `@post`, `result` is the value it gives. They belong on the declaration in the `.fo`, where users read
+them, and the definition in the `.fl` takes them without repeating them (a function with its body in one place writes them
+there).
+
+- A **debug build** checks them in the function's body: each `@pre` on entry, each `@post` at every `return` and at the end of a
+  function that gives nothing. One that does not hold stops the program with its place and text:
+  `app.fl:8:44: @pre(divisor != 0) failed`.
+- A **release build** leaves them out entirely: the conditions are not evaluated, so they should not change anything.
+- A `constx fn` checks them while the compiler runs it: a failed one is an error of the constant that called it.
+- The condition is a `bool` (T0079). `@post` on a constructor, a destructor or an `async fn` is not available yet; nor are
+  `@pre` / `@post` on lambdas. A `@post` reads parameters as they are at the `return`: one moved into the result is gone.
 
 ### Async functions
 
@@ -1574,7 +1615,8 @@ formatInto(&out, "{} = {}", key, value);
   sort when partitions keep going wrong); `stableSort()` is a merge sort that keeps equal elements in order and borrows a buffer
   of `len()` elements from the vector's allocator for the time of the call. The `By` forms take `fn(&const T, &const T) -> bool`
   (true when the first must come first): a named function or a lambda. On a sorted vector `binarySearch(&key)` gives an index of an
-  equal element or null, `lowerBound` / `upperBound` the first index not less / greater than the key. `swap(i, j)`, `reverse()` and
+  equal element or null, `lowerBound` / `upperBound` the first index not less / greater than the key. `swap(i, j)`, `reverse()`,
+  `retain(keep)` / `removeIf(drop)` (one pass, order kept, the removed elements dropped; each gives how many went) and
   `asSpan()` complete `Vec`. The algorithms themselves are free functions over a block (`sortWith(data, length, &order)`,
   `stableSortWith`, `lowerBoundWith`, `upperBoundWith`, `isSortedWith`) with a comparator, any value with `less(&a, &b)` (the
   ruleset `Comparator`): `NaturalOrder<T>`, `ReverseOrder<T>` or `FnOrder<T> { .before = f }`. A comparator is a type of its own, so
@@ -1664,11 +1706,38 @@ A lambda sees only its parameters, its own locals, the variables in `capture=[..
 types and constants. Anything else from the enclosing function, and any mutable global, is an error that suggests the
 capture list. Captures are shared with the enclosing code (by reference).
 
+**Types left out.** Where a lambda goes somewhere that names a function type, its parameters may be written without types,
+and `=> expr` is a body of one `return expr;`:
+
+```fool
+v.walkConst().filter((p) => **p > 0);              // `p` takes the parameter type of `filter`'s `fn(&const T) -> bool`
+range(0, 10).transform((x) => x * x).sum();              // `transform<U>(f: fn(T) -> U)`: `x` is `T`, `U` is `x * x`'s type
+const twice: fn(i32) -> i32 = (x) => x * 2;        // a declared variable
+fn maker() -> fn(i32) -> i32 { return (x) => x * 10; }   // a returned value
+range(0, 10).filter((*x) => x % 3 == 0);           // `(*x)`: the parameter is `&const i32`, `x` the value it refers to
+```
+
+- The types come one way only, from the place: an argument's parameter (of a plain function, a method, a function value, or a
+  generic function once its earlier arguments, its receiver or its written type arguments fix that parameter's type), a
+  variable's declared type, or the function's result type. The body never picks a type or a function. With no such place
+  (`const f = (x) => x + 1;`) a parameter without a type is an error: write it (`(x: i32) => x + 1`). Written types stay
+  allowed, mixed with the others, and must fit the place as before.
+- The result, when `-> R` is not written: the one the place expects; else, for `=> expr`, the type of `expr` (so `map`'s `U`
+  comes from it); else `void`. A block body (`(x) => { ... }`, `(x) capture=[n] { ... }`) whose place does not give the result
+  writes `-> R`.
+- `(*x)` takes a reference or pointer and names a copy of the value behind it, so it is only for values that can be copied:
+  for a `String` write `(s) => (*s).len()`. A parameter written `(*x)` whose type is not a reference or pointer is an error.
+- A function declared as `name = (params) -> R { ... };` has nothing around it to infer from: it writes every type.
+
 **Code generation.** A function value is a pair `{ code, environment }`. A named function (`apply(double_it, 5)`, also one of
 another module) is a value whose environment is empty. A lambda becomes a hidden function `<enclosing>.lambda.<n>` of its own
 (internal to its module); its environment holds the address of each captured variable, and it lives in the stack frame of the
-function that wrote the lambda. So a lambda that captures anything must not outlive that function (returning one is not
-checked yet); named functions and lambdas with an empty capture list can be returned and stored freely. Calls through a
+function that wrote the lambda. So a lambda that captures anything must not outlive what it captures, and the checker refuses
+the plain ways it could: returning it (also inside a view or a struct built from it), storing it in a field or element reached
+through a reference, and giving it to a variable that lives longer than the captured variables (`lambda-escape`, which can be
+turned down: see [workarounds.md](workarounds.md)). Passing it as an argument is allowed; a callee that keeps it (pushes it into
+a container that outlives the caller) is not caught yet. Named functions and lambdas with an empty capture list can be returned
+and stored freely. Calls through a
 function value (a variable, a parameter, a field, a lambda written in place) are indirect calls. Not supported yet: generic
 functions and methods as values, async lambdas, and passing a Fool function value to a C function (a named function passes as
 an `@extern("C") fn` type, see Function types).
@@ -1755,7 +1824,8 @@ for (;;) { ... }                                          // until `break` or `r
   optional); `step` is an expression run after every iteration, including after `continue`.
 - The variable declared in `init` is visible in the condition, the step and the body, and ends with the loop.
   A `const` loop variable cannot be stepped.
-- Over a range of integers: `for (i in 0..n)`, and over a collection: `for (x in v)`, both below.
+- Over a range of integers: `for (i in 0..n)`, over a collection: `for (x in v)`, and over a sequence (a view of `@std:range`, or
+  anything with `next() -> T?`): `for (x in range(0, n).filter(isOdd))`, all below.
 
 #### `for (i in a..b)`
 
@@ -1772,7 +1842,9 @@ for (const i in 0..n) { ... }     // `i` cannot be changed in the body
 - Each end is evaluated once, before the loop, `a` first. A range with nothing in it (`3..3`, `5..0`) runs zero times: to count down or by
   another step, write the three-part `for`.
 - `i` is a copy of the counter: changing it does not change the walk. `a..=b` may end at the largest value of the type (`0..=255` for a `u8`).
-- A range has no elements to refer to (`&i` is an error), and it is not a value: it is written only here and in `match` patterns.
+- A range has no elements to refer to (`&i` is an error). Here and in `match` patterns `a..b` is read by the loop itself and needs no
+  import. Anywhere else it is a value, the view `range(a, b)` of `@std:range` (`(0..n).stepBy(2)`, `(1..=9).sum()`), which needs
+  `#import @std:range;`; a `for` over such a view (`for (i in (0..n).rev())`) is the loop over a sequence below.
 
 #### `for (x in collection)`
 
@@ -1815,10 +1887,32 @@ for (x: &const auto in v) { ... } // the same, spelled with the type
   'iter()'; ...`. Name the walk `iter()` and have its `next()` give `&const T`.
 
 - A reference kept from a call keeps its `const`: `var r = v.constIter().next(); *r = 1;` is an error, also when the type of `r`
-  is not written. `HashMap` cannot be looped over yet.
+  is not written.
 - `break` and `continue` work as in every loop. The iterator points into the collection: adding or removing elements while
   looping over it is a mistake the compiler does not catch yet.
-- Not yet: a ruleset (`Iterable`) that names the protocol, and iterator adaptors (`map`, `filter`, `enumerate`).
+- A tuple element is taken apart in the header, as `var (a, b) = ...;` does: `for ((name, age) in pairs) { ... }`, `for (const (a, b) in v)`.
+- Not yet: a ruleset (`Iterable`) that names the protocol. The adaptors (`transform`, `filter`, `enumerate`, ...) are views, below.
+
+#### `for (x in sequence)`
+
+A value with `next() -> T?` and no `iter()` is a **sequence**: the views of `@std:range` (`range(0, n)`, `v.walk()`, every
+adapter) and any class of your own with that method. The loop pulls from a copy of it until `next()` gives null:
+
+```fool
+for (x in range(0, 20).filter(isEven).take(4)) { ... }      // 0, 2, 4, 6
+for (i in (0..10).stepBy(3)) { ... }                         // 0, 3, 6, 9
+for (p in v.walk()) { *p = *p * 2; }                         // a walk's values are pointers to the elements
+for ((x, y) in zip(xs.walk(), ys.walkConst())) { *x += *y; }
+for (token in lexer) { ... }                                 // `lexer` has `fn next(this &self) -> Token?;`
+```
+
+- It is written out as `for (var it = s; ; ) { var n = it.next(); if (n == null) { break; } var x = n; ... }`: `s` is copied (or
+  moved) into the loop, so a sequence kept in a variable is not moved on by the loop.
+- The value forms only: `x`, `const x` and `(a, b)`. A sequence gives values, not elements to refer to, so `&x` and `&const x` are
+  errors; the values of a walk are pointers already (`walk()` gives `*T`, `walkConst()` `*const T`).
+- A type with `iter()` keeps the walk above, even if it also has `next()`.
+- The loop is chosen from the declared types, so a sequence whose type the checker cannot name yet needs it written: after
+  `const v: Vec<i32> = r.collect();` (not `const v = ...`) `for (p in v.walkConst())` is the loop over a sequence.
 - Single-file checking (`foolc file.fl`) loads the modules the file imports, so these rules are reported there too.
 
 ### Errors
@@ -2065,9 +2159,9 @@ The condition is a compile-time constant. Only the selected branch is compiled a
 
 | Level | Operators |
 | :--- | :--- |
-| 1 | postfix: call `f(x)`, index `a[i]`, member `a.b`, path `a::b` |
+| 1 | postfix: call `f(x)`, index `a[i]`, member `a.b`, path `a::b`, `opt!` (the value of an optional) |
 | 2 | prefix: `-x`, `!x`, `*p`, `&x`, `await x` |
-| 3 | `as` (explicit unchecked cast) |
+| 3 | `as` (explicit unchecked cast), `as?` and `as!` (checked number conversions, see Casts) |
 | 4 | `*  /  %` |
 | 5 | `+  -` |
 | 6 | `<<  >>` |
@@ -2077,8 +2171,20 @@ The condition is a compile-time constant. Only the selected branch is compiled a
 | 10 | `==  !=  <  <=  >  >=` |
 | 11 | `&&` |
 | 12 | `\|\|` |
-| 13 | `..` (parsed; has no meaning now that `for` does not use it) |
-| 14 | `=  +=  -=  *=  /=  %=  &=  \|=  ^=  <<=  >>=` assignments, right associative |
+| 13 | `..`  `..=` ranges: `a..b` is `range(a, b)` and `a..=b` is `rangeInclusive(a, b)` of `@std:range` (see Ranges) |
+| 14 | `c ? a : b` (choose a value) |
+| 15 | `=  +=  -=  *=  /=  %=  &=  \|=  ^=  <<=  >>=` assignments, right associative |
+
+**Choosing a value: `c ? a : b`.** The value of `a` when `c` holds, else of `b`; only that side runs. The condition is a `bool`
+or an optional, as for `if`: `opt ? opt.size() : 0` and `p != null ? p.size() : 0` narrow `opt` and `p` in the first side (and
+`p == null ? 0 : p.size()` in the second). The two sides have one type: a typed side gives its type to a literal one
+(`n > 0 ? count : 0`), and `null` on one side makes an optional (`found ? item : null` is a `T?`). A `?:` inside another needs
+parentheses, `a ? b : (c ? d : e)`, so a chain is never read two ways; for more choices use a `match` or an `if` chain. Fool has
+no `??`: write `opt ? opt : fallback`.
+
+**`opt!`** is the value of an optional, and the program stops (`'!' found no value (the optional is null)`, with the place) when
+it holds none, in every build. It is for the value you know is there (`map.get(&key)!`, `find(id)!.name`); an optional the flow
+has already checked (`if (opt) { opt! }`) costs nothing. Where it may really be null, check it with `if (opt)` instead.
 
 `!` is logical not and takes a `bool`; `~` flips the bits of an integer. Each refuses the other's operand: `!count` is an error, write
 `count == 0`. `~` keeps the type, so `~(0 as usize)` is the largest `usize`; in `x & ~7` the literal takes the type of `x`.
@@ -2091,6 +2197,18 @@ Used as a statement (`i++;`, a `for` step) the two are the same. Of a class, bot
 the width of the value, so a shift is never undefined. The lexer keeps `>>` as two `>` so that `Vec<Vec<T>>` closes two lists;
 two adjacent `>` in an expression are one shift. `a op= b` means `a = a op b` for built-in types, and reads and writes `a` as two
 evaluations, so `a` must be a place without effects (a variable, fields, `*p`, `p[i]` with simple indices); otherwise write it out.
+
+**Overflow and division by zero.** In a debug build, `+`, `-`, `*` and `-x` of a signed integer that do not fit stop the program
+with `file:line:column: integer overflow`; a release build wraps them. Unsigned arithmetic wraps in every build, as in C (hashes
+and counters rely on it). A division or remainder of integers by zero stops the program in every build (`division by zero`), and
+so does the smallest signed value divided by -1. Code that wants a defined result at the edges calls `@std:math`'s
+`checked`, `wrapping` and `saturating` functions; constants are checked while compiling (`-128` as an `i8` is a constant, not a
+negation that overflows).
+
+**Checking and building agree.** A check (`foolc file.fl`, `foolc --project`) compiles every function to LLVM IR as a build does
+(without debug info and without writing anything) and reports what a build would refuse, so a file that checks also builds. Both
+target the host unless `--target` says otherwise; a single platform file whose target is not the host (`fs@posix.fl` on Windows)
+is checked for the first common target it belongs to.
 
 ### Operators of classes
 
@@ -2148,10 +2266,20 @@ holds for ordinary method calls. `this &self` operators need a mutable left oper
 | Spelling | Use |
 | :--- | :--- |
 | `x as T` | unchecked C-style conversion for FFI and low-level code; wraps instead of failing |
+| `x as? T` | a number to another number type, giving `T?`: null when the value does not convert exactly |
+| `x as! T` | a number to another number type, giving `T`: the program stops when the value does not convert exactly |
 | `@static_cast<T>(x)` | numeric conversions, `*void` ⇄ `*U`, `&T` → `*T`, adding `const`; constants that do not fit are errors |
 | `@reinterpret_cast<T>(x)` | pointer ⇄ pointer, pointer ⇄ pointer-sized integer |
 | `@bit_cast<T>(x)` | reinterpret the bytes of a value of exactly the same size |
 | `@dynamic_cast<*T>(x)` | checked downcast of an interface view; `null` when the dynamic type differs (type-checked only) |
+
+**Checked number conversions.** `as?` and `as!` convert between integers and floats only when nothing is lost: an integer in the
+target's range (`-1 as? u8` is null, `200 as? u8` is 200), a float that is whole and in range (`2.5 as? i32` and NaN are null),
+an integer the float holds exactly (`16777217 as? f32` is null) and a float the narrower float holds (`0.1 as? f32` is null;
+NaN stays NaN). `as?` gives `T?` to handle; `as!` gives `T` and stops the program with `the value does not fit in 'u8'` and the
+place, in every build, so code reads "convert, and handle the failure" or "convert; I am sure" instead of "cast and hope". A
+constant that never converts is an error (`300 as! u8`). They do not convert classes: a reference to a derived class already
+converts to its base, and a checked cast down to a derived class needs the class tables of `virtual`, which are not there yet.
 
 ### Size and alignment
 
@@ -2365,7 +2493,7 @@ peek(&a);           // error: use of moved value 'a'
 | `@target(os = "windows", arch = "x86_64", pointer_width = 64)` | include the following declaration only on matching targets; several `@target`s are OR'd, keys inside one are AND'd; `os = "posix"` matches linux, darwin and the BSDs |
 | `@extern("C", link_name = "VirtualAlloc")` | declare a foreign function |
 | `@intrinsic("llvm.sqrt")` | standard library only: a function without a body that is LLVM's operation for its argument type (`llvm.sqrt.f64`), or with `libm.` the C math function (`atan2` / `atan2f`); a constant evaluation runs foolc's own portable version |
-| `@inline(...)` | inlining hint |
+| `@inline`, `@inline(always)`, `@inline(never)` | on a function or method (its declaration): a hint to inline it, always inline it (at `-O0` too), or never |
 | `@align_as(N)` | alignment of a type |
 | `@pinned` | a class or struct whose values stay where they were built ([Pinned types](#pinned-types)) |
 | `@no_copy` | a class or struct whose values are moved, never copied, though it has no destructor ([Move-only types](#move-only-types-no_copy)) |
@@ -2673,7 +2801,7 @@ is `IsInteger<T> || IsFloat<T>`, or one of the two):
 | Sign | `abs`, `signum` (-1, 0 or 1; a float keeps -0.0 and NaN), `copySign(magnitude, sign)` |
 | Integers | `gcd`, `lcm`, `isPowerOfTwo`, `nextPowerOfTwo` (0 when it does not fit), `log2Floor`, `isqrt`, `pow(base, exponent)` (floats too), `divFloor`, `divCeil`, `modFloor` (`%` with the sign of the divisor), `midpoint` (no overflow, rounds down) |
 | Bits | `popCount`, `leadingZeros`, `trailingZeros` (`u32`), `rotateLeft(x, n)`, `rotateRight`, `byteSwap`, `bitReverse` |
-| Overflow | `checkedAdd/Sub/Mul` (`T?`, null when the result does not fit), `wrappingAdd/Sub/Mul` (what `+` does), `saturatingAdd/Sub/Mul`, `overflowingAdd/Sub/Mul` (`(T, bool)`) |
+| Overflow | `checkedAdd/Sub/Mul` (`T?`, null when the result does not fit), `wrappingAdd/Sub/Mul` (what `+` does in a release build; the `i128`/`u128` ones stop a debug build on overflow, as `+` does), `saturatingAdd/Sub/Mul`, `overflowingAdd/Sub/Mul` (`(T, bool)`) |
 | Floating point | `sqrt`, `cbrt`, `hypot`, `exp`, `exp2`, `ln`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y, x)`, `sinh`, `cosh`, `tanh`, `floor`, `ceil`, `round` (halves away from zero), `trunc`, `fract`, `fma`, `lerp(a, b, t)`, `isNan`, `isInfinite`, `isFinite`, `toRadians`, `toDegrees`, `approxEqual(a, b, tolerance)` |
 | Constants | `PI`, `TAU`, `E`, `SQRT_2`, `LN_2`, `LN_10` (`f64`), and `F32_PI` and the rest as `f32` |
 | Limits | `I8_MIN` ... `I128_MAX`, `U8_MIN` ... `U128_MAX`, `ISIZE_MIN/MAX` and `USIZE_MIN/MAX` (of the target), `CHAR_MAX`, `F64_MAX`, `F64_MIN_POSITIVE`, `F64_EPSILON`, `F64_INFINITY`, `F64_NAN`, `F64_DIGITS` and the same for `F32`; `maxValue<T>()`, `minValue<T>()`, `epsilon<T>()` for generic code |
@@ -2686,6 +2814,150 @@ ones are computed by foolc's own portable code (FreeBSD msun's `exp`, `log`, `si
 them), never the host's C library: every machine builds the same constants. A folded value is within an ulp or two of the exact
 one, so it may differ in the last bit from the same call made at run time. `sin`, `cos` and `tan` fold only for an argument below
 1647099 (2^20 &middot; pi/2) in magnitude.
+
+### Ranges: `@std:range`
+
+Lazy sequences, as C++20's `std::views` and Rust's iterators: a **view** (`View<S, T>`) wraps a sequence and has every adapter and
+consumer as a method. It costs nothing to make, owns no elements and allocates nothing (unless `collect` is called); a chain runs
+only when a consumer or a `for` loop asks for its values.
+
+```fool
+#import @std:range;
+
+fn sumOfOddSquares(limit: i64) -> i64 {
+    return range(1, limit).transform((x: i64) -> i64 { return x * x; })
+                          .filter((x: &const i64) -> bool { return *x % 2 == 1; })
+                          .sum();
+}
+
+const passed = scores.walkConst().filter((s: &const *const i32) -> bool { return **s >= 50; }).count();
+values.walk().forEach((p: *i64) { *p = *p * 2; });         // walk() gives *T: the elements change in place
+const big: Vec<i64> = values.walkConst().transform(deref).filter(isLarge).collect();
+for ((i, line) in lines.walkConst().enumerate()) { ... }
+const top = @list(3, 1, 4).walkConst().max();              // `*const i32?`: the pointer to the 4
+```
+
+| Sources | Give |
+| --- | --- |
+| `range(a, b)` (`a..b`), `rangeInclusive(a, b)` (`a..=b`), `rangeStep(a, b, step)` | integers from `a`, before `b` (`..=`: up to it); a negative step counts down |
+| `s.walk()`, `s.walkConst()` of a `Span`, `[T; N]`, `Vec` or `String` | `*T` / `*const T`: pointers to the elements in order (`char8` for a string) |
+| `.rev()` of a walk or of `range(a, b)` | the same, from the end |
+| `span.windows(n)`, `span.chunks(n)` | `Span<T>`s of `n` elements, overlapping by `n - 1` / one after another (the last may be shorter) |
+| `repeat(x)`, `repeatN(x, n)`, `generate(f)` | `x` without end / `n` times; `f()` until it gives null |
+| `view(x)` | a view of your own sequence: anything with `fn next(this &self) -> T?;` (the ruleset `Seq<S, T>`) |
+| `zip(a, b)`, `zip3(a, b, c)` | tuples of the values of two or three views, as long as the shortest |
+
+| Adapters (each gives a new view) | |
+| --- | --- |
+| `transform(f)`, `filter(keep)`, `filterTransform(f)` | `f: fn(T) -> U`; `keep: fn(&const T) -> bool`; `f: fn(T) -> U?` keeps the values that are not null |
+| `take(n)`, `skip(n)`, `takeWhile(p)`, `skipWhile(p)`, `stepBy(n)` | the first `n`, all but the first `n`, while / after `p` holds, the first and every `n`-th |
+| `enumerate()`, `chain(other)`, `inspect(f)` | `(usize, T)`; one view after the other; `f(&x)` on each value as it passes |
+
+| Consumers (each runs the chain) | |
+| --- | --- |
+| `count()`, `sum()`, `product()` | the sums of numbers (`IsInteger` or `IsFloat`) |
+| `min()`, `max()`, `minBy(less)`, `maxBy(less)` | `T?`: the first smallest / largest; a walk's pointers compare what they point to |
+| `fold(init, f)`, `reduce(f)` | `f: fn(A, T) -> A` from `init`; `f: fn(T, T) -> T` from the first value (`T?`) |
+| `first()`, `last()`, `nth(n)`, `find(p)`, `position(p)` | `T?` (`usize?` for `position`) |
+| `any(p)`, `all(p)`, `forEach(f)`, `forEachWhile(f)` | `forEachWhile` stops when `f` gives false, and says whether it ran to the end |
+| `collect()` | a new container (`C::default()`, the ruleset `Default`) with every value pushed into it (`push(x)`); `C` is the type the value goes to: `const v: Vec<i32> = r.collect();`, `var s: String = chars.collect();` for `char8`s |
+| `collectInto(into)` | the same into the container `into`, which it returns: `collectInto(Vec<i32>::withCapacity(64))` |
+| `appendTo(&dst)`, `refill(&dst)` | push onto the end of a container you already have (`refill` clears it first, keeping its capacity); both give how many values they wrote |
+| `writeTo(dst)` | overwrites from the start of `dst` (anything with `len()` and `getMut(i)`: `writeTo(v.asSpan())` after `v.resize(n, 0)`), stopping when either side ends; gives the count |
+| `sizeHint()` | `usize?`: how many values are left when the stages know it without running, else null |
+
+- **Reserving.** A stage that knows its length without running says so with `exactLen()` (the ruleset `ExactLen`): the walks,
+  `range` and `repeatN`, and `transform`, `enumerate`, `inspect`, `take` and `skip` over one. `collect`, `collectInto`, `appendTo` and `refill`
+  then reserve that many slots first, as a hand-written loop with `reserve` would; after a `filter` or `takeWhile` nobody knows,
+  and they grow as they go. The count is only a hint: every value still goes through `push`, which checks the capacity, so a
+  wrong count costs time, never memory.
+- **Results of another type** never go back into the walked container: `v.walkConst().transform(isPositive)` gives `bool`s, which
+  are computed one at a time as a consumer asks (as C++'s `views::transform`); keep them with `appendTo(&flags)` or
+  `writeTo(flags.asSpan())`. A container can be changed in place only with values of its own type: `v.walk().forEach((p: *i32) {
+  *p = *p * 2; })`, and `v.retain(keep)` / `v.removeIf(drop)` remove elements in one pass, keeping the order.
+- **A sink never grows what the chain walks.** `v.walkConst().transform(f).appendTo(&v)` is refused: growing moves the elements,
+  and the walk would read the freed storage. `writeTo(v.asSpan())` is allowed (it overwrites, never grows).
+
+- **Speed.** Each stage runs two ways: `next()` pulls one value (what `zip` and `first` use), and `forEachWhile(f)` pushes, the
+  source running its own loop and each stage calling the next. The consumers push, and so does `for`, so
+  `range(1, n).transform(sq).filter(odd).sum()` and a `for` over the same chain compile, in a release build, to the loop written by
+  hand (the test suite checks both: `tests/run/range_speed.fo`). See [Writing fast loops over views](#writing-fast-loops-over-views).
+- **A view is a value.** It holds its stages, which hold function values and pointers into the containers, never the elements. A
+  consumer works on a copy, so a view kept in a variable can be consumed again (a range or a walk starts over); `next()` moves the
+  view itself on. Changing a container's length while a walk of it lives is a mistake the compiler catches only for a sink at the
+  end of the same chain (above).
+- **Lambdas.** A lambda that captures variables refers to them by address, so a chain holding one must not outlive the function
+  that wrote it: build and consume it in one place. Returning such a chain is an error (`lambda-escape`).
+
+#### Writing fast loops over views
+
+`for (x in view)` is compiled as `view.forEachWhile(body)`, the loop's body made a function that captures the variables it uses
+(by reference, like any lambda), in debug and release builds alike. `break` stops the walk, `continue` asks for the next value,
+and `return` stops the walk and then returns from the function. The program behaves exactly as if the loop pulled with `next()`;
+it is only faster, because no stage builds an optional and tests it for every value.
+
+A few loops keep pulling with `next()`, and are then about as slow as a chain of `next()` calls (each stage tests an optional):
+
+| The body has | Why | Instead |
+| :--- | :--- | :--- |
+| `try` or `await` | they leave the body's function, not the loop | compute the value before the loop, or end the loop first |
+| a `return` of a value with a destructor, an optional, a reference | the value waits in an optional until the walk has stopped | return an index or a flag, or use `first` / `position` |
+| `@if` / `@for` over a pack, `args...` | the body's function does not see the pack | write the loop over the pack outside |
+| a variable of the function whose type has a destructor, used whole (`take(s)`, `t = s`) rather than reached into (`s.len()`, `s[i]`, `&s`) | it could be moved out, and the body's function only borrows it | keep the move after the loop, or pass `&s` |
+| (in a constructor, or an async fn) | the object or frame under construction | call a helper function |
+
+Tips:
+
+- **Prefer a consumer** when one says what the loop does: `sum`, `count`, `any`, `all`, `fold`, `first`, `forEach`, `collect`. It is
+  one call, and it pushes in every case above too.
+- **Keep the chain in the `for` header.** `for (x in v.walkConst().filter(f))` is one view; a view kept in a variable and walked twice
+  is copied each time (cheap, but `next()` on it moves it on).
+- **Debugging.** The functions of the standard library are marked artificial in the debug info (`DIFlagArtificial`), for debuggers
+  that step over such frames from the `for` into the body. The body shows up in a backtrace as `<function>.lambda.<n>`.
+- **Where it lives.** `View`, the walks, `windows`/`chunks` and every adapter and consumer are in `@std:core` (`core:view`), since
+  spans, vectors and strings make them; `@std:range` adds the ranges, `repeat`, `generate`, `view` and `zip`, and imports
+  `@std:core` only. `Iter<T>` and `iter()` (the walk `for (x in v)` takes) are a separate thing and unchanged.
+- **`@list(3, 1, 4)`** is an array of its values, `[T; N]`: `N` their count, `T` the type of the first value that is not a bare literal
+  (`@list(1, x)` with `x: i64` is a `[i64; 2]`), or of the first one (`i32` here). So `@list(3, 1, 4).walkConst().max()` works where
+  braces alone have no type to start from.
+- Not yet: `zip` of more than three views (it waits for packs in types), `flatMap`, `chars()` / `lines()` / `split()` as views,
+  `partitionInto`.
+
+### Algorithms: `@std:algo`
+
+Eager algorithms, as C++'s `<algorithm>` and `<numeric>`, over any container that keeps its elements side by side: a `Vec`, a
+`Span` and every array `[T; N]`. The ruleset `Contiguous<C, T>` asks for `asSpan()`, so a class of your own that has one takes
+part too. The container is passed by reference (`&v`) and a value by `&const`:
+
+```fool
+#import @std:algo;
+
+const at = find(&names, &wanted);             // usize?: null when there is none
+sort(&scores);
+rotateLeft(&ring, 2);
+const evens = partition(&v, isEven);          // the accepted ones first; gives their count
+setUnion(&a, &b, appendTo(&merged));          // sorted inputs, into a sink
+const total = sum(&prices);
+```
+
+A literal argument takes the element type the container gives: `find(&a, &4)` with `a: [i64; 3]` looks for an `i64`.
+
+| Module | Functions |
+| --- | --- |
+| `@std:algo:query` | `find`, `findIf`, `findLast`, `findLastIf`, `contains`, `count`, `countIf`, `all`, `any`, `none`, `startsWith`, `endsWith`, `search`, `searchLast`, `equal`, `mismatch`, `lexCompare`, `minIndex`, `maxIndex`, `minMaxIndex`, `minIndexBy`, `maxIndexBy`, `isSorted`, `isSortedBy`, `isSortedUntil`, `lowerBound`, `upperBound`, `equalRange`, `binarySearch`, `includes` |
+| `@std:algo:modify` | `sort`, `stableSort`, `sortBy`, `stableSortBy`, `nthElement`, `partialSort`, `fill`, `fillWith`, `iota`, `apply`, `replace`, `replaceIf`, `reverse`, `rotateLeft`, `rotateRight`, `swapRanges`, `partition`, `stablePartition`, `unique`, `nextPermutation`, `prevPermutation` |
+| `@std:algo:produce` | `copy`, `copyIf`, `transform`, `reverseCopy`, `rotateCopy`, `uniqueCopy`, `partitionCopy`, `merge`, `setUnion`, `setIntersection`, `setDifference`, `setSymmetricDifference`; sinks `appendTo(&vec)`, `writeTo(span)`, `insertInto(&set)`, and any class with `put(value)` (the ruleset `Sink<S, T>`) |
+| `@std:algo:numeric` | `sum`, `product`, `fold`, `dot`, `prefixSum`, `adjacentDifference` |
+
+- Elements are compared with `same(a, b)` of `@std:core` (a type's `sameKey`, else `compare(...) == 0`, else `==`), and ordered
+  by `less` (the natural order of `Ordered` types); the `...By` forms take a function `less(a, b)`.
+- Reordering (sort, reverse, rotate, partition, unique, permutations) moves elements, never copies them, so `Vec<String>` works.
+  Filling, replacing and the sinks copy, so they take numbers and plain structs.
+- `unique` keeps the length (as C++'s `std::unique`) and gives the count of distinct elements; `v.dedup()` drops the rest.
+- `Span` gained `front`, `back`, `first(n)`, `last(n)`, `dropFront(n)`, `dropBack(n)`, `splitAt(i)`, `swap` and `asSpan`; `Vec`
+  gained `insertAt`, `removeAt`, `removeRange`, `dedup` and `extend(span)`. Each stops the program on a position past the end.
+- Not yet: `sortByKey`, `inclusiveScan` / `exclusiveScan`, the sinks `prependTo` and `countInto`, the interfaces `Searchable` and
+  `Growable` of the design, and `shuffle` (it waits for `@std:random`).
 
 ## 10. What does not exist yet
 
@@ -2701,18 +2973,22 @@ one, so it may differ in the last bit from the same call made at run time. `sin`
   BASE + 1;`, `const AREA: i32 = square(SIDE);`) is computed before `main` by its module's `__init_globals`, in declaration
   order, after the globals of the modules it imports (`@llvm.global_ctors`); until then it holds zeros, and a computed `const`
   is an ordinary (writable) LLVM global. Lambdas and function values are (see "Lambdas and captures").
-- **More of ownership.** A droppable value cannot be moved out of
+- **More of ownership.** A lambda that captures and is passed to a function that keeps it is not caught. A droppable value cannot be moved out of
   a field (no partial moves), cannot be a temporary that is borrowed (`make().peek()`), and a lambda cannot capture it by move; a
   closure borrows what it captures. Loop conditions and `&&` / `||` operands cannot move a droppable variable. `Vec<T>::get` of a
   droppable `T` is an error (use `v[i]` to borrow or `pop`).
-- **Optimization.**
+- **More of lambda inference.** A block body's result from its `return`s where the place gives none (write `-> R`), a lambda
+  parameter without parentheses (`x => x + 1`), and types for a lambda stored in a field or assigned to an existing variable
+  (only arguments, declared variables and returned values give them).
+- **Optimizations of foolc's own.** A release build hands LLVM `-O3` the IR as written (with `@inline` hints and the push form of
+  `for` over views); foolc itself does no inlining, constant propagation or dead-code removal before that, beyond folding constants.
 - **Dynamic linking and hot reloading.** `--build` links statically (a program, and C libraries named in `[link]`). Planned
   next: `--shared` / `[link] kind = "shared"` to build a shared library with an exported C ABI, `@export`, loading libraries
   at run time, and hot reloading (rebuilding a module and swapping it into a running program through a stable interface,
   keeping its state). The build steps and `[link]` settings above are the base for it.
 - **Interface default methods, dispatch through `&Interface`**, and the runtime test behind `@dynamic_cast`. Member functions for scalars and pointers.
 - **More of rulesets:** associated types (`type C::Item;`), `nothrow` requirements, `@size_of` in constant conditions, choosing an overload by the more specific condition.
-- **Iteration over collections** and any use of `in`; `++` / `--`. Operators declared by a class cannot be overloaded by argument type, and unary operators (`-x`, `!x`) cannot be declared.
+- `++` / `--` beyond integers, floats and the operators of classes. Operators declared by a class cannot be overloaded by argument type, and unary operators (`-x`, `!x`) cannot be declared.
 - **`deserialize`**, compile-time evaluation of reflection, serialization code.
 - **Generics:** constant generic arguments; operators on values of a type parameter are checked only when instantiated.
 - **HIR for** reflection intrinsics, and generic functions or methods used as values (those functions are

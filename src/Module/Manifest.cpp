@@ -78,16 +78,16 @@ public:
     Reporter(DiagnosticEngine& diag, std::string manifest_file, std::string overwrite_file)
         : m_diag(diag), m_files{std::move(manifest_file), std::move(overwrite_file)} {}
 
-    void report(Severity severity, uint8_t origin, uint32_t line, uint32_t column, std::string message) {
+    void report(Severity severity, uint8_t origin, uint32_t line, uint32_t column, std::string message, std::string_view code = {}) {
         const std::string saved = m_diag.current_file();
         m_diag.set_current_file(m_files[origin < 2 ? origin : 0]);
         const SourceLocation where(line, column, 0);
-        m_diag.report(severity, SourceSpan(where, where), std::move(message));
+        m_diag.report(severity, SourceSpan(where, where), std::move(message), code);
         m_diag.set_current_file(saved);
     }
 
-    void error(const toml::Value& at, std::string message) {
-        report(Severity::Error, at.m_origin, at.m_line, at.m_column, std::move(message));
+    void error(const toml::Value& at, std::string_view code, std::string message) {
+        report(Severity::Error, at.m_origin, at.m_line, at.m_column, std::move(message), code);
     }
 
     void warning(const toml::Value& at, std::string message) {
@@ -131,13 +131,13 @@ std::string home_folder() {
 bool resolve_path(Reporter& reporter, const toml::Value& at, const fs::path& dir, fs::path& out) {
     const std::string& text = at.m_string;
     if (text.empty()) {
-        reporter.error(at, "a path cannot be empty");
+        reporter.error(at, "L0076", "a path cannot be empty");
         return false;
     }
     if (text == "~" || text.starts_with("~/") || text.starts_with("~\\")) {
         const std::string home = home_folder();
         if (home.empty()) {
-            reporter.error(at, "cannot expand '~' in '" + text + "': no home folder is set (HOME / USERPROFILE)");
+            reporter.error(at, "L0076", "cannot expand '~' in '" + text + "': no home folder is set (HOME / USERPROFILE)");
             return false;
         }
         out = (fs::path(home) / text.substr(text.size() > 1 ? 2 : 1)).lexically_normal();
@@ -154,7 +154,7 @@ bool string_field(Reporter& reporter, const toml::Value& table, const char* key,
     const toml::Value* value = table.find(key);
     if (value == nullptr) return true;
     if (!value->is_string()) {
-        reporter.error(*value, std::string("'") + where + "' must be a string, not " + toml::Value::describe(value->m_kind));
+        reporter.error(*value, "L0077", std::string("'") + where + "' must be a string, not " + toml::Value::describe(value->m_kind));
         return false;
     }
     out = value->m_string;
@@ -175,7 +175,7 @@ bool check_folder_name(Reporter& reporter, const toml::Value& table, const char*
     if (at == nullptr || !at->is_string()) return true;
     const fs::path path(value);
     if (value.empty() || path.is_absolute() || value.find("..") != std::string::npos) {
-        reporter.error(*at, std::string("'") + key + "' must be a folder inside the project, not '" + value + "'");
+        reporter.error(*at, "L0078", std::string("'") + key + "' must be a folder inside the project, not '" + value + "'");
         value = fallback;
         return false;
     }
@@ -187,7 +187,7 @@ void check_entry_file(Reporter& reporter, const toml::Value& table, const char* 
     const toml::Value* at = table.find(key);
     if (at == nullptr || !at->is_string()) return;
     if (!value.ends_with(".fo") || value.size() <= 3 || value.find_first_of("/\\:") != std::string::npos) {
-        reporter.error(*at, std::string("'") + key + "' names a '.fo' file in the folder, such as '" + fallback + "', not '" + value + "'");
+        reporter.error(*at, "L0079", std::string("'") + key + "' names a '.fo' file in the folder, such as '" + fallback + "', not '" + value + "'");
         value = fallback;
     }
 }
@@ -198,7 +198,7 @@ void check_prefix(Reporter& reporter, const toml::Value& table, const char* key,
     if (at == nullptr || !at->is_string()) return;
     const auto identifier_char = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_'; };
     if (value.empty() || std::isdigit(static_cast<unsigned char>(value.front())) != 0 || !std::ranges::all_of(value, identifier_char)) {
-        reporter.error(*at, std::string("'") + key + "' must be a name (letters, digits and '_', not starting with a digit), not '" + value + "'");
+        reporter.error(*at, "L0080", std::string("'") + key + "' must be a name (letters, digits and '_', not starting with a digit), not '" + value + "'");
         value.clear();
     }
 }
@@ -224,12 +224,12 @@ void check_exports(Reporter& reporter, const toml::Value& table, Manifest& manif
             if (name == "." || name == ".." || name.find('*') != std::string_view::npos) ok = false;
         }
         if (!ok) {
-            reporter.error(item, "'package.export' names lib files by path without '.fo' ('solid', 'geo/circle') or a folder's files ('geo/*'), not '" +
+            reporter.error(item, "L0081", "'package.export' names lib files by path without '.fo' ('solid', 'geo/circle') or a folder's files ('geo/*'), not '" +
                                  entry + "'");
             continue;
         }
         if (folder ? !fs::is_directory(lib / path, ec) : !fs::is_regular_file(lib / (path + ".fo"), ec)) {
-            reporter.error(item, "'package.export' names " + std::string(folder ? "the folder '" : "the file '") + (folder ? path : path + ".fo") +
+            reporter.error(item, "L0081", "'package.export' names " + std::string(folder ? "the folder '" : "the file '") + (folder ? path : path + ".fo") +
                                  "', which is not in '" + lib.filename().string() + "/'");
             continue;
         }
@@ -242,7 +242,7 @@ void read_package(Reporter& reporter, const toml::Value& root, Manifest& manifes
     const toml::Value* package = root.find("package");
     if (package == nullptr) return;
     if (!package->is_table()) {
-        reporter.error(*package, std::string("'package' must be a table, not ") + toml::Value::describe(package->m_kind));
+        reporter.error(*package, "L0082", std::string("'package' must be a table, not ") + toml::Value::describe(package->m_kind));
         return;
     }
     string_field(reporter, *package, "name", "package.name", manifest.m_name);
@@ -261,7 +261,7 @@ void read_package(Reporter& reporter, const toml::Value& root, Manifest& manifes
     if (const toml::Value* exports = package->find("export"); exports != nullptr) {
         manifest.m_export.clear();   // overwrite.toml replaces the list, it does not add to it
         if (!exports->is_array()) {
-            reporter.error(*exports, std::string("'package.export' must be an array of paths, such as [\"solid\", \"geo/*\"], not ") + toml::Value::describe(exports->m_kind));
+            reporter.error(*exports, "L0082", std::string("'package.export' must be an array of paths, such as [\"solid\", \"geo/*\"], not ") + toml::Value::describe(exports->m_kind));
         } else if (string_list(reporter, *package, "export", "package", manifest.m_export) &&
                    manifest.m_export.size() == exports->m_items.size()) {
             check_exports(reporter, *package, manifest);
@@ -276,7 +276,7 @@ void read_packages(Reporter& reporter, const toml::Value& root, Manifest& manife
     const toml::Value* packages = root.find("packages");
     if (packages == nullptr) return;
     if (!packages->is_table()) {
-        reporter.error(*packages, std::string("'packages' must be a table, not ") + toml::Value::describe(packages->m_kind));
+        reporter.error(*packages, "L0083", std::string("'packages' must be a table, not ") + toml::Value::describe(packages->m_kind));
         return;
     }
     string_field(reporter, *packages, "dir", "packages.dir", manifest.m_packages);
@@ -284,7 +284,7 @@ void read_packages(Reporter& reporter, const toml::Value& root, Manifest& manife
 
     auto add = [&](const toml::Value& entry) {
         if (!entry.is_string()) {
-            reporter.error(entry, std::string("a package collection must be a path string, not ") + toml::Value::describe(entry.m_kind));
+            reporter.error(entry, "L0083", std::string("a package collection must be a path string, not ") + toml::Value::describe(entry.m_kind));
             return;
         }
         fs::path folder;
@@ -293,7 +293,7 @@ void read_packages(Reporter& reporter, const toml::Value& root, Manifest& manife
     if (const toml::Value* one = packages->find("collection")) add(*one);
     if (const toml::Value* many = packages->find("collections")) {
         if (!many->is_array()) {
-            reporter.error(*many, std::string("'packages.collections' must be an array of paths, not ") + toml::Value::describe(many->m_kind));
+            reporter.error(*many, "L0083", std::string("'packages.collections' must be an array of paths, not ") + toml::Value::describe(many->m_kind));
         } else {
             for (const toml::Value& entry : many->m_items) add(entry);
         }
@@ -305,7 +305,7 @@ void read_dependencies(Reporter& reporter, const toml::Value& root, Manifest& ma
     const toml::Value* dependencies = root.find("dependencies");
     if (dependencies == nullptr) return;
     if (!dependencies->is_table()) {
-        reporter.error(*dependencies, std::string("'dependencies' must be a table, not ") + toml::Value::describe(dependencies->m_kind));
+        reporter.error(*dependencies, "L0084", std::string("'dependencies' must be a table, not ") + toml::Value::describe(dependencies->m_kind));
         return;
     }
     for (size_t i = 0; i < dependencies->m_keys.size(); ++i) {
@@ -330,7 +330,7 @@ void read_dependencies(Reporter& reporter, const toml::Value& root, Manifest& ma
             check_prefix(reporter, entry, "prefix", dependency.m_prefix);
             if (const toml::Value* path = entry.find("path")) {
                 if (!path->is_string()) {
-                    reporter.error(*path, std::string("'path' must be a string, not ") + toml::Value::describe(path->m_kind));
+                    reporter.error(*path, "L0084", std::string("'path' must be a string, not ") + toml::Value::describe(path->m_kind));
                 } else {
                     resolve_path(reporter, *path, manifest.m_dir, dependency.m_path);
                     dependency.m_path_from_overwrite = path->m_origin == 1;
@@ -338,13 +338,13 @@ void read_dependencies(Reporter& reporter, const toml::Value& root, Manifest& ma
             }
             warn_unknown_keys(reporter, entry, {"version", "path", "git", "branch", "tag", "rev", "prefix"}, where);
         } else {
-            reporter.error(entry, "dependency '" + dependency.m_name + "' must be a version string or a table, not " +
+            reporter.error(entry, "L0084", "dependency '" + dependency.m_name + "' must be a version string or a table, not " +
                                   toml::Value::describe(entry.m_kind));
             continue;
         }
         std::string error;
         if (!parse_requirement(dependency.m_version, dependency.m_requirement, error)) {
-            reporter.error(*version_at, "dependency '" + dependency.m_name + "': " + error);
+            reporter.error(*version_at, "L0084", "dependency '" + dependency.m_name + "': " + error);
             dependency.m_requirement = VersionReq{};
         }
         manifest.m_dependencies.push_back(std::move(dependency));
@@ -360,13 +360,13 @@ bool string_list(Reporter& reporter, const toml::Value& table, const char* key, 
         return true;
     }
     if (!value->is_array()) {
-        reporter.error(*value, "'" + where + "." + key + "' must be an array of strings, not " + toml::Value::describe(value->m_kind));
+        reporter.error(*value, "L0085", "'" + where + "." + key + "' must be an array of strings, not " + toml::Value::describe(value->m_kind));
         return false;
     }
     bool ok = true;
     for (const toml::Value& item : value->m_items) {
         if (!item.is_string()) {
-            reporter.error(item, "'" + where + "." + key + "' holds strings only, not " + toml::Value::describe(item.m_kind));
+            reporter.error(item, "L0085", "'" + where + "." + key + "' holds strings only, not " + toml::Value::describe(item.m_kind));
             ok = false;
             continue;
         }
@@ -382,7 +382,7 @@ bool bool_field(Reporter& reporter, const toml::Value& table, const char* key, c
     const toml::Value* value = table.find(key);
     if (value == nullptr) return true;
     if (value->m_kind != toml::Kind::Boolean) {
-        reporter.error(*value, std::string("'") + where + "' must be true or false, not " + toml::Value::describe(value->m_kind));
+        reporter.error(*value, "L0086", std::string("'") + where + "' must be true or false, not " + toml::Value::describe(value->m_kind));
         return false;
     }
     out = value->m_boolean;
@@ -413,12 +413,12 @@ void check_step_order(Reporter& reporter, const std::vector<BuildStep>& steps, c
             if (found == steps.end()) {
                 std::string known;
                 for (const BuildStep& step : steps) known += (known.empty() ? "" : ", ") + step.m_name;
-                reporter.error(*items[i], "build step '" + steps[i].m_name + "' runs after '" + name + "', which is not a step of this project (steps: " + known + ")");
+                reporter.error(*items[i], "L0087", "build step '" + steps[i].m_name + "' runs after '" + name + "', which is not a step of this project (steps: " + known + ")");
                 continue;
             }
             const size_t j = static_cast<size_t>(found - steps.begin());
             if (!runs_wherever(found->m_os, steps[i].m_os)) {
-                reporter.error(*items[i], "build step '" + steps[i].m_name + "' runs after '" + name + "', but '" + name + "' runs only on " +
+                reporter.error(*items[i], "L0087", "build step '" + steps[i].m_name + "' runs after '" + name + "', but '" + name + "' runs only on " +
                                               describe_systems(found->m_os) + " and '" + steps[i].m_name + "' on " + describe_systems(steps[i].m_os) +
                                               " (give '" + steps[i].m_name + "' an 'os' that '" + name + "' also has)");
                 continue;
@@ -439,7 +439,7 @@ void check_step_order(Reporter& reporter, const std::vector<BuildStep>& steps, c
                 std::string cycle;
                 for (auto it = start; it != path.end(); ++it) cycle += steps[*it].m_name + " -> ";
                 cycle += steps[j].m_name;
-                reporter.error(*items[j], "build steps wait for each other in a cycle (each runs after the next): " + cycle);
+                reporter.error(*items[j], "L0087", "build steps wait for each other in a cycle (each runs after the next): " + cycle);
                 return false;
             }
             if (marks[j] == Mark::Unseen && !self(self, j)) return false;
@@ -462,7 +462,7 @@ void read_link_table(Reporter& reporter, const toml::Value& table, const std::st
     const std::string linker_where = where.substr(1, where.size() - 2) + ".linker";
     if (string_field(reporter, table, "linker", linker_where.c_str(), link.m_linker) && !link.m_linker.empty() && link.m_linker != "lld" &&
         link.m_linker != "system") {
-        reporter.error(*table.find("linker"), "'" + linker_where + "' must be \"lld\" (the default, used when it is found) or \"system\" (the platform's linker)");
+        reporter.error(*table.find("linker"), "L0088", "'" + linker_where + "' must be \"lld\" (the default, used when it is found) or \"system\" (the platform's linker)");
         link.m_linker.clear();
     }
     if (!allow_systems) {
@@ -474,7 +474,7 @@ void read_link(Reporter& reporter, const toml::Value& root, Manifest& manifest) 
     const toml::Value* link = root.find("link");
     if (link == nullptr) return;
     if (!link->is_table()) {
-        reporter.error(*link, std::string("'link' must be a table, not ") + toml::Value::describe(link->m_kind));
+        reporter.error(*link, "L0089", std::string("'link' must be a table, not ") + toml::Value::describe(link->m_kind));
         return;
     }
     read_link_table(reporter, *link, "[link]", manifest.m_link, true);
@@ -495,19 +495,19 @@ void read_checks(Reporter& reporter, const toml::Value& root, Manifest& manifest
     const toml::Value* checks = root.find("checks");
     if (checks == nullptr) return;
     if (!checks->is_table()) {
-        reporter.error(*checks, std::string("'checks' must be a table, not ") + toml::Value::describe(checks->m_kind));
+        reporter.error(*checks, "L0090", std::string("'checks' must be a table, not ") + toml::Value::describe(checks->m_kind));
         return;
     }
     for (const auto& [key, item] : std::views::zip(checks->m_keys, checks->m_items)) {
         std::string name = key;
         std::ranges::replace(name, '_', '-');
         if (!CheckLevels::known(name)) {
-            reporter.error(item, "unknown check 'checks." + key + "' (the checks are spawn_borrow, sendable, shareable and await_lock)");
+            reporter.error(item, "L0090", "unknown check 'checks." + key + "' (the checks are spawn_borrow, sendable, shareable, await_lock and lambda_escape)");
             continue;
         }
         const std::optional<CheckLevel> level = item.m_kind == toml::Kind::String ? CheckLevels::parse(item.m_string) : std::nullopt;
         if (!level.has_value()) {
-            reporter.error(item, "'checks." + key + "' must be \"error\", \"warn\" or \"off\"");
+            reporter.error(item, "L0090", "'checks." + key + "' must be \"error\", \"warn\" or \"off\"");
             continue;
         }
         manifest.m_checks.set(std::move(name), *level);
@@ -518,7 +518,7 @@ void read_build(Reporter& reporter, const toml::Value& root, Manifest& manifest)
     const toml::Value* build = root.find("build");
     if (build == nullptr) return;
     if (!build->is_table()) {
-        reporter.error(*build, std::string("'build' must be a table, not ") + toml::Value::describe(build->m_kind));
+        reporter.error(*build, "L0091", std::string("'build' must be a table, not ") + toml::Value::describe(build->m_kind));
         return;
     }
     string_field(reporter, *build, "out", "build.out", manifest.m_build_out);
@@ -527,7 +527,7 @@ void read_build(Reporter& reporter, const toml::Value& root, Manifest& manifest)
     string_list(reporter, *build, "allow_package_steps", "build", manifest.m_allow_package_steps);
     if (const toml::Value* jobs = build->find("jobs")) {
         if (jobs->m_kind != toml::Kind::Integer || jobs->m_integer < 1 || jobs->m_integer > 1024) {
-            reporter.error(*jobs, "'build.jobs' must be a whole number from 1 to 1024 (how many steps may run at the same time)");
+            reporter.error(*jobs, "L0091", "'build.jobs' must be a whole number from 1 to 1024 (how many steps may run at the same time)");
         } else {
             manifest.m_jobs = static_cast<unsigned>(jobs->m_integer);
         }
@@ -536,14 +536,14 @@ void read_build(Reporter& reporter, const toml::Value& root, Manifest& manifest)
     const toml::Value* steps = build->find("steps");
     if (steps == nullptr) return;
     if (!steps->is_table()) {
-        reporter.error(*steps, std::string("'build.steps' must be a table of steps ([build.steps.<name>]), not ") + toml::Value::describe(steps->m_kind));
+        reporter.error(*steps, "L0091", std::string("'build.steps' must be a table of steps ([build.steps.<name>]), not ") + toml::Value::describe(steps->m_kind));
         return;
     }
     std::vector<const toml::Value*> items;   // parallel to manifest.m_steps
     for (const auto& [name, item] : std::views::zip(steps->m_keys, steps->m_items)) {
         const std::string where = "[build.steps." + name + "]";
         if (!item.is_table()) {
-            reporter.error(item, "build step '" + name + "' must be a table, not " + toml::Value::describe(item.m_kind));
+            reporter.error(item, "L0091", "build step '" + name + "' must be a table, not " + toml::Value::describe(item.m_kind));
             continue;
         }
         BuildStep step;
@@ -557,11 +557,11 @@ void read_build(Reporter& reporter, const toml::Value& root, Manifest& manifest)
         step.m_has_after = item.find("after") != nullptr;
         if (const toml::Value* env = item.find("env")) {
             if (!env->is_table()) {
-                reporter.error(*env, "'" + where + ".env' must be a table of strings, not " + toml::Value::describe(env->m_kind));
+                reporter.error(*env, "L0091", "'" + where + ".env' must be a table of strings, not " + toml::Value::describe(env->m_kind));
             } else {
                 for (const auto& [variable, value] : std::views::zip(env->m_keys, env->m_items)) {
                     if (!value.is_string()) {
-                        reporter.error(value, "environment variable '" + variable + "' must be a string, not " + toml::Value::describe(value.m_kind));
+                        reporter.error(value, "L0091", "environment variable '" + variable + "' must be a string, not " + toml::Value::describe(value.m_kind));
                         continue;
                     }
                     step.m_env.emplace_back(variable, value.m_string);
@@ -570,12 +570,12 @@ void read_build(Reporter& reporter, const toml::Value& root, Manifest& manifest)
         }
         warn_unknown_keys(reporter, item, {"run", "cwd", "env", "os", "inputs", "outputs", "after"}, where);
         if (step.m_run.empty()) {
-            reporter.error(item, "build step '" + name + "' has no 'run' (the program and its arguments, as an array)");
+            reporter.error(item, "L0091", "build step '" + name + "' has no 'run' (the program and its arguments, as an array)");
             continue;
         }
         for (const std::string& system : step.m_os) {
             if (!std::ranges::any_of(kOperatingSystems, [&](const char* known) { return system == known; })) {
-                reporter.error(item, "build step '" + name + "': unknown system '" + system + "' in 'os' (linux, macos, windows or freebsd)");
+                reporter.error(item, "L0091", "build step '" + name + "': unknown system '" + system + "' in 'os' (linux, macos, windows or freebsd)");
             }
         }
         manifest.m_steps.push_back(std::move(step));
@@ -688,7 +688,7 @@ Manifest load_manifest(const fs::path& dir, DiagnosticEngine& diag) {
         (origin == 0 ? manifest.m_has_manifest : manifest.m_has_overwrite) = true;
         toml::ParseResult parsed = toml::parse(text);
         if (!parsed.m_ok) {
-            reporter.report(Severity::Error, origin, parsed.m_line, parsed.m_column, parsed.m_message);
+            reporter.report(Severity::Error, origin, parsed.m_line, parsed.m_column, parsed.m_message, "L0098");
             continue;
         }
         parsed.m_root.set_origin(origin);

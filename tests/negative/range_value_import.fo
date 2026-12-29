@@ -1,0 +1,8 @@
+/* A range written as a value is a view of `@std:range`, which this file does not import; a `for` loop over a range needs no import. */
+
+fn main() -> i32 {
+    for (i in 0..3) { }
+    var r = 0..5;                          // expect-error: a range written as a value is a view of @std:range
+    var s = 1..=5;                         // expect-error: add '#import @std:range;'
+    return 0;
+}

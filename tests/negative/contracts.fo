@@ -1,0 +1,18 @@
+/* What `@pre` and `@post` refuse. */
+
+fn f(n: i32) -> i32 @pre(n) {                  // expect-error: the condition of '@pre' is a 'bool', found 'i32'
+    return n;
+}
+
+fn g(n: i32) -> i32 @post(result + 1) {        // expect-error: the condition of '@post' is a 'bool', found 'i32'
+    return n;
+}
+
+constx fn odd(n: i32) -> i32 @pre(n % 2 == 1) {
+    return n;
+}
+constx BAD: i32 = odd(4);                      // expect-error: @pre(n % 2 == 1) failed
+
+fn main() -> i32 {
+    return f(1) + g(1);
+}

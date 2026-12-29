@@ -42,6 +42,8 @@ const char* cast_name(CastKind kind) {
         case CastKind::Dynamic: return "dynamic";
         case CastKind::Reinterpret: return "reinterpret";
         case CastKind::Bit: return "bit";
+        case CastKind::Try: return "try";
+        case CastKind::Must: return "must";
     }
     return "unchecked";
 }
@@ -158,7 +160,8 @@ private:
             case ExprKind::Index: return "(index " + operand(0) + " " + operand(1) + ")";
             case ExprKind::AddrOf: return "(addr " + operand(0) + ")";
             case ExprKind::Deref: return "(deref " + operand(0) + ")";
-            case ExprKind::Unwrap: return "(unwrap " + operand(0) + ")";
+            case ExprKind::Unwrap: return std::string(e.m_index == 1 ? "(unwrap! " : "(unwrap ") + operand(0) + ")";
+            case ExprKind::Select: return "(select " + operand(0) + " " + operand(1) + " " + operand(2) + ")";
             case ExprKind::Wrap: return "(wrap:" + type(e.m_type) + " " + operand(0) + ")";
             case ExprKind::Call: {
                 std::string text = "(call " + e.m_text;

@@ -1,0 +1,169 @@
+#import @std:core;
+#import query;
+
+impl AppendTo<T, A> {
+    fn put(value: T) {
+        (*self.target).push(value);
+    }
+}
+
+impl WriteTo<T> {
+    fn put(value: T) {
+        if (self.at >= self.target.length) {
+            Panic::abort("writeTo: more values than the span holds");
+        }
+        self.target.ptr[self.at] = value;
+        self.at = self.at + 1;
+    }
+}
+
+impl InsertInto<T, H, A> {
+    fn put(value: T) {
+        (*self.target).insert(value);
+    }
+}
+
+fn appendTo<T, A: Allocator>(v: &Vec<T, A>) -> AppendTo<T, A> {
+    return AppendTo<T, A> { .target = v };
+}
+
+fn writeTo<T>(s: Span<T>) -> WriteTo<T> {
+    return WriteTo<T> { .target = s, .at = 0 };
+}
+
+fn insertInto<T: Hashable, H: Hasher, A: Allocator>(s: &HashSet<T, H, A>) -> InsertInto<T, H, A> {
+    return InsertInto<T, H, A> { .target = s };
+}
+
+fn copy<C, T, S>(c: &C, sink: S) -> usize requires Contiguous<C, T> && Sink<S, T> {
+    const s = c.asSpan();
+    var out = sink;
+    for (var i: usize = 0; i < s.length; i++) { out.put(s.ptr[i]); }
+    return s.length;
+}
+
+fn copyIf<C, T, S>(c: &C, p: fn(&const T) -> bool, sink: S) -> usize requires Contiguous<C, T> && Sink<S, T> {
+    const s = c.asSpan();
+    var out = sink;
+    var n: usize = 0;
+    for (var i: usize = 0; i < s.length; i++) {
+        if (p(s.ptr + i)) {
+            out.put(s.ptr[i]);
+            n++;
+        }
+    }
+    return n;
+}
+
+fn transform<C, T, U, S>(c: &C, f: fn(&const T) -> U, sink: S) -> usize requires Contiguous<C, T> && Sink<S, U> {
+    const s = c.asSpan();
+    var out = sink;
+    for (var i: usize = 0; i < s.length; i++) { out.put(f(s.ptr + i)); }
+    return s.length;
+}
+
+fn reverseCopy<C, T, S>(c: &C, sink: S) -> usize requires Contiguous<C, T> && Sink<S, T> {
+    const s = c.asSpan();
+    var out = sink;
+    var i = s.length;
+    while (i > 0) {
+        i = i - 1;
+        out.put(s.ptr[i]);
+    }
+    return s.length;
+}
+
+fn rotateCopy<C, T, S>(c: &C, n: usize, sink: S) -> usize requires Contiguous<C, T> && Sink<S, T> {
+    const s = c.asSpan();
+    if (s.length == 0) { return 0; }
+    var out = sink;
+    const start = n % s.length;
+    for (var i: usize = start; i < s.length; i++) { out.put(s.ptr[i]); }
+    for (var i: usize = 0; i < start; i++) { out.put(s.ptr[i]); }
+    return s.length;
+}
+
+fn uniqueCopy<C, T, S>(c: &C, sink: S) -> usize requires Contiguous<C, T> && Sink<S, T> {
+    const s = c.asSpan();
+    var out = sink;
+    var n: usize = 0;
+    for (var i: usize = 0; i < s.length; i++) {
+        if (i == 0 || !same(s.ptr + i, s.ptr + (i - 1))) {
+            out.put(s.ptr[i]);
+            n++;
+        }
+    }
+    return n;
+}
+
+fn partitionCopy<C, T, S, R>(c: &C, p: fn(&const T) -> bool, yes: S, no: R) -> usize requires Contiguous<C, T> && Sink<S, T> && Sink<R, T> {
+    const s = c.asSpan();
+    var accepted = yes;
+    var rejected = no;
+    var n: usize = 0;
+    for (var i: usize = 0; i < s.length; i++) {
+        if (p(s.ptr + i)) {
+            accepted.put(s.ptr[i]);
+            n++;
+        } else {
+            rejected.put(s.ptr[i]);
+        }
+    }
+    return n;
+}
+
+/* `keep` says which values of a sorted walk of both go out: 1 only in `a`, 2 only in `b`, 4 in both (put once) */
+fn combine<T: Ordered, S>(x: Span<T>, y: Span<T>, keep: u32, sink: S) -> usize requires Sink<S, T> {
+    var out = sink;
+    var n: usize = 0;
+    var i: usize = 0;
+    var j: usize = 0;
+    while (i < x.length || j < y.length) {
+        if (j == y.length || (i < x.length && less(x.ptr + i, y.ptr + j))) {
+            if ((keep & 1) != 0) { out.put(x.ptr[i]); n++; }
+            i++;
+        } else if (i == x.length || less(y.ptr + j, x.ptr + i)) {
+            if ((keep & 2) != 0) { out.put(y.ptr[j]); n++; }
+            j++;
+        } else {
+            if ((keep & 4) != 0) { out.put(x.ptr[i]); n++; }
+            i++;
+            j++;
+        }
+    }
+    return n;
+}
+
+fn merge<C, D, T: Ordered, S>(a: &C, b: &D, sink: S) -> usize requires Contiguous<C, T> && Contiguous<D, T> && Sink<S, T> {
+    const x = a.asSpan();
+    const y = b.asSpan();
+    var out = sink;
+    var i: usize = 0;
+    var j: usize = 0;
+    while (i < x.length || j < y.length) {
+        if (j == y.length || (i < x.length && !less(y.ptr + j, x.ptr + i))) {   /* equal ones: `a`'s first (stable) */
+            out.put(x.ptr[i]);
+            i++;
+        } else {
+            out.put(y.ptr[j]);
+            j++;
+        }
+    }
+    return x.length + y.length;
+}
+
+fn setUnion<C, D, T: Ordered, S>(a: &C, b: &D, sink: S) -> usize requires Contiguous<C, T> && Contiguous<D, T> && Sink<S, T> {
+    return combine(a.asSpan(), b.asSpan(), 7, sink);
+}
+
+fn setIntersection<C, D, T: Ordered, S>(a: &C, b: &D, sink: S) -> usize requires Contiguous<C, T> && Contiguous<D, T> && Sink<S, T> {
+    return combine(a.asSpan(), b.asSpan(), 4, sink);
+}
+
+fn setDifference<C, D, T: Ordered, S>(a: &C, b: &D, sink: S) -> usize requires Contiguous<C, T> && Contiguous<D, T> && Sink<S, T> {
+    return combine(a.asSpan(), b.asSpan(), 1, sink);
+}
+
+fn setSymmetricDifference<C, D, T: Ordered, S>(a: &C, b: &D, sink: S) -> usize requires Contiguous<C, T> && Contiguous<D, T> && Sink<S, T> {
+    return combine(a.asSpan(), b.asSpan(), 3, sink);
+}

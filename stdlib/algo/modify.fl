@@ -1,0 +1,233 @@
+#import @std:core;
+#import query;
+
+/* `Span::swap` without its bounds check: the algorithms here only pass positions inside the span */
+fn exchange<T>(s: Span<T>, a: usize, b: usize) {
+    if (a != b) {
+        var held = @ptr_read(s.ptr + a);
+        @ptr_write(s.ptr + a, @ptr_read(s.ptr + b));
+        @ptr_write(s.ptr + b, held);
+    }
+}
+
+fn sort<C, T: Ordered>(c: &C) requires Contiguous<C, T> {
+    var s = c.asSpan();
+    s.sort();
+}
+
+fn stableSort<C, T: Ordered>(c: &C) requires Contiguous<C, T> {
+    var s = c.asSpan();
+    s.stableSort();
+}
+
+fn sortBy<C, T>(c: &C, less: fn(&const T, &const T) -> bool) requires Contiguous<C, T> {
+    var s = c.asSpan();
+    s.sortBy(less);
+}
+
+fn stableSortBy<C, T>(c: &C, less: fn(&const T, &const T) -> bool) requires Contiguous<C, T> {
+    var s = c.asSpan();
+    s.stableSortBy(less);
+}
+
+/* quickselect: Lomuto partitions around the middle element, narrowing to the side that holds `n` */
+fn nthElement<C, T: Ordered>(c: &C, n: usize) requires Contiguous<C, T> {
+    var s = c.asSpan();
+    if (n >= s.length) { return; }
+    var low: usize = 0;
+    var high = s.length;
+    while (high - low > 1) {
+        exchange(s, low + (high - low) / 2, high - 1);
+        var store = low;
+        for (var i = low; i + 1 < high; i++) {
+            if (less(s.ptr + i, s.ptr + (high - 1))) {
+                exchange(s, store, i);
+                store++;
+            }
+        }
+        exchange(s, store, high - 1);
+        if (store == n) { return; }
+        if (n < store) {
+            high = store;
+        } else {
+            low = store + 1;
+        }
+    }
+}
+
+fn partialSort<C, T: Ordered>(c: &C, n: usize) requires Contiguous<C, T> {
+    var s = c.asSpan();
+    const k = n < s.length ? n : s.length;
+    if (k == 0) { return; }
+    nthElement(c, k - 1);
+    var front = s.first(k);
+    front.sort();
+}
+
+fn fill<C, T>(c: &C, x: &const T) requires Contiguous<C, T> {
+    var s = c.asSpan();
+    for (var i: usize = 0; i < s.length; i++) { s.ptr[i] = *x; }
+}
+
+fn fillWith<C, T>(c: &C, f: fn() -> T) requires Contiguous<C, T> {
+    var s = c.asSpan();
+    for (var i: usize = 0; i < s.length; i++) { s.ptr[i] = f(); }
+}
+
+fn iota<C, T: IsInteger>(c: &C, start: T) requires Contiguous<C, T> {
+    var s = c.asSpan();
+    var next = start;
+    for (var i: usize = 0; i < s.length; i++) {
+        s.ptr[i] = next;
+        next = next + 1;
+    }
+}
+
+fn apply<C, T>(c: &C, f: fn(&T)) requires Contiguous<C, T> {
+    var s = c.asSpan();
+    for (var i: usize = 0; i < s.length; i++) { f(s.ptr + i); }
+}
+
+fn replace<C, T>(c: &C, old: &const T, by: &const T) -> usize requires Contiguous<C, T> {
+    var s = c.asSpan();
+    var n: usize = 0;
+    for (var i: usize = 0; i < s.length; i++) {
+        if (same(s.ptr + i, old)) {
+            s.ptr[i] = *by;
+            n++;
+        }
+    }
+    return n;
+}
+
+fn replaceIf<C, T>(c: &C, p: fn(&const T) -> bool, by: &const T) -> usize requires Contiguous<C, T> {
+    var s = c.asSpan();
+    var n: usize = 0;
+    for (var i: usize = 0; i < s.length; i++) {
+        if (p(s.ptr + i)) {
+            s.ptr[i] = *by;
+            n++;
+        }
+    }
+    return n;
+}
+
+/* the elements from `low` up to (not including) `high`, in the opposite order */
+fn reverseBetween<T>(s: Span<T>, low: usize, high: usize) {
+    const span = s;
+    var i = low;
+    var j = high;
+    while (i + 1 < j) {
+        j = j - 1;
+        exchange(span, i, j);
+        i = i + 1;
+    }
+}
+
+fn reverse<C, T>(c: &C) requires Contiguous<C, T> {
+    var s = c.asSpan();
+    reverseBetween(s, 0, s.length);
+}
+
+/* three reversals: every element is moved twice, never copied */
+fn rotateLeft<C, T>(c: &C, n: usize) requires Contiguous<C, T> {
+    var s = c.asSpan();
+    if (s.length == 0) { return; }
+    const k = n % s.length;
+    if (k == 0) { return; }
+    reverseBetween(s, 0, k);
+    reverseBetween(s, k, s.length);
+    reverseBetween(s, 0, s.length);
+}
+
+fn rotateRight<C, T>(c: &C, n: usize) requires Contiguous<C, T> {
+    const length = c.asSpan().length;
+    if (length == 0) { return; }
+    rotateLeft(c, length - n % length);
+}
+
+fn swapRanges<C, D, T>(a: &C, b: &D) requires Contiguous<C, T> && Contiguous<D, T> {
+    const x = a.asSpan();
+    const y = b.asSpan();
+    if (x.length != y.length) {
+        Panic::abort("swapRanges: the two containers have different lengths");
+    }
+    for (var i: usize = 0; i < x.length; i++) {
+        var held = @ptr_read(x.ptr + i);
+        @ptr_write(x.ptr + i, @ptr_read(y.ptr + i));
+        @ptr_write(y.ptr + i, held);
+    }
+}
+
+fn partition<C, T>(c: &C, p: fn(&const T) -> bool) -> usize requires Contiguous<C, T> {
+    var s = c.asSpan();
+    var kept: usize = 0;
+    for (var i: usize = 0; i < s.length; i++) {
+        if (p(s.ptr + i)) {
+            exchange(s, kept, i);
+            kept++;
+        }
+    }
+    return kept;
+}
+
+/* each accepted element moves to the front by a rotation of the rejected run before it: no buffer, O(n^2) moves at worst */
+fn stablePartition<C, T>(c: &C, p: fn(&const T) -> bool) -> usize requires Contiguous<C, T> {
+    var s = c.asSpan();
+    var kept: usize = 0;
+    for (var i: usize = 0; i < s.length; i++) {
+        if (p(s.ptr + i)) {
+            if (i != kept) {
+                reverseBetween(s, kept, i);
+                reverseBetween(s, kept, i + 1);
+            }
+            kept++;
+        }
+    }
+    return kept;
+}
+
+fn unique<C, T>(c: &C) -> usize requires Contiguous<C, T> {
+    var s = c.asSpan();
+    if (s.length == 0) { return 0; }
+    var kept: usize = 1;
+    for (var i: usize = 1; i < s.length; i++) {
+        if (!same(s.ptr + i, s.ptr + (kept - 1))) {
+            exchange(s, kept, i);
+            kept++;
+        }
+    }
+    return kept;
+}
+
+fn nextPermutation<C, T: Ordered>(c: &C) -> bool requires Contiguous<C, T> {
+    var s = c.asSpan();
+    if (s.length < 2) { return false; }
+    var i = s.length - 1;
+    while (i > 0 && !less(s.ptr + (i - 1), s.ptr + i)) { i = i - 1; }
+    if (i == 0) {
+        reverseBetween(s, 0, s.length);
+        return false;
+    }
+    var j = s.length - 1;
+    while (!less(s.ptr + (i - 1), s.ptr + j)) { j = j - 1; }
+    exchange(s, i - 1, j);
+    reverseBetween(s, i, s.length);
+    return true;
+}
+
+fn prevPermutation<C, T: Ordered>(c: &C) -> bool requires Contiguous<C, T> {
+    var s = c.asSpan();
+    if (s.length < 2) { return false; }
+    var i = s.length - 1;
+    while (i > 0 && !less(s.ptr + i, s.ptr + (i - 1))) { i = i - 1; }
+    if (i == 0) {
+        reverseBetween(s, 0, s.length);
+        return false;
+    }
+    var j = s.length - 1;
+    while (!less(s.ptr + j, s.ptr + (i - 1))) { j = j - 1; }
+    exchange(s, i - 1, j);
+    reverseBetween(s, i, s.length);
+    return true;
+}

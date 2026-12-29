@@ -36,6 +36,112 @@ import :lowerer;   // the Lowerer is not exported: import its partition rather t
 
 namespace fool::hir::lower_detail {
 
+namespace {
+
+/// What the body of `for (x in view)` holds, for lower_push_for: whether it can become the function `forEachWhile` calls (no
+/// `try`, `await` or pack, nothing unknown), whether it returns (and with a value), and the names it uses, which the function captures.
+struct PushScan {
+    bool m_ok{true};
+    bool m_returns{false};
+    bool m_returns_value{false};
+    std::vector<SymbolID> m_names;
+    std::vector<SymbolID> m_whole;   ///< names used as a whole value (passed, assigned, returned): such a value with a destructor could be moved
+
+    void block(const std::vector<StmtNode*>& statements) {
+        for (const StmtNode* s : statements) stmt(s);
+    }
+
+    void stmt(const StmtNode* s) {
+        if (!m_ok || s == nullptr) return;
+        if (const auto* ret = fast_cast<const ReturnStmt*>(s)) {
+            m_returns = true;
+            if (ret->m_value != nullptr) {
+                m_returns_value = true;
+                expr(ret->m_value);
+            }
+        } else if (const auto* e = fast_cast<const ExprStmt*>(s)) {
+            expr(e->m_expr);
+        } else if (const auto* d = fast_cast<const DeclStmt*>(s)) {
+            const auto* var = fast_cast<const VarDeclNode*>(d->m_decl);
+            if (var == nullptr) { m_ok = false; return; }
+            expr(var->m_initializer);
+        } else if (fast_cast<const PackForStmt*>(s) != nullptr) {
+            m_ok = false;
+        } else if (const auto* b = fast_cast<const BlockStmt*>(s)) {
+            block(b->m_statements);
+        } else if (const auto* i = fast_cast<const IfStmt*>(s)) {
+            expr(i->m_condition);
+            stmt(i->m_then);
+            stmt(i->m_else);
+        } else if (const auto* w = fast_cast<const WhileStmt*>(s)) {
+            expr(w->m_condition);
+            stmt(w->m_body);
+        } else if (const auto* f = fast_cast<const ForStmt*>(s)) {
+            stmt(f->m_init);   // a loop over a sequence the checker took: its parts are in m_init and the body
+            expr(f->m_condition);
+            expr(f->m_step);
+            stmt(f->m_body);
+        } else if (const auto* m = fast_cast<const MatchStmt*>(s)) {
+            expr(m->m_subject);
+            for (const MatchArm& arm : m->m_arms) {
+                expr(arm.m_guard);
+                stmt(arm.m_body);
+                expr(arm.m_value);
+            }
+        } else if (fast_cast<const BreakStmt*>(s) == nullptr && fast_cast<const ContinueStmt*>(s) == nullptr) {
+            m_ok = false;   // `@if` inside the body and anything new: the loop pulls
+        }
+    }
+
+    /// `whole`: the value is used as it is, not only reached into (`v.len()`, `v[i]`, `&v`).
+    void expr(const ExprNode* e, bool whole = true) {
+        if (!m_ok || e == nullptr) return;
+        if (const auto* id = fast_cast<const IdentifierExpr*>(e)) {
+            m_names.push_back(id->m_identifier);
+            if (whole) m_whole.push_back(id->m_identifier);
+        } else if (const auto* u = fast_cast<const UnaryExpr*>(e)) {
+            if (u->m_op == TokenKind::KwAwait) { m_ok = false; return; }
+            expr(u->m_operand, u->m_op != TokenKind::Ampersand && u->m_op != TokenKind::Star);
+        } else if (const auto* b = fast_cast<const BinaryExpr*>(e)) {
+            expr(b->m_lhs);
+            expr(b->m_rhs);
+        } else if (const auto* c = fast_cast<const CastExpr*>(e)) {
+            expr(c->m_operand);
+        } else if (const auto* m = fast_cast<const MemberExpr*>(e)) {
+            expr(m->m_object, false);
+        } else if (const auto* x = fast_cast<const IndexExpr*>(e)) {
+            expr(x->m_base, false);
+            expr(x->m_index);
+        } else if (const auto* call = fast_cast<const CallExpr*>(e)) {
+            expr(call->m_callee);
+            for (const CallArg& arg : call->m_args) expr(arg.m_expr);
+        } else if (const auto* in = fast_cast<const IntrinsicCallExpr*>(e)) {
+            if (name_of(in->m_name) == "try") { m_ok = false; return; }   // it would leave the body's function, not the loop's
+            for (const ExprNode* arg : in->m_args) expr(arg);
+        } else if (const auto* s = fast_cast<const StructLiteralExpr*>(e)) {
+            for (const FieldInit& field : s->m_fields) expr(field.m_value);
+            for (const ExprNode* value : s->m_values) expr(value);
+        } else if (const auto* m = fast_cast<const MatchExpr*>(e)) {
+            expr(m->m_subject);
+            for (const MatchArm& arm : m->m_arms) {
+                expr(arm.m_guard);
+                stmt(arm.m_body);
+                expr(arm.m_value);
+            }
+        } else if (const auto* l = fast_cast<const LambdaExpr*>(e)) {
+            for (const CaptureName& capture : l->m_captures) m_names.push_back(capture.m_name);   // its body is its own
+        } else if (fast_cast<const SpreadExpr*>(e) != nullptr) {
+            m_ok = false;
+        } else if (fast_cast<const IntegerLiteralExpr*>(e) == nullptr && fast_cast<const FloatLiteralExpr*>(e) == nullptr &&
+                   fast_cast<const StringLiteralExpr*>(e) == nullptr && fast_cast<const BooleanLiteralExpr*>(e) == nullptr &&
+                   fast_cast<const NullLiteralExpr*>(e) == nullptr && fast_cast<const PathExpr*>(e) == nullptr) {
+            m_ok = false;
+        }
+    }
+};
+
+} // namespace
+
 void Lowerer::lower_statements(const std::vector<StmtNode*>& stmts, std::vector<Stmt>& out) {
     for (const StmtNode* stmt : stmts) lower_statement(stmt, out);
 }
@@ -62,9 +168,13 @@ void Lowerer::lower_statement(const StmtNode* stmt, std::vector<Stmt>& out) {
             out.push_back(return_self(stmt->m_span));
             return;
         }
+        if (in_push_body(false)) {   // in the body of a `for` over a view: leave the loop and say that the function returns
+            push_return(ret->m_value, stmt->m_span, out);
+            return;
+        }
         Stmt s = make_stmt(StmtKind::Return, stmt->m_span);
         if (ret->m_value != nullptr) {
-            if (ty(m_fn->m_return).m_kind == TypeKind::Never) fail("'return' in a function that never returns", stmt->m_span);
+            if (ty(m_fn->m_return).m_kind == TypeKind::Never) fail("L0055", "'return' in a function that never returns", stmt->m_span);
             s.m_expr = coerce(lower_expr(ret->m_value, m_fn->m_return), m_fn->m_return, ret->m_value->m_span);
         }
         out.push_back(std::move(s));
@@ -72,14 +182,14 @@ void Lowerer::lower_statement(const StmtNode* stmt, std::vector<Stmt>& out) {
         lower_expression_statement(expr_stmt, out);
     } else if (const auto* decl_stmt = fast_cast<const DeclStmt*>(stmt)) {
         const auto* var = fast_cast<const VarDeclNode*>(decl_stmt->m_decl);
-        if (var == nullptr) fail("declarations other than variables inside a function", stmt->m_span);
+        if (var == nullptr) fail("L0055", "declarations other than variables inside a function", stmt->m_span);
         Stmt s = make_stmt(StmtKind::Let, stmt->m_span);
         TypeId type = NO_TYPE;
         if (var->m_type != nullptr) {
             type = lower_type(var->m_type);
             if (var->m_initializer != nullptr) s.m_expr = coerce(lower_expr(var->m_initializer, type), type, var->m_initializer->m_span);
         } else {
-            if (var->m_initializer == nullptr) fail("variable '" + name_of(var->m_name) + "' has neither a type nor an initializer", stmt->m_span);
+            if (var->m_initializer == nullptr) fail("L0055", "variable '" + name_of(var->m_name) + "' has neither a type nor an initializer", stmt->m_span);
             out.push_back(lower_inferred_let(var->m_name, var->m_initializer, var->m_kind == BindingKind::Mutable, stmt->m_span));
             return;
         }
@@ -114,14 +224,22 @@ void Lowerer::lower_statement(const StmtNode* stmt, std::vector<Stmt>& out) {
             for (Stmt& step : head) s.m_body.push_back(std::move(step));
             s.m_body.push_back(std::move(leave));
         }
-        lower_scoped(while_stmt->m_body, s.m_body);
+        {
+            const LoopDepth depth(*this);
+            lower_scoped(while_stmt->m_body, s.m_body);
+        }
         out.push_back(std::move(s));
     } else if (const auto* for_stmt = fast_cast<const ForStmt*>(stmt)) {
         lower_for(for_stmt, out);
-    } else if (fast_cast<const BreakStmt*>(stmt) != nullptr) {
-        out.push_back(make_stmt(StmtKind::Break, stmt->m_span));
-    } else if (fast_cast<const ContinueStmt*>(stmt) != nullptr) {
-        out.push_back(make_stmt(StmtKind::Continue, stmt->m_span));
+    } else if (fast_cast<const BreakStmt*>(stmt) != nullptr || fast_cast<const ContinueStmt*>(stmt) != nullptr) {
+        const bool leave = fast_cast<const BreakStmt*>(stmt) != nullptr;
+        if (in_push_body(true)) {   // the body of a `for` over a view is a function: `break` stops the walk, `continue` asks for more
+            Stmt s = make_stmt(StmtKind::Return, stmt->m_span);
+            s.m_expr = bool_value(!leave, stmt->m_span);
+            out.push_back(std::move(s));
+        } else {
+            out.push_back(make_stmt(leave ? StmtKind::Break : StmtKind::Continue, stmt->m_span));
+        }
     } else if (const auto* conditional = fast_cast<const ConditionalStmt*>(stmt)) {
         const bool on_types = std::ranges::any_of(conditional->m_branches, [](const ConditionalBranch& b) { return b.m_constraint != nullptr; });
         const ConditionalBranch* chosen = nullptr;
@@ -137,7 +255,7 @@ void Lowerer::lower_statement(const StmtNode* stmt, std::vector<Stmt>& out) {
                 } else {
                     std::optional<int64_t> value;
                     unevaluated({}, [&] { value = fold_constant(*lower_expr(branch.m_condition, bool_type())); });
-                    if (!value.has_value()) fail("the condition of '@elif' is not a constant known at compile time", branch.m_condition->m_span);
+                    if (!value.has_value()) fail("L0055", "the condition of '@elif' is not a constant known at compile time", branch.m_condition->m_span);
                     if (*value != 0) {
                         chosen = &branch;
                         break;
@@ -155,7 +273,7 @@ void Lowerer::lower_statement(const StmtNode* stmt, std::vector<Stmt>& out) {
             out.push_back(std::move(s));
         }
     } else {
-        fail("unsupported statement", stmt->m_span);
+        fail("L0055", "unsupported statement", stmt->m_span);
     }
 }
 
@@ -169,6 +287,10 @@ Stmt Lowerer::lower_inferred_let(SymbolID name, const ExprNode* init, bool is_mu
         s.m_expr = coerce(lower_expr(init, type), type, span);
     } else {
         s.m_expr = lower_expr(init, NO_TYPE);
+        if (ty(s.m_expr->m_type).m_kind == TypeKind::Optional && m_checker->reads_narrowed(init)) {
+            const TypeId inner = ty(s.m_expr->m_type).m_inner;   // `var x = n;` of a narrowed `n`: its value
+            s.m_expr = wrap_one(ExprKind::Unwrap, inner, std::move(s.m_expr));
+        }
         type = s.m_expr->m_type;
     }
     require_storable(type, span);
@@ -179,16 +301,16 @@ Stmt Lowerer::lower_inferred_let(SymbolID name, const ExprNode* init, bool is_mu
 
 void Lowerer::require_storable(TypeId type, SourceSpan span) {
     const TypeKind kind = ty(type).m_kind;
-    if (kind == TypeKind::Void || kind == TypeKind::Never) fail("a variable cannot hold a value of type '" + m_module.m_types.text(type) + "'", span);
+    if (kind == TypeKind::Void || kind == TypeKind::Never) fail("L0056", "a variable cannot hold a value of type '" + m_module.m_types.text(type) + "'", span);
 }
 
 void Lowerer::lower_pack_for(const PackForStmt* each, std::vector<Stmt>& out) {
-    if (!m_pack.has_value() || each->m_pack != m_pack->m_values) fail("'@for' goes through the pack parameter of the function it is written in", each->m_pack_span);
+    if (!m_pack.has_value() || each->m_pack != m_pack->m_values) fail("L0057", "'@for' goes through the pack parameter of the function it is written in", each->m_pack_span);
     const PackInfo pack = *m_pack;
     for (size_t k = 0; k < pack.m_size; ++k) {
         // one block per value: `x` is the parameter `args#k`, and `Ts` is its type inside
         const std::optional<LocalId> value = find_local(pack_element(pack.m_values, k));
-        if (!value.has_value()) fail("'@for' over a pack whose values are not in scope", each->m_pack_span);
+        if (!value.has_value()) fail("L0057", "'@for' over a pack whose values are not in scope", each->m_pack_span);
         Bindings subst = m_subst;
         subst[pack.m_types] = m_subst.at(pack_element(pack.m_types, k));
         const SubstScope scope(*this, std::move(subst));
@@ -206,6 +328,11 @@ void Lowerer::lower_for(const ForStmt* for_stmt, std::vector<Stmt>& out) {
     Stmt loop = make_stmt(StmtKind::For, for_stmt->m_span);
     Stmt scope = make_stmt(StmtKind::Block, for_stmt->m_span);
     if (for_stmt->m_init != nullptr) lower_statement(for_stmt->m_init, scope.m_body);
+    if (lower_push_for(for_stmt, scope)) {
+        pop_scope();
+        out.push_back(std::move(scope));
+        return;
+    }
     if (for_stmt->m_condition != nullptr) {
         loop.m_expr = as_condition(lower_expr(for_stmt->m_condition, bool_type()), for_stmt->m_condition->m_span);
     }
@@ -217,11 +344,14 @@ void Lowerer::lower_for(const ForStmt* for_stmt, std::vector<Stmt>& out) {
         const std::optional<LocalId> from = source != nullptr ? find_local(source->m_identifier) : std::nullopt;
         if (from.has_value()) {
             const TypeId type = m_fn->m_locals[*from].m_type;
-            if (ty(type).m_kind != TypeKind::Int) fail("a range in a 'for' loop counts integers, found '" + m_module.m_types.text(type) + "'", for_stmt->m_span);
+            if (ty(type).m_kind != TypeKind::Int) fail("L0058", "a range in a 'for' loop counts integers, found '" + m_module.m_types.text(type) + "'", for_stmt->m_span);
             m_counters[static_cast<LocalId>(m_fn->m_locals.size())] = *from;
         }
     }
-    lower_scoped(for_stmt->m_body, loop.m_body);
+    {
+        const LoopDepth depth(*this);
+        lower_scoped(for_stmt->m_body, loop.m_body);
+    }
     if (for_stmt->m_step != nullptr) loop.m_step = lower_expr(for_stmt->m_step, NO_TYPE);
     pop_scope();
     if (for_stmt->m_init == nullptr) {
@@ -230,6 +360,170 @@ void Lowerer::lower_for(const ForStmt* for_stmt, std::vector<Stmt>& out) {
         scope.m_body.push_back(std::move(loop));
         out.push_back(std::move(scope));
     }
+}
+
+bool Lowerer::lower_push_for(const ForStmt* for_stmt, Stmt& scope) {
+    // `for (x in view)` that the checker made a pull loop (`var __it = view;`, then `var __n = __it.next(); if (__n == null) break;
+    // var x = __n; ...` in the body) becomes `__it.forEachWhile((__n) -> bool { var x = __n; ...; return true; })`: each stage of
+    // the view pushes its values straight on, with no optional and no test of it per stage, which is what makes chains fast
+    // (filter, transform, take). The same in debug builds, so the program behaves the same; the view's own functions are marked
+    // artificial in the debug info, so stepping goes from the loop into the body.
+    if (for_stmt->m_seq_init == nullptr || for_stmt->m_init != for_stmt->m_seq_init || for_stmt->m_body == nullptr) return false;
+    const auto& body = for_stmt->m_body->m_statements;
+    if (body.size() < 3 || body[0] != for_stmt->m_seq_next || body[1] != for_stmt->m_seq_stop) return false;
+    if (m_isolated || m_pack.has_value() || (m_ctor_self != NO_LOCAL && m_ctor_fn == m_fn)) return false;
+    if (m_fn->m_decl != nullptr && m_fn->m_decl->m_is_async) return false;
+    PushScan scan;
+    for (size_t i = 2; i < body.size(); ++i) scan.stmt(body[i]);
+    if (!scan.m_ok) return false;
+    const auto* cursor_decl = fast_cast<const DeclStmt*>(for_stmt->m_seq_init);
+    const auto* cursor = cursor_decl != nullptr ? fast_cast<const VarDeclNode*>(cursor_decl->m_decl) : nullptr;
+    const auto* item_decl = fast_cast<const DeclStmt*>(for_stmt->m_seq_next);
+    const auto* item = item_decl != nullptr ? fast_cast<const VarDeclNode*>(item_decl->m_decl) : nullptr;
+    if (cursor == nullptr || item == nullptr) return false;
+    const std::optional<LocalId> walker = find_local(cursor->m_name);
+    if (!walker.has_value()) return false;
+    const TypeId walker_type = m_fn->m_locals[*walker].m_type;
+    if (ty(walker_type).m_kind != TypeKind::Named) return false;
+    const ClassInstance* instance = m_module.find_instance(ty(walker_type).m_name);
+    if (instance == nullptr || instance->m_decl == nullptr || name_of(instance->m_decl->m_name) != "View" || instance->m_args.size() != 2) return false;
+    const SymbolID for_each = StringInterner::get().intern("forEachWhile");
+    if (bound_function(walker_type, for_each) == nullptr) return false;
+    const TypeId element = instance->m_args[1];
+    for (const SymbolID name : scan.m_whole) {
+        // a variable of the function with a destructor, used whole, may be moved out (`take(s); break;`): a captured variable
+        // cannot be, so such a loop pulls
+        const std::optional<LocalId> local = find_local(name);
+        if (local.has_value() && m_drops.kind_of(m_fn->m_locals[*local].m_type) != DropKind::None) return false;
+    }
+    const TypeId result = push_result_type();
+    if (scan.m_returns_value) {
+        // the value waits in an optional until the walk has stopped: a type an optional can hold and that needs no drop
+        const TypeKind kind = ty(result).m_kind;
+        if (kind == TypeKind::Optional || kind == TypeKind::Reference || kind == TypeKind::Void || kind == TypeKind::Never ||
+            m_drops.kind_of(result) != DropKind::None) {
+            return false;
+        }
+    }
+
+    const SourceSpan span = for_stmt->m_span;
+    auto& interner = StringInterner::get();
+    const std::string number = std::to_string(m_lambda_count);
+    PendingLambda pending;
+    pending.m_loop = for_stmt;
+    pending.m_name = m_fn->m_name + ".lambda." + number;
+    ++m_lambda_count;
+    pending.m_outer = m_fn->m_decl;
+    pending.m_subst = m_subst;
+    pending.m_checker = m_checker;
+    pending.m_pass0 = m_pass0;
+    pending.m_element_name = item->m_name;
+    pending.m_element = element;
+    LocalId flag = NO_LOCAL;
+    LocalId value = NO_LOCAL;
+    if (scan.m_returns) {
+        pending.m_flag_name = interner.intern("__returned_" + number);
+        Stmt let = make_stmt(StmtKind::Let, span);
+        let.m_expr = bool_value(false, span);
+        let.m_local = flag = declare(pending.m_flag_name, bool_type(), true, false);
+        scope.m_body.push_back(std::move(let));
+        scan.m_names.push_back(pending.m_flag_name);
+        if (scan.m_returns_value) {
+            pending.m_result_name = interner.intern("__result_" + number);
+            const TypeId slot = optional_of(result);
+            Stmt holder = make_stmt(StmtKind::Let, span);
+            holder.m_expr = node(ExprKind::NullLit, slot, span);
+            holder.m_local = value = declare(pending.m_result_name, slot, true, false);
+            scope.m_body.push_back(std::move(holder));
+            scan.m_names.push_back(pending.m_result_name);
+        }
+    }
+
+    // the body's function captures the variables it names (by reference, as every lambda does)
+    Type function;
+    function.m_kind = TypeKind::Function;
+    function.m_params.push_back(element);
+    function.m_inner = bool_type();
+    ExprPtr lambda = node(ExprKind::Lambda, intern(std::move(function)), span);
+    lambda->m_text = pending.m_name;
+    std::vector<LocalId> captured;
+    for (const SymbolID name : scan.m_names) {
+        const std::optional<LocalId> local = find_local(name);
+        if (!local.has_value() || std::ranges::find(captured, *local) != captured.end()) continue;
+        captured.push_back(*local);
+        const Local& info = m_fn->m_locals[*local];
+        lambda->m_operands.push_back(local_read(*local, span));
+        pending.m_captures.push_back({name, info.m_type, info.m_mutable});
+    }
+    m_pending.push_back(std::move(pending));
+
+    // `__it.forEachWhile(body)`, bound like any call of a method whose class is known only here
+    auto callee = std::make_unique<MemberExpr>(prelowered(local_read(*walker, span), span), for_each);
+    callee->m_span = span;
+    auto call = std::make_unique<CallExpr>();
+    call->m_callee = callee.get();
+    call->m_span = span;
+    call->m_args.emplace_back(INVALID_SYMBOL_ID, prelowered(std::move(lambda), span));
+    call->m_args.back().m_span = span;
+    const CallExpr* made = call.get();
+    m_synthetic.push_back(std::move(callee));
+    m_synthetic.push_back(std::move(call));
+    Stmt run = make_stmt(StmtKind::Expr, span);
+    {
+        const PreludeScope prelude(*this, &scope.m_body);
+        run.m_expr = lower_call(made);
+    }
+    scope.m_body.push_back(std::move(run));
+
+    if (scan.m_returns) {   // `if (__returned) { return __result; }`, or the same handed on from a body inside another
+        Stmt leave = make_stmt(StmtKind::If, span);
+        leave.m_expr = local_read(flag, span);
+        if (in_push_body(false)) {
+            finish_push_return(value != NO_LOCAL ? wrap_one(ExprKind::Unwrap, result, local_read(value, span)) : nullptr, span, leave.m_body);
+        } else {
+            Stmt ret = make_stmt(StmtKind::Return, span);
+            if (value != NO_LOCAL) ret.m_expr = wrap_one(ExprKind::Unwrap, result, local_read(value, span));
+            leave.m_body.push_back(std::move(ret));
+        }
+        scope.m_body.push_back(std::move(leave));
+    }
+    return true;
+}
+
+TypeId Lowerer::push_result_type() {
+    // the result of the function the program wrote: inside a pushed body it is held by the slot of the enclosing loop
+    if (!in_push_body(false)) return m_fn->m_return;
+    if (m_push->m_result == NO_LOCAL) return void_type();
+    return ty(m_fn->m_locals[m_push->m_result].m_type).m_inner;
+}
+
+void Lowerer::push_return(const ExprNode* value, SourceSpan span, std::vector<Stmt>& out) {
+    ExprPtr lowered;
+    if (value != nullptr) {
+        const TypeId result = push_result_type();
+        lowered = coerce(lower_expr(value, result), result, value->m_span);
+    }
+    finish_push_return(std::move(lowered), span, out);
+}
+
+void Lowerer::finish_push_return(ExprPtr value, SourceSpan span, std::vector<Stmt>& out) {
+    // `__result = value; __returned = true; return false;`: the walk stops, and the loop's function returns after it
+    const auto assign = [&](LocalId place, ExprPtr what) {
+        ExprPtr store = node(ExprKind::Assign, void_type(), span);
+        store->m_operands.push_back(local_read(place, span));
+        store->m_operands.push_back(std::move(what));
+        Stmt s = make_stmt(StmtKind::Expr, span);
+        s.m_expr = std::move(store);
+        out.push_back(std::move(s));
+    };
+    if (value != nullptr && m_push->m_result != NO_LOCAL) {
+        const TypeId slot = m_fn->m_locals[m_push->m_result].m_type;
+        assign(m_push->m_result, coerce(std::move(value), slot, span));
+    }
+    if (m_push->m_flag != NO_LOCAL) assign(m_push->m_flag, bool_value(true, span));
+    Stmt leave = make_stmt(StmtKind::Return, span);
+    leave.m_expr = bool_value(false, span);
+    out.push_back(std::move(leave));
 }
 
 MatchCase Lowerer::lower_match_pattern(const MatchArm& arm, const EnumInfo& info) {
@@ -244,16 +538,16 @@ MatchCase Lowerer::lower_match_pattern(const MatchArm& arm, const EnumInfo& info
     for (size_t i = 0; i < info.m_variants.size(); ++i) {
         if (info.m_variants[i].m_name == arm.m_path.back()) { lowered.m_variant = i; known = true; }
     }
-    if (!known) fail("variant '" + name_of(arm.m_path.back()) + "' of '" + name_of(info.m_name) + "'", arm.m_span);
+    if (!known) fail("L0059", "variant '" + name_of(arm.m_path.back()) + "' of '" + name_of(info.m_name) + "'", arm.m_span);
     for (const MatchArm* other : arm.m_others) {   // `A | B`: nothing is bound
         const auto found = std::ranges::find_if(info.m_variants, [&](const EnumVariantInfo& candidate) { return candidate.m_name == other->m_path.back(); });
-        if (found == info.m_variants.end()) fail("variant '" + name_of(other->m_path.back()) + "' of '" + name_of(info.m_name) + "'", other->m_span);
+        if (found == info.m_variants.end()) fail("L0059", "variant '" + name_of(other->m_path.back()) + "' of '" + name_of(info.m_name) + "'", other->m_span);
         lowered.m_also.push_back(static_cast<size_t>(found - info.m_variants.begin()));
     }
     if (!lowered.m_also.empty()) return lowered;
     const EnumVariantInfo& variant = info.m_variants[lowered.m_variant];
     if (arm.m_has_bindings && arm.m_bindings.size() != variant.m_payload.size()) {
-        fail("variant '" + name_of(info.m_name) + "::" + name_of(variant.m_name) + "' carries " + std::to_string(variant.m_payload.size()) + " value(s), but the pattern binds " +
+        fail("L0059", "variant '" + name_of(info.m_name) + "::" + name_of(variant.m_name) + "' carries " + std::to_string(variant.m_payload.size()) + " value(s), but the pattern binds " +
                  std::to_string(arm.m_bindings.size()), arm.m_span);
     }
     if (arm.m_has_bindings && arm.m_bindings.size() == variant.m_payload.size()) {
@@ -297,18 +591,18 @@ ExprPtr Lowerer::local_read(LocalId local, SourceSpan span) {
 
 ExprPtr Lowerer::lower_try(const IntrinsicCallExpr* intrinsic) {
     const SourceSpan span = intrinsic->m_span;
-    if (intrinsic->m_args.size() != 1) fail("'try' takes the value to unwrap: try f(x)", span);
+    if (intrinsic->m_args.size() != 1) fail("L0060", "'try' takes the value to unwrap: try f(x)", span);
     if (m_prelude == nullptr) {
-        fail("'try' can only be used in a statement that is an expression, a declaration, a return, or the condition of an 'if' or 'while', and not in a "
+        fail("L0060", "'try' can only be used in a statement that is an expression, a declaration, a return, or the condition of an 'if' or 'while', and not in a "
              "'for' head or a match arm (there it would not run exactly once): write 'var r = try f();' first", span);
     }
     std::vector<Stmt>& out = *m_prelude;
     ExprPtr inner = to_value(lower_expr(intrinsic->m_args[0], NO_TYPE));
     const std::optional<ResultShape> source = result_shape(inner->m_type);
-    if (!source.has_value()) fail("'try' needs a value of type Result<T, E> (written T!E), found '" + m_module.m_types.text(inner->m_type) + "'", span);
+    if (!source.has_value()) fail("L0060", "'try' needs a value of type Result<T, E> (written T!E), found '" + m_module.m_types.text(inner->m_type) + "'", span);
     const std::optional<ResultShape> target = result_shape(m_fn->m_return);
     if (!target.has_value()) {
-        fail("'try' returns the error to the caller, so the function must return a Result<T, E> (written T!E), not '" + m_module.m_types.text(m_fn->m_return) + "'", span);
+        fail("L0060", "'try' returns the error to the caller, so the function must return a Result<T, E> (written T!E), not '" + m_module.m_types.text(m_fn->m_return) + "'", span);
     }
     const ResultShape from = *source;
     const ResultShape to = *target;
@@ -400,7 +694,7 @@ ExprPtr Lowerer::call_static(TypeId target, SymbolID function, const std::vector
     ExprPtr result = lower_call(call_ptr, target);
     m_subst.erase(alias);
     if (result->m_type != target) {
-        fail("'" + m_module.m_types.text(target) + "::" + name_of(function) + "' returns '" + m_module.m_types.text(result->m_type) + "', not '" + m_module.m_types.text(target) + "'", span);
+        fail("L0061", "'" + m_module.m_types.text(target) + "::" + name_of(function) + "' returns '" + m_module.m_types.text(result->m_type) + "', not '" + m_module.m_types.text(target) + "'", span);
     }
     return result;
 }
@@ -408,7 +702,7 @@ ExprPtr Lowerer::call_static(TypeId target, SymbolID function, const std::vector
 ExprPtr Lowerer::to_general_error(SymbolID name, TypeId source, LocalId holder, TypeId target, SourceSpan span, std::vector<Stmt>& out) {
     const SymbolID convert = StringInterner::get().intern("convert");
     const FunctionDeclNode* function = bound_function(target, convert);
-    if (function == nullptr || function->m_params.size() != 3) fail("the standard library's 'Error' has no 'convert'", span);
+    if (function == nullptr || function->m_params.size() != 3) fail("L0062", "the standard library's 'Error' has no 'convert'", span);
     TypeId text_type = NO_TYPE;
     {
         const ContextScope context(*this, function);
@@ -491,7 +785,7 @@ ExprPtr Lowerer::convert_error(ExprPtr error, SymbolID name, TypeId target, Sour
     } else {
         advice = "return an error enum with a variant that holds only '" + source_text + "'";
     }
-    fail("'try' cannot turn an error of type '" + source_text + "' into the function's '" + target_text + "': " + advice + ", or return 'T!' (any error)", span);
+    fail("L0063", "'try' cannot turn an error of type '" + source_text + "' into the function's '" + target_text + "': " + advice + ", or return 'T!' (any error)", span);
 }
 
 bool Lowerer::has_inner_pattern(const MatchArm& pattern) {
@@ -644,7 +938,7 @@ LocalId Lowerer::lower_sequential_match(const ExprNode* subject_node, const std:
     match_pattern = [&](const MatchArm& pattern, LocalId value, TypeId value_type, const std::string& name,
                         const std::function<void(std::vector<Stmt>&)>& inner, std::vector<Stmt>& into) {
         if (!tested_first && m_drops.kind_of(value_type) != DropKind::None) {
-            fail("a guard (`if`) or a pattern inside a pattern on an enum that owns a value needing a drop is not supported yet: the arm would own the payload "
+            fail("L0064", "a guard (`if`) or a pattern inside a pattern on an enum that owns a value needing a drop is not supported yet: the arm would own the payload "
                  "before the test has decided; test the condition inside the arm instead", pattern.m_span);
         }
         if (pattern.m_path.empty()) {
@@ -657,7 +951,7 @@ LocalId Lowerer::lower_sequential_match(const ExprNode* subject_node, const std:
         }
         const Type& shape = ty(value_type);
         const EnumInfo* found = shape.m_kind == TypeKind::Named ? m_module.find_enum(shape) : nullptr;
-        if (found == nullptr) fail("a match on '" + m_module.m_types.text(value_type) + "' (only enum values, numbers, characters, booleans and strings can be matched)", pattern.m_span);
+        if (found == nullptr) fail("L0064", "a match on '" + m_module.m_types.text(value_type) + "' (only enum values, numbers, characters, booleans and strings can be matched)", pattern.m_span);
         const EnumInfo info = *found;
         MatchCase lowered;
         lowered.m_span = pattern.m_span;
@@ -666,7 +960,7 @@ LocalId Lowerer::lower_sequential_match(const ExprNode* subject_node, const std:
         for (size_t i = 0; i < info.m_variants.size(); ++i) {
             if (info.m_variants[i].m_name == pattern.m_path.back()) { lowered.m_variant = i; known = true; }
         }
-        if (!known) fail("variant '" + name_of(pattern.m_path.back()) + "' of '" + name_of(info.m_name) + "'", pattern.m_span);
+        if (!known) fail("L0064", "variant '" + name_of(pattern.m_path.back()) + "' of '" + name_of(info.m_name) + "'", pattern.m_span);
         const EnumVariantInfo& variant = info.m_variants[lowered.m_variant];
         struct Inside { LocalId m_local; const MatchArm* m_pattern; TypeId m_type; std::string m_name; };
         std::vector<Inside> inside;
@@ -761,7 +1055,7 @@ LocalId Lowerer::lower_sequential_match(const ExprNode* subject_node, const std:
             }
             const Type& shape = ty(value_type);
             const EnumInfo* found = shape.m_kind == TypeKind::Named ? m_module.find_enum(shape) : nullptr;
-            if (found == nullptr) fail("a match on '" + m_module.m_types.text(value_type) + "' (only enum values, numbers, characters, booleans and strings can be matched)", pattern.m_span);
+            if (found == nullptr) fail("L0064", "a match on '" + m_module.m_types.text(value_type) + "' (only enum values, numbers, characters, booleans and strings can be matched)", pattern.m_span);
             const EnumInfo info = *found;
             MatchCase lowered;
             lowered.m_span = pattern.m_span;
@@ -769,7 +1063,7 @@ LocalId Lowerer::lower_sequential_match(const ExprNode* subject_node, const std:
             for (size_t i = 0; i < info.m_variants.size(); ++i) {
                 if (info.m_variants[i].m_name == pattern.m_path.back()) { lowered.m_variant = i; known = true; }
             }
-            if (!known) fail("variant '" + name_of(pattern.m_path.back()) + "' of '" + name_of(info.m_name) + "'", pattern.m_span);
+            if (!known) fail("L0064", "variant '" + name_of(pattern.m_path.back()) + "' of '" + name_of(info.m_name) + "'", pattern.m_span);
             const EnumVariantInfo variant = info.m_variants[lowered.m_variant];
             push_scope();
             struct Inside { LocalId m_ref; const MatchArm* m_pattern; TypeId m_type; };
@@ -880,7 +1174,7 @@ LocalId Lowerer::lower_sequential_match(const ExprNode* subject_node, const std:
         Stmt gate = make_stmt(StmtKind::If, arm.m_span);
         if (!by_value) {
             // an enum arm with a guard or a pattern inside it
-            if (enum_info == nullptr) fail("a match on '" + m_module.m_types.text(subject_type) + "' (only enum values, numbers, characters, booleans and strings can be matched)", subject_node->m_span);
+            if (enum_info == nullptr) fail("L0064", "a match on '" + m_module.m_types.text(subject_type) + "' (only enum values, numbers, characters, booleans and strings can be matched)", subject_node->m_span);
             gate.m_expr = not_done(arm.m_span);
             match_pattern(arm, held, subject_type, tag, [&](std::vector<Stmt>& body) { arm_run(arm, body); }, gate.m_body);
             out.push_back(std::move(gate));
@@ -906,18 +1200,18 @@ LocalId Lowerer::lower_sequential_match(const ExprNode* subject_node, const std:
 ExprPtr Lowerer::lower_match_expr(const MatchExpr* match, TypeId expected) {
     if (needs_sequential_match(match->m_arms)) {
         if (m_prelude == nullptr) {
-            fail("a 'match' on values or with guards can only be used in a statement that is an expression, a declaration, a return, or the condition of an 'if' or "
+            fail("L0065", "a 'match' on values or with guards can only be used in a statement that is an expression, a declaration, a return, or the condition of an 'if' or "
                  "'while', and not in a 'for' head or a match arm: write 'var r = match ...;' first", match->m_span);
         }
         std::vector<Stmt>& out = *m_prelude;
         const LocalId result = lower_sequential_match(match->m_subject, match->m_arms, match->m_span, true, expected, out);
-        if (m_fn->m_locals[result].m_type == NO_TYPE) fail("a match whose arms never give a value, used as a value", match->m_span);
+        if (m_fn->m_locals[result].m_type == NO_TYPE) fail("L0065", "a match whose arms never give a value, used as a value", match->m_span);
         return local_read(result, match->m_span);
     }
     ExprPtr subject = lower_expr(match->m_subject, NO_TYPE);
     const Type& subject_type = ty(subject->m_type);
     const EnumInfo* found = subject_type.m_kind == TypeKind::Named ? m_module.find_enum(subject_type) : nullptr;
-    if (found == nullptr) fail("a match on '" + m_module.m_types.text(subject->m_type) + "' (only non-generic enum values can be matched)", match->m_subject->m_span);
+    if (found == nullptr) fail("L0065", "a match on '" + m_module.m_types.text(subject->m_type) + "' (only non-generic enum values can be matched)", match->m_subject->m_span);
     const EnumInfo info = *found;   // a copy: lowering an arm may register more enums
     TypeId result = expected;
     if (m_prelude != nullptr && m_drops.kind_of(subject->m_type) != DropKind::None) {
@@ -940,7 +1234,7 @@ ExprPtr Lowerer::lower_match_expr(const MatchExpr* match, TypeId expected) {
             pop_scope();
             taken.m_arms.push_back(std::move(lowered));
         }
-        if (result == NO_TYPE) fail("a match whose arms never give a value, used as a value", match->m_span);
+        if (result == NO_TYPE) fail("L0065", "a match whose arms never give a value, used as a value", match->m_span);
         out.push_back(std::move(taken));
         return local_read(slot, match->m_span);
     }
@@ -958,7 +1252,7 @@ ExprPtr Lowerer::lower_match_expr(const MatchExpr* match, TypeId expected) {
         pop_scope();
         arms.push_back(std::move(lowered));
     }
-    if (result == NO_TYPE) fail("a match whose arms never give a value, used as a value", match->m_span);
+    if (result == NO_TYPE) fail("L0064", "a match whose arms never give a value, used as a value", match->m_span);
     ExprPtr out = node(ExprKind::Match, result, match->m_span);
     out->m_operands.push_back(std::move(subject));
     out->m_arms = std::move(arms);
@@ -977,7 +1271,7 @@ Stmt Lowerer::lower_match(const MatchStmt* match_stmt) {
     s.m_expr = lower_expr(match_stmt->m_subject, NO_TYPE);
     const Type& subject = ty(s.m_expr->m_type);
     const EnumInfo* found = subject.m_kind == TypeKind::Named ? m_module.find_enum(subject) : nullptr;
-    if (found == nullptr) fail("a match on '" + m_module.m_types.text(s.m_expr->m_type) + "' (only non-generic enum values can be matched)", match_stmt->m_subject->m_span);
+    if (found == nullptr) fail("L0066", "a match on '" + m_module.m_types.text(s.m_expr->m_type) + "' (only non-generic enum values can be matched)", match_stmt->m_subject->m_span);
     const EnumInfo info = *found;   // a copy: lowering an arm may register more enums
     for (const MatchArm& arm : match_stmt->m_arms) {
         MatchCase lowered = lower_match_pattern(arm, info);   // opens the scope of the payload names
@@ -1018,6 +1312,27 @@ void Lowerer::lower_if(const IfStmt* if_stmt, std::vector<Stmt>& out) {
 }
 
 void Lowerer::lower_expression_statement(const ExprStmt* expr_stmt, std::vector<Stmt>& out) {
+    if (const auto* contract = fast_cast<const IntrinsicCallExpr*>(expr_stmt->m_expr);
+        contract != nullptr && contract->m_args.size() == 2 && name_of(contract->m_name) == "contract check") {
+        // `@pre` / `@post` (Parser::apply_contracts): `if (!condition) { @stop("...") }`, or nothing at all in a release build
+        if (!m_module.m_contracts) return;
+        const auto* message = fast_cast<const StringLiteralExpr*>(contract->m_args[1]);
+        std::string_view text = message != nullptr ? message->m_value : std::string_view("\"a contract failed\"");
+        if (text.size() >= 2) text = text.substr(1, text.size() - 2);
+        Stmt guard = make_stmt(StmtKind::If, contract->m_span);
+        ExprPtr fails = node(ExprKind::Unary, prim("bool"), contract->m_span);
+        fails->m_op = TokenKind::Bang;
+        fails->m_operands.push_back(as_condition(lower_expr(contract->m_args[0], prim("bool")), contract->m_span));
+        guard.m_expr = std::move(fails);
+        Type never;
+        never.m_kind = TypeKind::Never;
+        Stmt stop = make_stmt(StmtKind::Expr, contract->m_span);
+        stop.m_expr = node(ExprKind::Call, m_module.m_types.intern(std::move(never)), contract->m_span);
+        stop.m_expr->m_text = "@stop " + std::string(text);
+        guard.m_body.push_back(std::move(stop));
+        out.push_back(std::move(guard));
+        return;
+    }
     Stmt s = make_stmt(StmtKind::Expr, expr_stmt->m_span);
     s.m_expr = lower_expr(expr_stmt->m_expr, NO_TYPE);
     if (s.m_expr->m_kind == ExprKind::IntLit && ty(s.m_expr->m_type).m_kind == TypeKind::Void) return;   // `try f();` of a `void!E`

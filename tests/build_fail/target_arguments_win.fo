@@ -1,0 +1,11 @@
+// The target type never overrides what the arguments give: `same(a)` is an `i32`, so it cannot become a `String`.
+
+#import @std:core;
+
+fn same<T>(x: T) -> T { return x; }
+
+fn main() -> i32 {
+    const a: i32 = 4;
+    const s: String = same(a);
+    return 0;
+}

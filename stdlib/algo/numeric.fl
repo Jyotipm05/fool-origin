@@ -1,0 +1,53 @@
+#import @std:core;
+#import query;
+#import produce;
+
+fn sum<C, T: Number>(c: &C) -> T requires Contiguous<C, T> {
+    const s = c.asSpan();
+    var total: T = 0;
+    for (var i: usize = 0; i < s.length; i++) { total = total + s.ptr[i]; }
+    return total;
+}
+
+fn product<C, T: Number>(c: &C) -> T requires Contiguous<C, T> {
+    const s = c.asSpan();
+    var total: T = 1;
+    for (var i: usize = 0; i < s.length; i++) { total = total * s.ptr[i]; }
+    return total;
+}
+
+fn fold<C, T, U>(c: &C, init: U, f: fn(U, &const T) -> U) -> U requires Contiguous<C, T> {
+    const s = c.asSpan();
+    var value = init;
+    for (var i: usize = 0; i < s.length; i++) { value = f(value, &s.ptr[i]); }
+    return value;
+}
+
+fn dot<C, D, T: Number>(a: &C, b: &D) -> T requires Contiguous<C, T> && Contiguous<D, T> {
+    const x = a.asSpan();
+    const y = b.asSpan();
+    if (x.length != y.length) {
+        Panic::abort("dot: the two containers have different lengths");
+    }
+    var total: T = 0;
+    for (var i: usize = 0; i < x.length; i++) { total = total + x.ptr[i] * y.ptr[i]; }
+    return total;
+}
+
+fn prefixSum<C, T: Number, S>(c: &C, sink: S) -> usize requires Contiguous<C, T> && Sink<S, T> {
+    const s = c.asSpan();
+    var out = sink;
+    var total: T = 0;
+    for (var i: usize = 0; i < s.length; i++) {
+        total = total + s.ptr[i];
+        out.put(total);
+    }
+    return s.length;
+}
+
+fn adjacentDifference<C, T: Number, S>(c: &C, sink: S) -> usize requires Contiguous<C, T> && Sink<S, T> {
+    const s = c.asSpan();
+    var out = sink;
+    for (var i: usize = 0; i < s.length; i++) { out.put(i == 0 ? s.ptr[0] : s.ptr[i] - s.ptr[i - 1]); }
+    return s.length;
+}

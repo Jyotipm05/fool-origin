@@ -27,11 +27,13 @@ add_executable(foolc
         src/Driver/Build.cpp
         src/Driver/IRMerge.cpp
         src/Driver/Expect.cpp
+        src/Driver/Explain.cpp
         src/Common/Platform.cpp
         src/Common/StringInterner.cpp
         src/Lexer/Lexer.cpp
         src/Parser/Parser.cpp
         src/Parser/ParserDecl.cpp
+        src/Parser/ParserStmt.cpp
         src/Macro/Macro.cpp
         src/Sema/ConstEval.cpp
         src/Sema/ConstMath.cpp
@@ -107,6 +109,16 @@ target_sources(foolc
         src/Driver/Expect.ixx
 )
 
+# docs/errors.md built into foolc as text, for `foolc --explain T0046`
+set(FOOL_ERRORS_INC "${CMAKE_BINARY_DIR}/generated/errors_doc.inc")
+add_custom_command(OUTPUT "${FOOL_ERRORS_INC}"
+        COMMAND ${CMAKE_COMMAND} -DINPUT=${CMAKE_SOURCE_DIR}/docs/errors.md -DOUTPUT=${FOOL_ERRORS_INC} -P ${CMAKE_SOURCE_DIR}/tests/embed_text.cmake
+        DEPENDS "${CMAKE_SOURCE_DIR}/docs/errors.md" "${CMAKE_SOURCE_DIR}/tests/embed_text.cmake"
+        COMMENT "Embedding docs/errors.md")
+target_sources(foolc PRIVATE "${FOOL_ERRORS_INC}")
+set_source_files_properties(src/Driver/Explain.cpp PROPERTIES OBJECT_DEPENDS "${FOOL_ERRORS_INC}")
+target_include_directories(foolc PRIVATE "${CMAKE_BINARY_DIR}/generated")
+
 # foolc's own small-object allocator (src/Common/Alloc.cpp) replaces the global operator new / delete of the compiler binary.
 option(FOOL_ALLOCATOR "Use foolc's own small-object allocator for operator new / delete" ON)
 if (FOOL_ALLOCATOR)
@@ -140,7 +152,7 @@ endif()
 # an entry written by another one. Editing one of these files re-runs CMake and refreshes the hash.
 set(FOOL_FRONTEND_SOURCES
         src/Common/Common.ixx src/Lexer/Lexer.ixx src/Lexer/Lexer.cpp src/AST/AST.ixx
-        src/Parser/Parser.ixx src/Parser/Parser.cpp src/Parser/ParserDecl.cpp
+        src/Parser/Parser.ixx src/Parser/Parser.cpp src/Parser/ParserDecl.cpp src/Parser/ParserStmt.cpp
         src/Module/BMICache.ixx src/Module/BMICodec.cpp)
 set(FOOL_FRONTEND_HASHES "")
 foreach(FRONTEND_SOURCE ${FOOL_FRONTEND_SOURCES})
@@ -204,15 +216,17 @@ if (BUILD_TESTING)
         endforeach()
     endfunction()
 
-    # Golden-file cases: the output of `foolc -q <flag> <file>` equals <file>.expected, plainly and on the tree decoded from
-    # the .flbmi encoding (--bmi-roundtrip), which is what a cache hit hands to the type checker.
+    # Golden-file cases: the output of `foolc -q <flag> [more flags] <file>` equals <file>.expected, plainly and on the tree
+    # decoded from the .flbmi encoding (--bmi-roundtrip), which is what a cache hit hands to the type checker. The file is
+    # named relative to the source folder (the cases run there), so paths in the output (run-time messages) are the same on
+    # every machine.
     function(fool_golden_cases GROUP DIR FLAG)
         file(GLOB FILES LIST_DIRECTORIES false CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tests/${DIR}/*.fo")
         foreach(FILE ${FILES})
             get_filename_component(NAME "${FILE}" NAME_WE)
-            fool_case(${GROUP} golden "${DIR}/${NAME}" @FOOLC@ -q ${FLAG} "${FILE}"
+            fool_case(${GROUP} golden "${DIR}/${NAME}" @FOOLC@ -q ${FLAG} ${ARGN} "tests/${DIR}/${NAME}.fo"
                       EXTRA "${CMAKE_SOURCE_DIR}/tests/${DIR}/${NAME}.expected")
-            fool_case(${GROUP} golden "${DIR}/${NAME} (bmi roundtrip)" @FOOLC@ -q ${FLAG} --bmi-roundtrip "${FILE}"
+            fool_case(${GROUP} golden "${DIR}/${NAME} (bmi roundtrip)" @FOOLC@ -q ${FLAG} ${ARGN} --bmi-roundtrip "tests/${DIR}/${NAME}.fo"
                       EXTRA "${CMAKE_SOURCE_DIR}/tests/${DIR}/${NAME}.expected")
         endforeach()
     endfunction()
@@ -276,7 +290,7 @@ if (BUILD_TESTING)
     add_project_test(foolc_project_parts_self parts_bad "part 'b' of module 'm' imports itself" "project;negative")
     add_project_test(foolc_project_parts_cycle parts_bad "circular module dependency: m\\[(c|d)\\] -> m\\[(d|c)\\] -> m\\[(c|d)\\]" "project;negative")
     add_project_test(foolc_project_parts_mod parts_mod "field 'code' of 'Status' is visible only in its module 'net:http' \\(it is written `mod`\\)" "project;negative")
-    add_project_test(foolc_project_parts_isolated parts_mod "http.kinds.fl:[0-9]+:[0-9]+: error: call to undeclared function 'base'" "project;negative")
+    add_project_test(foolc_project_parts_isolated parts_mod "http.kinds.fl:[0-9]+:[0-9]+: error[^:]*: call to undeclared function 'base'" "project;negative")
     # File names: `stem[.part][@target]...`. Only the platform files whose targets all match are compiled, `-v` lists the others,
     # and an import whose files are all for other targets says so. Bad names are errors; the old `_posix` style is a warning.
     add_foolc_run_test(foolc_project_file_names_ok file_names_ok "skipped '[^']*tool@windows.fl': its @targets do not match linux-x86_64.*3 module.s. from 5 file.s.*, 0 error" "project;positive" --target linux-x86_64 -v)
@@ -285,34 +299,34 @@ if (BUILD_TESTING)
     # `#params` is written once per module, in its main unit (.fo, else .fl): not in a second file, a part or a platform file.
     add_foolc_run_test(foolc_project_params_bad params_bad "'engine.fl' is not the module's main file; write '#params' once, in 'engine.fo'.*'engine.inner.fo' is a part: a part takes the template parameters of its module.*'engine@linux.fl' is a platform file: the parameters are the same for every target" "project;negative" --target linux-x86_64)
     add_project_test(foolc_project_parts_args parts_args "3 module.s. from 3 file.s. for [^ ]+ .2 instantiation.s.., 0 error" "project;positive")
-    add_project_test(foolc_project_parts_args_error parts_args_error "http.impl.fl:6:12: error: .*not_declared.*note: errors above occurred in instantiation 'net:http<FAST=1>@[^']*' .in its part 'net:http\\[impl\\]'" "project;negative")
+    add_project_test(foolc_project_parts_args_error parts_args_error "http.impl.fl:6:12: error[^:]*: .*not_declared.*note: errors above occurred in instantiation 'net:http<FAST=1>@[^']*' .in its part 'net:http\\[impl\\]'" "project;negative")
     # An interface (.fo) without an implementation file (.fl) is valid; calls across the import are still type-checked.
     add_project_test(foolc_project_interface_only interface_only "2 module.s. from 2 file.s.*, 0 error" "project;positive")
     # Every module has a main `.fo`; a `.fl`, `.fex`, platform file or part only extends it.
-    add_project_test(foolc_project_no_main_fo no_main_fo "lone.fl:1:1: error: .lone.fl. belongs to the module .lone., which has no main file .lone.fo." "project;negative")
+    add_project_test(foolc_project_no_main_fo no_main_fo "lone.fl:1:1: error[^:]*: .lone.fl. belongs to the module .lone., which has no main file .lone.fo." "project;negative")
     # Within a package, two modules under one prefix (a `#prefix`, or none: the package's) may not export the same name.
-    add_project_test(foolc_project_prefix_clash prefix_clash "b.fo:3:1: error: 'area' is exported by two modules under the prefix 'geo': 'a' and 'b'.*a.fo:3:1: note: 'area' of 'a' is declared here.*d.fo:1:1: error: 'Shape' is exported by two modules of its package: 'c' and 'd'" "project;negative")
+    add_project_test(foolc_project_prefix_clash prefix_clash "b.fo:3:1: error[^:]*: 'area' is exported by two modules under the prefix 'geo': 'a' and 'b'.*a.fo:3:1: note: 'area' of 'a' is declared here.*d.fo:1:1: error[^:]*: 'Shape' is exported by two modules of its package: 'c' and 'd'" "project;negative")
     # `use` names an import's names without their prefix; `pub use` re-exports them (and counts in the uniqueness check).
     add_project_test(foolc_project_use_forms use_forms "checked 3 module.* 0 error.s." "project;positive")
-    add_project_test(foolc_project_use_bad use_bad "main.fo:4:1: error: 'nowhere' is not the prefix of an import.*main.fo:5:1: error: 'volume' is not exported under 'geometry'.*main.fo:8:68: error: call to undeclared function 'perimeter'.*shapes.fo:5:1: error: 'area' is exported by two modules under the prefix 'shapes'" "project;negative")
+    add_project_test(foolc_project_use_bad use_bad "main.fo:4:1: error[^:]*: 'nowhere' is not the prefix of an import.*main.fo:5:1: error[^:]*: 'volume' is not exported under 'geometry'.*main.fo:8:68: error[^:]*: call to undeclared function 'perimeter'.*shapes.fo:5:1: error[^:]*: 'area' is exported by two modules under the prefix 'shapes'" "project;negative")
     # `type` aliases are transparent, through a prefix and with parameters.
     add_project_test(foolc_project_type_alias type_alias "checked .* 0 error.s." "project;positive")
-    add_project_test(foolc_project_type_alias_bad type_alias_bad "main.fo:4:13: error: the type alias 'Loop' stands for itself.*main.fo:9:12: error: the type alias 'Box' takes 1 type argument.s., not 0.*main.fo:10:12: error: the type alias 'Hidden' is private to 'geo.fo'" "project;negative")
+    add_project_test(foolc_project_type_alias_bad type_alias_bad "main.fo:4:13: error[^:]*: the type alias 'Loop' stands for itself.*main.fo:9:12: error[^:]*: the type alias 'Box' takes 1 type argument.s., not 0.*main.fo:10:12: error[^:]*: the type alias 'Hidden' is private to 'geo.fo'" "project;negative")
     # A package's entry file: `#import @pack:name;` imports lib.fo, or `[package] lib_file`.
     add_project_test(foolc_project_pkg_entry pkg_entry "checked .* 0 error.s." "project;packages;positive")
-    add_project_test(foolc_project_pkg_entry_bad pkg_entry_bad "fool.toml:4:12: error: 'lib_file' names a '.fo' file.*fool.toml:5:[0-9]+: error: 'package.export' names the file 'nothere.fo'.*not 'geo/../x'.*not 'a.fo'.*not '[*]/x'.*main.fo:1:1: error: unresolved import '@pack:bare': the package 'bare' has no entry file 'lib.fo'.*'hidden' is not exported by the package 'shapes'; its fool.toml 'export' lists: solid, geo/[*].*'geo/deep/core' is not exported by the package 'shapes'" "project;packages;negative")
-    add_project_test(foolc_project_generics_prefix_bad generics_prefix_bad "main.fo:4:13: error: type arguments follow the type's name, not the prefix: 'kit::...::Stack<...>'.*main.fo:5:13: error: 'kit::is_green' is not generic: remove the type arguments.*main.fo:6:13: error: 'kit::twice' takes 1 type argument.s., the call gives 2" "project;packages;negative")
+    add_project_test(foolc_project_pkg_entry_bad pkg_entry_bad "fool.toml:4:12: error[^:]*: 'lib_file' names a '.fo' file.*fool.toml:5:[0-9]+: error[^:]*: 'package.export' names the file 'nothere.fo'.*not 'geo/../x'.*not 'a.fo'.*not '[*]/x'.*main.fo:1:1: error[^:]*: unresolved import '@pack:bare': the package 'bare' has no entry file 'lib.fo'.*'hidden' is not exported by the package 'shapes'; its fool.toml 'export' lists: solid, geo/[*].*'geo/deep/core' is not exported by the package 'shapes'" "project;packages;negative")
+    add_project_test(foolc_project_generics_prefix_bad generics_prefix_bad "main.fo:4:13: error[^:]*: type arguments follow the type's name, not the prefix: 'kit::...::Stack<...>'.*main.fo:5:13: error[^:]*: 'kit::is_green' is not generic: remove the type arguments.*main.fo:6:13: error[^:]*: 'kit::twice' takes 1 type argument.s., the call gives 2" "project;packages;negative")
     # The prelude: off by default, on for a project with `[package] prelude = true`.
     add_project_test(foolc_project_prelude_on prelude_on "checked .* 0 error.s., 0 warning" "project;positive")
-    add_project_test(foolc_project_prelude_off prelude_off "main.fo:3:5: error: unknown type .Vec." "project;negative")
+    add_project_test(foolc_project_prelude_off prelude_off "main.fo:3:5: error[^:]*: unknown type .Vec." "project;negative")
     # `#prefix` is written only in the module's main `.fo`
-    add_project_test(foolc_project_prefix_not_fo prefix_not_fo "geo.fl:1:1: error: .#prefix. is written in the module.s main ..fo. file ..geo.fo.., not in .geo.fl." "project;negative")
+    add_project_test(foolc_project_prefix_not_fo prefix_not_fo "geo.fl:1:1: error[^:]*: .#prefix. is written in the module.s main ..fo. file ..geo.fo.., not in .geo.fl." "project;negative")
     add_project_test(foolc_project_import_type_mismatch import_type_mismatch
                      "cannot convert 'i64' to 'i32'.*argument 'scale' of call to 'geometry::dot'" "project;negative")
 
     # Unknown type names (every module is loaded in project mode): one case per place a type is written.
     foreach(UNKNOWN MissingField MissingParam MissingLocal MissingPointee MissingCast MissingSize MissingFnParam MissingGlobal)
-        add_project_test(foolc_project_unknown_type_${UNKNOWN} unknown_types "main.fo:[0-9]+:[0-9]+: error: unknown type '${UNKNOWN}'" "project;negative")
+        add_project_test(foolc_project_unknown_type_${UNKNOWN} unknown_types "main.fo:[0-9]+:[0-9]+: error[^:]*: unknown type '${UNKNOWN}'" "project;negative")
     endforeach()
 
     # The buffer, the length and the capacity of the standard library's collections cannot be reached from outside.
@@ -322,9 +336,9 @@ if (BUILD_TESTING)
     endforeach()
 
     # Visibility: `pub`, the privacy unit (same-stem files), and namespaces across files.
-    add_project_test(foolc_project_vis_ok vis_ok "3 module.s. from 5 file.s.*, 0 error" "project;positive")
+    add_foolc_run_test(foolc_project_vis_ok vis_ok "3 module.s. from 5 file.s.*, 0 error" "project;positive" --target linux-x86_64)
     add_project_test(foolc_project_vis_private_function vis_private "function 'internal_helper' is private to 'lib.fo'" "project;negative")
-    add_project_test(foolc_project_vis_private_other_file vis_private "other.fo:[0-9]+:[0-9]+: error: function 'internal_helper' is private" "project;negative")
+    add_project_test(foolc_project_vis_private_other_file vis_private "other.fo:[0-9]+:[0-9]+: error[^:]*: function 'internal_helper' is private" "project;negative")
     add_project_test(foolc_project_vis_private_field vis_private "field 'closed' of 'Box' is private to 'lib.fo'; declare it `pub` inside the class" "project;negative")
     add_project_test(foolc_project_vis_private_method vis_private "method 'Box::peek' is private to 'lib.fo'" "project;negative")
     add_project_test(foolc_project_vis_private_constant vis_private "constant 'HIDDEN_CONST' is private to 'lib.fo'" "project;negative")
@@ -334,15 +348,15 @@ if (BUILD_TESTING)
 
 
     # Path imports: roots (@src, @lib, @sup, @std, relative), `{a, b} from`, `pub #import`, files loaded on demand.
-    add_project_test(foolc_project_import_forms import_forms "checked [0-9]+ module.s. from [0-9]+ file.s. for linux-x86_64 .0 instantiation.s.., 0 error" "project;positive")
+    add_project_test(foolc_project_import_forms import_forms "checked [0-9]+ module.s. from [0-9]+ file.s. for [a-z]+-[a-z0-9_]+ .0 instantiation.s.., 0 error" "project;positive")
     add_project_test(foolc_project_import_lazy lazy/app "2 module.s. from 2 file.s.*, 0 error" "project;positive")
     # `impl T { ... }` and `fn T::name` belong to the module that declares the class or struct.
-    add_project_test(foolc_project_impl_other_module impl_coherence "main.fo:9:[0-9]+: error: 'area' cannot be a member of 'Square', which belongs to another module" "project;negative")
-    add_project_test(foolc_project_impl_std_type impl_coherence "main.fo:12:[0-9]+: error: 'total' cannot be a member of 'Vec', which belongs to another module" "project;negative")
+    add_project_test(foolc_project_impl_other_module impl_coherence "main.fo:9:[0-9]+: error[^:]*: 'area' cannot be a member of 'Square', which belongs to another module" "project;negative")
+    add_project_test(foolc_project_impl_std_type impl_coherence "main.fo:12:[0-9]+: error[^:]*: 'total' cannot be a member of 'Vec', which belongs to another module" "project;negative")
     add_project_test(foolc_project_import_missing_name import_names "'nothing' is not declared in 'math'" "project;negative")
     add_project_test(foolc_project_import_private_name import_names "'hidden' is private to 'math.fo'" "project;negative")
-    add_project_test(foolc_project_import_not_selected import_names "main.fo:6:[0-9]+: error: .*'mul'" "project;negative")
-    add_project_test(foolc_project_import_reexport_narrowed import_names "reexport.fo:[0-9]+:[0-9]+: error: .*'whisper'" "project;negative")
+    add_project_test(foolc_project_import_not_selected import_names "main.fo:6:[0-9]+: error[^:]*: .*'mul'" "project;negative")
+    add_project_test(foolc_project_import_reexport_narrowed import_names "reexport.fo:[0-9]+:[0-9]+: error[^:]*: .*'whisper'" "project;negative")
     add_project_test(foolc_project_import_no_package import_errors "package 'nothere' is not installed" "project;negative")
     add_project_test(foolc_project_import_no_file import_errors "unresolved import 'nowhere:file': no file '[^']*nowhere/file.fo', '.fl' or '.fex'" "project;negative")
     add_project_test(foolc_project_import_drive import_errors "unresolved import ':z:nothing': no file 'Z:/nothing.fo', '.fl' or '.fex'" "project;negative")
@@ -364,52 +378,52 @@ if (BUILD_TESTING)
     # The names of another package are written after its prefix: the package name, its own `[package] prefix`, or the prefix
     # the project gives the dependency; `as p` gives one file its own, and `{a} from` / `* from` bring names in without one.
     add_package_test(foolc_pkg_prefix pkg_prefix "checked 6 module.s. from 9 file.s.*, 0 error" "project;packages;positive")
-    add_package_test(foolc_pkg_prefix_bad pkg_prefix_bad "9 error.*main.fo:6:12: error: call to undeclared function 'square'.*main.fo:6:24: error: unknown name 'shapes' in qualified path.*main.fo:6:44: error: unknown name 'geokit' in qualified path.*main.fo:6:65: error: unknown name 'vec' in qualified path.*main.fo:6:83: error: unknown name 'edge' in qualified path.*main.fo:13:12: error: call to undeclared function 'sh::volume'.*main.fo:13:28: error: call to undeclared function 'sh::solid::volume'.*main.fo:13:51: error: call to undeclared function 'area'.*main.fo:13:64: error: unknown name 'geo' in qualified path" "project;packages;negative")
+    add_package_test(foolc_pkg_prefix_bad pkg_prefix_bad "9 error.*main.fo:6:12: error[^:]*: call to undeclared function 'square'.*main.fo:6:24: error[^:]*: unknown name 'shapes' in qualified path.*main.fo:6:44: error[^:]*: unknown name 'geokit' in qualified path.*main.fo:6:65: error[^:]*: unknown name 'vec' in qualified path.*main.fo:6:83: error[^:]*: unknown name 'edge' in qualified path.*main.fo:13:12: error[^:]*: call to undeclared function 'sh::volume'.*main.fo:13:28: error[^:]*: call to undeclared function 'sh::solid::volume'.*main.fo:13:51: error[^:]*: call to undeclared function 'area'.*main.fo:13:64: error[^:]*: unknown name 'geo' in qualified path" "project;packages;negative")
     # Two types of one name are two types: the local `Point` is not the `Point` of the package `maps` (tests/programs/same_named_types
     # builds and runs three of them side by side).
-    add_package_test(foolc_pkg_same_type_bad pkg_same_type_bad "main.fo:6:20: error: cannot convert 'Point' to 'Point': they are two types, declared in the modules 'maps:geo' and 'type_app:main'" "project;packages;negative")
-    add_package_test(foolc_pkg_vis_bad pkg_vis_bad "3 error.*main.fo:5:12: error: function 'util_mod' is visible only in its module 'vis_app:util' .it is written `mod`.*main.fo:5:25: error: function 'shapes::area_pkg' is visible only in its package .it is written `pkg`.; declare it `pub` to use it from another package.*main.fo:5:46: error: function 'shapes::area_mod' is visible only in its module 'shapes:area'" "project;packages;negative")
-    add_package_test(foolc_pkg_vis_macro pkg_vis_macro "main.fo:6:12: error: unknown macro '.area_twice' .*`pkg` in a module of this package" "project;packages;negative")
+    add_package_test(foolc_pkg_same_type_bad pkg_same_type_bad "main.fo:6:20: error[^:]*: cannot convert 'Point' to 'Point': they are two types, declared in the modules 'maps:geo' and 'type_app:main'" "project;packages;negative")
+    add_package_test(foolc_pkg_vis_bad pkg_vis_bad "3 error.*main.fo:5:12: error[^:]*: function 'util_mod' is visible only in its module 'vis_app:util' .it is written `mod`.*main.fo:5:25: error[^:]*: function 'shapes::area_pkg' is visible only in its package .it is written `pkg`.; declare it `pub` to use it from another package.*main.fo:5:46: error[^:]*: function 'shapes::area_mod' is visible only in its module 'shapes:area'" "project;packages;negative")
+    add_package_test(foolc_pkg_vis_macro pkg_vis_macro "main.fo:6:12: error[^:]*: unknown macro '.area_twice' .*`pkg` in a module of this package" "project;packages;negative")
     # A member is never more visible than its type; the functions of an `impl` of a `pkg` interface are package-only (classes and enums).
     add_package_test(foolc_pkg_type_ok pkg_type_ok "checked 2 module.s. from 2 file.s.*, 0 error" "project;packages;positive")
-    add_package_test(foolc_pkg_type_bad pkg_type_bad "5 error.*main.fo:8:12: error: field 'value' of 'Hidden' is visible only in its package, because the class 'Hidden' is written `pkg`.*main.fo:8:27: error: method 'Hidden::twice' is visible only in its package.*main.fo:8:44: error: method 'Shape::rawSide' is visible only in its package.*main.fo:8:62: error: field 'n' of 'Cell' is visible only in its module 'type_app:util', because the class 'Cell' is written `mod`.*main.fo:8:71: error: method 'Cell::get' is visible only in its module 'type_app:util'" "project;packages;negative")
+    add_package_test(foolc_pkg_type_bad pkg_type_bad "5 error.*main.fo:8:12: error[^:]*: field 'value' of 'Hidden' is visible only in its package, because the class 'Hidden' is written `pkg`.*main.fo:8:27: error[^:]*: method 'Hidden::twice' is visible only in its package.*main.fo:8:44: error[^:]*: method 'Shape::rawSide' is visible only in its package.*main.fo:8:62: error[^:]*: field 'n' of 'Cell' is visible only in its module 'type_app:util', because the class 'Cell' is written `mod`.*main.fo:8:71: error[^:]*: method 'Cell::get' is visible only in its module 'type_app:util'" "project;packages;negative")
     # D5: `#friend` / `#grant` are removed; `pkg` members and a `pkg interface` open a type to the other modules of its package.
     add_package_test(foolc_pkg_iface_ok pkg_iface_ok "checked 3 module.s. from 3 file.s.*, 0 error" "project;packages;positive")
-    add_package_test(foolc_pkg_iface_bad_private pkg_iface_bad "main.fo:8:22: error: field 'id' of 'Token' is private" "project;packages;negative")
-    add_package_test(foolc_pkg_iface_bad_pkg_field pkg_iface_bad "main.fo:8:29: error: field 'tag' of 'Token' is visible only in its package" "project;packages;negative")
-    add_package_test(foolc_pkg_iface_bad_pkg_method pkg_iface_bad "main.fo:8:37: error: method 'Token::label' is visible only in its package" "project;packages;negative")
-    add_package_test(foolc_pkg_iface_bad_iface pkg_iface_bad "main.fo:8:49: error: method 'Token::secret' is visible only in its package" "project;packages;negative")
-    add_package_test(foolc_pkg_iface_bad_function pkg_iface_bad "main.fo:8:62: error: .*function 'helper'" "project;packages;negative")
+    add_package_test(foolc_pkg_iface_bad_private pkg_iface_bad "main.fo:8:22: error[^:]*: field 'id' of 'Token' is private" "project;packages;negative")
+    add_package_test(foolc_pkg_iface_bad_pkg_field pkg_iface_bad "main.fo:8:29: error[^:]*: field 'tag' of 'Token' is visible only in its package" "project;packages;negative")
+    add_package_test(foolc_pkg_iface_bad_pkg_method pkg_iface_bad "main.fo:8:37: error[^:]*: method 'Token::label' is visible only in its package" "project;packages;negative")
+    add_package_test(foolc_pkg_iface_bad_iface pkg_iface_bad "main.fo:8:49: error[^:]*: method 'Token::secret' is visible only in its package" "project;packages;negative")
+    add_package_test(foolc_pkg_iface_bad_function pkg_iface_bad "main.fo:8:62: error[^:]*: .*function 'helper'" "project;packages;negative")
     add_package_test(foolc_pkg_global pkg_global "collections:.*pkg_global/collection.*mathx 2 -> tests/project/pkg_global/collection/mathx.*localtool [*] -> tests/project/pkg_global/packages/localtool.*checked 3 module.s. from 3 file.s.*, 0 error" "project;packages;positive")
     add_package_test(foolc_pkg_override pkg_override "tools -> tests/project/pkg_override/checkout/tools.*checked 2 module.s. from 2 file.s.*, 0 error" "project;packages;positive")
     add_package_test(foolc_pkg_chain pkg_chain "outer 1 -> tests/project/pkg_chain/packages/outer.*checked 3 module.s. from 3 file.s.*, 0 error" "project;packages;positive")
     add_package_test(foolc_pkg_renamed_folders pkg_folders "project renamed-folders .*src: source, lib: vendor.*checked 3 module.s. from 3 file.s.*, 0 error" "project;packages;positive")
-    add_package_test(foolc_pkg_version pkg_version "main.fo:1:1: error: unresolved import '@pack:shapes:area': package 'shapes' 1.2.0 in '[^']*packages/shapes' does not satisfy the required version '2'" "project;packages;negative")
+    add_package_test(foolc_pkg_version pkg_version "main.fo:1:1: error[^:]*: unresolved import '@pack:shapes:area': package 'shapes' 1.2.0 in '[^']*packages/shapes' does not satisfy the required version '2'" "project;packages;negative")
     add_package_test(foolc_pkg_git_source pkg_missing "package 'remote' is not installed .expected in '[^']*packages/remote'; also looked in '[^']*shared-one/remote', '[^']*shared-two/remote'.; its git source 'https://example.com/remote.git' needs the package manager" "project;packages;negative")
     add_package_test(foolc_pkg_bad_path pkg_missing "dependency 'nopath' points to '[^']*does/not/exist', which is not a folder" "project;packages;negative")
     add_package_test(foolc_pkg_undeclared pkg_missing "package 'undeclared' is not installed" "project;packages;negative")
-    add_package_test(foolc_pkg_manifest_types pkg_badtoml "fool.toml:3:11: error: 'package.version' must be a string, not an integer" "project;packages;negative")
-    add_package_test(foolc_pkg_manifest_folder pkg_badtoml "fool.toml:4:7: error: 'src' must be a folder inside the project, not '..'" "project;packages;negative")
+    add_package_test(foolc_pkg_manifest_types pkg_badtoml "fool.toml:3:11: error[^:]*: 'package.version' must be a string, not an integer" "project;packages;negative")
+    add_package_test(foolc_pkg_manifest_folder pkg_badtoml "fool.toml:4:7: error[^:]*: 'src' must be a folder inside the project, not '..'" "project;packages;negative")
     # stdout and stderr are two streams: each message gets its own test rather than relying on how they interleave.
     add_package_test(foolc_pkg_manifest_folder_default pkg_badtoml "src: src, lib: lib" "project;packages;negative")
-    add_package_test(foolc_pkg_manifest_dependency pkg_badtoml "fool.toml:9:9: error: dependency 'wrong' must be a version string or a table, not an integer" "project;packages;negative")
-    add_package_test(foolc_pkg_manifest_dependency_path pkg_badtoml "fool.toml:10:34: error: 'path' must be a string, not an integer" "project;packages;negative")
-    add_package_test(foolc_pkg_overwrite_own_file pkg_badtoml "overwrite.toml:2:15: error: 'packages.collections' must be an array of paths, not a string" "project;packages;negative")
+    add_package_test(foolc_pkg_manifest_dependency pkg_badtoml "fool.toml:9:9: error[^:]*: dependency 'wrong' must be a version string or a table, not an integer" "project;packages;negative")
+    add_package_test(foolc_pkg_manifest_dependency_path pkg_badtoml "fool.toml:10:34: error[^:]*: 'path' must be a string, not an integer" "project;packages;negative")
+    add_package_test(foolc_pkg_overwrite_own_file pkg_badtoml "overwrite.toml:2:15: error[^:]*: 'packages.collections' must be an array of paths, not a string" "project;packages;negative")
     add_package_test(foolc_pkg_unknown_key pkg_badtoml "overwrite.toml:4:10: warning: unknown key 'colour' in .packages. .ignored." "project;packages;negative")
     add_package_test(foolc_pkg_unknown_table pkg_badtoml "fool.toml:12:1: warning: unknown table 'mystery' .ignored." "project;packages;negative")
     # Diagnostics print the file path the way the OS writes it (`tests\project\x\fool.toml` on Windows), so these regexes
     # start at the file name; messages that quote a path (`generic_string`) always use `/`.
-    add_package_test(foolc_pkg_syntax_error pkg_syntax "fool.toml:3:11: error: unterminated string" "project;packages;negative")
-    add_package_test(foolc_pkg_syntax_error_overwrite pkg_syntax_overwrite "overwrite.toml:2:21: error: expected a value" "project;packages;negative")
+    add_package_test(foolc_pkg_syntax_error pkg_syntax "fool.toml:3:11: error[^:]*: unterminated string" "project;packages;negative")
+    add_package_test(foolc_pkg_syntax_error_overwrite pkg_syntax_overwrite "overwrite.toml:2:21: error[^:]*: expected a value" "project;packages;negative")
     # Version resolution (docs/language.md, "Versions and resolution"). `--locked` never writes fool.lock, so the fixtures stay
     # untouched; with `--update-lock` as well, the recorded versions are ignored and the fresh result must equal the file.
     # A diamond that needs backtracking: left 1.1.0 wants shapes 2 but right wants 1.x, so left falls back to 1.0.0.
     add_package_test(foolc_pkg_diamond pkg_diamond "left 1.0.0 -> tests/project/pkg_diamond/packages/left@1.0.0 .installed.*right 1.0.0 -> .*shapes 1.4.0 -> tests/project/pkg_diamond/packages/shapes@1.4.0 .installed.*checked 4 module.s. from 4 file.s.*, 0 error" "project;packages;positive" --update-lock --locked)
-    add_package_test(foolc_pkg_conflict pkg_conflict "fool.toml:5:8: error: no version of package 'shapes' satisfies every dependant.    conflict-app -> left 1.0.0 requires shapes '\\^1.2'.    conflict-app -> right 1.0.0 requires shapes '2'.  installed: 2.0.0 in '[^']*shapes@2.0.0', 1.4.0 in '[^']*shapes@1.4.0'" "project;packages;negative" --locked)
-    add_package_test(foolc_pkg_conflict_import pkg_conflict "api.fo:1:1: error: unresolved import '@pack:shapes:area': no version of package 'shapes' satisfies every dependant" "project;packages;negative" --locked)
+    add_package_test(foolc_pkg_conflict pkg_conflict "fool.toml:5:8: error[^:]*: no version of package 'shapes' satisfies every dependant.    conflict-app -> left 1.0.0 requires shapes '\\^1.2'.    conflict-app -> right 1.0.0 requires shapes '2'.  installed: 2.0.0 in '[^']*shapes@2.0.0', 1.4.0 in '[^']*shapes@1.4.0'" "project;packages;negative" --locked)
+    add_package_test(foolc_pkg_conflict_import pkg_conflict "api.fo:1:1: error[^:]*: unresolved import '@pack:shapes:area': no version of package 'shapes' satisfies every dependant" "project;packages;negative" --locked)
     # fool.lock pins shapes 1.2.0 although 1.5.0 is installed; a pin that is no longer installed is stale.
     add_package_test(foolc_pkg_lock_reuse pkg_lock "shapes 1.2.0 -> tests/project/pkg_lock/packages/shapes@1.2.0 .installed, locked.*, 0 error" "project;packages;positive" --locked)
-    add_package_test(foolc_pkg_lock_stale pkg_lock_stale "fool.lock:1:1: error: fool.lock is out of date" "project;packages;negative" --locked)
+    add_package_test(foolc_pkg_lock_stale pkg_lock_stale "fool.lock:1:1: error[^:]*: fool.lock is out of date" "project;packages;negative" --locked)
     # An overwrite.toml path replaces shapes for the whole graph; left's requirement becomes a warning; fool.lock leaves it out.
     add_package_test(foolc_pkg_override_graph pkg_override_graph "overwrite.toml:3:10: warning: override of 'shapes' .2.0.0. does not satisfy '\\^1' required by override-app -> left 1.0.0; using it anyway" "project;packages;positive" --locked)
     add_package_test(foolc_pkg_override_graph_resolved pkg_override_graph "shapes 2.0.0 -> tests/project/pkg_override_graph/fork/shapes .path, override.*checked 3 module.s. from 3 file.s.*, 0 error" "project;packages;positive" --locked)
@@ -429,6 +443,10 @@ if (BUILD_TESTING)
     file(GLOB_RECURSE FOOL_NEGATIVE_FILES LIST_DIRECTORIES false CONFIGURE_DEPENDS
         "${CMAKE_SOURCE_DIR}/tests/negative/*.fl" "${CMAKE_SOURCE_DIR}/tests/negative/*.fo")
     fool_file_cases(negative "" ${FOOL_NEGATIVE_FILES})
+    # Error codes: each one reported in src/ has its section in docs/errors.md (and the other way), and --explain prints it.
+    fool_case(negative ok "error codes documented" @CMAKE@ -DROOT=@SOURCE@ -P @SOURCE@/tests/error_codes.cmake)
+    fool_case(negative ok "explain a code" @FOOLC@ --explain t0046 EXTRA "^## T0046: Non-bool condition.*[*][*]Fix:[*][*]")
+    fool_case(negative fail "explain an unknown code" @FOOLC@ --explain X0001 EXTRA "no error code 'X0001'")
     fool_group_test(negative negative)
 
     # 6. Positive regression fixtures (must produce no errors).
@@ -494,7 +512,7 @@ if (BUILD_TESTING)
 
     # 15. LLVM backend (`--emit-llvm`): golden IR files. `--build` refuses a program whose `main` reaches functions the
     #     backend cannot emit, and a program without `fn main`.
-    fool_golden_cases(llvm llvm --emit-llvm)
+    fool_golden_cases(llvm llvm --emit-llvm --target linux-x86_64)   # one target: the IR names the C library's functions
     fool_case(llvm fail "build refuses unsupported functions that main reaches"
               @FOOLC@ -q --build "${CMAKE_SOURCE_DIR}/tests/build_fail/reached_unsupported.fo"
               -o "${CMAKE_BINARY_DIR}/tests_llvm/reached_unsupported${CMAKE_EXECUTABLE_SUFFIX}"
@@ -510,19 +528,25 @@ if (BUILD_TESTING)
     fool_case(llvm fail "a function given by two imports is not picked silently"
               @FOOLC@ -q --build "${CMAKE_SOURCE_DIR}/tests/build_fail/import_collision/main.fo"
               -o "${CMAKE_BINARY_DIR}/tests_llvm/import_collision${CMAKE_EXECUTABLE_SUFFIX}"
-              EXTRA "main.fo:5:[0-9]+: error: 'f' is imported from more than one module \\('first', 'second'\\)")
+              EXTRA "main.fo:5:[0-9]+: error[^:]*: 'f' is imported from more than one module \\('first', 'second'\\)")
     fool_case(llvm fail "a hash map key must be Hashable"
               @FOOLC@ --build "${CMAKE_SOURCE_DIR}/tests/build_fail/hashmap_key.fo"
               -o "${CMAKE_BINARY_DIR}/tests_llvm/hashmap_key${CMAKE_EXECUTABLE_SUFFIX}"
               EXTRA "type 'Plain' does not meet ruleset 'Hashable', which 'K' of")
-    fool_case(llvm fail "a map's key is read-only through its entry"
-              @FOOLC@ --build "${CMAKE_SOURCE_DIR}/tests/build_fail/map_key_readonly.fo"
-              -o "${CMAKE_BINARY_DIR}/tests_llvm/map_key_readonly${CMAKE_EXECUTABLE_SUFFIX}"
-              EXTRA "cannot assign through a read-only reference or pointer")
+    # A type argument taken from the target type (`const v: Vec<i32> = chain.collect();`) still meets the requirements, and never
+    # overrides what the arguments give.
+    fool_case(llvm fail "a type argument from the target meets the requirements"
+              @FOOLC@ -q --build "${CMAKE_SOURCE_DIR}/tests/build_fail/target_requirement.fo"
+              -o "${CMAKE_BINARY_DIR}/tests_llvm/target_requirement${CMAKE_EXECUTABLE_SUFFIX}"
+              EXTRA "error\\[L0016\\]: .*'Collects<C, T>' is not met: 'c.push\\(x\\)' does not compile: 'i32' has no method 'push'")
+    fool_case(llvm fail "the arguments win over the target type"
+              @FOOLC@ -q --build "${CMAKE_SOURCE_DIR}/tests/build_fail/target_arguments_win.fo"
+              -o "${CMAKE_BINARY_DIR}/tests_llvm/target_arguments_win${CMAKE_EXECUTABLE_SUFFIX}"
+              EXTRA "error\\[L0044\\]: .*cannot convert 'i32' to 'String<Global>'")
     # `for (x in v)` over a `Vec`: `&x` needs a mutable `Vec`, and the read-only forms (and `constIter()`'s `next()`) never change an element.
-    foreach(FOR_IN_ERROR "for_in_vec.fo:10:[0-9]+: error: cannot loop with '&x' over 'Vec': it is read-only here"
-                         "for_in_vec.fo:18:[0-9]+: error: cannot assign through 'x': it is a const reference"
-                         "for_in_vec.fo:21:[0-9]+: error: cannot assign through 'first': it is a const reference")
+    foreach(FOR_IN_ERROR "for_in_vec.fo:10:[0-9]+: error[^:]*: cannot loop with '&x' over 'Vec': it is read-only here"
+                         "for_in_vec.fo:18:[0-9]+: error[^:]*: cannot assign through 'x': it is a const reference"
+                         "for_in_vec.fo:21:[0-9]+: error[^:]*: cannot assign through 'first': it is a const reference")
         string(REGEX MATCH "^for_in_vec.fo:[0-9]+" FOR_IN_LINE "${FOR_IN_ERROR}")
         fool_case(llvm fail "for-in rules over Vec (${FOR_IN_LINE})"
                   @FOOLC@ -q --build "${CMAKE_SOURCE_DIR}/tests/build_fail/for_in_vec.fo"

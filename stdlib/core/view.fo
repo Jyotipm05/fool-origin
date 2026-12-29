@@ -1,0 +1,211 @@
+/*
+   Views: lazy sequences that every adapter and consumer of `@std:range` works on (C++20's `std::views`, Rust's iterators).
+   A sequence is anything with `next() -> T?` (the ruleset `Seq`): the next value, or null when there are no more. A view,
+   `View<S, T>`, wraps one (its stage `S`, giving values of type `T`): it costs nothing to make, owns no elements, and has every
+   adapter (`transform`, `filter`, `take`, ...) and consumer (`sum`, `count`, `collect`, ...) as a method. `walk()` and `walkConst()` on
+   a span, an array, a vector or a string are views of pointers to the elements (`*T`, or `*const T` read-only); `@std:range`
+   adds the ranges (`range(a, b)`, `a..b`), `repeat`, `generate`, `zip` and `view(x)` for a sequence of your own.
+
+   Each stage runs two ways. `next()` pulls one value (what `zip` and `first` use). `forEachWhile(f)` pushes: the
+   source runs its own loop and hands each value through the stages to `f`, which returns false to stop early. The consumers
+   and `for (x in view)` (whose body the compiler makes the `f`) use the push form, so a whole chain compiles to the loop written by hand. A consumer works on a copy of the stages, so a view
+   kept in a variable can be consumed again (a range or a walk starts over); `next()` moves the view itself on.
+
+   `Iter<T>` and `ConstIter<T>` (the walk `for (x in v)` takes through `iter()`) are a separate thing and stay as they are.
+*/
+#import panic;
+#import interfaces;
+
+/* A sequence: `next()` gives the next value, or null when there are no more. */
+pub ruleset Seq<S, T> {
+    fn next(this &self) -> T?;
+}
+
+/* A stage of a view: a sequence that can also push its values (`f` returns false to stop; the result is false when it did). */
+pub ruleset PushSeq<S, T> {
+    fn next(this &self) -> T?;
+    fn forEachWhile(this &self, f: fn(T) -> bool) -> bool;
+}
+
+/* A stage that can walk from the other end (the walks of spans, arrays, vectors and strings). */
+pub ruleset Reversible<S> {
+    fn reversed(this &const self) -> S;
+}
+
+/* What `collect` fills: a container with `push(x)` (`Vec<T>`, `String` for `char8`s). */
+pub ruleset Collects<C, T> {
+    requires (c: &C, x: T) { c.push(x); }
+}
+
+/* What `writeTo` overwrites: anything with `len()` and `getMut(i)`, such as a span (`writeTo(v.asSpan())`). */
+pub ruleset Overwrites<D, T> {
+    requires (d: &D, i: usize, x: T) { *d.getMut(i) = x; d.len(); }
+}
+
+/* A container that can be emptied (`refill` clears before it appends). */
+pub ruleset Clears<C> {
+    requires (c: &C) { c.clear(); }
+}
+
+/* A container that can make room ahead: `reserve(n)` sets the capacity to at least `n` (`Vec<T>`, `String`). */
+pub ruleset Reserves<C> {
+    requires (c: &C, n: usize) { c.reserve(n + c.len()); }
+}
+
+/* A stage that knows how many values are left without running (walks, counted ranges, and `transform`, `enumerate`,
+   `inspect`, `take`, `skip` over one). The sinks reserve that much before they push. It is only a hint: every value still
+   goes through `push`, which checks the capacity, so a wrong count costs time and never memory. */
+pub ruleset ExactLen<S> {
+    fn exactLen(this &const self) -> usize;
+}
+
+pub class View<S, T> {
+    pub src: S;   /* the stage (sources build a view with braces: `return { .src = stage };`) */
+
+    pub static fn of(src: S) -> View<S, T>;    /* a view of the stage `src` (sources use it; `view(x)` of @std:range wraps a sequence) */
+    pub fn next(this &self) -> T? requires PushSeq<S, T>;   /* pulls the next value: the view moves on */
+    pub fn forEachWhile(this &const self, f: fn(T) -> bool) -> bool requires PushSeq<S, T>;   /* pushes the values to `f` until it returns false */
+    pub fn sizeHint(this &const self) -> usize?;   /* how many values are left when the stages know it without running, else null */
+
+    /* adapters: each gives a new view and runs nothing */
+    pub fn transform<U>(this &const self, f: fn(T) -> U) -> View<Transform<S, T, U>, U> requires PushSeq<S, T>;
+    pub fn filter(this &const self, keep: fn(&const T) -> bool) -> View<Filter<S, T>, T> requires PushSeq<S, T>;
+    pub fn filterTransform<U>(this &const self, f: fn(T) -> U?) -> View<FilterTransform<S, T, U>, U> requires PushSeq<S, T>;
+    pub fn take(this &const self, n: usize) -> View<Take<S, T>, T> requires PushSeq<S, T>;
+    pub fn skip(this &const self, n: usize) -> View<Skip<S, T>, T> requires PushSeq<S, T>;
+    pub fn takeWhile(this &const self, keep: fn(&const T) -> bool) -> View<TakeWhile<S, T>, T> requires PushSeq<S, T>;
+    pub fn skipWhile(this &const self, drop: fn(&const T) -> bool) -> View<SkipWhile<S, T>, T> requires PushSeq<S, T>;
+    pub fn enumerate(this &const self) -> View<Enumerate<S, T>, (usize, T)> requires PushSeq<S, T>;
+    pub fn chain<S2>(this &const self, other: View<S2, T>) -> View<Chain<S, S2, T>, T> requires PushSeq<S, T> && PushSeq<S2, T>;
+    pub fn stepBy(this &const self, step: usize) -> View<StepBy<S, T>, T> requires PushSeq<S, T>;   /* the first value, then every `step`-th */
+    pub fn inspect(this &const self, f: fn(&const T)) -> View<Inspect<S, T>, T> requires PushSeq<S, T>;
+    pub fn rev(this &const self) -> View<S, T> requires PushSeq<S, T> && Reversible<S>;   /* from the last element: walks only */
+
+    /* consumers: each runs the chain */
+    pub fn count(this &const self) -> usize requires PushSeq<S, T>;
+    pub fn sum(this &const self) -> T requires PushSeq<S, T> && (IsInteger<T> || IsFloat<T>);
+    pub fn product(this &const self) -> T requires PushSeq<S, T> && (IsInteger<T> || IsFloat<T>);
+    pub fn min(this &const self) -> T? requires PushSeq<S, T>;   /* the first smallest; pointers (walks) compare what they point to */
+    pub fn max(this &const self) -> T? requires PushSeq<S, T>;   /* the first largest; pointers compare what they point to */
+    pub fn minBy(this &const self, less: fn(&const T, &const T) -> bool) -> T? requires PushSeq<S, T>;
+    pub fn maxBy(this &const self, less: fn(&const T, &const T) -> bool) -> T? requires PushSeq<S, T>;
+    pub fn fold<A>(this &const self, init: A, f: fn(A, T) -> A) -> A requires PushSeq<S, T>;
+    pub fn reduce(this &const self, f: fn(T, T) -> T) -> T? requires PushSeq<S, T>;
+    pub fn first(this &const self) -> T? requires PushSeq<S, T>;
+    pub fn last(this &const self) -> T? requires PushSeq<S, T>;
+    pub fn nth(this &const self, n: usize) -> T? requires PushSeq<S, T>;   /* counted from 0 */
+    pub fn find(this &const self, wanted: fn(&const T) -> bool) -> T? requires PushSeq<S, T>;
+    pub fn position(this &const self, wanted: fn(&const T) -> bool) -> usize? requires PushSeq<S, T>;
+    pub fn any(this &const self, test: fn(&const T) -> bool) -> bool requires PushSeq<S, T>;
+    pub fn all(this &const self, test: fn(&const T) -> bool) -> bool requires PushSeq<S, T>;
+    pub fn forEach(this &const self, f: fn(T)) requires PushSeq<S, T>;
+    @inline(always) pub fn collect<C>(this &const self) -> C requires PushSeq<S, T> && Collects<C, T> && Default<C>;   /* `const v: Vec<i32> = r.collect();`: `C` is the target's type */
+    @inline(always) pub fn collectInto<C>(this &const self, into: C) -> C requires PushSeq<S, T> && Collects<C, T>;   /* `collectInto(Vec<i32>::withCapacity(64))` */
+
+    /* sinks into a container you already have; each gives the number of values it wrote. The sinks are inlined into the caller,
+       so the functions of the chain are known there and inlined too (no call through a function value per element). */
+    @inline(always) pub fn appendTo<C>(this &const self, dst: &C) -> usize requires PushSeq<S, T> && Collects<C, T>;   /* pushes onto the end */
+    @inline(always) pub fn refill<C>(this &const self, dst: &C) -> usize requires PushSeq<S, T> && Collects<C, T> && Clears<C>;   /* clears, then pushes: the capacity stays */
+    @inline(always) pub fn writeTo<D>(this &const self, dst: D) -> usize requires PushSeq<S, T> && Overwrites<D, T>;   /* overwrites from the start; stops when either side ends */
+}
+
+/* The walk of a span, an array, a vector or a string: `P` is `*T` (`walk()`) or `*const T` (`walkConst()`). */
+pub class Walk<P> {
+    ptr: P;
+    front: usize;
+    back: usize;
+    backwards: bool;
+
+    pub static fn over(data: P, count: usize) -> View<Walk<P>, P>;
+    pub fn next(this &self) -> P?;
+    pub fn forEachWhile(this &self, f: fn(P) -> bool) -> bool;
+    pub fn reversed(this &const self) -> Walk<P>;
+    pub fn exactLen(this &const self) -> usize;
+}
+
+/* The stages the adapters make. */
+pub class Transform<S, T, U> {
+    src: S;
+    f: fn(T) -> U;
+    pub fn next(this &self) -> U? requires PushSeq<S, T>;
+    pub fn forEachWhile(this &self, g: fn(U) -> bool) -> bool requires PushSeq<S, T>;
+    pub fn exactLen(this &const self) -> usize requires ExactLen<S>;   /* how many values are left, when the stage below knows */
+}
+
+pub class Filter<S, T> {
+    src: S;
+    keep: fn(&const T) -> bool;
+    pub fn next(this &self) -> T? requires PushSeq<S, T>;
+    pub fn forEachWhile(this &self, g: fn(T) -> bool) -> bool requires PushSeq<S, T>;
+}
+
+pub class FilterTransform<S, T, U> {
+    src: S;
+    f: fn(T) -> U?;
+    pub fn next(this &self) -> U? requires PushSeq<S, T>;
+    pub fn forEachWhile(this &self, g: fn(U) -> bool) -> bool requires PushSeq<S, T>;
+}
+
+pub class Take<S, T> {
+    src: S;
+    left: usize;
+    pub fn next(this &self) -> T? requires PushSeq<S, T>;
+    pub fn forEachWhile(this &self, g: fn(T) -> bool) -> bool requires PushSeq<S, T>;
+    pub fn exactLen(this &const self) -> usize requires ExactLen<S>;   /* how many values are left, when the stage below knows */
+}
+
+pub class Skip<S, T> {
+    src: S;
+    left: usize;
+    pub fn next(this &self) -> T? requires PushSeq<S, T>;
+    pub fn forEachWhile(this &self, g: fn(T) -> bool) -> bool requires PushSeq<S, T>;
+    pub fn exactLen(this &const self) -> usize requires ExactLen<S>;   /* how many values are left, when the stage below knows */
+}
+
+pub class TakeWhile<S, T> {
+    src: S;
+    keep: fn(&const T) -> bool;
+    done: bool;
+    pub fn next(this &self) -> T? requires PushSeq<S, T>;
+    pub fn forEachWhile(this &self, g: fn(T) -> bool) -> bool requires PushSeq<S, T>;
+}
+
+pub class SkipWhile<S, T> {
+    src: S;
+    drop: fn(&const T) -> bool;
+    skipping: bool;
+    pub fn next(this &self) -> T? requires PushSeq<S, T>;
+    pub fn forEachWhile(this &self, g: fn(T) -> bool) -> bool requires PushSeq<S, T>;
+}
+
+pub class Enumerate<S, T> {
+    src: S;
+    index: usize;
+    pub fn next(this &self) -> (usize, T)? requires PushSeq<S, T>;
+    pub fn forEachWhile(this &self, g: fn((usize, T)) -> bool) -> bool requires PushSeq<S, T>;
+    pub fn exactLen(this &const self) -> usize requires ExactLen<S>;   /* how many values are left, when the stage below knows */
+}
+
+pub class Chain<S, S2, T> {
+    first: S;
+    second: S2;
+    onSecond: bool;
+    pub fn next(this &self) -> T? requires PushSeq<S, T> && PushSeq<S2, T>;
+    pub fn forEachWhile(this &self, g: fn(T) -> bool) -> bool requires PushSeq<S, T> && PushSeq<S2, T>;
+}
+
+pub class StepBy<S, T> {
+    src: S;
+    step: usize;
+    started: bool;
+    pub fn next(this &self) -> T? requires PushSeq<S, T>;
+    pub fn forEachWhile(this &self, g: fn(T) -> bool) -> bool requires PushSeq<S, T>;
+}
+
+pub class Inspect<S, T> {
+    src: S;
+    f: fn(&const T);
+    pub fn next(this &self) -> T? requires PushSeq<S, T>;
+    pub fn forEachWhile(this &self, g: fn(T) -> bool) -> bool requires PushSeq<S, T>;
+    pub fn exactLen(this &const self) -> usize requires ExactLen<S>;   /* how many values are left, when the stage below knows */
+}

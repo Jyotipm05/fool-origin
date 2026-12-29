@@ -1,9 +1,11 @@
 /*
    Run test: AsyncMutex. Tasks that contend for the lock get it in the order they asked (FIFO), each holding it across a sleep;
    a LockFuture dropped while it waits (a timeout) leaves the queue; one dropped after it was granted (its task aborted before it
-   ran) passes the lock on; the guard's release and dtor unlock.
+   ran) passes the lock on; the guard's release and dtor unlock. The workers borrow the mutex (`worker(&m, ...)`), which the
+   spawn-borrow check refuses; every one is awaited before the mutex goes, so the check is only a warning here.
 */
 // expect-exit: 0
+// build-flags: --check-level spawn-borrow=warn
 
 #import @std:core;
 #import @std:async;

@@ -2,13 +2,30 @@
 source_filename = "unsupported"
 ; not emitted: call: a class, enum or function value passed to or returned from the C function 'sort_with' (the C layout is not implemented yet)
 
+@.str.0 = private unnamed_addr constant [51 x i8] c"tests/llvm/unsupported.fo:15:48: integer overflow\0A\00"
+@.str.1 = private unnamed_addr constant [51 x i8] c"tests/llvm/unsupported.fo:23:12: integer overflow\0A\00"
+@.str.2 = private unnamed_addr constant [35 x i8] c"unsupported:9:1: integer overflow\0A\00"
+
 @"unsupported.LIMIT" = global i32 zeroinitializer
+
+declare void @abort()
+declare { i32, i1 } @llvm.sadd.with.overflow.i32(i32, i32)
+declare { i32, i1 } @llvm.ssub.with.overflow.i32(i32, i32)
+declare i64 @write(i32, ptr, i64)
 
 define internal i32 @"unsupported.call.lambda.0"(ptr %env, i32 %p0, i32 %p1) {
 entry:
   br label %bb0
 bb0:
-  %t0 = sub i32 %p0, %p1
+  %t1 = call { i32, i1 } @llvm.ssub.with.overflow.i32(i32 %p0, i32 %p1)
+  %t0 = extractvalue { i32, i1 } %t1, 0
+  %t2 = extractvalue { i32, i1 } %t1, 1
+  %t3 = xor i1 %t2, true
+  br i1 %t3, label %in.0, label %out.0
+out.0:
+  call void @fool.index_failed(ptr @.str.0, i64 50)
+  unreachable
+in.0:
   ret i32 %t0
 }
 
@@ -24,7 +41,15 @@ define i32 @"unsupported.fine"(i32 %p0) {
 entry:
   br label %bb0
 bb0:
-  %t0 = add i32 %p0, 1
+  %t1 = call { i32, i1 } @llvm.sadd.with.overflow.i32(i32 %p0, i32 1)
+  %t0 = extractvalue { i32, i1 } %t1, 0
+  %t2 = extractvalue { i32, i1 } %t1, 1
+  %t3 = xor i1 %t2, true
+  br i1 %t3, label %in.1, label %out.1
+out.1:
+  call void @fool.index_failed(ptr @.str.1, i64 50)
+  unreachable
+in.1:
   ret i32 %t0
 }
 
@@ -32,9 +57,25 @@ define void @"unsupported.__init_globals"() {
 entry:
   br label %bb0
 bb0:
-  %t0 = add i32 2, 3
+  %t1 = call { i32, i1 } @llvm.sadd.with.overflow.i32(i32 2, i32 3)
+  %t0 = extractvalue { i32, i1 } %t1, 0
+  %t2 = extractvalue { i32, i1 } %t1, 1
+  %t3 = xor i1 %t2, true
+  br i1 %t3, label %in.2, label %out.2
+out.2:
+  call void @fool.index_failed(ptr @.str.2, i64 34)
+  unreachable
+in.2:
   store i32 %t0, ptr @"unsupported.LIMIT"
   ret void
+}
+
+$fool.index_failed = comdat any
+define linkonce_odr void @fool.index_failed(ptr %text, i64 %length) cold noreturn nounwind comdat {
+entry:
+  %w = call i64 @write(i32 2, ptr %text, i64 %length)
+  call void @abort()
+  unreachable
 }
 
 

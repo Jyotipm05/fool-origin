@@ -1,0 +1,31 @@
+// Lambdas with types left out: they come only from where the lambda is written, and must fit there.
+
+fn apply(f: fn(i32) -> i32, v: i32) -> i32 {
+    return f(v);
+}
+
+fn nowhere() {
+    const f = (x) => x + 1;                          // expect-error: cannot infer the type of lambda parameter 'x': write it, e.g. '(x: i32)'
+    const g = (a: i32, b) -> i32 { return a; };      // expect-error: cannot infer the type of lambda parameter 'b'
+}
+
+fn wrong_count() -> i32 {
+    return apply((x, y) => x, 1);                    // expect-error: cannot convert 'fn(i32, <unknown>) -> i32' to 'fn(i32) -> i32'
+}
+
+fn typed_must_fit() -> i32 {
+    return apply((x: bool) => 1, 1);                 // expect-error: cannot convert 'fn(bool) -> i32' to 'fn(i32) -> i32'
+}
+
+fn result_must_fit() -> i32 {
+    const f: fn(i32) -> i32 = (x) => x > 1;          // expect-error: cannot convert
+    return f(1);
+}
+
+fn read_needs_reference() -> i32 {
+    return apply((*x) => x, 1);                      // expect-error: '(*x)' reads the value a reference points to, but this parameter is 'i32': write '(x)'
+}
+
+fn main() -> i32 {
+    return 0;
+}

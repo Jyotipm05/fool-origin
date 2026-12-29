@@ -1,0 +1,20 @@
+/*
+   Numbers from the elements of a `Contiguous` container of numbers. Integer sums and products wrap in release builds and stop the
+   program in debug builds, as `+` and `*` do; `fold` takes any element type.
+
+       const total = sum(&prices);                     const mean = sum(&xs) / (xs.len() as f64);
+       const longest = fold(&words, 0 as usize, (n: usize, w: &const StringView) -> usize { return w.len() > n ? w.len() : n; });
+*/
+#import @std:core;
+#import query;
+#import produce;
+
+/// The integers and the floats.
+pub ruleset Number<T> = IsInteger<T> || IsFloat<T>;
+
+pub fn sum<C, T: Number>(c: &C) -> T requires Contiguous<C, T>;               /* 0 when empty */
+pub fn product<C, T: Number>(c: &C) -> T requires Contiguous<C, T>;           /* 1 when empty */
+pub fn fold<C, T, U>(c: &C, init: U, f: fn(U, &const T) -> U) -> U requires Contiguous<C, T>;   /* f(...f(f(init, c[0]), c[1])..., c[n - 1]) */
+pub fn dot<C, D, T: Number>(a: &C, b: &D) -> T requires Contiguous<C, T> && Contiguous<D, T>;   /* same length, else the program stops */
+pub fn prefixSum<C, T: Number, S>(c: &C, sink: S) -> usize requires Contiguous<C, T> && Sink<S, T>;          /* c[0], c[0] + c[1], ... */
+pub fn adjacentDifference<C, T: Number, S>(c: &C, sink: S) -> usize requires Contiguous<C, T> && Sink<S, T>; /* c[0], c[1] - c[0], ... */

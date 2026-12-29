@@ -128,7 +128,7 @@ void ModuleGraphPass1::add_source_file(const std::filesystem::path& path) {
     FileRole role;
     if (!role_for_extension(path, role)) {
         m_diag.set_current_file(path.string());
-        m_diag.error(SourceSpan{}, "unsupported file extension (expected .fo, .fl or .fex)");
+        m_diag.error(SourceSpan{}, "L0092", "unsupported file extension (expected .fo, .fl or .fex)");
         return;
     }
 
@@ -137,7 +137,7 @@ void ModuleGraphPass1::add_source_file(const std::filesystem::path& path) {
     const SourceFileName file_name = parse_source_file_name(path);
     if (!file_name.m_error.empty()) {
         m_diag.set_current_file(path.string());
-        m_diag.error(SourceSpan{}, file_name.m_error);
+        m_diag.error(SourceSpan{}, "L0092", file_name.m_error);
         return;
     }
     if (const std::string renamed = old_platform_file_rename(path); !renamed.empty()) {
@@ -147,7 +147,7 @@ void ModuleGraphPass1::add_source_file(const std::filesystem::path& path) {
     }
     if (!file_name.m_part.empty() && !has_main_unit(path, file_name.m_stem)) {
         m_diag.set_current_file(path.string());
-        m_diag.error(SourceSpan{}, "'" + path.filename().string() + "' is the part '" + file_name.m_part + "' of a module '" + file_name.m_stem +
+        m_diag.error(SourceSpan{}, "L0092", "'" + path.filename().string() + "' is the part '" + file_name.m_part + "' of a module '" + file_name.m_stem +
                                    "', but this folder has no '" + file_name.m_stem + ".fo'");
         return;
     }
@@ -157,7 +157,7 @@ void ModuleGraphPass1::add_source_file(const std::filesystem::path& path) {
     if (role != FileRole::Interface && file_name.m_part.empty()) {
         if (!has_main_unit(path, file_name.m_stem)) {
             m_diag.set_current_file(path.string());
-            m_diag.error(SourceSpan{}, "'" + path.filename().string() + "' belongs to the module '" + file_name.m_stem + "', which has no main file '" +
+            m_diag.error(SourceSpan{}, "L0092", "'" + path.filename().string() + "' belongs to the module '" + file_name.m_stem + "', which has no main file '" +
                                        file_name.m_stem + ".fo': every module has one (its declarations, and its bodies too if you like)");
             return;
         }
@@ -167,7 +167,7 @@ void ModuleGraphPass1::add_source_file(const std::filesystem::path& path) {
     std::string source;
     if (platform::read_file(path, source) != platform::ReadStatus::Ok) {
         m_diag.set_current_file(path.string());
-        m_diag.error(SourceSpan{}, "cannot open file");
+        m_diag.error(SourceSpan{}, "L0092", "cannot open file");
         return;
     }
 
@@ -229,7 +229,7 @@ void ModuleGraphPass1::add_source_file(const std::filesystem::path& path) {
         const std::string file = path.filename().string();
         const std::string main_file = file_name.m_stem + ".fo";
         if (file != main_file || !file_name.m_part.empty() || !file_name.m_targets.empty()) {
-            m_diag.error(ast->m_prefix_span, "'#prefix' is written in the module's main '.fo' file ('" + main_file + "'), not in '" + file + "'");
+            m_diag.error(ast->m_prefix_span, "L0092", "'#prefix' is written in the module's main '.fo' file ('" + main_file + "'), not in '" + file + "'");
             ast->m_prefix = INVALID_SYMBOL_ID;
         }
     }
@@ -248,7 +248,7 @@ void ModuleGraphPass1::add_source_file(const std::filesystem::path& path) {
             problem = "'" + file + "' is not the module's main file";
         }
         if (!problem.empty()) {
-            m_diag.error(ast->m_module_span, problem + "; write '#params' once, in '" + main_file + "'");
+            m_diag.error(ast->m_module_span, "L0092", problem + "; write '#params' once, in '" + main_file + "'");
             return;
         }
     }
@@ -257,14 +257,14 @@ void ModuleGraphPass1::add_source_file(const std::filesystem::path& path) {
             node.m_parameters = ast->m_parameters;
             node.m_parameters_file = path;
         } else if (unit_key(node.m_parameters_file.string()) != unit_key(path.string())) {
-            m_diag.error(ast->m_module_span, "module '" + module_name + "' already has template parameters, written in '" +
+            m_diag.error(ast->m_module_span, "L0092", "module '" + module_name + "' already has template parameters, written in '" +
                                              node.m_parameters_file.generic_string() + "'; only one unit of a module may write them");
         } else {
             // The `.fo` and `.fl` of that unit both write the line: they must agree.
             bool same = node.m_parameters.size() == ast->m_parameters.size();
             for (size_t i = 0; same && i < node.m_parameters.size(); ++i) same = node.m_parameters[i].m_name == ast->m_parameters[i].m_name;
             if (!same) {
-                m_diag.error(ast->m_module_span, "module '" + module_name + "' declares a different template parameter list than '" +
+                m_diag.error(ast->m_module_span, "L0092", "module '" + module_name + "' declares a different template parameter list than '" +
                                                  node.m_parameters_file.generic_string() + "'");
             }
         }
@@ -722,26 +722,26 @@ bool ModuleGraphPass1::resolve_imports() {
                 std::string error;
                 const std::filesystem::path base = import_base(*imp, file.m_path, error);
                 if (base.empty()) {
-                    m_diag.error(imp->m_span, "unresolved import '" + spelled + "': " + error);
+                    m_diag.error(imp->m_span, "L0093", "unresolved import '" + spelled + "': " + error);
                     continue;
                 }
                 const std::vector<size_t> matched = match_files(base);
                 if (matched.empty()) {
                     const auto skipped = std::ranges::find_if(m_skipped_files, [&](const std::string& file) { return unit_key(file) == base.generic_string(); });
                     if (skipped != m_skipped_files.end()) {
-                        m_diag.error(imp->m_span, "unresolved import '" + spelled + "': its files are for other targets ('" +
+                        m_diag.error(imp->m_span, "L0093", "unresolved import '" + spelled + "': its files are for other targets ('" +
                                                   std::filesystem::path(*skipped).filename().string() + "' does not match " + target.to_string() + ")");
                         continue;
                     }
                     std::error_code ec;
                     if (std::filesystem::is_directory(base, ec)) {
-                        m_diag.error(imp->m_span, "unresolved import '" + spelled + "': '" + base.generic_string() + "' is a folder, and an "
+                        m_diag.error(imp->m_span, "L0093", "unresolved import '" + spelled + "': '" + base.generic_string() + "' is a folder, and an "
                                                   "import names a file; import one of its modules ('" + spelled + ":name'), or write '" +
                                                   base.filename().string() + ".fo' beside the folder to re-export them ('pub #import " +
                                                   base.filename().string() + ":name;')");
                         continue;
                     }
-                    m_diag.error(imp->m_span, "unresolved import '" + spelled + "': no file '" + base.generic_string() +
+                    m_diag.error(imp->m_span, "L0093", "unresolved import '" + spelled + "': no file '" + base.generic_string() +
                                               ".fo', '.fl' or '.fex'");
                     continue;
                 }
@@ -762,7 +762,7 @@ bool ModuleGraphPass1::resolve_imports() {
                 }
                 if (!foreign_parts.empty() && foreign_parts.size() == by_module.size()) {
                     const std::string& part = foreign_parts.front();
-                    m_diag.error(imp->m_span, "'" + spelled + "' is the part '" + part.substr(owner_of(part).size() + 1, part.size() - owner_of(part).size() - 2) +
+                    m_diag.error(imp->m_span, "L0093", "'" + spelled + "' is the part '" + part.substr(owner_of(part).size() + 1, part.size() - owner_of(part).size() - 2) +
                                               "' of module '" + std::string(owner_of(part)) + "': only files of that module may import it; import the module instead");
                     continue;
                 }
@@ -775,12 +775,12 @@ bool ModuleGraphPass1::resolve_imports() {
                     dependencies.insert(name);
                 }
                 if (resolved.m_targets.empty()) {
-                    m_diag.error(imp->m_span, "module '" + module_name + "' imports itself ('" + spelled + "' names only its own files)");
+                    m_diag.error(imp->m_span, "L0093", "module '" + module_name + "' imports itself ('" + spelled + "' names only its own files)");
                     continue;
                 }
                 if (resolved.m_targets.empty()) {
                     if (!imp->m_template_args.empty()) {
-                        m_diag.error(imp->m_span, "template arguments need an import of another module, but '" + spelled + "' names only files of '" +
+                        m_diag.error(imp->m_span, "L0093", "template arguments need an import of another module, but '" + spelled + "' names only files of '" +
                                                   module_name + "'");
                     }
                     m_resolved[imp] = std::move(resolved);
@@ -789,7 +789,7 @@ bool ModuleGraphPass1::resolve_imports() {
 
                 // Template arguments belong to one module: names must exist on it, values must be constants.
                 if (!imp->m_template_args.empty() && resolved.m_targets.size() != 1) {
-                    m_diag.error(imp->m_span, "template arguments need an import that names exactly one module, but '" + spelled +
+                    m_diag.error(imp->m_span, "L0093", "template arguments need an import that names exactly one module, but '" + spelled +
                                               "' names " + std::to_string(resolved.m_targets.size()));
                     m_resolved[imp] = std::move(resolved);
                     continue;
@@ -804,12 +804,12 @@ bool ModuleGraphPass1::resolve_imports() {
                 for (const ImportArg& arg : imp->m_template_args) {
                     const bool known = std::ranges::any_of(dep.m_parameters, [&](const ModuleParam& p) { return p.m_name == arg.m_name; });
                     if (!known) {
-                        m_diag.error(arg.m_span, "module '" + target_name + "' has no template parameter '" +
+                        m_diag.error(arg.m_span, "L0093", "module '" + target_name + "' has no template parameter '" +
                                                  std::string(text_of(arg.m_name)) + "'");
                         continue;
                     }
                     if (!given.insert(arg.m_name).second) {
-                        m_diag.error(arg.m_span, "template argument '" + std::string(text_of(arg.m_name)) +
+                        m_diag.error(arg.m_span, "L0093", "template argument '" + std::string(text_of(arg.m_name)) +
                                                  "' is specified more than once");
                         continue;
                     }
@@ -857,17 +857,17 @@ void ModuleGraphPass1::resolve_part_import(ImportDeclNode& imp, const std::strin
     const std::string owner(owner_of(module_name));
     const std::string target = owner + "[" + part + "]";
     if (target == module_name) {
-        m_diag.error(imp.m_span, "part '" + part + "' of module '" + owner + "' imports itself");
+        m_diag.error(imp.m_span, "L0094", "part '" + part + "' of module '" + owner + "' imports itself");
         return;
     }
     if (!m_modules.contains(target)) {
         const std::string stem = parse_source_file_name(std::filesystem::path(std::string(m_diag.current_file()))).m_stem;
-        m_diag.error(imp.m_span, "module '" + owner + "' has no part '" + part + "' (no file '" + stem + "." + part + ".fo' or '" + stem + "." +
+        m_diag.error(imp.m_span, "L0094", "module '" + owner + "' has no part '" + part + "' (no file '" + stem + "." + part + ".fo' or '" + stem + "." +
                                  part + ".fl' beside this one)");
         return;
     }
     if (!imp.m_template_args.empty()) {
-        m_diag.error(imp.m_span, "a part takes the template parameters of its module: remove the template arguments from '#import " + spelled + "'");
+        m_diag.error(imp.m_span, "L0094", "a part takes the template parameters of its module: remove the template arguments from '#import " + spelled + "'");
     }
     ResolvedImport resolved;
     resolved.m_targets.push_back(ResolvedImportTarget{StringInterner::get().intern(target), {}});
@@ -1050,7 +1050,7 @@ bool ModuleGraphPass1::sort_topological() {
                     const auto start = std::ranges::find(m_stack, dep);
                     for (auto it = start; it != m_stack.end(); ++it) cycle += *it + " -> ";
                     cycle += dep;
-                    m_graph.m_diag.error(SourceSpan{}, "circular module dependency: " + cycle);
+                    m_graph.m_diag.error(SourceSpan{}, "L0095", "circular module dependency: " + cycle);
                     m_ok = false;
                 }
             }

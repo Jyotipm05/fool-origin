@@ -131,7 +131,7 @@ void TypeCheckerPass2::check_serializable_declarations() {
         if (const auto* cls = fast_cast<const ClassDeclNode*>(decl)) {
             for (const ParameterDecl& field : cls->m_fields) {
                 if (std::string problem = serialization_problem(field.m_type); !problem.empty()) {
-                    m_diag.error(field.m_span, "field '" + name_of(field.m_name) + "' of $serialize " + (cls->m_is_struct ? "struct" : "class") + " '" +
+                    m_diag.error(field.m_span, "T0076", "field '" + name_of(field.m_name) + "' of $serialize " + (cls->m_is_struct ? "struct" : "class") + " '" +
                                                name_of(cls->m_name) + "' cannot be serialized: " + problem);
                 }
             }
@@ -139,7 +139,7 @@ void TypeCheckerPass2::check_serializable_declarations() {
             for (const EnumVariant& variant : en->m_variants) {
                 for (const TypeNode* payload : variant.m_payload) {
                     if (std::string problem = serialization_problem(payload); !problem.empty()) {
-                        m_diag.error(variant.m_span, "variant '" + name_of(variant.m_name) + "' of $serialize enum '" + name_of(en->m_name) +
+                        m_diag.error(variant.m_span, "T0076", "variant '" + name_of(variant.m_name) + "' of $serialize enum '" + name_of(en->m_name) +
                                                      "' cannot be serialized: " + problem);
                     }
                 }
@@ -159,11 +159,11 @@ bool TypeCheckerPass2::is_builtin_serialize(SymbolID name) {
 
 void TypeCheckerPass2::check_serialize_call(const CallExpr* call) {
     if (call->m_args.size() != 1) {
-        m_diag.error(call->m_span, "'serialize' takes exactly one value, but " + std::to_string(call->m_args.size()) + " were given");
+        m_diag.error(call->m_span, "T0077", "'serialize' takes exactly one value, but " + std::to_string(call->m_args.size()) + " were given");
     }
     for (const CallArg& arg : call->m_args) {
         if (arg.m_label != INVALID_SYMBOL_ID) {
-            m_diag.error(arg.m_span, "the argument of 'serialize' cannot be named");
+            m_diag.error(arg.m_span, "T0077", "the argument of 'serialize' cannot be named");
             return;
         }
     }
@@ -172,7 +172,7 @@ void TypeCheckerPass2::check_serialize_call(const CallExpr* call) {
     const StaticType type = infer_type(value);
     if (!type.known()) return;
     if (std::string problem = serialization_problem(type); !problem.empty()) {
-        m_diag.error(value->m_span, "cannot serialize a value of type '" + describe(type) + "': " + problem);
+        m_diag.error(value->m_span, "T0077", "cannot serialize a value of type '" + describe(type) + "': " + problem);
     }
 }
 
@@ -245,7 +245,7 @@ void TypeCheckerPass2::check_reflection_intrinsic(const IntrinsicCallExpr* intri
     if (!is_reflection_intrinsic(name)) return;
     const std::string spelling = "&" + std::string(name);
     if (intrinsic->m_args.size() != 1) {
-        m_diag.error(intrinsic->m_span, spelling + " takes exactly one argument: a type or a value");
+        m_diag.error(intrinsic->m_span, "T0078", spelling + " takes exactly one argument: a type or a value");
         return;
     }
     const ExprNode* arg = intrinsic->m_args.front();
@@ -254,7 +254,7 @@ void TypeCheckerPass2::check_reflection_intrinsic(const IntrinsicCallExpr* intri
         const bool unresolved_name = guess.m_kind == StaticType::Kind::Named && lookup(id->m_identifier) == nullptr &&
                                      !is_known_name(id->m_identifier) && !is_generic_parameter(id->m_identifier);
         if (unresolved_name || (!guess.known() && lookup(id->m_identifier) == nullptr && !is_generic_parameter(id->m_identifier))) {
-            m_diag.error(arg->m_span, spelling + ": '" + name_of(id->m_identifier) + "' is neither a type nor a variable");
+            m_diag.error(arg->m_span, "T0078", spelling + ": '" + name_of(id->m_identifier) + "' is neither a type nor a variable");
             return;
         }
     }
@@ -266,7 +266,7 @@ void TypeCheckerPass2::check_reflection_intrinsic(const IntrinsicCallExpr* intri
         const bool is_class = subject.m_kind == StaticType::Kind::Named && m_pass0.find_class(subject.m_name, subject.m_module) != nullptr;
         const bool is_enum = subject.m_kind == StaticType::Kind::Named && m_pass0.find_enum(subject.m_name, subject.m_module) != nullptr;
         if (!is_class) {
-            m_diag.error(arg->m_span, spelling + " needs a class or struct, not " + (is_enum ? "the enum '" : "'") + describe(subject) + "'");
+            m_diag.error(arg->m_span, "T0078", spelling + " needs a class or struct, not " + (is_enum ? "the enum '" : "'") + describe(subject) + "'");
         }
     }
 }

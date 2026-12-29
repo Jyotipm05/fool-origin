@@ -1,0 +1,5 @@
+// The module '@std:range': it re-exports every module of the folder range/, so '#import @std:range;' sees all their
+// public names. Import one of them ('#import @std:range:sources;') to take only that one. The views themselves (`View`,
+// `walk()`, the adapters and consumers) are in '@std:core' (`core:view`), because spans, vectors and strings make them.
+pub #import range:sources;
+pub #import range:zip;

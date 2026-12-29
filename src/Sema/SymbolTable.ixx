@@ -132,6 +132,7 @@ class SymbolTablePass0 {
     static inline std::uint64_t s_generation = 1;   ///< moves whenever any table registers a declaration or an import (one thread checks)
     std::unordered_map<SymbolID, std::vector<FunctionDeclNode*>> m_functions; ///< Free functions by name
     std::unordered_map<SymbolID, std::vector<FunctionDeclNode*>> m_methods;   ///< `Owner::name` and class-body methods, keyed by owner
+    Arena m_synthesized{64 * 1024};   ///< nodes made after parsing (the `@pre` / `@post` checks), alive as long as the table
     std::unordered_map<SymbolID, ClassDeclNode*> m_classes;
     std::unordered_map<SymbolID, InterfaceDeclNode*> m_interfaces;
     std::unordered_map<SymbolID, RulesetDeclNode*> m_rulesets;   ///< `ruleset Name<T> { ... }`: conditions on types
@@ -171,6 +172,11 @@ public:
     /// Gives each method of an `impl` block that wrote no receiver the receiver of its declaration in the class (or blueprint).
     /// Call it once after every file of the module was collected.
     void resolve_inherited_receivers();
+    /// Gives each definition without `@pre` / `@post` those of its declaration (`pub fn f(x: i32) @pre(x > 0);` in the `.fo`, its
+    /// body in the `.fl`), and lists the functions with a body and contracts, for Parser::apply_contracts. Call it after
+    /// resolve_inherited_receivers.
+    [[nodiscard]] std::vector<FunctionDeclNode*> inherit_contracts();
+    [[nodiscard]] Arena& synthesized() { return m_synthesized; }
     /// Adds one module an import resolved to. `units` are the privacy units the import's path named (empty: all files).
     /// `prefix`: the package prefix of `module` when it belongs to another package (INVALID when it is this module's package).
     void add_import(const ImportDeclNode* decl, SymbolID module, const SymbolTablePass0* table, std::set<std::string> units,

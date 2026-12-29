@@ -119,6 +119,8 @@ struct ConstFrame {
 
 struct ConstRun {
     static constexpr size_t MAX_STEPS = 2'000'000;
+    /// The type arguments of the generic `constx fn` being run (`T` -> `f32`): what `scalar_type_of` gives for a type parameter.
+    const std::vector<std::pair<SymbolID, ScalarType>>* m_type_args{nullptr};
     static constexpr size_t MAX_DEPTH = 200;
     /// How much native stack the interpreter may use: a backstop against crashing, not the language's limit. MAX_DEPTH is the limit a program
     /// sees; an interpreted call takes about 8 KiB of native stack in a Debug build, so MAX_DEPTH calls fit in this budget with room to spare,
@@ -207,9 +209,9 @@ std::optional<ConstValue> ConstEvaluator::fail(const ExprNode* expr, bool report
     if (m_run != nullptr && !m_run->m_chain.empty()) {
         // Inside a `constx fn`: report at the call in the program, and say where in the function and through which calls it went wrong.
         const std::string chain = m_run->chain_text();
-        m_diag.error(m_run->m_site, std::move(message) + " (constant evaluation: " + chain + ", line " + std::to_string(expr->m_span.m_start.m_line) + ")");
+        m_diag.error(m_run->m_site, "T0005", std::move(message) + " (constant evaluation: " + chain + ", line " + std::to_string(expr->m_span.m_start.m_line) + ")");
     } else {
-        m_diag.error(expr->m_span, std::move(message));
+        m_diag.error(expr->m_span, "T0005", std::move(message));
     }
     return std::nullopt;
 }
@@ -254,6 +256,13 @@ std::optional<ConstValue> ConstEvaluator::evaluate(const ExprNode* expr, bool re
     if (const auto* cast = fast_cast<const CastExpr*>(expr)) return eval_cast(cast, report);
     if (const auto* un = fast_cast<const UnaryExpr*>(expr)) return eval_unary(un, report);
     if (const auto* bin = fast_cast<const BinaryExpr*>(expr)) return eval_binary(bin, report);
+    if (const auto* pick = fast_cast<const IntrinsicCallExpr*>(expr); pick != nullptr && pick->m_type == nullptr && pick->m_args.size() == 3 &&
+                                                                       StringInterner::get().resolve(pick->m_name) == "?:") {
+        // `c ? a : b`: only the chosen side is evaluated, as at run time
+        const auto condition = evaluate(pick->m_args[0], report);
+        if (!condition) return std::nullopt;
+        return evaluate(pick->m_args[condition->truthy() ? 1 : 2], report);
+    }
 
     if (const auto* call = fast_cast<const CallExpr*>(expr)) {
         const auto* callee = fast_cast<const IdentifierExpr*>(call->m_callee);
@@ -272,16 +281,12 @@ std::optional<ConstValue> ConstEvaluator::evaluate(const ExprNode* expr, bool re
 
 namespace {
 
-namespace {
-/// The type arguments of the generic `constx fn` being run (`T` -> `f32`): what `scalar_type_of` gives for a type parameter.
-thread_local const std::vector<std::pair<SymbolID, ScalarType>>* t_type_args = nullptr;
-}
-
-ScalarType scalar_type_of(const TypeNode* type, unsigned pointer_width) {
+/// The scalar type `type` names; a type parameter of the generic `constx fn` that `run` is running gives its argument.
+ScalarType scalar_type_of(const TypeNode* type, unsigned pointer_width, const ConstRun* run = nullptr) {
     using Kind = ScalarType::Kind;
     if (type == nullptr || type->m_kind != TypeNodeKind::Path || type->m_path.size() != 1 || !type->m_generic_args.empty()) return {};
-    if (t_type_args != nullptr) {
-        for (const auto& [name, bound] : *t_type_args) {
+    if (run != nullptr && run->m_type_args != nullptr) {
+        for (const auto& [name, bound] : *run->m_type_args) {
             if (name == type->m_path.front()) return bound;
         }
     }
@@ -368,8 +373,9 @@ ConstValue with_declared_type(ConstValue value, const TypeNode* type, unsigned p
 /// Folds `as`, `@static_cast` and `@bit_cast` between scalar types. Pointer casts are never constant.
 std::optional<ConstValue> ConstEvaluator::eval_cast(const CastExpr* cast, bool report) const {
     using Kind = ScalarType::Kind;
-    const ScalarType target = scalar_type_of(cast->m_target, m_pointer_width);
-    if (target.m_kind == Kind::None || cast->m_cast_kind == CastKind::Dynamic || cast->m_cast_kind == CastKind::Reinterpret) {
+    const ScalarType target = scalar_type_of(cast->m_target, m_pointer_width, m_run);
+    if (target.m_kind == Kind::None || cast->m_cast_kind == CastKind::Dynamic || cast->m_cast_kind == CastKind::Reinterpret ||
+        cast->m_cast_kind == CastKind::Try) {   // `as?` makes an optional, which constants do not hold
         return fail(cast, report, "this cast is not allowed in a compile-time constant");
     }
     auto operand = evaluate(cast->m_operand, report);
@@ -408,10 +414,14 @@ std::optional<ConstValue> ConstEvaluator::eval_cast(const CastExpr* cast, bool r
         return fail(cast, report, "@bit_cast between these constant types is not supported");
     }
 
-    const bool wrap = cast->m_cast_kind == CastKind::Unchecked; // `as` wraps, @static_cast must be exact
+    const bool wrap = cast->m_cast_kind == CastKind::Unchecked; // `as` wraps, @static_cast and `as!` must be exact
+    const char* spelling = cast->m_cast_kind == CastKind::Must ? "'as!'" : "@static_cast";
     switch (target.m_kind) {
         case Kind::Int: {
             ConstValue integer = *operand;
+            if (operand->m_kind == ConstValue::Kind::Float && cast->m_cast_kind == CastKind::Must && std::trunc(operand->m_float) != operand->m_float) {
+                return fail(cast, report, "the constant " + operand->to_string() + " is not a whole number, so 'as!' would stop the program");
+            }
             if (operand->m_kind == ConstValue::Kind::Float) {
                 const double limit = target.m_bits > 64 ? 1.7e38 : 9.2e18;
                 if (!std::isfinite(operand->m_float) || std::fabs(operand->m_float) >= limit) {
@@ -429,7 +439,7 @@ std::optional<ConstValue> ConstEvaluator::eval_cast(const CastExpr* cast, bool r
                 integer = ConstValue::from_int(operand->as_int());
             }
             if (!wrap && !fits(integer, target)) {
-                return fail(cast, report, "constant " + integer.to_string() + " does not fit in the target type of @static_cast");
+                return fail(cast, report, "constant " + integer.to_string() + " does not fit in the target type of " + spelling);
             }
             return wrap_to(integer, target);
         }
@@ -642,7 +652,7 @@ public:
                 const SymbolID param_name = fn->m_type_params[k].m_name;
                 ScalarType bound;
                 if (path != nullptr && k < path->m_generic_args.size()) {
-                    bound = scalar_type_of(path->m_generic_args[k].m_type, m_base.m_pointer_width);
+                    bound = scalar_type_of(path->m_generic_args[k].m_type, m_base.m_pointer_width, &m_run);
                 } else {
                     for (size_t p = 0; p < fn->m_params.size(); ++p) {
                         const TypeNode* type = fn->m_params[p].m_type;
@@ -662,12 +672,12 @@ public:
                 type_args.emplace_back(param_name, bound);
             }
         }
-        const auto* saved_type_args = t_type_args;
-        if (!type_args.empty()) t_type_args = &type_args;
         struct Restore {
+            ConstRun& m_run;
             const std::vector<std::pair<SymbolID, ScalarType>>* m_saved;
-            ~Restore() { t_type_args = m_saved; }
-        } restore{saved_type_args};
+            ~Restore() { m_run.m_type_args = m_saved; }
+        } restore{m_run, m_run.m_type_args};
+        if (!type_args.empty()) m_run.m_type_args = &type_args;
         if (!intrinsic.empty()) return run_intrinsic(fn, name, intrinsic, site, values);
         if (m_run.m_depth >= ConstRun::MAX_DEPTH) {
             return refuse("constant evaluation is " + std::to_string(ConstRun::MAX_DEPTH) + " calls deep: does '" + name + "' call itself without a base case?");
@@ -682,7 +692,7 @@ public:
         for (size_t k = 0; k < fn->m_params.size(); ++k) {
             const ParameterDecl& param = fn->m_params[k];
             ConstSlot slot;
-            slot.m_type = scalar_type_of(param.m_type, m_base.m_pointer_width);
+            slot.m_type = scalar_type_of(param.m_type, m_base.m_pointer_width, &m_run);
             if (slot.m_type.m_kind == ScalarType::Kind::None) {
                 return refuse("parameter '" + std::string(StringInterner::get().resolve(param.m_name)) + "' of '" + name + "' has type '" + type_to_string(param.m_type) +
                               "', which a constant expression cannot hold (integers, floats, bools and chars only)");
@@ -713,7 +723,7 @@ public:
         }
         if (flow != Flow::Return || !result) return refuse("'" + name + "' reaches its end without returning a value");
         ConstSlot out;
-        out.m_type = scalar_type_of(fn->m_return_type, m_base.m_pointer_width);
+        out.m_type = scalar_type_of(fn->m_return_type, m_base.m_pointer_width, &m_run);
         if (out.m_type.m_kind == ScalarType::Kind::None) {
             return refuse("'" + name + "' returns '" + type_to_string(fn->m_return_type) + "', which a constant expression cannot hold (integers, floats, bools and chars only)");
         }
@@ -727,7 +737,7 @@ private:
                                             const std::vector<ConstValue>& values) {
         std::vector<ConstSlot> args(fn->m_params.size());
         for (size_t k = 0; k < fn->m_params.size(); ++k) {
-            args[k].m_type = scalar_type_of(fn->m_params[k].m_type, m_base.m_pointer_width);
+            args[k].m_type = scalar_type_of(fn->m_params[k].m_type, m_base.m_pointer_width, &m_run);
             if (args[k].m_type.m_kind == ScalarType::Kind::None || args[k].m_type.m_kind == ScalarType::Kind::Bool) {
                 error(site, "'" + name + "' takes numbers in a constant expression");
                 return std::nullopt;
@@ -735,7 +745,7 @@ private:
             if (!store(args[k], values[k], site, std::string(StringInterner::get().resolve(fn->m_params[k].m_name)))) return std::nullopt;
         }
         ConstSlot out;
-        out.m_type = scalar_type_of(fn->m_return_type, m_base.m_pointer_width);
+        out.m_type = scalar_type_of(fn->m_return_type, m_base.m_pointer_width, &m_run);
         ConstValue result;
         if (!args.empty() && args[0].m_type.m_kind == ScalarType::Kind::Float) {
             double reals[3] = {};
@@ -767,7 +777,7 @@ private:
         if (!m_report) return;
         const std::string chain = m_run.chain_text();
         if (!chain.empty()) message += " (constant evaluation: " + chain + (node != nullptr ? ", line " + std::to_string(node->m_span.m_start.m_line) : std::string()) + ")";
-        m_base.m_diag.error(chain.empty() && node != nullptr ? node->m_span : m_run.m_site, std::move(message));
+        m_base.m_diag.error(chain.empty() && node != nullptr ? node->m_span : m_run.m_site, "T0005", std::move(message));
     }
 
     /// Stores a value in a slot after the slot's type has had its say: integers must fit, bools stay bools, floats take integers.
@@ -831,7 +841,7 @@ private:
             }
             case ConstraintKind::Ruleset: {
                 const std::string_view name = StringInterner::get().resolve(c->m_name);
-                const ScalarType type = c->m_args.size() == 1 ? scalar_type_of(c->m_args[0].m_type, m_base.m_pointer_width) : ScalarType{};
+                const ScalarType type = c->m_args.size() == 1 ? scalar_type_of(c->m_args[0].m_type, m_base.m_pointer_width, &m_run) : ScalarType{};
                 if (type.m_kind != ScalarType::Kind::None) {
                     if (name == "IsInteger") return type.m_kind == ScalarType::Kind::Int && !type.m_char;
                     if (name == "IsFloat") return type.m_kind == ScalarType::Kind::Float;
@@ -920,7 +930,7 @@ private:
             }
             ConstSlot slot;
             slot.m_const = var->m_kind != BindingKind::Mutable;
-            slot.m_type = scalar_type_of(var->m_type, m_base.m_pointer_width);
+            slot.m_type = scalar_type_of(var->m_type, m_base.m_pointer_width, &m_run);
             if (var->m_type != nullptr && slot.m_type.m_kind == ScalarType::Kind::None) {
                 error(stmt, "'" + std::string(StringInterner::get().resolve(var->m_name)) + "' has type '" + type_to_string(var->m_type) +
                             "', which a constant expression cannot hold (integers, floats, bools and chars only)");
@@ -945,6 +955,18 @@ private:
             }
             if (const auto* call = fast_cast<const CallExpr*>(expression->m_expr)) {
                 return eval_call_statement(call, eval) ? Flow::Next : Flow::Fail;
+            }
+            if (const auto* contract = fast_cast<const IntrinsicCallExpr*>(expression->m_expr);
+                contract != nullptr && contract->m_args.size() == 2 && StringInterner::get().resolve(contract->m_name) == "contract check") {
+                // `@pre` / `@post` of a `constx fn`: a failed one is an error of the constant that called it
+                const auto holds = eval.evaluate(contract->m_args[0], m_report);
+                if (!holds) return Flow::Fail;
+                if (holds->m_kind == ConstValue::Kind::Bool && holds->m_bool) return Flow::Next;
+                const auto* message = fast_cast<const StringLiteralExpr*>(contract->m_args[1]);
+                std::string_view text = message != nullptr ? message->m_value : std::string_view("\"a contract failed\"");
+                if (text.size() >= 2) text = text.substr(1, text.size() - 2);
+                error(stmt, std::string(text));
+                return Flow::Fail;
             }
             error(stmt, "this statement does nothing in a constant evaluation: assignments and calls are what it can run");
             return Flow::Fail;

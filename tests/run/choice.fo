@@ -1,0 +1,43 @@
+/*
+   Run test: `c ? a : b` picks a value; only the chosen side runs, a typed side decides the type of a literal one, `null` makes
+   an optional, an optional condition is checked like `if (opt)` and narrows the first side, and `opt!` takes a value out.
+*/
+// expect-output: big\n7 3\n-1\n42 0\n2.5\nsome\n9\nconst 12\n
+#import @std:io;
+
+var calls: i32 = 0;
+
+fn count(v: i32) -> i32 {
+    calls = calls + 1;
+    return v;
+}
+
+fn find(key: i32) -> i32? {
+    return key > 0 ? key * 2 : null;
+}
+
+constx LIMIT: i32 = 3 > 2 ? 12 : 13;
+
+fn main() -> i32 {
+    var failures: i32 = 0;
+    const n: i32 = 70;
+    println("{}", n > 50 ? "big" : "small");
+    const small: u8 = n > 50 ? 7 : 200;
+    var other: i64 = n < 50 ? 1 : count(3);
+    println("{} {}", small, other);
+    if (calls != 1) { failures = failures + 1; }   // only the chosen side ran
+    const sign: i32 = n < 0 ? 1 : -1;
+    println("{}", sign);
+    const hit: i32? = find(21);
+    println("{} {}", hit ? hit : 0, find(-1) != null ? 1 : 0);
+    const half: f64 = n > 0 ? 2.5 : 0;
+    println("{}", half);
+    const maybe: i32? = n > 0 ? n : null;
+    println("{}", maybe != null ? "some" : "none");
+    const nested: i32 = n > 100 ? 1 : (n > 60 ? 9 : 2);
+    println("{}", nested);
+    println("const {}", LIMIT);
+    const sure: i32 = find(4)!;
+    if (sure != 8) { failures = failures + 1; }
+    return failures;
+}

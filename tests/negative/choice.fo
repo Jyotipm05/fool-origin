@@ -1,0 +1,13 @@
+/* What `?:`, `as?`, `as!` and `!` refuse. */
+
+fn main() -> i32 {
+    const n: i32 = 3;
+    const a: i32 = n ? 1 : 2;              // expect-error: the condition of '?:' is a 'bool' or an optional, found 'i32'
+    const b: i32 = n > 1 ? 1 : true;       // expect-error: the two sides of '?:' give different types
+    const c: u8 = n > 1 ? 1 : 300;         // expect-error: value 300 does not fit in 'u8'
+    const d: i32 = n!;                     // expect-error: '!' takes the value out of an optional, and 'i32' is not one
+    const e: bool? = n as? bool;           // expect-error: 'as?' converts between number types (integers and floats), not 'i32' to 'bool'
+    const f: u8 = 300 as! u8;              // expect-error: the constant 300 does not fit in 'u8', so 'as!' would always stop the program
+    const g: u8? = n as? u8?;              // expect-error: 'as?' already gives an optional
+    return 0;
+}

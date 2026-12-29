@@ -1,0 +1,59 @@
+/*
+   Run test: lambdas whose types come from where they are written (one way: the body never picks a type). Parameters without
+   types take the parameter types of the function type expected there (an argument of a plain or generic function, a method of
+   a view, a declared variable, a returned value); `(x) => expr` is the body `{ return expr; }`, its result the one expected
+   there, else the type of `expr`; `(*x)` takes a reference and names the value it points to (a copy).
+*/
+// expect-output: plain: 6 3 42 4 | 42 -7 | 40\n
+// expect-output: generic: 15 true 3.5\n
+// expect-output: views: 5 126 10 2 | 0 1 2 | 6\n
+// expect-output: walks: 8 2 | 36\n
+
+#import @std:core;
+#import @std:io;
+#import @std:range;
+
+fn apply(f: fn(i32) -> i32, x: i32) -> i32 { return f(x); }
+fn applyWide(f: fn(i32, i64) -> i64) -> i64 { return f(2, 40); }
+fn maker() -> fn(i32) -> i32 { return (x) => x * 10; }
+fn pick<T>(a: T, f: fn(T) -> T) -> T { return f(a); }
+fn mapOne<T, U>(a: T, f: fn(T) -> U) -> U { return f(a); }
+
+fn main() -> i32 {
+    // arguments of a function that is not generic, by position and by name
+    const a = apply((x) => x + 1, 5);
+    const b = apply((x: i32) => x / 2, 7);
+    const c = applyWide((p, q) => q + 2);
+    const d = apply(x = 5, f = (v) -> i32 { return v - 1; });
+    print("plain: {} {} {} {}", a, b, c, d);
+
+    // a declared variable, and a returned value
+    const twice: fn(i32) -> i32 = (x) => x * 2;
+    const negate: fn(i32) -> i32 = (x) => { return -x; };
+    const tens = maker();
+    println(" | {} {} | {}", twice(21), negate(7), tens(4));
+
+    // a generic function: `T` from the argument before, `U` from the lambda's result
+    println("generic: {} {} {}", pick(5, (x) => x * 3), mapOne(7, (x) => x > 3), mapOne(7, (x) => x as f64 / 2.0));
+
+    // the views of @std:range: `filter` passes `&const T` (read with `*x`, or named as a value with `(*x)`), `map` passes `T`
+    const evens = range(0, 10).filter((x) => *x % 2 == 0).count();
+    const squares = range(0, 10).filter((*x) => x % 3 == 0).transform((x) => x * x).sum();
+    const total = range(1, 5).fold(0, (acc, x) => acc + x);
+    const big = (0..5).filter((*x) => x > 2).count();
+    print("views: {} {} {} {} |", evens, squares, total, big);
+    range(0, 3).forEach((x) => print(" {}", x));
+    var seen = 0;
+    range(0, 4).forEach((x) capture=[seen] { seen = seen + x; });
+    println(" | {}", seen);
+
+    // walking a vector gives pointers: `(*p)` is the pointer passed, `*p` the element
+    var v = Vec<i32> { 3, 1, 4 };
+    const sum = v.walkConst().fold(0, (acc, p) => acc + *p);
+    const over = v.walkConst().filter((*p) => *p > 1).count();
+    v.walk().forEach((p) => { *p = *p * 2; });
+    var after = 0;
+    v.walkConst().forEach((p) capture=[after] { after = after * 2 + *p; });
+    println("walks: {} {} | {}", sum, over, after);
+    return 0;
+}

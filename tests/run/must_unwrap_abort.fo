@@ -1,0 +1,16 @@
+/*
+   Run test: `opt!` stops the program, with the place, when the optional holds no value.
+*/
+// expect-output: 5\n
+// expect-abort: '!' found no value (the optional is null)
+#import @std:io;
+
+fn find(key: i32) -> i32? {
+    if (key > 0) { return key; }
+    return null;
+}
+
+fn main() {
+    println("{}", find(5)!);
+    println("{}", find(-5)!);
+}

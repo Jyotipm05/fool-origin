@@ -266,15 +266,15 @@ void TypeCheckerPass2::check_bound_use(SymbolID param, SymbolID name, BoundUse u
     const std::string member(StringInterner::get().resolve(name));
     switch (use) {
         case BoundUse::Method:
-            m_diag.error(span, "no bound of '" + type + "' provides the method '" + member + "': give '" + type +
+            m_diag.error(span, "T0043", "no bound of '" + type + "' provides the method '" + member + "': give '" + type +
                                "' a bound that has it (an interface, or a ruleset that requires it), such as '" + type + ": Shape'");
             break;
         case BoundUse::Field:
-            m_diag.error(span, "no bound of '" + type + "' provides the field '" + member + "': require it in a ruleset ('field " + type +
+            m_diag.error(span, "T0043", "no bound of '" + type + "' provides the field '" + member + "': require it in a ruleset ('field " + type +
                                "::" + member + ": ...;') and bound '" + type + "' by it");
             break;
         case BoundUse::Static:
-            m_diag.error(span, "no bound of '" + type + "' provides the function '" + type + "::" + member +
+            m_diag.error(span, "T0043", "no bound of '" + type + "' provides the function '" + type + "::" + member +
                                "': give '" + type + "' a bound that has it (an interface, or a ruleset that requires it)");
             break;
     }

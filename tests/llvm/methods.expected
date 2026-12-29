@@ -3,6 +3,13 @@ source_filename = "methods"
 
 %"methods.Acc" = type { i32 }
 
+@.str.0 = private unnamed_addr constant [46 x i8] c"tests/llvm/methods.fo:18:5: integer overflow\0A\00"
+@.str.1 = private unnamed_addr constant [47 x i8] c"tests/llvm/methods.fo:26:12: integer overflow\0A\00"
+
+declare void @abort()
+declare { i32, i1 } @llvm.sadd.with.overflow.i32(i32, i32)
+declare i64 @write(i32, ptr, i64)
+
 define void @"methods.Acc::add"(ptr %p0, i32 %p1) {
 entry:
   %l0 = alloca ptr
@@ -12,10 +19,18 @@ bb0:
   %t0 = load ptr, ptr %l0
   %t1 = getelementptr %"methods.Acc", ptr %t0, i32 0, i32 0
   %t2 = load i32, ptr %t1
-  %t3 = add i32 %t2, %p1
-  %t4 = load ptr, ptr %l0
-  %t5 = getelementptr %"methods.Acc", ptr %t4, i32 0, i32 0
-  store i32 %t3, ptr %t5
+  %t4 = call { i32, i1 } @llvm.sadd.with.overflow.i32(i32 %t2, i32 %p1)
+  %t3 = extractvalue { i32, i1 } %t4, 0
+  %t5 = extractvalue { i32, i1 } %t4, 1
+  %t6 = xor i1 %t5, true
+  br i1 %t6, label %in.0, label %out.0
+out.0:
+  call void @fool.index_failed(ptr @.str.0, i64 45)
+  unreachable
+in.0:
+  %t7 = load ptr, ptr %l0
+  %t8 = getelementptr %"methods.Acc", ptr %t7, i32 0, i32 0
+  store i32 %t3, ptr %t8
   ret void
 }
 
@@ -37,7 +52,15 @@ entry:
 bb0:
   %t0 = call i32 @"methods.Acc::get"(ptr %p0)
   %t1 = call i32 @"methods.Acc::get"(ptr %p0)
-  %t2 = add i32 %t0, %t1
+  %t3 = call { i32, i1 } @llvm.sadd.with.overflow.i32(i32 %t0, i32 %t1)
+  %t2 = extractvalue { i32, i1 } %t3, 0
+  %t4 = extractvalue { i32, i1 } %t3, 1
+  %t5 = xor i1 %t4, true
+  br i1 %t5, label %in.1, label %out.1
+out.1:
+  call void @fool.index_failed(ptr @.str.1, i64 46)
+  unreachable
+in.1:
   ret i32 %t2
 }
 
@@ -51,5 +74,13 @@ bb0:
   call void @"methods.Acc::add"(ptr %l0, i32 4)
   %t2 = call i32 @"methods.Acc::doubled"(ptr %l0)
   ret i32 %t2
+}
+
+$fool.index_failed = comdat any
+define linkonce_odr void @fool.index_failed(ptr %text, i64 %length) cold noreturn nounwind comdat {
+entry:
+  %w = call i64 @write(i32 2, ptr %text, i64 %length)
+  call void @abort()
+  unreachable
 }
 

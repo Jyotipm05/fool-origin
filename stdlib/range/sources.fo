@@ -1,0 +1,75 @@
+/*
+   The sources of views: counting ranges, repeated and generated values, and `view(x)` for a sequence of your own. Each gives a
+   `View` (`@std:core`), with every adapter and consumer as a method:
+
+       range(1, limit).transform(square).filter(isOdd).sum()        // the consumers push: this is the loop written by hand
+       for (i in (0..100).stepBy(10)) { ... }                 // `a..b` is `range(a, b)`, `a..=b` is `rangeInclusive(a, b)`
+       for (x in view(myTokens)) { ... }                      // anything with `next() -> T?`
+*/
+#import @std:core;
+
+pub fn range<T: IsInteger>(from: T, to: T) -> View<Range<T>, T>;               /* from, from + 1, ..., to - 1 (`from..to`) */
+pub fn rangeInclusive<T: IsInteger>(from: T, to: T) -> View<RangeInclusive<T>, T>;   /* ... and `to` too (`from..=to`) */
+pub fn rangeStep<T: IsInteger>(from: T, to: T, step: T) -> View<RangeStep<T>, T>;   /* every `step` (negative counts down), stopping before `to` */
+pub fn repeat<T>(value: T) -> View<Repeat<T>, T>;                              /* `value` without end: end it with `take` or `takeWhile` */
+pub fn repeatN<T>(value: T, n: usize) -> View<RepeatN<T>, T>;                  /* `value`, `n` times */
+pub fn generate<T>(f: fn() -> T?) -> View<Generate<T>, T>;                     /* `f()` each time, until it gives null */
+pub fn view<S>(seq: S) -> View<Pulled<S, @type_of(valueOf(@declval<S>().next()))>, @type_of(valueOf(@declval<S>().next()))>;   /* a view of a sequence of your own */
+
+/* the value type of an optional, for `view`'s result type (never called) */
+pub fn valueOf<T>(x: T?) -> T;
+
+/* The stages. */
+pub class Range<T> {
+    low: T;
+    high: T;
+    backwards: bool;
+    pub fn next(this &self) -> T?;
+    pub fn forEachWhile(this &self, f: fn(T) -> bool) -> bool;
+    pub fn reversed(this &const self) -> Range<T>;   /* `(0..n).rev()`: n - 1 down to 0 */
+    pub fn exactLen(this &const self) -> usize;
+}
+
+pub class RangeInclusive<T> {
+    at: T;
+    last: T;
+    done: bool;
+    pub fn next(this &self) -> T?;
+    pub fn forEachWhile(this &self, f: fn(T) -> bool) -> bool;
+}
+
+pub class RangeStep<T> {
+    at: T;
+    end: T;
+    step: T;
+    pub fn next(this &self) -> T?;
+    pub fn forEachWhile(this &self, f: fn(T) -> bool) -> bool;
+}
+
+pub class Repeat<T> {
+    value: T;
+    pub fn next(this &self) -> T?;
+    pub fn forEachWhile(this &self, f: fn(T) -> bool) -> bool;
+}
+
+pub class RepeatN<T> {
+    value: T;
+    left: usize;
+    pub fn next(this &self) -> T?;
+    pub fn exactLen(this &const self) -> usize;
+    pub fn forEachWhile(this &self, f: fn(T) -> bool) -> bool;
+}
+
+pub class Generate<T> {
+    f: fn() -> T?;
+    done: bool;
+    pub fn next(this &self) -> T?;
+    pub fn forEachWhile(this &self, g: fn(T) -> bool) -> bool;
+}
+
+/* A sequence of your own inside a view: pushing pulls from it. */
+pub class Pulled<Q, T> {
+    pub seq: Q;
+    pub fn next(this &self) -> T? requires Seq<Q, T>;
+    pub fn forEachWhile(this &self, f: fn(T) -> bool) -> bool requires Seq<Q, T>;
+}

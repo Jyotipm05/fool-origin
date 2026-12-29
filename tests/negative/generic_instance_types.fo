@@ -1,0 +1,14 @@
+#import @std:core;
+/* The checker knows the results of methods of generic classes through the receiver's type arguments (`Vec<String>`). */
+fn main() {
+    var names = Vec<String>::create();
+    const count: bool = names.len();   // expect-error: cannot convert 'usize' to 'bool'
+    const walk: bool = names.walkConst();   // expect-error: cannot convert 'View<Walk<*const String>, *const String>' to 'bool'
+    for (p in names.walkConst()) {
+        const n = p.len();   // expect-error: a pointer reaches its members through '(*pointer).len', not '.len'
+        const m = (*p).len();
+    }
+    var numbers = Vec<i32>::create();
+    const first: bool = numbers.get(0);   // expect-error: cannot convert 'i32' to 'bool'
+    const fine: i64 = numbers.get(0);
+}

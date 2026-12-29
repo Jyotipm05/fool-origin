@@ -10,6 +10,7 @@
 module;
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -107,9 +108,9 @@ void dump_expression_types(const fool::TypeCheckerPass2& checker) {
 
 /// HIR for the checked module; the errors the drop pass found in the program (use after move, ...) become diagnostics.
 fool::hir::Module lower_checked(const fool::TypeCheckerPass2& checker, const fool::SymbolTablePass0& pass0, fool::DiagnosticEngine& diag,
-                                std::span<const fool::hir::ModuleContext> imported = {}) {
-    fool::hir::Module module = fool::hir::lower_module(checker, pass0, imported);
-    for (const fool::hir::Diagnostic& error : module.m_errors) diag.error(error.m_span, error.m_message);
+                                std::span<const fool::hir::ModuleContext> imported = {}, bool contracts = true) {
+    fool::hir::Module module = fool::hir::lower_module(checker, pass0, imported, contracts);
+    for (const fool::hir::Diagnostic& error : module.m_errors) diag.error(error.m_span, error.m_code, error.m_message);
     return module;
 }
 
@@ -117,16 +118,17 @@ fool::hir::Module lower_checked(const fool::TypeCheckerPass2& checker, const foo
 std::string build_mir(const fool::TypeCheckerPass2& checker, const fool::SymbolTablePass0& pass0, fool::DiagnosticEngine& diag,
                       std::span<const fool::hir::ModuleContext> imported = {}) {
     const fool::mir::Module module = fool::mir::lower(lower_checked(checker, pass0, diag, imported));
-    for (const std::string& problem : fool::mir::verify(module)) diag.error(fool::SourceSpan{}, "internal error: invalid MIR: " + problem);
+    for (const std::string& problem : fool::mir::verify(module)) diag.error(fool::SourceSpan{}, "L0004", "internal error: invalid MIR: " + problem);
     return fool::mir::dump(module);
 }
 
 /// HIR -> MIR -> LLVM IR for the checked module. A verifier failure is a compiler bug and is reported as an error.
 fool::llvm::EmitResult emit_llvm(const fool::TypeCheckerPass2& checker, const fool::SymbolTablePass0& pass0, fool::DiagnosticEngine& diag,
                                  const std::string& module_name, std::span<const fool::hir::ModuleContext> imported = {},
-                                 int init_priority = 1000, bool release = false, std::string_view target_os = {}, bool debug_info = false) {
-    const fool::mir::Module module = fool::mir::lower(lower_checked(checker, pass0, diag, imported));
-    for (const std::string& problem : fool::mir::verify(module)) diag.error(fool::SourceSpan{}, "internal error: invalid MIR: " + problem);
+                                 int init_priority = 1000, bool release = false, std::string_view target_os = {}, bool debug_info = false,
+                                 const std::filesystem::path& std_root = {}) {
+    const fool::mir::Module module = fool::mir::lower(lower_checked(checker, pass0, diag, imported, !release));
+    for (const std::string& problem : fool::mir::verify(module)) diag.error(fool::SourceSpan{}, "L0005", "internal error: invalid MIR: " + problem);
     fool::llvm::EmitOptions emit_options;
     emit_options.m_module_name = module_name;
     emit_options.m_init_priority = init_priority;
@@ -136,6 +138,12 @@ fool::llvm::EmitResult emit_llvm(const fool::TypeCheckerPass2& checker, const fo
     if (debug_info) {
         std::error_code ignored;
         emit_options.m_compile_dir = std::filesystem::current_path(ignored).string();
+        if (!std_root.empty()) {
+            std::string root = std::filesystem::absolute(std_root, ignored).lexically_normal().generic_string();
+            std::ranges::transform(root, root.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (!root.ends_with('/')) root += '/';
+            emit_options.m_std_root = std::move(root);
+        }
     }
     return fool::llvm::emit(module, emit_options);
 }
@@ -152,6 +160,93 @@ bool has_imports(const std::vector<fool::DeclNode*>& decls) {
     }
     return false;
 }
+
+/// The program's functions that `main` can reach and the backend did not emit, and the callees nobody defines: what stops a build.
+/// Functions that nothing reaches are fine to leave out.
+std::vector<std::string> unreachable_problems(const std::vector<ModuleIR>& modules, const std::string& main_symbol) {
+    std::map<std::string, const std::vector<std::string>*> calls;
+    std::map<std::string, const fool::llvm::SkippedFunction*> skipped;
+    for (const ModuleIR& module : modules) {
+        for (const fool::llvm::EmittedFunction& fn : module.m_result.m_functions) calls[fn.m_symbol] = &fn.m_calls;
+        for (const fool::llvm::SkippedFunction& fn : module.m_result.m_skipped) skipped[fn.m_symbol] = &fn;
+    }
+    std::set<std::string> seen{main_symbol};
+    std::vector<std::string> pending{main_symbol};
+    std::vector<std::string> not_emitted;
+    std::vector<std::string> undefined;
+    // Each module's run-time global initializers run before `main`: they and what they call must be emitted too.
+    for (const ModuleIR& module : modules) {
+        const std::string& init = module.m_result.m_init_symbol;
+        if (init.empty() || !seen.insert(init).second) continue;
+        if (const auto it = skipped.find(init); it != skipped.end()) not_emitted.push_back("\n  " + init + ": " + it->second->m_reason);
+        else pending.push_back(init);
+    }
+    while (!pending.empty()) {
+        const std::string symbol = pending.back();
+        pending.pop_back();
+        const auto defined = calls.find(symbol);
+        if (defined == calls.end()) continue;
+        for (const std::string& callee : *defined->second) {
+            if (!seen.insert(callee).second) continue;
+            if (calls.contains(callee)) {
+                pending.push_back(callee);
+            } else if (const auto it = skipped.find(callee); it != skipped.end()) {
+                not_emitted.push_back("\n  " + callee + ": " + it->second->m_reason);
+            } else {
+                undefined.push_back("'" + callee + "' is called but no module of the program defines it");
+            }
+        }
+    }
+    std::ranges::sort(not_emitted);
+    std::ranges::sort(undefined);
+    std::vector<std::string> problems;
+    if (!not_emitted.empty()) {
+        std::string list;
+        for (const std::string& entry : not_emitted) list += entry;
+        problems.push_back(std::to_string(not_emitted.size()) + " function(s) that 'main' reaches cannot be compiled to LLVM yet:" + list);
+    }
+    for (std::string& problem : undefined) problems.push_back(std::move(problem));
+    return problems;
+}
+
+} // namespace
+
+/// What would stop `--build` once the modules' IR exists: problems of the backend, a missing or second `main`, and functions
+/// that `main` reaches but that could not be compiled (with their reason). A plain check runs this too (need_main = false: a
+/// file without `main` is a library), so a check that passes means the build gets as far as clang.
+bool program_problems(const std::vector<ModuleIR>& modules, fool::DiagnosticEngine& diag, std::string& main_symbol, bool need_main) {
+    size_t mains = 0;
+    for (const ModuleIR& module : modules) {
+        for (const std::string& problem : module.m_result.m_problems) diag.error(fool::SourceSpan{}, "L0002", "cannot build: " + problem);
+        if (module.m_result.m_has_main) {
+            ++mains;
+            if (main_symbol.empty()) main_symbol = module.m_result.m_main_symbol;
+        }
+    }
+    if (diag.has_errors()) return false;
+    if (mains == 0) {
+        // A `main` that the compiler cannot lower or emit yet is reported with its reason, not as missing.
+        for (const ModuleIR& module : modules) {
+            for (const fool::llvm::SkippedFunction& fn : module.m_result.m_skipped) {
+                if (fn.m_symbol != "main" && !fn.m_symbol.ends_with(".main") && !fn.m_symbol.ends_with("::main")) continue;
+                diag.error(fool::SourceSpan{}, fn.m_code.empty() ? std::string_view("L0002") : fn.m_code, "cannot build: 'fn main()' cannot be compiled to LLVM yet: " + fn.m_reason);
+                return false;
+            }
+        }
+        if (!need_main) return true;
+        diag.error(fool::SourceSpan{}, "L0002", "cannot build: the program has no 'fn main()' (it takes no parameters and returns nothing or i32)");
+        return false;
+    }
+    if (mains > 1) {
+        diag.error(fool::SourceSpan{}, "L0002", "cannot build: " + std::to_string(mains) + " modules of the program define 'fn main()'");
+        return false;
+    }
+    const std::vector<std::string> problems = unreachable_problems(modules, main_symbol);
+    for (const std::string& problem : problems) diag.error(fool::SourceSpan{}, "L0002", "cannot build: " + problem);
+    return problems.empty();
+}
+
+namespace {
 
 /// `foolc file.fl` for a file that imports: the file's module is loaded with everything it imports, as `--build` does (without
 /// its build steps), the imported modules are checked first, then the file's module with the options asked for.
@@ -209,18 +304,31 @@ void check_file_with_imports(const fs::path& path, fool::DiagnosticEngine& diag,
     }
 
     // The imported modules are only checked: what was asked for (dumps, IR) is printed for the file's own module.
+    // A plain check also compiles each module to LLVM IR (without debug info, nothing written) and asks what `--build` asks
+    // (program_problems), so that a check that passes is a build that gets as far as clang.
+    const bool plain = !options.m_dump_hir && !options.m_dump_mir && !options.m_emit_llvm && options.m_ir_sink == nullptr;
+    std::vector<ModuleIR> program;
+    Options entry_options = options;
     Options quiet = options;
     quiet.m_dump_calls = quiet.m_dump_types = quiet.m_dump_reflection = false;
     quiet.m_dump_hir = quiet.m_dump_mir = quiet.m_emit_llvm = false;
-    quiet.m_ir_sink = nullptr;
+    quiet.m_ir_sink = plain ? &program : nullptr;
+    if (plain) {
+        entry_options.m_ir_sink = &program;
+        entry_options.m_debug_info = quiet.m_debug_info = 0;
+    }
     std::vector<std::unique_ptr<CheckedModule>> owned;
     std::unordered_map<fool::SymbolID, const CheckedModule*> built;
     for (fool::SymbolID id : graph.get_compilation_order()) {
         if (!needed.contains(id)) continue;
         const bool is_entry = id == entry_module->m_name;
-        owned.push_back(check_module_group(graph, *graph.get_module(id), {}, options.m_target, diag, is_entry ? options : quiet, built));
+        owned.push_back(check_module_group(graph, *graph.get_module(id), {}, options.m_target, diag, is_entry ? entry_options : quiet, built));
         built[id] = owned.back().get();
         if (diag.has_errors()) return;
+    }
+    if (plain) {
+        std::string main_symbol;
+        (void)program_problems(program, diag, main_symbol, false);
     }
 }
 
@@ -276,6 +384,7 @@ std::unique_ptr<CheckedModule> check_module_group(const fool::ModuleGraphPass1& 
         table->collect_declarations(file.m_ast, node.m_name);
     }
     table->resolve_inherited_receivers();
+    for (fool::FunctionDeclNode* fn : table->inherit_contracts()) fool::Parser::apply_contracts(fn, table->synthesized(), diag);
     for (fool::ImportDeclNode* imp : table->import_declarations()) {
         const fool::ResolvedImport* resolved = graph.resolved_import(imp);
         if (resolved == nullptr) continue;   // did not resolve: the graph already reported it
@@ -336,12 +445,12 @@ std::unique_ptr<CheckedModule> check_module_group(const fool::ModuleGraphPass1& 
         std::string name(fool::StringInterner::get().resolve(node.m_name));
         // Modules arrive in build order, so a module's global initializers run after those of the modules it imports.
         fool::llvm::EmitResult result = emit_llvm(checker, *table, diag, name, imported, 1000 + static_cast<int>(options.m_ir_sink->size()), options.m_release, options.m_target.m_os,
-                                                        options.wants_debug_info(true));
+                                                        options.wants_debug_info(true), options.m_std_root);
         if (!diag.has_errors()) options.m_ir_sink->push_back({std::move(name), std::move(result)});
     }
     if (options.m_emit_llvm && !diag.has_errors()) {
         const fool::llvm::EmitResult result = emit_llvm(checker, *table, diag, std::string(fool::StringInterner::get().resolve(node.m_name)), imported, 1000, options.m_release, options.m_target.m_os,
-                                                        options.wants_debug_info(false));
+                                                        options.wants_debug_info(false), options.m_std_root);
         if (!diag.has_errors()) {
             std::cout << "module " << fool::StringInterner::get().resolve(node.m_name) << " llvm:\n" << result.m_ir;
         }
@@ -397,9 +506,13 @@ void check_single_file(const fs::path& path, const std::string& source, const fo
     pass0.define_parameters(module->m_parameters);
     pass0.collect_declarations(module);
     pass0.resolve_inherited_receivers();
+    for (fool::FunctionDeclNode* fn : pass0.inherit_contracts()) fool::Parser::apply_contracts(fn, pass0.synthesized(), diag);
     pass0.evaluate_deferred_constants();
 
     fool::TypeCheckerPass2 checker(pass0, diag);
+    // A `.fo` alone is a whole program (or a module with nothing to import): a name that resolves nowhere is an error, as in a
+    // module with imports. A `.fl` or `.fex` alone is a part of a module whose imports are in its `.fo`, so its names are not known.
+    checker.set_strict_names(path.extension() == ".fo" && target.file_applies(path));
     checker.set_warn_shadow(options.m_warn_shadow);
     checker.set_checks(options.m_checks);
     if (checker.check_module() && options.m_check_borrow) fool::BorrowCheckerPass(pass0, diag).check_module();
@@ -407,12 +520,19 @@ void check_single_file(const fs::path& path, const std::string& source, const fo
     if (options.m_dump_types && !diag.has_errors()) dump_expression_types(checker);
     if (options.m_dump_reflection && !diag.has_errors()) std::cout << checker.reflection_report();
     if (options.m_dump_hir && !diag.has_errors()) std::cout << fool::hir::dump(lower_checked(checker, pass0, diag));
-    // A plain check also runs the drop pass (use after move, move out of a field, ...): those errors are found on the way to HIR.
-    if (!diag.has_errors() && !options.m_dump_hir && !options.m_dump_mir && !options.m_emit_llvm) (void)lower_checked(checker, pass0, diag);
+    // A plain check also compiles the module to LLVM IR (the drop pass, use after move, ..., runs on the way) and asks what
+    // `--build` asks (program_problems), so that a check that passes is a build that gets as far as clang.
+    if (!diag.has_errors() && !options.m_dump_hir && !options.m_dump_mir && !options.m_emit_llvm) {
+        std::vector<ModuleIR> program(1);
+        program[0].m_name = std::string(fool::StringInterner::get().resolve(module->m_module_name));
+        program[0].m_result = emit_llvm(checker, pass0, diag, program[0].m_name, {}, 1000, options.m_release, options.m_target.m_os);
+        std::string main_symbol;
+        if (!diag.has_errors()) (void)program_problems(program, diag, main_symbol, false);
+    }
     if (options.m_dump_mir && !diag.has_errors()) std::cout << build_mir(checker, pass0, diag);
     if (options.m_emit_llvm && !diag.has_errors()) {
         const fool::llvm::EmitResult result = emit_llvm(checker, pass0, diag, std::string(fool::StringInterner::get().resolve(module->m_module_name)), {}, 1000, options.m_release, options.m_target.m_os,
-                                                        options.wants_debug_info(false));
+                                                        options.wants_debug_info(false), options.m_std_root);
         if (!diag.has_errors()) std::cout << result.m_ir;
     }
 }
@@ -439,7 +559,7 @@ void check_prefix_uniqueness(const fool::ModuleGraphPass1& graph, const std::uno
             const std::string spelled(fool::StringInterner::get().resolve(name));
             const std::string under = prefix_text.empty() ? "of its package" : "under the prefix '" + prefix_text + "'";
             diag.set_current_file(std::string(decl->m_file));
-            diag.error(decl->m_span, "'" + spelled + "' is exported by two modules " + under + ": '" + first->second.m_module + "' and '" + owner +
+            diag.error(decl->m_span, "L0006", "'" + spelled + "' is exported by two modules " + under + ": '" + first->second.m_module + "' and '" + owner +
                                      "'; an importer would not know which one it names, so rename one or give a module its own '#prefix'");
             diag.set_current_file(std::string(first->second.m_decl->m_file));
             diag.note(first->second.m_decl->m_span, "'" + spelled + "' of '" + first->second.m_module + "' is declared here");

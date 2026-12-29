@@ -276,7 +276,9 @@ enum class CastKind : uint8_t {
     Static,      ///< `@static_cast<T>(expr)`: value-preserving numeric / pointer-qualification conversion
     Dynamic,     ///< `@dynamic_cast<*T>(expr)`: checked downcast of an interface view, null on mismatch
     Reinterpret, ///< `@reinterpret_cast<T>(expr)`: pointer <-> pointer / pointer-sized integer, never drops const
-    Bit          ///< `@bit_cast<T>(expr)`: reinterpret the object representation of a same-sized value
+    Bit,         ///< `@bit_cast<T>(expr)`: reinterpret the object representation of a same-sized value
+    Try,         ///< `expr as? T`: a number to another number type, `T?`; null when the value does not convert exactly
+    Must         ///< `expr as! T`: a number to another number type, `T`; the program stops when the value does not convert exactly
 };
 
 class CastExpr : public ExprNode {
@@ -296,6 +298,7 @@ public:
     // 1. Member variables
     ExprNode* m_object{nullptr};
     SymbolID m_member{INVALID_SYMBOL_ID};
+    std::vector<GenericArg> m_generic_args;   ///< `r.collect<Vec<i32>>()`: the method's own type arguments, written at the call
 
     // 2. Constructors
     MemberExpr(ExprNode* object, SymbolID member) : m_object(object), m_member(member) {}
@@ -344,6 +347,7 @@ public:
     // 1. Member variables
     ExprNode* m_callee{nullptr};
     std::vector<CallArg> m_args;
+    bool m_range_literal{false};   ///< `a..b` / `a..=b` written as a value: the parser made it `range(a, b)` / `rangeInclusive(a, b)`
 
     // 2. Constructors
     CallExpr() = default;
@@ -352,6 +356,8 @@ public:
 /**
  * @class IntrinsicCallExpr
  * @brief Intrinsic invocation: reflection such as &field_count(T), or a query of a type such as @size_of<T>().
+ * Some syntax is held as an intrinsic whose name cannot be written: `(a, b)` is `tuple`, `{ a, b }` is `{}`,
+ * `c ? a : b` is `?:` (its arguments: the condition and the two sides) and `opt!` is `!` (one argument).
  */
 class IntrinsicCallExpr : public ExprNode {
 public:
@@ -359,6 +365,7 @@ public:
     SymbolID m_name{INVALID_SYMBOL_ID};
     TypeNode* m_type{nullptr};   ///< `@size_of<T>()` and `@align_of<T>()`: the type asked about
     std::vector<ExprNode*> m_args;
+    bool m_grouped{false};       ///< written inside parentheses: `(a ? b : c)` may be a side of another `?:`
 
     // 2. Constructors
     IntrinsicCallExpr() = default;
@@ -490,6 +497,13 @@ public:
     ExprNode* m_step{nullptr};        ///< runs after every iteration, also after `continue`
     BlockStmt* m_body{nullptr};
     ForEachForm m_each{ForEachForm::None};   ///< a `for (x in v)` loop written as a walk: `m_init` is `var it = v.iter();`
+    // The same loop over a sequence (a view, or a value with `next() -> T?` and no `iter()`), which the checker puts in place of the
+    // walk when it finds one: `m_init` becomes `var it = v;`, no condition, and the body starts `var n = it.next();`,
+    // `if (n == null) { break; }`, then the element's declaration with `n` as its value.
+    StmtNode* m_seq_init{nullptr};
+    StmtNode* m_seq_next{nullptr};
+    StmtNode* m_seq_stop{nullptr};
+    ExprNode* m_seq_element{nullptr};
 
     // 2. Constructors
     ForStmt() = default;
@@ -808,6 +822,17 @@ struct ReceiverDecl {
         : m_kind(kind), m_self_name(self_name) {}
 };
 
+/// `@pre(cond)` / `@post(cond)` after a function's signature: a condition its callers promise (`@pre`) or the function promises
+/// (`@post`, where `result` is the value returned). A debug build checks them in the function's body and stops the program with
+/// the condition's text when one fails; a release build skips them.
+struct ContractClause {
+    // 1. Member variables
+    bool m_post{false};
+    ExprNode* m_condition{nullptr};
+    std::string_view m_text;   ///< the condition as written
+    SourceSpan m_span;
+};
+
 class FunctionDeclNode : public DeclNode {
 public:
     // 1. Member variables
@@ -832,6 +857,8 @@ public:
     TypeNode* m_return_type{nullptr};           ///< nullptr means void
     ConstraintNode* m_where{nullptr};           ///< `requires Comparable<T>`: callable only when it holds (a method of a generic type exists only then)
     std::vector<StmtNode*> m_body;
+    std::vector<ContractClause> m_contracts;    ///< `@pre(...)` / `@post(...)`; a definition takes those of its declaration
+    bool m_contracts_applied{false};            ///< the body already checks them (SymbolTablePass0::apply_contracts)
 
     // 2. Constructors
     FunctionDeclNode() = default;
@@ -857,10 +884,45 @@ public:
     std::vector<CaptureName> m_captures;
     bool m_has_capture_list{false};   ///< `capture=[...]` was written (possibly empty)
     bool m_is_trailing{false};        ///< the block after a call's `)`, passed as its last argument
+    bool m_is_returned{false};        ///< the value of a `return`: untyped parameters take the function's result type
+    const TypeNode* m_declared_type{nullptr}; ///< `const f: fn(i32) -> i32 = (x) => ...`: the declared type untyped parameters take
 
     // 2. Constructors
     LambdaExpr() = default;
 };
+
+/// The type of a lambda parameter written without one (`(x) => x + 1`, `(*x) => ...`), or the result of `(x) => expr` without
+/// `-> R`: a path `<infer N>` / `<infer result>` that names nothing. The checker and the lowering give it the type the place the
+/// lambda is written expects (a parameter of function type, a declared variable, a function's result).
+[[nodiscard]] inline bool is_inferred_type(const TypeNode* type) {
+    return type != nullptr && type->m_kind == TypeNodeKind::Path && type->m_path.size() == 1 && type->m_generic_args.empty() &&
+           StringInterner::get().resolve(type->m_path.front()).starts_with("<infer ");
+}
+
+/// Whether a parameter or the result of a lambda's function has an inferred type.
+[[nodiscard]] inline bool has_inferred_types(const FunctionDeclNode* fn) {
+    if (fn == nullptr) return false;
+    if (is_inferred_type(fn->m_return_type)) return true;
+    for (const ParameterDecl& param : fn->m_params) {
+        if (is_inferred_type(param.m_type)) return true;
+    }
+    return false;
+}
+
+/// The `return value;` whose type is a lambda's result when nothing around the lambda gives one: the body is that statement alone,
+/// after the reads of its `(*x)` parameters (`(x) => expr` is `{ return expr; }`). Null for any other body.
+[[nodiscard]] inline const ReturnStmt* lambda_result_statement(const FunctionDeclNode* fn) {
+    if (fn == nullptr || fn->m_body.empty()) return nullptr;
+    for (size_t i = 0; i + 1 < fn->m_body.size(); ++i) {
+        const auto* decl = fast_cast<const DeclStmt*>(fn->m_body[i]);
+        const auto* var = decl != nullptr ? fast_cast<const VarDeclNode*>(decl->m_decl) : nullptr;
+        const auto* read = var != nullptr ? fast_cast<const UnaryExpr*>(var->m_initializer) : nullptr;
+        const auto* reference = read != nullptr && read->m_op == TokenKind::Star ? fast_cast<const IdentifierExpr*>(read->m_operand) : nullptr;
+        if (reference == nullptr || !StringInterner::get().resolve(reference->m_identifier).starts_with('*')) return nullptr;
+    }
+    const auto* ret = fast_cast<const ReturnStmt*>(fn->m_body.back());
+    return ret != nullptr && ret->m_value != nullptr ? ret : nullptr;
+}
 
 class InterfaceDeclNode : public DeclNode {
 public:
@@ -1063,7 +1125,7 @@ public:
     std::vector<PathExpr*> m_expr_paths;         ///< every qualified expression path of the file, for resolve_type_paths
     std::vector<MacroDef> m_macros;              ///< the `macro` items of the file (they are not declarations: expansion removes them)
     std::vector<MacroCallSite> m_macro_calls;    ///< the calls the parser skipped; present only before the expansion
-    std::vector<std::pair<SourceSpan, std::string>> m_macro_problems;   ///< errors in the definitions (the first parse is silent: the expansion reports them)
+    std::vector<std::tuple<SourceSpan, std::string, std::string_view>> m_macro_problems;   ///< errors in the definitions (the first parse is silent: the expansion reports them)
 
     // 2. Constructors
     ModuleAST() = default;

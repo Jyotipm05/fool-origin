@@ -152,9 +152,9 @@ TypeId Lowerer::lower_type(const TypeNode* node) {
                     return result && t.m_kind == TypeKind::Void;
                 };
                 for (const TypeId param : type.m_params) {
-                    if (!c_passable(param, false)) fail("a C function pointer takes integers, floats and pointers ('" + m_module.m_types.text(param) + "' is not one; for a flag use 'i32' or 'u8')", node->m_span);
+                    if (!c_passable(param, false)) fail("L0067", "a C function pointer takes integers, floats and pointers ('" + m_module.m_types.text(param) + "' is not one; for a flag use 'i32' or 'u8')", node->m_span);
                 }
-                if (!c_passable(type.m_inner, true)) fail("a C function pointer returns an integer, a float, a pointer or nothing ('" + m_module.m_types.text(type.m_inner) + "' is not one)", node->m_span);
+                if (!c_passable(type.m_inner, true)) fail("L0067", "a C function pointer returns an integer, a float, a pointer or nothing ('" + m_module.m_types.text(type.m_inner) + "' is not one)", node->m_span);
             }
             return intern(std::move(type));
         }
@@ -166,19 +166,19 @@ TypeId Lowerer::lower_type(const TypeNode* node) {
             return intern(std::move(type));
         }
         case TypeNodeKind::Array: {
-            if (node->m_array_length == 0) fail("the length of the array type '" + type_to_string(node) + "' is not a known constant", node->m_span);
+            if (node->m_array_length == 0) fail("L0067", "the length of the array type '" + type_to_string(node) + "' is not a known constant", node->m_span);
             Type type;
             type.m_kind = TypeKind::Array;
             type.m_inner = lower_type(node->m_inner);
             type.m_length = node->m_array_length;
-            if (ty(type.m_inner).m_kind == TypeKind::Void || ty(type.m_inner).m_kind == TypeKind::Never) fail("an array of '" + m_module.m_types.text(type.m_inner) + "' holds nothing", node->m_span);
+            if (ty(type.m_inner).m_kind == TypeKind::Void || ty(type.m_inner).m_kind == TypeKind::Never) fail("L0067", "an array of '" + m_module.m_types.text(type.m_inner) + "' holds nothing", node->m_span);
             return intern(std::move(type));
         }
         case TypeNodeKind::TypeOf: return lower_type_of(node);
         case TypeNodeKind::Intrinsic: return lower_type_function(node);
         case TypeNodeKind::Path: break;
     }
-    if (node->m_path.empty()) fail("empty type path", node->m_span);
+    if (node->m_path.empty()) fail("L0067", "empty type path", node->m_span);
     const SymbolID last = node->m_path.back();
     const std::string text = name_of(last);
     if (node->m_path.size() == 1 && node->m_generic_args.empty()) {
@@ -187,20 +187,20 @@ TypeId Lowerer::lower_type(const TypeNode* node) {
     }
     if (const ClassDeclNode* cls = m_pass0->find_class(last, node->m_decl_module)) {
         if (cls->m_type_params.empty()) {
-            if (!node->m_generic_args.empty()) fail("type '" + text + "' is not generic", node->m_span);
+            if (!node->m_generic_args.empty()) fail("L0067", "type '" + text + "' is not generic", node->m_span);
             register_class(cls, last, {});
             return named(last, cls->m_module);
         }
         return instance_of(cls, lower_type_arguments(cls, cls->m_type_params, node->m_generic_args, text, node->m_span));
     }
     if (const EnumDeclNode* en = m_pass0->find_enum(last, node->m_decl_module)) {
-        if (en->m_type_params.empty() && !node->m_generic_args.empty()) fail("type '" + text + "' is not generic", node->m_span);
+        if (en->m_type_params.empty() && !node->m_generic_args.empty()) fail("L0067", "type '" + text + "' is not generic", node->m_span);
         if (en->m_type_params.empty()) return enum_type(en, node->m_span);
         const std::vector<TypeId> args = lower_type_arguments(en, en->m_type_params, node->m_generic_args, text, node->m_span);
         return enum_type(en, node->m_span, args);
     }
-    if (m_pass0->find_interface(last) != nullptr) fail("interface type '" + text + "' (interface views are not lowerable yet)", node->m_span);
-    fail("cannot resolve type '" + text + "' (generic parameters and types of modules that are not loaded are not lowerable yet)", node->m_span);
+    if (m_pass0->find_interface(last) != nullptr) fail("L0067", "interface type '" + text + "' (interface views are not lowerable yet)", node->m_span);
+    fail("L0067", "cannot resolve type '" + text + "' (generic parameters and types of modules that are not loaded are not lowerable yet)", node->m_span);
 }
 
 TypeId Lowerer::signature_receiver_type(const FunctionDeclNode* decl) {
@@ -209,7 +209,7 @@ TypeId Lowerer::signature_receiver_type(const FunctionDeclNode* decl) {
     if (owner == INVALID_SYMBOL_ID) {
         if (const auto found = m_method_owner.find(decl); found != m_method_owner.end()) owner = found->second->m_name;
     }
-    if (owner == INVALID_SYMBOL_ID) fail("'@type_of' in the signature of a method without an owner type", decl->m_span);
+    if (owner == INVALID_SYMBOL_ID) fail("L0068", "'@type_of' in the signature of a method without an owner type", decl->m_span);
     const auto found = m_method_owner.find(decl);
     return named_in_scope(owner, found != m_method_owner.end() ? found->second : nullptr);
 }
@@ -247,6 +247,7 @@ std::optional<int64_t> Lowerer::fold_constant(const Expr& e) const {
         case ExprKind::BoolLit: return e.m_int;
         case ExprKind::Convert:
         case ExprKind::Cast: {
+            if (e.m_kind == ExprKind::Cast && (e.m_cast == CastKind::Try || e.m_cast == CastKind::Must)) return std::nullopt;   // checked when the program runs
             const auto operand = e.m_operands.empty() ? std::nullopt : fold_constant(*e.m_operands.front());
             return operand ? std::optional(cut(*operand)) : std::nullopt;
         }
@@ -298,7 +299,7 @@ std::optional<int64_t> Lowerer::fold_constant(const Expr& e) const {
 TypeId Lowerer::lower_type_of(const TypeNode* node) {
     static constexpr int max_depth = 64;
     if (m_type_of_depth >= max_depth) {
-        fail("'@type_of' nested more than " + std::to_string(max_depth) + " deep: does the type depend on itself (e.g. 'fn f() -> @type_of(f())')?", node->m_span);
+        fail("L0069", "'@type_of' nested more than " + std::to_string(max_depth) + " deep: does the type depend on itself (e.g. 'fn f() -> @type_of(f())')?", node->m_span);
     }
     struct DepthGuard {
         int& m_depth;
@@ -320,15 +321,12 @@ TypeId Lowerer::lower_type_of(const TypeNode* node) {
             m_lambda_count = lambdas;
             m_scopes = scopes;
         };
-        try {
+        {
+            const OnExit undo{restore};   // also when lowering fails
             const ExprPtr value = lower_expr(node->m_expr, NO_TYPE);
             type = value->m_type;
             place = place_is_const(*value);
-        } catch (...) {
-            restore();
-            throw;
         }
-        restore();
     } else {
         // In a signature (or a field): a scratch function holding the receiver and the parameters.
         Function scratch;
@@ -348,7 +346,8 @@ TypeId Lowerer::lower_type_of(const TypeNode* node) {
             m_signature = signature;
             m_signature_self = signature_self;
         };
-        try {
+        {
+            const OnExit undo{restore};   // also when lowering fails
             push_scope();
             if (signature != nullptr) {
                 if (signature->m_receiver.m_kind != ReceiverKind::None) {
@@ -369,13 +368,9 @@ TypeId Lowerer::lower_type_of(const TypeNode* node) {
             const ExprPtr value = lower_expr(node->m_expr, NO_TYPE);
             type = value->m_type;
             place = place_is_const(*value);
-        } catch (...) {
-            restore();
-            throw;
         }
-        restore();
     }
-    if (type == NO_TYPE) fail("the expression of '@type_of' has no type", node->m_span);
+    if (type == NO_TYPE) fail("L0069", "the expression of '@type_of' has no type", node->m_span);
     const Type& result = ty(type);
     if (!node->m_keep_ref) {
         return result.m_kind == TypeKind::Reference ? result.m_inner : type;   // `@type_of`: the value's type, without the reference
@@ -388,16 +383,16 @@ TypeId Lowerer::lower_type_function(const TypeNode* node) {
     const std::string name = node->m_path.empty() ? std::string() : name_of(node->m_path.front());
     const auto& args = node->m_generic_args;
     if (name == "if_type") {
-        if (args.size() != 3 || args[0].m_value == nullptr) fail("'@if_type' takes a condition and two types", node->m_span);
+        if (args.size() != 3 || args[0].m_value == nullptr) fail("L0070", "'@if_type' takes a condition and two types", node->m_span);
         const ExprPtr condition = lower_expr(args[0].m_value, bool_type());
         const std::optional<int64_t> value = fold_constant(*condition);
         if (!value.has_value()) {
-            fail("the condition of '@if_type' must be a constant known at compile time (literals, constants and their operators; "
+            fail("L0070", "the condition of '@if_type' must be a constant known at compile time (literals, constants and their operators; "
                  "'@size_of' is not folded yet)", node->m_span);
         }
         return lower_type(*value != 0 ? args[1].m_type : args[2].m_type);
     }
-    if (args.empty() || args.front().m_type == nullptr) fail("'@" + name + "' needs a type", node->m_span);
+    if (args.empty() || args.front().m_type == nullptr) fail("L0070", "'@" + name + "' needs a type", node->m_span);
     const TypeId first = lower_type(args.front().m_type);
     const Type& type = ty(first);
     if (name == "remove_ref") return type.m_kind == TypeKind::Reference ? type.m_inner : first;
@@ -407,29 +402,29 @@ TypeId Lowerer::lower_type_function(const TypeNode* node) {
     }
     if (name == "pointee") {
         if (type.m_kind != TypeKind::Pointer && type.m_kind != TypeKind::Reference) {
-            fail("'@pointee<" + m_module.m_types.text(first) + ">': the type is not a pointer or a reference", node->m_span);
+            fail("L0070", "'@pointee<" + m_module.m_types.text(first) + ">': the type is not a pointer or a reference", node->m_span);
         }
         return type.m_inner;
     }
     if (name == "result_of") {
-        if (type.m_kind != TypeKind::Function) fail("'@result_of<" + m_module.m_types.text(first) + ", ...>': the first type is not a function type", node->m_span);
+        if (type.m_kind != TypeKind::Function) fail("L0070", "'@result_of<" + m_module.m_types.text(first) + ", ...>': the first type is not a function type", node->m_span);
         const TypeId result = type.m_inner;
         const std::vector<TypeId> params = type.m_params;
         if (params.size() != args.size() - 1) {
-            fail("'@result_of': the function takes " + std::to_string(params.size()) + " argument(s), " + std::to_string(args.size() - 1) + " given",
+            fail("L0070", "'@result_of': the function takes " + std::to_string(params.size()) + " argument(s), " + std::to_string(args.size() - 1) + " given",
                  node->m_span);
         }
         for (size_t i = 1; i < args.size(); ++i) {
-            if (args[i].m_type == nullptr) fail("'@result_of' takes types", node->m_span);
+            if (args[i].m_type == nullptr) fail("L0070", "'@result_of' takes types", node->m_span);
             const TypeId given = lower_type(args[i].m_type);
             if (given != params[i - 1]) {
-                fail("'@result_of': argument " + std::to_string(i) + " is '" + m_module.m_types.text(given) + "', the function takes '" +
+                fail("L0070", "'@result_of': argument " + std::to_string(i) + " is '" + m_module.m_types.text(given) + "', the function takes '" +
                      m_module.m_types.text(params[i - 1]) + "'", node->m_span);
             }
         }
         return result;
     }
-    fail("unknown type function '@" + name + "'", node->m_span);
+    fail("L0070", "unknown type function '@" + name + "'", node->m_span);
 }
 
 SymbolID Lowerer::instance_name(SymbolID base, const std::vector<TypeId>& args) {
@@ -462,9 +457,9 @@ ExprPtr Lowerer::lower_enum_value(const EnumDeclNode* en, size_t index, const st
     } else {
         std::vector<TypeId> type_args(en->m_type_params.size(), NO_TYPE);
         if (path != nullptr && !path->m_generic_args.empty()) {
-            if (path->m_generic_args.size() != type_args.size()) fail("generic enum '" + name_of(en->m_name) + "' takes " + std::to_string(type_args.size()) + " type argument(s)", span);
+            if (path->m_generic_args.size() != type_args.size()) fail("L0071", "generic enum '" + name_of(en->m_name) + "' takes " + std::to_string(type_args.size()) + " type argument(s)", span);
             for (size_t i = 0; i < type_args.size(); ++i) {
-                if (path->m_generic_args[i].m_type == nullptr) fail("constant generic arguments of '" + name_of(en->m_name) + "' (not lowerable yet)", span);
+                if (path->m_generic_args[i].m_type == nullptr) fail("L0071", "constant generic arguments of '" + name_of(en->m_name) + "' (not lowerable yet)", span);
                 type_args[i] = lower_type(path->m_generic_args[i].m_type);
             }
         } else if (expected != NO_TYPE && ty(expected).m_kind == TypeKind::Named) {
@@ -484,7 +479,7 @@ ExprPtr Lowerer::lower_enum_value(const EnumDeclNode* en, size_t index, const st
         }
         for (size_t p = 0; p < type_args.size(); ++p) {
             if (type_args[p] == NO_TYPE) {
-                fail("cannot tell the type argument '" + name_of(en->m_type_params[p].m_name) + "' of '" + full_base + "': write '" + name_of(en->m_name) +
+                fail("L0071", "cannot tell the type argument '" + name_of(en->m_type_params[p].m_name) + "' of '" + full_base + "': write '" + name_of(en->m_name) +
                      "<type>::" + name_of(en->m_variants[index].m_name) + "' or give the value a type", span);
             }
         }
@@ -494,13 +489,13 @@ ExprPtr Lowerer::lower_enum_value(const EnumDeclNode* en, size_t index, const st
     const EnumVariantInfo variant = info->m_variants[index];   // a copy: lowering the arguments may register more enums
     const std::string full = name_of(ty(type).m_name) + "::" + name_of(variant.m_name);
     if (args.size() != variant.m_payload.size()) {
-        fail("variant '" + full + "' takes " + std::to_string(variant.m_payload.size()) + " payload value(s), not " + std::to_string(args.size()), span);
+        fail("L0071", "variant '" + full + "' takes " + std::to_string(variant.m_payload.size()) + " payload value(s), not " + std::to_string(args.size()), span);
     }
     ExprPtr out = node(ExprKind::EnumLit, type, span);
     out->m_index = index;
     out->m_text = full;
     for (size_t i = 0; i < args.size(); ++i) {
-        if (args[i].m_label != INVALID_SYMBOL_ID) fail("a labelled payload value of '" + full + "' (not lowerable yet)", args[i].m_span);
+        if (args[i].m_label != INVALID_SYMBOL_ID) fail("L0071", "a labelled payload value of '" + full + "' (not lowerable yet)", args[i].m_span);
         ExprPtr value = early[i] != nullptr ? std::move(early[i]) : lower_operand(args[i].m_expr, variant.m_payload[i], steps[i]);
         out->m_operands.push_back(coerce(std::move(value), variant.m_payload[i], args[i].m_span));
     }
@@ -510,19 +505,20 @@ ExprPtr Lowerer::lower_enum_value(const EnumDeclNode* en, size_t index, const st
 
 TypeId Lowerer::enum_type(const EnumDeclNode* en, SourceSpan span, const std::vector<TypeId>& args) {
     if (args.size() != en->m_type_params.size()) {
-        fail("generic enum '" + name_of(en->m_name) + "' needs " + std::to_string(en->m_type_params.size()) + " type argument(s)", span);
+        fail("L0072", "generic enum '" + name_of(en->m_name) + "' needs " + std::to_string(en->m_type_params.size()) + " type argument(s)", span);
     }
     const SymbolID name = args.empty() ? en->m_name : instance_name(en->m_name, args);
     const TypeId type = named(name, en->m_module);
     if (m_module.find_enum(name, en->m_module) != nullptr || m_registering.contains(name)) return type;
     m_registering.insert(name);   // a payload may mention the enum itself
+    const OnExit undo{[&] { m_registering.erase(name); }};
     EnumInfo info;
     info.m_name = name;
     info.m_decl = en;
     info.m_args = args;
-    try {
+    {
         const EnumValues values = evaluate_enum_values(*en, m_pass0->definitions(), m_pass0->target().m_pointer_width, m_pass0->diagnostics());
-        if (!values.m_problems.empty()) fail(values.m_problems.front().m_message, values.m_problems.front().m_span);
+        if (!values.m_problems.empty()) fail("L0072", values.m_problems.front().m_message, values.m_problems.front().m_span);
         Bindings bindings;
         for (const auto& [param, arg] : std::views::zip(en->m_type_params, args)) bindings[param.m_name] = arg;
         const SubstScope scope(*this, std::move(bindings));   // the payload types name the enum's own type parameters
@@ -540,11 +536,7 @@ TypeId Lowerer::enum_type(const EnumDeclNode* en, SourceSpan span, const std::ve
             }
             info.m_variants.push_back(std::move(entry));
         }
-    } catch (...) {
-        m_registering.erase(name);
-        throw;
     }
-    m_registering.erase(name);
     m_module.m_enums.push_back(std::move(info));
     return type;
 }

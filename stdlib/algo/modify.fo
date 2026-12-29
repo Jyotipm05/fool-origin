@@ -1,0 +1,36 @@
+/*
+   Changes to the elements of a `Contiguous` container, in place: order, fill, reverse, rotate, replace, partition, permutations.
+   The container keeps its length; growing and shrinking are members of the container itself (`v.push`, `v.retain`, `v.truncate`).
+   Moving elements around (sort, reverse, rotate, partition, unique) works for every element type, those with destructors too: the
+   elements are exchanged, never copied. Filling and replacing copy the value given, so they take numbers and plain structs.
+
+       sort(&scores);                    reverse(&a);                 rotateLeft(&ring, 2);
+       const cut = partition(&v, (x: &const i32) -> bool { return *x < 0; });   // negatives first; `cut` is their count
+*/
+#import @std:core;
+#import query;
+
+pub fn sort<C, T: Ordered>(c: &C) requires Contiguous<C, T>;                  /* unstable, O(n log n) */
+pub fn stableSort<C, T: Ordered>(c: &C) requires Contiguous<C, T>;            /* equal elements keep their order */
+pub fn sortBy<C, T>(c: &C, less: fn(&const T, &const T) -> bool) requires Contiguous<C, T>;
+pub fn stableSortBy<C, T>(c: &C, less: fn(&const T, &const T) -> bool) requires Contiguous<C, T>;
+pub fn nthElement<C, T: Ordered>(c: &C, n: usize) requires Contiguous<C, T>;    /* element `n` is the one a sort puts there, none before it is larger, none after smaller; O(n) on average */
+pub fn partialSort<C, T: Ordered>(c: &C, n: usize) requires Contiguous<C, T>;   /* the `n` smallest, sorted, at the front; the rest in no order */
+
+pub fn fill<C, T>(c: &C, x: &const T) requires Contiguous<C, T>;              /* every element becomes a copy of `x` */
+pub fn fillWith<C, T>(c: &C, f: fn() -> T) requires Contiguous<C, T>;        /* every element becomes `f()`, in order */
+pub fn iota<C, T: IsInteger>(c: &C, start: T) requires Contiguous<C, T>;     /* start, start + 1, ... */
+pub fn apply<C, T>(c: &C, f: fn(&T)) requires Contiguous<C, T>;              /* `f` on each element, which it may change */
+pub fn replace<C, T>(c: &C, old: &const T, by: &const T) -> usize requires Contiguous<C, T>;          /* gives how many */
+pub fn replaceIf<C, T>(c: &C, p: fn(&const T) -> bool, by: &const T) -> usize requires Contiguous<C, T>;
+
+pub fn reverse<C, T>(c: &C) requires Contiguous<C, T>;
+pub fn rotateLeft<C, T>(c: &C, n: usize) requires Contiguous<C, T>;      /* element `n` comes first (`n` is taken modulo the length) */
+pub fn rotateRight<C, T>(c: &C, n: usize) requires Contiguous<C, T>;     /* the last `n` come first */
+pub fn swapRanges<C, D, T>(a: &C, b: &D) requires Contiguous<C, T> && Contiguous<D, T>;   /* same length, else the program stops */
+
+pub fn partition<C, T>(c: &C, p: fn(&const T) -> bool) -> usize requires Contiguous<C, T>;        /* those `p` accepts first; gives their count */
+pub fn stablePartition<C, T>(c: &C, p: fn(&const T) -> bool) -> usize requires Contiguous<C, T>;  /* ... keeping the order on both sides */
+pub fn unique<C, T>(c: &C) -> usize requires Contiguous<C, T>;   /* the first of each run of equal elements to the front; gives their count */
+pub fn nextPermutation<C, T: Ordered>(c: &C) -> bool requires Contiguous<C, T>;   /* false (and sorted again) after the last one */
+pub fn prevPermutation<C, T: Ordered>(c: &C) -> bool requires Contiguous<C, T>;

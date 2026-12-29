@@ -15,6 +15,7 @@ module;
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 export module fool.driver.check;
 
@@ -72,6 +73,11 @@ void check_single_file(const std::filesystem::path& path, const std::string& sou
 /// `pub` name: an importer would meet an ambiguous `shapes::area`. The standard library is not checked.
 void check_prefix_uniqueness(const fool::ModuleGraphPass1& graph, const std::unordered_map<fool::SymbolID, const CheckedModule*>& modules,
                              fool::DiagnosticEngine& diag);
+
+/// What would stop `--build` once every module's IR exists (backend problems, `main`, functions `main` reaches that could not
+/// be compiled). need_main: a program without `main` is an error (a plain check passes false: the file may be a library).
+[[nodiscard]] bool program_problems(const std::vector<ModuleIR>& modules, fool::DiagnosticEngine& diag, std::string& main_symbol,
+                                    bool need_main);
 
 /// `-v`: the platform files the target left out, so that no file is dropped without a trace.
 void print_skipped_files(const fool::ModuleGraphPass1& graph, const fool::TargetConfig& target);

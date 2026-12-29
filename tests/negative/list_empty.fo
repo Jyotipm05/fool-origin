@@ -1,0 +1,6 @@
+/* `@list(...)` takes its type and its length from its values, so it needs at least one. */
+
+fn main() -> i32 {
+    var a = @list();                       // expect-error: '@list' needs at least one value
+    return 0;
+}

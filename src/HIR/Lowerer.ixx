@@ -37,13 +37,20 @@ import :core;
 
 namespace fool::hir::lower_detail {
 
+/// Runs `m_undo` when the scope ends, also when an exception (a NotLowerable) leaves it: the undo of a temporary change.
+template <class F>
+struct OnExit {
+    F m_undo;
+    ~OnExit() { m_undo(); }
+};
 
 struct NotLowerable {
     std::string m_reason;
     SourceSpan m_span;
+    std::string_view m_code;   ///< its entry in docs/errors.md (`L0067`)
 };
 
-[[noreturn]] void fail(std::string reason, SourceSpan span) { throw NotLowerable{std::move(reason), span}; }
+[[noreturn]] void fail(std::string_view code, std::string reason, SourceSpan span) { throw NotLowerable{std::move(reason), span, code}; }
 
 /// A local that was initialized from an untyped literal (`sum = 0;`) is used as another numeric type
 /// (`return sum;` in a function returning `f32`): the function is lowered again with that local typed accordingly.
@@ -110,7 +117,8 @@ bool is_untyped(const ExprNode* node) {
     }
     if (const auto* braces = fast_cast<const StructLiteralExpr*>(node); braces != nullptr && braces->m_type == nullptr) return true;   // `{ ... }` of the place's type
     if (const auto* unary = fast_cast<const UnaryExpr*>(node)) {
-        return (unary->m_op == TokenKind::Minus || unary->m_op == TokenKind::Tilde) && is_untyped(unary->m_operand);
+        // `&4` (for a `&const T` parameter) adapts as `4` does
+        return (unary->m_op == TokenKind::Minus || unary->m_op == TokenKind::Tilde || unary->m_op == TokenKind::Ampersand) && is_untyped(unary->m_operand);
     }
     if (const auto* binary = fast_cast<const BinaryExpr*>(node)) {
         return is_arithmetic(binary->m_op) && is_untyped(binary->m_lhs) && is_untyped(binary->m_rhs);
@@ -144,6 +152,31 @@ struct PendingLambda {
     Bindings m_subst;                            ///< the type arguments in force where the lambda is written
     const TypeCheckerPass2* m_checker{nullptr};  ///< the context the lambda is written in
     const SymbolTablePass0* m_pass0{nullptr};
+    // The body of `for (x in view)` made a function for `view.forEachWhile(...)` (Lowerer::lower_push_for); m_lambda is null.
+    const ForStmt* m_loop{nullptr};
+    SymbolID m_element_name{INVALID_SYMBOL_ID};  ///< the value pushed in (`__n`), which the loop's `var x = __n;` reads
+    TypeId m_element{NO_TYPE};
+    SymbolID m_flag_name{INVALID_SYMBOL_ID};     ///< the enclosing function's flag that a `return` in the body sets (INVALID: none)
+    SymbolID m_result_name{INVALID_SYMBOL_ID};   ///< the optional the value of such a `return` goes to (INVALID: none)
+};
+
+/// What the place a lambda is written gives its inferred types (`(x) => x + 1`): the type expected there, or, for the parameter of a
+/// generic call whose type is only partly bound so far (`map<U>(f: fn(T) -> U)`), the known parts (NO_TYPE: not known). Set just
+/// before the lambda is lowered, and taken by lower_lambda (Lowerer::m_lambda_target).
+struct LambdaTarget {
+    const LambdaExpr* m_lambda{nullptr};
+    TypeId m_expected{NO_TYPE};
+    std::vector<TypeId> m_params;
+    TypeId m_result{NO_TYPE};
+};
+
+/// The loop body being lowered as the function of a `forEachWhile` (see PendingLambda::m_loop): its `break` returns false, its
+/// `continue` returns true, and its `return` sets the enclosing function's flag (and result) and returns false.
+struct PushLoop {
+    const Function* m_fn{nullptr};   ///< the body's function: lambdas lowered inside it have their own break and return
+    LocalId m_flag{NO_LOCAL};
+    LocalId m_result{NO_LOCAL};
+    int m_depth{0};                  ///< loops entered inside the body: their `break` and `continue` are their own
 };
 
 /// The class behind a value type, with its type arguments bound to the class's own parameter names.
@@ -186,6 +219,22 @@ class Lowerer final : public DropHost {
     std::deque<ResolvedCall> m_late_calls;           ///< method calls bound while lowering an instance (their receiver's class was a type parameter)
     std::vector<PendingLambda> m_pending;            ///< lambdas met in the function being lowered; their bodies are lowered when it is done
     size_t m_lambda_count{0};                        ///< lambdas met so far in the function being lowered (they are numbered)
+    LambdaTarget m_lambda_target;                    ///< the inferred types for the lambda about to be lowered (see LambdaTarget)
+    std::optional<PushLoop> m_push;                  ///< lowering the body of a `for` over a view, as a function (lower_push_for)
+    /// Counts a loop entered inside a pushed loop body, whose `break` and `continue` are then its own.
+    struct LoopDepth {
+        Lowerer& m_lowerer;
+        bool m_counted;
+        explicit LoopDepth(Lowerer& lowerer)
+            : m_lowerer(lowerer), m_counted(lowerer.m_push.has_value() && lowerer.m_push->m_fn == lowerer.m_fn) { if (m_counted) ++m_lowerer.m_push->m_depth; }
+        ~LoopDepth() { if (m_counted && m_lowerer.m_push) --m_lowerer.m_push->m_depth; }
+        LoopDepth(const LoopDepth&) = delete;
+        LoopDepth& operator=(const LoopDepth&) = delete;
+    };
+    /// Whether a `break` / `continue` / `return` here belongs to a pushed loop body (not to a loop or lambda inside it).
+    [[nodiscard]] bool in_push_body(bool loop_exit) const {
+        return m_push.has_value() && m_push->m_fn == m_fn && (!loop_exit || m_push->m_depth == 0);
+    }
     std::unordered_map<const FunctionDeclNode*, const ClassDeclNode*> m_method_owner;   ///< methods declared inside a class body -> that class
     std::unordered_set<SymbolID> m_registering;      ///< enums whose payload types are being lowered right now
     std::unordered_map<TypeId, const FunctionDeclNode*> m_frames;   ///< the async fn of each frame type made so far
@@ -406,15 +455,12 @@ private:
             m_signature = signature;
             m_signature_self = signature_self;
         };
-        try {
+        {
+            const OnExit undo{restore};   // also when lowering fails
             push_scope();
             for (const auto& [name, type] : values) declare(name, type, true, true);
             body();
-        } catch (...) {
-            restore();
-            throw;
         }
-        restore();
     }
 
     /// The written spelling of a condition, for messages.
@@ -455,6 +501,14 @@ private:
     /// `fn run<T, F: Future<T>>(f: F)`: a parameter still unbound is read from the bound of one that is (`F` = a class `: Future<i32>`,
     /// or an async fn's frame, gives `T` = `i32`).
     void infer_from_bounds(const std::vector<GenericParam>& params, Bindings& bound, const std::unordered_set<SymbolID>& generics);
+    /// `fn sort<C, T>(c: &C) requires Contiguous<C, T>`: `T` from what `C`'s own `asSpan()` gives (the ruleset's functions, matched
+    /// against the bound type's).
+    void infer_from_condition(const ConstraintNode* where, Bindings& bound, const std::unordered_set<SymbolID>& generics);
+    /// The result of `subject`'s method `name` (no arguments of its own), as written for that type; an array's built-in
+    /// `len`, `data` and `asSpan` too. NO_TYPE when it has none.
+    [[nodiscard]] TypeId member_result(TypeId subject, SymbolID name);
+    /// An array's built-in `len`, `data`, `asSpan`, `iter`, `constIter` on the lowered array (or a view of one).
+    ExprPtr array_builtin(ExprPtr object, const std::string& method, bool constant, const CallExpr* call);
 
     /// The class a method belongs to: the one written in `fn Owner::name`, else the one whose body declares it.
     [[nodiscard]] const ClassDeclNode* owner_of(const FunctionDeclNode* fn) const;
@@ -567,6 +621,7 @@ private:
                 m_retypes[retype.m_local] = retype.m_type;
             } catch (const NotLowerable& reason) {
                 m_fn->m_reason = reason.m_reason;
+                m_fn->m_reason_code = reason.m_code;
                 m_fn->m_reason_span = reason.m_span;
                 break;
             }
@@ -621,6 +676,15 @@ private:
     /// (when there is an initializer). The step is its own field, not appended to the body, because `continue` must
     /// still run it.
     void lower_for(const ForStmt* for_stmt, std::vector<Stmt>& out);
+    /// `for (x in view)` as `view.forEachWhile(body)` with the body made a function: false (nothing written) when the loop is not
+    /// one it can take, which then pulls with `next()`. `scope` already holds `var __it = view;`.
+    bool lower_push_for(const ForStmt* for_stmt, Stmt& scope);
+    void lower_push_body(const PendingLambda& pending);
+    /// The result type of the function the program wrote, also inside a pushed loop body (whose own function returns bool).
+    [[nodiscard]] TypeId push_result_type();
+    /// `return value;` (or `return;`) inside a pushed loop body: keep the value, set the flag, stop the walk.
+    void push_return(const ExprNode* value, SourceSpan span, std::vector<Stmt>& out);
+    void finish_push_return(ExprPtr value, SourceSpan span, std::vector<Stmt>& out);
     /// `@for (x in args)`: the body once per value of this instance's pack, `x` naming that value and `Ts` its type.
     void lower_pack_for(const PackForStmt* each, std::vector<Stmt>& out);
 
@@ -645,6 +709,8 @@ private:
     /// Lowers one operand of several; what it needs first goes to `steps` (nowhere when such statements are not allowed here).
     [[nodiscard]] ExprPtr lower_operand(const ExprNode* e, TypeId expected, Steps& steps);
     [[nodiscard]] ExprPtr lower_tuple(const IntrinsicCallExpr* tuple, TypeId expected);   ///< `(a, b)`: a StructLit of a tuple type
+    [[nodiscard]] ExprPtr lower_choice(const IntrinsicCallExpr* pick, TypeId expected);   ///< `c ? a : b`: a Select
+    [[nodiscard]] ExprPtr lower_must_unwrap(const IntrinsicCallExpr* must);               ///< `opt!`: a checked Unwrap
 
     /// Puts the steps of the operands in front of the statement so that the operands still run from left to right: an operand
     /// with a later one that has steps is evaluated into a local before those steps. `operands` are finished (converted) values.

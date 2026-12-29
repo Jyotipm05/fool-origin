@@ -1,0 +1,33 @@
+// A type argument that only the result names comes from the place the value goes to; with no typed place it is an error.
+
+#import @std:core;
+#import @std:range;
+
+fn fresh<T>() -> T requires Default<T> { return T::default(); }
+fn same<T>(x: T) -> T { return x; }
+fn fresh2<T>() -> T requires Default<T> { return fresh(); }
+fn sink<T>(x: T) {}
+
+fn untyped_variable() {
+    var x = range(1, 3).collect();               // expect-error: cannot tell the type argument 'C' of 'collect': give the variable a type ('var x: Vec<i32> = ...')
+}
+
+fn generic_parameter() {
+    sink(range(1, 3).collect());                 // expect-error: cannot tell the type argument 'C' of 'collect'
+}
+
+fn free_function() {
+    const q = fresh();                           // expect-error: or write 'fresh<...>()'
+}
+
+fn explicit_or_typed_is_fine() -> Vec<i32> {
+    const s: Vec<i32> = range(1, 3).collect();
+    var t: Vec<i32> = Vec<i32>::create();
+    t = range(1, 3).collect();
+    const k = same(4);
+    return range(0, 2).collect();
+}
+
+fn main() -> i32 {
+    return 0;
+}

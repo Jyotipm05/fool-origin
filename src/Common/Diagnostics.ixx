@@ -39,11 +39,12 @@ struct Diagnostic {
     std::string m_file;
     SourceSpan m_span;
     std::string m_message;
+    std::string_view m_code;   ///< an error's entry in docs/errors.md (`T0340`): a letter for the phase (P parse, T check, L lower and link) and a number
 
     // 2. Constructors
     Diagnostic() = default;
-    Diagnostic(Severity severity, std::string file, SourceSpan span, std::string message)
-        : m_severity(severity), m_file(std::move(file)), m_span(span), m_message(std::move(message)) {}
+    Diagnostic(Severity severity, std::string file, SourceSpan span, std::string message, std::string_view code = {})
+        : m_severity(severity), m_file(std::move(file)), m_span(span), m_message(std::move(message)), m_code(code) {}
 
     // 3. Member functions
     [[nodiscard]] std::string format() const {
@@ -53,6 +54,11 @@ struct Diagnostic {
         out += ":" + std::to_string(m_span.m_start.m_line) + ":" + std::to_string(m_span.m_start.m_column);
         out += ": ";
         out += label;
+        if (!m_code.empty()) {
+            out += "[";
+            out += m_code;
+            out += "]";
+        }
         out += ": ";
         out += m_message;
         return out;
@@ -72,7 +78,7 @@ struct CheckLevels {
     bool m_show_unchecked{false};                            ///< `--show-unchecked`: a check that is off still notes each place
 
     // 3. Member functions
-    static constexpr std::string_view NAMES[] = {"spawn-borrow", "sendable", "shareable", "await-lock"};
+    static constexpr std::string_view NAMES[] = {"spawn-borrow", "sendable", "shareable", "await-lock", "lambda-escape"};
 
     [[nodiscard]] static bool known(std::string_view name) {
         for (const std::string_view known_name : NAMES) {
@@ -122,14 +128,15 @@ public:
     void set_echo(bool echo) { m_echo = echo; }
     [[nodiscard]] const std::string& current_file() const { return m_current_file; }
 
-    void report(Severity severity, SourceSpan span, std::string message) {
+    /// `code`: an error's entry in docs/errors.md; every error has one (tests/negative fails on an error without)
+    void report(Severity severity, SourceSpan span, std::string message, std::string_view code = {}) {
         if (severity == Severity::Error) ++m_error_count;
         if (severity == Severity::Warning) ++m_warning_count;
-        m_diagnostics.emplace_back(severity, m_current_file, span, std::move(message));
+        m_diagnostics.emplace_back(severity, m_current_file, span, std::move(message), code);
         if (m_echo) std::cerr << m_diagnostics.back().format() << "\n";
     }
 
-    void error(SourceSpan span, std::string message) { report(Severity::Error, span, std::move(message)); }
+    void error(SourceSpan span, std::string_view code, std::string message) { report(Severity::Error, span, std::move(message), code); }
     void warning(SourceSpan span, std::string message) { report(Severity::Warning, span, std::move(message)); }
     void note(SourceSpan span, std::string message) { report(Severity::Note, span, std::move(message)); }
 

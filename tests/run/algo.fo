@@ -1,0 +1,92 @@
+// @std:algo: queries, in-place changes, sinks and numbers over vectors, arrays and spans, with plain and owning elements
+// expect-output: 1 3 2 true true\ntrue 0 true 1 5 3\n2 true 1 0\n1 1 2 3 4 5 9 \n4 3 2 1 1 9 5 \n2 6\n6 1 2 3\n1 2 3 4 6 \n2 4 \n10 24 30 3.5 1234\n10 3 8 7\n4 3 3\n3 1 2\n1 2 3\nbob ann 1 2\nann bob cid\n3 1\n9 3 8 5 6 \na 2 a\n
+#import @std:core;
+#import @std:io;
+#import @std:algo;
+
+fn show(v: &Vec<i32>) {
+    for (x in v.asSpan()) { print("{} ", x); }
+    println("");
+}
+
+fn isEven(x: &const i32) -> bool { return *x % 2 == 0; }
+
+fn main() {
+    var v = Vec<i32>::create();
+    v.push(3); v.push(1); v.push(4); v.push(1); v.push(5); v.push(9); v.push(2);
+    var a: [i64; 4] = { 1, 2, 3, 4 };
+    var pre: [i64; 2] = { 1, 2 };
+
+    // queries: a literal argument takes the element type the container gives (`&4` is an `&const i64` here)
+    println("{} {} {} {} {}", find(&v, &1)!, findLast(&v, &1)!, count(&v, &1), contains(&a, &3), any(&v, (x: &const i32) -> bool { return *x > 4; }));
+    const mm = minMaxIndex(&v)!;
+    println("{} {} {} {} {} {}", startsWith(&a, &pre), search(&a, &pre)!, isSorted(&a), minIndex(&v)!, maxIndex(&v)!, find(&a, &4)!);
+    println("{} {} {} {}", lowerBound(&a, &3), binarySearch(&a, &5) == null, mm.0, mm.1 - 5);
+
+    // in place
+    sort(&v); show(&v);
+    reverse(&v); rotateLeft(&v, 2); show(&v);
+    const evens = partition(&v, isEven);
+    sort(&v);
+    println("{} {}", evens, unique(&v));
+    var p: [i32; 3] = { 1, 2, 3 };
+    var n = 1;
+    while (nextPermutation(&p)) { n++; }
+    println("{} {} {} {}", n, p[0], p[1], p[2]);
+
+    // sinks
+    var b: [i32; 3] = { 2, 4, 6 };
+    var c: [i32; 4] = { 1, 2, 3, 4 };
+    var all = Vec<i32>::create();
+    setUnion(&c, &b, appendTo(&all)); show(&all);
+    var both = Vec<i32>::create();
+    setIntersection(&c, &b, appendTo(&both)); show(&both);
+
+    // numbers
+    var f: [f64; 2] = { 1.5, 2.0 };
+    println("{} {} {} {} {}", sum(&c), product(&c), dot(&c, &c), sum(&f), fold(&c, 0 as i64, (acc: i64, x: &const i32) -> i64 { return acc * 10 + *x as i64; }));
+    var ps: [i32; 4] = { 0, 0, 0, 0 };
+    prefixSum(&c, writeTo(ps.asSpan()));
+    const last = ps[3];
+    const second = ps[1];
+    iota(&ps, 5);
+    const counted = ps[3];
+    fill(&ps, &7);
+    println("{} {} {} {}", last, second, counted, ps[0]);
+
+    // span members
+    var s = c.asSpan();
+    println("{} {} {}", *s.back(), s.dropFront(1).len(), *s.last(2).front());
+    var q: [i32; 5] = { 5, 1, 4, 2, 3 };
+    nthElement(&q, 2);
+    var parts = s.splitAt(1);
+    println("{} {} {}", q[2], parts.0.len(), *parts.1.front());
+    partialSort(&q, 3);
+    println("{} {} {}", q[0], q[1], q[2]);
+
+    // owning elements move, never copy
+    var names = Vec<String>::create();
+    names.push(String::fromView("cid")); names.push(String::fromView("bob")); names.push(String::fromView("ann"));
+    rotateLeft(&names, 1);
+    const ann = String::fromView("ann");
+    println("{} {} {} {}", names[0].asView(), names[1].asView(), find(&names, &ann)!, count(&names, &ann) + 1);
+    sort(&names);
+    println("{} {} {}", names[0].asView(), names[1].asView(), names[2].asView());
+
+    // Vec members
+    var w = Vec<i32>::create();
+    w.push(1); w.push(1); w.push(2); w.push(3); w.push(3); w.push(3);
+    const dropped = w.dedup();
+    w.insertAt(0, 9); w.insertAt(4, 8);
+    println("{} {}", dropped, w.removeAt(1));
+    var extra: [i32; 2] = { 5, 6 };
+    w.extend(extra.asSpan());
+    w.removeRange(1, 2);
+    show(&w);
+    var t = Vec<String>::create();
+    t.push(String::fromView("a")); t.push(String::fromView("a")); t.push(String::fromView("b"));
+    t.insertAt(1, String::fromView("z"));
+    const taken = t.removeAt(0);
+    t.dedup(); t.removeRange(0, 1);
+    println("{} {} {}", taken, t.len(), t[0].asView());
+}

@@ -24,3 +24,4 @@ pub #import core:string_view;
 pub #import core:treemap;
 pub #import core:utf8;
 pub #import core:vec;
+pub #import core:view;

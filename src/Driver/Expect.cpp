@@ -70,7 +70,10 @@ bool verify_expectations(const std::filesystem::path& path, std::vector<Expectat
         for (size_t i = 0; i < diag.diagnostics().size(); ++i) {
             const fool::Diagnostic& d = diag.diagnostics()[i];
             if (used[i] || d.m_severity != expected.m_severity) continue;
-            if (d.m_span.m_start.m_line == expected.m_line && d.m_message.find(expected.m_text) != std::string::npos) {
+            // the text may start with the code: '// expect-error: [T0046] the condition'
+            if (d.m_span.m_start.m_line == expected.m_line &&
+                (d.m_message.find(expected.m_text) != std::string::npos ||
+                 ("[" + std::string(d.m_code) + "] " + d.m_message).find(expected.m_text) != std::string::npos)) {
                 used[i] = true;
                 expected.m_matched = true;
                 break;
@@ -80,6 +83,12 @@ bool verify_expectations(const std::filesystem::path& path, std::vector<Expectat
             std::cerr << path.string() << ":" << expected.m_line << ": expected "
                       << (expected.m_severity == fool::Severity::Warning ? "warning" : "error") << " containing '"
                       << expected.m_text << "' was not reported\n";
+            ok = false;
+        }
+    }
+    for (const fool::Diagnostic& d : diag.diagnostics()) {
+        if (d.m_severity == fool::Severity::Error && d.m_code.empty()) {
+            std::cerr << "error without a code (every error has one in docs/errors.md): " << d.format() << "\n";
             ok = false;
         }
     }

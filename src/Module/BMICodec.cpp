@@ -268,7 +268,7 @@ private:
             u8(ExprCast); span(n->m_span); expr(n->m_operand); type(n->m_target);
             u8(static_cast<uint8_t>(n->m_cast_kind));
         } else if (auto* n = fast_cast<const MemberExpr*>(e)) {
-            u8(ExprMember); span(n->m_span); expr(n->m_object); sym(n->m_member);
+            u8(ExprMember); span(n->m_span); expr(n->m_object); sym(n->m_member); generic_args(n->m_generic_args);
         } else if (auto* n = fast_cast<const SpreadExpr*>(e)) {
             u8(ExprSpread); span(n->m_span); expr(n->m_operand);
         } else if (auto* n = fast_cast<const IndexExpr*>(e)) {
@@ -277,6 +277,7 @@ private:
             u8(ExprCall); span(n->m_span); expr(n->m_callee);
             count(n->m_args.size());
             for (const CallArg& a : n->m_args) { sym(a.m_label); expr(a.m_expr); span(a.m_span); }
+            boolean(n->m_range_literal);
         } else if (auto* n = fast_cast<const IntrinsicCallExpr*>(e)) {
             u8(ExprIntrinsic); span(n->m_span); sym(n->m_name); type(n->m_type); exprs(n->m_args);
         } else if (auto* n = fast_cast<const StructLiteralExpr*>(e)) {
@@ -292,6 +293,7 @@ private:
             count(n->m_captures.size());
             for (const CaptureName& c : n->m_captures) { sym(c.m_name); span(c.m_span); }
             boolean(n->m_has_capture_list); boolean(n->m_is_trailing);
+            boolean(n->m_is_returned); type(n->m_declared_type);   // where untyped parameters take their types from
         } else {
             fail(); // unknown expression node: refuse to write a lossy entry
         }
@@ -323,6 +325,7 @@ private:
         } else if (auto* n = fast_cast<const ForStmt*>(s)) {
             u8(StmtFor); span(n->m_span); stmt(n->m_init); expr(n->m_condition); expr(n->m_step); stmt(n->m_body);
             u8(static_cast<uint8_t>(n->m_each));
+            stmt(n->m_seq_init); stmt(n->m_seq_next); stmt(n->m_seq_stop); expr(n->m_seq_element);
         } else if (auto* n = fast_cast<const MatchStmt*>(s)) {
             u8(StmtMatch); span(n->m_span); expr(n->m_subject);
             match_arms(n->m_arms);
@@ -804,14 +807,16 @@ private:
             sp = span();
             ExprNode* operand = expr();
             TypeNode* target = type();
-            auto kind = enum8<CastKind>(static_cast<uint8_t>(CastKind::Bit));
+            auto kind = enum8<CastKind>(static_cast<uint8_t>(CastKind::Must));
             result = m_arena.create<CastExpr>(operand, target, kind);
             break;
         }
         case ExprMember: {
             sp = span();
             ExprNode* object = expr();
-            result = m_arena.create<MemberExpr>(object, sym());
+            auto* member = m_arena.create<MemberExpr>(object, sym());
+            member->m_generic_args = generic_args();
+            result = member;
             break;
         }
         case ExprSpread: {
@@ -838,6 +843,7 @@ private:
                 a.m_span = span();
                 n->m_args.push_back(a);
             }
+            n->m_range_literal = boolean();
             result = n;
             break;
         }
@@ -855,6 +861,8 @@ private:
             }
             n->m_has_capture_list = boolean();
             n->m_is_trailing = boolean();
+            n->m_is_returned = boolean();
+            n->m_declared_type = type();
             result = n;
             break;
         }
@@ -1014,6 +1022,10 @@ private:
             n->m_step = expr();
             n->m_body = block();
             n->m_each = enum8<ForEachForm>(static_cast<uint8_t>(ForEachForm::Range));
+            n->m_seq_init = stmt();
+            n->m_seq_next = stmt();
+            n->m_seq_stop = stmt();
+            n->m_seq_element = expr();
             result = n;
             break;
         }

@@ -72,6 +72,19 @@ A task given to a thread pool may run on another thread, so everything it holds 
 A `MutexGuard` held across an `await` blocks the whole worker thread while the task sleeps. Use the async lock
 (`await mutex.lock()`), or release the guard before the `await` by ending its block.
 
+### `lambda-escape`: a lambda that captures, kept past what it captures
+
+A lambda with `capture=[...]` refers to the captured variables by address. It cannot be returned (also inside a view or a
+struct), stored in a field or element through a reference, or given to a variable that lives longer than what it captures.
+
+| Workaround | When |
+| :--- | :--- |
+| Pass the values as parameters instead of capturing them | the lambda is returned or stored |
+| Capture nothing and copy what it needs into a struct passed along with it | the data must travel with the function |
+| Return the result of the chain (`count()`, `collect()`) instead of the chain | a view built with a capturing lambda |
+| Declare the variable in the same block as what is captured | a variable that only lives in that block |
+| Turn the check down: `--check-level lambda-escape=warn` | you know the captured variables outlive every call |
+
 ### Recursion: "an async fn cannot await itself"
 
 Its frame would contain itself. Box the recursive call: `await Box::pin(walk(child))`, which puts that frame on the heap.
@@ -83,7 +96,7 @@ Its frame would contain itself. Box the recursive call: `await Box::pin(walk(chi
 | Where | How | Scope |
 | :--- | :--- | :--- |
 | One compilation | `foolc --check-level spawn-borrow=warn,sendable=off` | this run only |
-| Every async check at once | `foolc --unchecked` | this run only |
+| Every named check at once | `foolc --unchecked` | this run only |
 | A project | `[checks]` in `fool.toml`: `spawn_borrow = "warn"` (`"error"`, `"warn"`, `"off"`) | the project's own code |
 | Your machine only | the same `[checks]` table in `overwrite.toml` | your builds of the project |
 
@@ -92,4 +105,4 @@ Its frame would contain itself. Box the recursive call: `await Box::pin(walk(chi
 - `foolc --show-unchecked` lists every place a check that is turned down would have refused, so the risky spots stay findable.
 
 The checks and their flags arrive with the features they guard: `spawn-borrow` with the first async runtime, `sendable`,
-`shareable` and `await-lock` with the thread pool.
+`shareable` and `await-lock` with the thread pool, `lambda-escape` with the first escape rule for lambdas.

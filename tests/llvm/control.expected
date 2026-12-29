@@ -1,7 +1,18 @@
 ; ModuleID = 'control'
 source_filename = "control"
 
+@.str.0 = private unnamed_addr constant [47 x i8] c"tests/llvm/control.fo:17:16: integer overflow\0A\00"
+@.str.1 = private unnamed_addr constant [47 x i8] c"tests/llvm/control.fo:17:29: integer overflow\0A\00"
+@.str.2 = private unnamed_addr constant [47 x i8] c"tests/llvm/control.fo:17:12: integer overflow\0A\00"
+@.str.3 = private unnamed_addr constant [47 x i8] c"tests/llvm/control.fo:22:37: integer overflow\0A\00"
+@.str.4 = private unnamed_addr constant [46 x i8] c"tests/llvm/control.fo:26:9: integer overflow\0A\00"
+
+declare void @abort()
+declare { i32, i1 } @llvm.sadd.with.overflow.i32(i32, i32)
+declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)
+declare { i32, i1 } @llvm.ssub.with.overflow.i32(i32, i32)
 declare i32 @"putchar"(i32)
+declare i64 @write(i32, ptr, i64)
 
 define i32 @"control.fib"(i32 %p0) {
 entry:
@@ -12,12 +23,36 @@ bb0:
 bb1:
   ret i32 %p0
 bb2:
-  %t1 = sub i32 %p0, 1
-  %t2 = call i32 @"control.fib"(i32 %t1)
-  %t3 = sub i32 %p0, 2
-  %t4 = call i32 @"control.fib"(i32 %t3)
-  %t5 = add i32 %t2, %t4
-  ret i32 %t5
+  %t2 = call { i32, i1 } @llvm.ssub.with.overflow.i32(i32 %p0, i32 1)
+  %t1 = extractvalue { i32, i1 } %t2, 0
+  %t3 = extractvalue { i32, i1 } %t2, 1
+  %t4 = xor i1 %t3, true
+  br i1 %t4, label %in.0, label %out.0
+out.0:
+  call void @fool.index_failed(ptr @.str.0, i64 46)
+  unreachable
+in.0:
+  %t5 = call i32 @"control.fib"(i32 %t1)
+  %t7 = call { i32, i1 } @llvm.ssub.with.overflow.i32(i32 %p0, i32 2)
+  %t6 = extractvalue { i32, i1 } %t7, 0
+  %t8 = extractvalue { i32, i1 } %t7, 1
+  %t9 = xor i1 %t8, true
+  br i1 %t9, label %in.1, label %out.1
+out.1:
+  call void @fool.index_failed(ptr @.str.1, i64 46)
+  unreachable
+in.1:
+  %t10 = call i32 @"control.fib"(i32 %t6)
+  %t12 = call { i32, i1 } @llvm.sadd.with.overflow.i32(i32 %t5, i32 %t10)
+  %t11 = extractvalue { i32, i1 } %t12, 0
+  %t13 = extractvalue { i32, i1 } %t12, 1
+  %t14 = xor i1 %t13, true
+  br i1 %t14, label %in.2, label %out.2
+out.2:
+  call void @fool.index_failed(ptr @.str.2, i64 46)
+  unreachable
+in.2:
+  ret i32 %t11
 }
 
 define i64 @"control.sum_to"(i32 %p0) {
@@ -26,25 +61,41 @@ entry:
 bb0:
   br label %bb1
 bb1:
-  %ph0_ = phi i32 [ 0, %bb0 ], [ %t2, %bb3 ]
-  %ph1_ = phi i32 [ %p0, %bb0 ], [ %ph1_, %bb3 ]
-  %ph3_ = phi i64 [ 0, %bb0 ], [ %ph5_, %bb3 ]
+  %ph0_ = phi i32 [ 0, %bb0 ], [ %t2, %in.3 ]
+  %ph1_ = phi i32 [ %p0, %bb0 ], [ %ph1_, %in.3 ]
+  %ph3_ = phi i64 [ 0, %bb0 ], [ %ph5_, %in.3 ]
   %t0 = icmp slt i32 %ph0_, %ph1_
   br i1 %t0, label %bb2, label %bb4
 bb2:
   %t1 = icmp eq i32 %ph0_, 3
   br i1 %t1, label %bb5, label %bb6
 bb3:
-  %ph5_ = phi i64 [ %ph3_, %bb5 ], [ %t4, %bb6 ]
-  %t2 = add i32 %ph0_, 1
+  %ph5_ = phi i64 [ %ph3_, %bb5 ], [ %t7, %in.4 ]
+  %t3 = call { i32, i1 } @llvm.sadd.with.overflow.i32(i32 %ph0_, i32 1)
+  %t2 = extractvalue { i32, i1 } %t3, 0
+  %t4 = extractvalue { i32, i1 } %t3, 1
+  %t5 = xor i1 %t4, true
+  br i1 %t5, label %in.3, label %out.3
+out.3:
+  call void @fool.index_failed(ptr @.str.3, i64 46)
+  unreachable
+in.3:
   br label %bb1
 bb4:
   ret i64 %ph3_
 bb5:
   br label %bb3
 bb6:
-  %t3 = sext i32 %ph0_ to i64
-  %t4 = add i64 %ph3_, %t3
+  %t6 = sext i32 %ph0_ to i64
+  %t8 = call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %ph3_, i64 %t6)
+  %t7 = extractvalue { i64, i1 } %t8, 0
+  %t9 = extractvalue { i64, i1 } %t8, 1
+  %t10 = xor i1 %t9, true
+  br i1 %t10, label %in.4, label %out.4
+out.4:
+  call void @fool.index_failed(ptr @.str.4, i64 45)
+  unreachable
+in.4:
   br label %bb3
 }
 
@@ -121,5 +172,13 @@ load:
   ret ptr %v
 none:
   ret ptr null
+}
+
+$fool.index_failed = comdat any
+define linkonce_odr void @fool.index_failed(ptr %text, i64 %length) cold noreturn nounwind comdat {
+entry:
+  %w = call i64 @write(i32 2, ptr %text, i64 %length)
+  call void @abort()
+  unreachable
 }
 

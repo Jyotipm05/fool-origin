@@ -1,0 +1,49 @@
+// A lambda that captures locals refers to them by address, so it must not outlive them: it cannot be returned (also inside a
+// view or a struct), stored in a field or element that may outlive them, or given to a variable that lives longer.
+
+#import @std:core;
+#import @std:range;
+
+struct Holder {
+    f: fn(i32) -> i32;
+}
+
+fn returned() -> fn(i32) -> i32 {
+    var n: i32 = 3;
+    return (x: i32) -> i32 capture=[n] { return x + n; };   // expect-error: [T0073] cannot return a value that holds a lambda capturing 'n'
+}
+
+fn returned_through_variable() -> fn(i32) -> i32 {
+    const n: i32 = 3;
+    const add: fn(i32) -> i32 = (x) capture=[n] { return x + n; };
+    return add;                                            // expect-error: cannot return a value that holds a lambda capturing 'n'
+}
+
+fn returned_in_a_view(limit: i32) -> i32 {
+    const chain = range(0, 10).filter((*x) capture=[limit] { return x < limit; });
+    return chain.count() as i32;                           // a count holds no lambda: fine
+}
+
+fn returned_in_a_struct() -> Holder {
+    var n: i32 = 1;
+    return Holder { .f = (x: i32) -> i32 capture=[n] { return x * n; } };   // expect-error: holds a lambda capturing 'n'
+}
+
+fn outlives(h: &Holder) {
+    var g: fn(i32) -> i32 = (x: i32) -> i32 { return x; };
+    {
+        var k: i32 = 2;
+        g = (x: i32) -> i32 capture=[k] { return x * k; };    // expect-error: 'g' lives longer than 'k'
+        h.f = (x: i32) -> i32 capture=[k] { return x - k; };  // expect-error: cannot be stored in a field or element that may outlive 'k'
+        var local = Holder { .f = (x: i32) -> i32 { return x; } };
+        local.f = (x: i32) -> i32 capture=[k] { return x + k; };   // a local in the same block: fine
+    }
+}
+
+fn fine() -> fn(i32) -> i32 {
+    return (x: i32) -> i32 { return x * 2; };              // captures nothing
+}
+
+fn main() -> i32 {
+    return 0;
+}

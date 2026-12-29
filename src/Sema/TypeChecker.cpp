@@ -413,14 +413,14 @@ namespace fool {
         const std::string file = std::filesystem::path(std::string(decl->m_file)).filename().string();
         const std::string module = name_of(decl->m_module).substr(0, name_of(decl->m_module).find('['));
         if (m_pass0.is_package_visible(decl)) {
-            m_diag.error(span, std::string(what) + " '" + name + "' is visible only in its package (it is written `pkg`); declare it `pub` to use it from another package");
+            m_diag.error(span, "T0018", std::string(what) + " '" + name + "' is visible only in its package (it is written `pkg`); declare it `pub` to use it from another package");
             note_declared_here(decl->m_file, decl->m_span, name, "`pkg`");
         } else if (m_pass0.is_module_visible(decl)) {
-            m_diag.error(span, std::string(what) + " '" + name + "' is visible only in its module '" + module +
+            m_diag.error(span, "T0018", std::string(what) + " '" + name + "' is visible only in its module '" + module +
                                "' (it is written `mod`); declare it `pkg` or `pub` to use it from another module");
             note_declared_here(decl->m_file, decl->m_span, name, "`mod`");
         } else {
-            m_diag.error(span, std::string(what) + " '" + name + "' is private to '" + file +
+            m_diag.error(span, "T0018", std::string(what) + " '" + name + "' is private to '" + file +
                                "'; declare it `pub` to use it from another file (or `mod` for this module, `pkg` for this package)");
             note_declared_here(decl->m_file, decl->m_span, name);
         }
@@ -454,10 +454,10 @@ namespace fool {
                 if (decl != nullptr && !is_parameter) check_access(decl, span, "type", name_of(name));
                 // With every module loaded, a type that is nothing at all is an error (before, it surfaced as a failure to lower).
                 if (m_strict_types && decl == nullptr && !is_parameter && type->m_path.size() == 1 && text_of(name) == "f128") {
-                    m_diag.error(span, "'f128' is reserved for a 128-bit float, which Fool does not have yet: use 'f64'");
+                    m_diag.error(span, "T0019", "'f128' is reserved for a 128-bit float, which Fool does not have yet: use 'f64'");
                 } else if (m_strict_types && decl == nullptr && !is_parameter && type->m_path.size() == 1 && !is_primitive_type_name(text_of(name)) &&
                     m_pass0.find_type_alias(name) == nullptr) {   // an alias that did not expand was reported where it was resolved
-                    m_diag.error(span, "unknown type '" + name_of(name) + "'");
+                    m_diag.error(span, "T0019", "unknown type '" + name_of(name) + "'");
                 }
                 for (const GenericArg &arg: type->m_generic_args) check_type_access(arg.m_type, span, generics_of);
                 return;
@@ -482,7 +482,7 @@ namespace fool {
                     };
                     for (const TypeNode *param: type->m_param_types) {
                         if (const StaticType t = static_type_of(param); !c_passable(t, false)) {
-                            m_diag.error(param->m_span, "a C function pointer takes integers, floats and pointers; '" + describe(t) + "' is not one" +
+                            m_diag.error(param->m_span, "T0019", "a C function pointer takes integers, floats and pointers; '" + describe(t) + "' is not one" +
                                                         (t.m_kind == Kind::Bool ? " (C's bool may differ: use 'i32' or 'u8')" : " (pass a pointer to it)"));
                         }
                     }
@@ -490,7 +490,7 @@ namespace fool {
                     result.m_kind = Kind::Void;
                     if (type->m_inner != nullptr) result = static_type_of(type->m_inner);
                     if (!c_passable(result, true)) {
-                        m_diag.error(type->m_inner->m_span, "a C function pointer returns an integer, a float, a pointer or nothing; '" + describe(result) + "' is not one");
+                        m_diag.error(type->m_inner->m_span, "T0019", "a C function pointer returns an integer, a float, a pointer or nothing; '" + describe(result) + "' is not one");
                     }
                 }
                 return;
@@ -559,7 +559,7 @@ namespace fool {
                 check_expression(arg.m_value);
                 const StaticType condition = infer_type(arg.m_value);
                 if (condition.m_kind != StaticType::Kind::Unknown && condition.m_kind != StaticType::Kind::Bool) {
-                    m_diag.error(arg.m_value->m_span, "the condition of '@if_type' must be a 'bool' constant, not '" + describe(condition) + "'");
+                    m_diag.error(arg.m_value->m_span, "T0020", "the condition of '@if_type' must be a 'bool' constant, not '" + describe(condition) + "'");
                 }
             }
         }
@@ -623,7 +623,7 @@ namespace fool {
                                                 const SourceSpan span) const {
         // A member is never more visible than its type.
         if (is_limited_by_type(type)) {
-            m_diag.error(span, "method '" + method_name + "' is " + type_limit_words(type) + ": a member is never more visible than its type");
+            m_diag.error(span, "T0021", "method '" + method_name + "' is " + type_limit_words(type) + ": a member is never more visible than its type");
             note_declared_here(type->m_file, type->m_span, type_name(type), type_limit_mark(type));
             return true;
         }
@@ -636,12 +636,12 @@ namespace fool {
         const std::string head = "field '" + name_of(field.m_name) + "' of '" + name_of(cls->m_name) + "'";
         if (field.m_is_pub) {
             if (!is_limited_by_type(cls)) return;
-            m_diag.error(span, head + " is " + type_limit_words(cls) + ": a member is never more visible than its type");
+            m_diag.error(span, "T0022", head + " is " + type_limit_words(cls) + ": a member is never more visible than its type");
             note_declared_here(cls->m_file, cls->m_span, type_name(cls), type_limit_mark(cls));
             return;
         }
         if (name_of(field.m_name) == "super") {   // the base: only the type's own code, whatever the file
-            m_diag.error(span, head + " is private to " + (cls->m_is_struct ? "struct" : "class") + " '" + name_of(cls->m_name) +
+            m_diag.error(span, "T0022", head + " is private to " + (cls->m_is_struct ? "struct" : "class") + " '" + name_of(cls->m_name) +
                                "': outside its own code the base is reached only by converting to the base type");
             return;
         }
@@ -649,11 +649,11 @@ namespace fool {
         if (field.m_is_mod && m_pass0.is_own_module(cls->m_module)) return;
         if (field.m_is_pkg && m_pass0.is_own_package(cls->m_module)) return;
         if (field.m_is_pkg) {
-            m_diag.error(span, head + " is visible only in its package (it is written `pkg`)");
+            m_diag.error(span, "T0022", head + " is visible only in its package (it is written `pkg`)");
         } else if (field.m_is_mod) {
-            m_diag.error(span, head + " is visible only in its module '" + name_of(cls->m_module).substr(0, name_of(cls->m_module).find('[')) + "' (it is written `mod`)");
+            m_diag.error(span, "T0022", head + " is visible only in its module '" + name_of(cls->m_module).substr(0, name_of(cls->m_module).find('[')) + "' (it is written `mod`)");
         } else {
-            m_diag.error(span, head + private_member_advice(cls, "use"));
+            m_diag.error(span, "T0022", head + private_member_advice(cls, "use"));
         }
         note_declared_here(cls->m_file, field.m_span, name_of(field.m_name),
                            field.m_is_pkg ? "`pkg`" : field.m_is_mod ? "`mod`" : cls->m_is_struct ? "`priv`" : "without `pub`");
@@ -684,11 +684,11 @@ namespace fool {
         if (is_pkg && m_pass0.is_own_package(cls->m_module)) return;
         const std::string &name = method_name;
         if (is_pkg) {
-            m_diag.error(span, "method '" + name + "' is visible only in its package (it is written `pkg`)");
+            m_diag.error(span, "T0023", "method '" + name + "' is visible only in its package (it is written `pkg`)");
         } else if (is_mod) {
-            m_diag.error(span, "method '" + name + "' is visible only in its module '" + name_of(cls->m_module).substr(0, name_of(cls->m_module).find('[')) + "' (it is written `mod`)");
+            m_diag.error(span, "T0023", "method '" + name + "' is visible only in its module '" + name_of(cls->m_module).substr(0, name_of(cls->m_module).find('[')) + "' (it is written `mod`)");
         } else {
-            m_diag.error(span, "method '" + name + "'" + private_member_advice(cls, "call"));
+            m_diag.error(span, "T0023", "method '" + name + "'" + private_member_advice(cls, "call"));
         }
         note_declared_here(method->m_file, method->m_span, name, is_pkg ? "`pkg`" : is_mod ? "`mod`" : cls->m_is_struct ? "`priv`" : "without `pub`");
     }
@@ -750,6 +750,14 @@ namespace fool {
         std::vector<UnresolvedUse> leftover = std::move(m_unresolved.back());
         m_unresolved.pop_back();
         if (!m_unresolved.empty()) std::ranges::move(leftover, std::back_inserter(m_unresolved.back()));
+        else report_undeclared(leftover);   // the outermost scope of a lambda's body: nothing around it can declare them
+    }
+
+    void TypeCheckerPass2::report_undeclared(std::vector<UnresolvedUse>& uses) {
+        if (m_strict_names) {
+            for (const UnresolvedUse& use : uses) m_diag.error(use.m_span, "T0051", "use of undeclared identifier '" + name_of(use.m_name) + "'");
+        }
+        uses.clear();
     }
 
     SymbolBinding *TypeCheckerPass2::lookup(const SymbolID name) {
@@ -797,7 +805,7 @@ namespace fool {
                 ++use;
                 continue;
             }
-            m_diag.error(use->m_span, "'" + name_of(binding.m_name) + "' is used before its declaration");
+            m_diag.error(use->m_span, "T0024", "'" + name_of(binding.m_name) + "' is used before its declaration");
             m_diag.note(binding.m_span, "it is declared here; a variable must be declared before the statements that use it");
             use = unresolved.erase(use);
         }
@@ -829,6 +837,8 @@ namespace fool {
         const StaticType *named = &binding.m_static_type;
         while (named->is_view() && named->m_pointee) named = named->m_pointee.get();
         if (named->m_kind == StaticType::Kind::Named && named->m_name == binding.m_type_name) return m_pass0.find_class(named->m_name, named->m_module);
+        // `const parts = s.splitAt(1);`: a tuple (or another type known not to be a class) is no class, whatever name came with it
+        if (named->known() && named->m_kind != StaticType::Kind::Named) return nullptr;
         return m_pass0.find_class(binding.m_type_name);
     }
 
@@ -905,27 +915,27 @@ namespace fool {
         const std::string subject = std::string(what) + " of type '" + std::string(name) + "'";
         if (bits != 0) {
             if (value.m_kind == ConstValue::Kind::Float) {
-                m_diag.error(span, "cannot initialize " + subject + " with a floating-point value");
+                m_diag.error(span, "T0025", "cannot initialize " + subject + " with a floating-point value");
             } else if (value.m_kind == ConstValue::Kind::Bool) {
-                m_diag.error(span, "cannot initialize " + subject + " with a boolean value");
+                m_diag.error(span, "T0025", "cannot initialize " + subject + " with a boolean value");
             } else {
                 const int64_t v = value.m_int;
                 const bool fits = value.fits(bits, is_signed);
                 if (name == "char8" && fits && v > 0x7F) {
-                    m_diag.error(span, "value " + value.to_string() + " is not one UTF-8 code unit (a 'char8' holds 0..0x7F alone; a longer character is several code units: write it in a string)");
+                    m_diag.error(span, "T0025", "value " + value.to_string() + " is not one UTF-8 code unit (a 'char8' holds 0..0x7F alone; a longer character is several code units: write it in a string)");
                 } else if (name == "char" && fits && (v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF))) {
-                    m_diag.error(span, "value " + value.to_string() + " is not a Unicode scalar value (a surrogate or above U+10FFFF)");
+                    m_diag.error(span, "T0025", "value " + value.to_string() + " is not a Unicode scalar value (a surrogate or above U+10FFFF)");
                 } else if (!fits) {
-                    m_diag.error(span, "value " + value.to_string() + " does not fit in " + subject);
+                    m_diag.error(span, "T0025", "value " + value.to_string() + " does not fit in " + subject);
                 }
             }
         } else if (name == "f32" || name == "f64") {
             if (value.m_kind == ConstValue::Kind::Bool) {
-                m_diag.error(span, "cannot initialize " + subject + " with a boolean value");
+                m_diag.error(span, "T0025", "cannot initialize " + subject + " with a boolean value");
             }
         } else if (name == "bool") {
             if (value.m_kind != ConstValue::Kind::Bool) {
-                m_diag.error(span, "cannot initialize " + subject + " with a non-boolean value");
+                m_diag.error(span, "T0025", "cannot initialize " + subject + " with a non-boolean value");
             }
         }
     }
@@ -973,20 +983,20 @@ namespace fool {
         const TypeNode *base = cls->m_base;
         const ClassDeclNode *base_cls = m_pass0.base_class(cls);
         if (base->m_kind != TypeNodeKind::Path || (base_cls == nullptr && base->m_path.size() == 1 && is_generic_parameter(base->m_path[0]))) {
-            m_diag.error(base->m_span, "the base of '" + name_of(cls->m_name) + "' must be a class");
+            m_diag.error(base->m_span, "T0026", "the base of '" + name_of(cls->m_name) + "' must be a class");
             return;
         }
         if (base_cls == nullptr) {
-            if (m_pass0.find_enum(base->m_path.back()) != nullptr) m_diag.error(base->m_span, "the base of '" + name_of(cls->m_name) + "' must be a class, not an enum");
-            else if (m_pass0.find_ruleset(base->m_path.back()) != nullptr) m_diag.error(base->m_span, "'" + name_of(base->m_path.back()) + "' is a ruleset: a type meets it by having what it asks for, so it is not listed; remove it");
-            else if (m_strict_names) m_diag.error(base->m_span, "unknown base class or interface '" + name_of(base->m_path.back()) + "' of '" + name_of(cls->m_name) + "'");
+            if (m_pass0.find_enum(base->m_path.back()) != nullptr) m_diag.error(base->m_span, "T0026", "the base of '" + name_of(cls->m_name) + "' must be a class, not an enum");
+            else if (m_pass0.find_ruleset(base->m_path.back()) != nullptr) m_diag.error(base->m_span, "T0026", "'" + name_of(base->m_path.back()) + "' is a ruleset: a type meets it by having what it asks for, so it is not listed; remove it");
+            else if (m_strict_names) m_diag.error(base->m_span, "T0026", "unknown base class or interface '" + name_of(base->m_path.back()) + "' of '" + name_of(cls->m_name) + "'");
             return;
         }
         // a chain of bases that comes back to this class never ends
         const ClassDeclNode *walk = base_cls;
         for (int depth = 0; walk != nullptr && depth < 64; ++depth) {
             if (walk == cls) {
-                m_diag.error(base->m_span, "'" + name_of(cls->m_name) + "' is its own base: the chain of base classes is a cycle");
+                m_diag.error(base->m_span, "T0026", "'" + name_of(cls->m_name) + "' is its own base: the chain of base classes is a cycle");
                 return;
             }
             walk = m_pass0.base_class(walk);
@@ -1004,24 +1014,24 @@ namespace fool {
             const bool has_receiver = method->m_receiver.m_kind != ReceiverKind::None;
             const bool any = method->m_is_virtual || method->m_is_override || method->m_is_shadow || method->m_is_final;
             if (any && cls->m_is_struct && !method->m_is_shadow) {
-                m_diag.error(method->m_span, "'" + name + "': a struct has no vtable, so its methods cannot be 'virtual', 'override' or 'final' (use a class)");
+                m_diag.error(method->m_span, "T0027", "'" + name + "': a struct has no vtable, so its methods cannot be 'virtual', 'override' or 'final' (use a class)");
                 continue;
             }
             if (method->m_is_virtual && method->m_is_override) {
-                m_diag.error(method->m_span, "'" + name + "': 'override' keeps the method virtual, remove 'virtual'");
+                m_diag.error(method->m_span, "T0027", "'" + name + "': 'override' keeps the method virtual, remove 'virtual'");
                 continue;
             }
             if (method->m_is_shadow && (method->m_is_virtual || method->m_is_override || method->m_is_final)) {
-                m_diag.error(method->m_span, "'" + name + "': 'shadow' hides a non-virtual method and cannot be combined with 'virtual', 'override' or 'final'");
+                m_diag.error(method->m_span, "T0027", "'" + name + "': 'shadow' hides a non-virtual method and cannot be combined with 'virtual', 'override' or 'final'");
                 continue;
             }
             if (method->m_is_final && !method->m_is_override) {
-                m_diag.error(method->m_span, "'" + name + "': 'final' ends a chain of overrides, write 'override final'");
+                m_diag.error(method->m_span, "T0027", "'" + name + "': 'final' ends a chain of overrides, write 'override final'");
                 continue;
             }
             // Static functions (no receiver) are reached by `Type::name`, so a derived class may reuse a base's name freely.
             if (!has_receiver) {
-                if (any) m_diag.error(method->m_span, "'" + name + "' has no receiver: 'virtual', 'override', 'shadow' and 'final' apply to methods");
+                if (any) m_diag.error(method->m_span, "T0027", "'" + name + "' has no receiver: 'virtual', 'override', 'shadow' and 'final' apply to methods");
                 continue;
             }
             // the nearest method of the same name in the chain of base classes
@@ -1040,10 +1050,10 @@ namespace fool {
                 walk = m_pass0.base_class(walk);
             }
             if (inherited == nullptr) {
-                if (method->m_is_override) m_diag.error(method->m_span, "'" + name + "' is marked 'override' but no base class of '" + owner + "' has a virtual method '" + name + "'");
-                else if (method->m_is_shadow) m_diag.error(method->m_span, "'" + name + "' is marked 'shadow' but no base class of '" + owner + "' has a method '" + name + "' to hide");
+                if (method->m_is_override) m_diag.error(method->m_span, "T0027", "'" + name + "' is marked 'override' but no base class of '" + owner + "' has a virtual method '" + name + "'");
+                else if (method->m_is_shadow) m_diag.error(method->m_span, "T0027", "'" + name + "' is marked 'shadow' but no base class of '" + owner + "' has a method '" + name + "' to hide");
                 else if (method->m_is_virtual && cls->m_base != nullptr) {
-                    m_diag.error(method->m_span, "'virtual' may only be introduced in a class without a base class (the vptr sits at offset 0, so '&" + owner +
+                    m_diag.error(method->m_span, "T0027", "'virtual' may only be introduced in a class without a base class (the vptr sits at offset 0, so '&" + owner +
                                                  "' to a base stays free); '" + name + "' is in '" + owner + "', which derives from a class");
                 }
                 continue;
@@ -1052,15 +1062,15 @@ namespace fool {
             const bool inherited_has_receiver = inherited->m_receiver.m_kind != ReceiverKind::None;
             const bool inherited_virtual = inherited->m_is_virtual || inherited->m_is_override;
             if (inherited->m_is_final) {
-                m_diag.error(method->m_span, "'" + where + "' is 'final': '" + owner + "' cannot override or hide it");
+                m_diag.error(method->m_span, "T0027", "'" + where + "' is 'final': '" + owner + "' cannot override or hide it");
             } else if (inherited_virtual && has_receiver && inherited_has_receiver) {
-                if (method->m_is_shadow) m_diag.error(method->m_span, "'" + where + "' is virtual: it is overridden, not shadowed, write 'override'");
-                else if (method->m_is_virtual) m_diag.error(method->m_span, "'" + where + "' is already virtual: write 'override', not 'virtual'");
-                else if (!method->m_is_override) m_diag.error(method->m_span, "'" + name + "' overrides the virtual '" + where + "': write 'override'");
+                if (method->m_is_shadow) m_diag.error(method->m_span, "T0027", "'" + where + "' is virtual: it is overridden, not shadowed, write 'override'");
+                else if (method->m_is_virtual) m_diag.error(method->m_span, "T0027", "'" + where + "' is already virtual: write 'override', not 'virtual'");
+                else if (!method->m_is_override) m_diag.error(method->m_span, "T0027", "'" + name + "' overrides the virtual '" + where + "': write 'override'");
             } else {
-                if (method->m_is_override) m_diag.error(method->m_span, "'" + where + "' is not virtual, so there is nothing to override (write 'shadow' to hide it)");
-                else if (method->m_is_virtual) m_diag.error(method->m_span, "'" + name + "' hides the non-virtual '" + where + "': write 'shadow' ('virtual' starts only at the root of a hierarchy)");
-                else if (!method->m_is_shadow) m_diag.error(method->m_span, "'" + name + "' hides '" + where + "', which is not virtual: write 'shadow'");
+                if (method->m_is_override) m_diag.error(method->m_span, "T0027", "'" + where + "' is not virtual, so there is nothing to override (write 'shadow' to hide it)");
+                else if (method->m_is_virtual) m_diag.error(method->m_span, "T0027", "'" + name + "' hides the non-virtual '" + where + "': write 'shadow' ('virtual' starts only at the root of a hierarchy)");
+                else if (!method->m_is_shadow) m_diag.error(method->m_span, "T0027", "'" + name + "' hides '" + where + "', which is not virtual: write 'shadow'");
             }
         }
     }
@@ -1076,14 +1086,14 @@ namespace fool {
                 for (const ParameterDecl &field: cls->m_fields) {
                     check_type_access(field.m_type, field.m_span, cls);
                     if (const ClassDeclNode *inner = pinned_class(static_type_of(field.m_type)); inner != nullptr && !has_attribute(cls, "pinned")) {
-                        m_diag.error(field.m_span, "'" + name_of(cls->m_name) + "' holds the @pinned '" + name_of(inner->m_name) +
+                        m_diag.error(field.m_span, "T0028", "'" + name_of(cls->m_name) + "' holds the @pinned '" + name_of(inner->m_name) +
                                                    "' by value, so it stays in place too: mark it '@pinned'");
                     }
                     if (field.m_name == StringInterner::get().intern("super") && (cls->m_base == nullptr || &field != &cls->m_fields.front())) {
-                        m_diag.error(field.m_span, "'super' names the base class of '" + name_of(cls->m_name) + "' and cannot be declared as a field");
+                        m_diag.error(field.m_span, "T0028", "'super' names the base class of '" + name_of(cls->m_name) + "' and cannot be declared as a field");
                     }
                     if (!fields.insert(field.m_name).second && field.m_name != StringInterner::get().intern("super")) {
-                        m_diag.error(field.m_span,
+                        m_diag.error(field.m_span,"T0028", 
                                      "duplicate field '" + name_of(field.m_name) + "' in '" + name_of(cls->m_name) +
                                      "'");
                     }
@@ -1091,12 +1101,12 @@ namespace fool {
                 std::set<SymbolID> methods;
                 for (const FunctionDeclNode *method: cls->m_methods) {
                     if (!methods.insert(method->m_name).second) {
-                        m_diag.error(method->m_span,
+                        m_diag.error(method->m_span,"T0028", 
                                      "duplicate method '" + name_of(method->m_name) + "' in '" + name_of(cls->m_name) +
                                      "' (a name may be declared twice only as a const pair: once 'this &self', once 'this &const self')");
                     }
                     if (fields.contains(method->m_name)) {
-                        m_diag.error(method->m_span,
+                        m_diag.error(method->m_span,"T0028", 
                                      "method '" + name_of(method->m_name) +
                                      "' conflicts with a field of the same name");
                     }
@@ -1105,14 +1115,14 @@ namespace fool {
                 std::set<SymbolID> variants;
                 for (const EnumVariant &variant: en->m_variants) {
                     if (!variants.insert(variant.m_name).second) {
-                        m_diag.error(variant.m_span,
+                        m_diag.error(variant.m_span,"T0028", 
                                      "duplicate variant '" + name_of(variant.m_name) + "' in enum '" + name_of(
                                          en->m_name) + "'");
                     }
                 }
                 // `enum Mode: u8 { Read = 2, .. }`: values that are constant, fit the type and are unique
                 const EnumValues values = evaluate_enum_values(*en, m_pass0.definitions(), m_pass0.target().m_pointer_width, m_diag);
-                for (const EnumValueProblem &problem: values.m_problems) m_diag.error(problem.m_span, problem.m_message);
+                for (const EnumValueProblem &problem: values.m_problems) m_diag.error(problem.m_span, "T0028", problem.m_message);
             }
         }
     }
@@ -1124,7 +1134,7 @@ namespace fool {
         std::set<std::string> listed;
         for (const TypeNode *entry: cls->m_interfaces) {
             if (entry->m_kind != TypeNodeKind::Path || entry->m_path.empty()) {
-                m_diag.error(entry->m_span, "after '" + owner_name + ":' come the base class and the interfaces, by name");
+                m_diag.error(entry->m_span, "T0029", "after '" + owner_name + ":' come the base class and the interfaces, by name");
                 continue;
             }
             const SymbolID name = entry->m_path.back();
@@ -1132,23 +1142,23 @@ namespace fool {
             const InterfaceDeclNode *interface = m_pass0.header_interface(entry);
             if (interface == nullptr) {
                 if (m_pass0.find_class(name, entry->m_decl_module) != nullptr) {
-                    m_diag.error(entry->m_span, "'" + owner_name + "' has two base classes, '" + type_to_string(cls->m_base) + "' and '" + interface_name +
+                    m_diag.error(entry->m_span, "T0029", "'" + owner_name + "' has two base classes, '" + type_to_string(cls->m_base) + "' and '" + interface_name +
                                                 "': one entry of the list is a class at most, the others are interfaces");
                 } else if (m_pass0.find_ruleset(name) != nullptr) {
-                    m_diag.error(entry->m_span, "'" + interface_name + "' is a ruleset: a type meets it by having what it asks for, so it is not listed; remove it");
+                    m_diag.error(entry->m_span, "T0029", "'" + interface_name + "' is a ruleset: a type meets it by having what it asks for, so it is not listed; remove it");
                 } else if (m_strict_names || m_pass0.find_enum(name) != nullptr) {
-                    m_diag.error(entry->m_span, "'" + interface_name + "' is not an interface");
+                    m_diag.error(entry->m_span, "T0029", "'" + interface_name + "' is not an interface");
                 }
                 continue;
             }
             check_access(interface, entry->m_span, "type", interface_name);
             const std::string written = render_type(entry, {});
             if (!listed.insert(written).second) {
-                m_diag.error(entry->m_span, "'" + owner_name + "' lists the interface '" + written + "' twice");
+                m_diag.error(entry->m_span, "T0029", "'" + owner_name + "' lists the interface '" + written + "' twice");
                 continue;
             }
             if (interface->m_type_params.size() != entry->m_generic_args.size()) {
-                m_diag.error(entry->m_span, "interface '" + interface_name + "' takes " + std::to_string(interface->m_type_params.size()) + " type argument(s), '" + owner_name +
+                m_diag.error(entry->m_span, "T0029", "interface '" + interface_name + "' takes " + std::to_string(interface->m_type_params.size()) + " type argument(s), '" + owner_name +
                                             "' gives " + std::to_string(entry->m_generic_args.size()));
                 continue;
             }
@@ -1175,7 +1185,7 @@ namespace fool {
                 }
                 const std::string function_name = name_of(required->m_name);
                 if (given == nullptr) {
-                    m_diag.error(entry->m_span, "'" + owner_name + "' lists the interface '" + interface_name + "' but does not declare its function '" + function_name + "'");
+                    m_diag.error(entry->m_span, "T0029", "'" + owner_name + "' lists the interface '" + interface_name + "' but does not declare its function '" + function_name + "'");
                     continue;
                 }
                 // an inherited function is reported at the header, where the promise is made
@@ -1183,15 +1193,15 @@ namespace fool {
                 const std::string where = "'" + function_name + "' of '" + owner_name + "'";
                 const std::string wants = ", the interface '" + interface_name + "' declares ";
                 if (given->m_receiver.m_kind != required->m_receiver.m_kind) {
-                    m_diag.error(at, where + " has " + receiver_words(given->m_receiver.m_kind) + wants + receiver_words(required->m_receiver.m_kind));
+                    m_diag.error(at, "T0029", where + " has " + receiver_words(given->m_receiver.m_kind) + wants + receiver_words(required->m_receiver.m_kind));
                     continue;
                 }
                 if (given->m_params.size() != required->m_params.size()) {
-                    m_diag.error(at, where + " takes " + std::to_string(given->m_params.size()) + " parameter(s)" + wants + std::to_string(required->m_params.size()));
+                    m_diag.error(at, "T0029", where + " takes " + std::to_string(given->m_params.size()) + " parameter(s)" + wants + std::to_string(required->m_params.size()));
                     continue;
                 }
                 if (given->m_type_params.size() != required->m_type_params.size()) {
-                    m_diag.error(at, where + " has " + std::to_string(given->m_type_params.size()) + " type parameter(s)" + wants + std::to_string(required->m_type_params.size()));
+                    m_diag.error(at, "T0029", where + " has " + std::to_string(given->m_type_params.size()) + " type parameter(s)" + wants + std::to_string(required->m_type_params.size()));
                     continue;
                 }
                 const std::unordered_map<SymbolID, std::string> own{{self, holder == cls ? self_text : name_of(holder->m_name)}};
@@ -1200,16 +1210,16 @@ namespace fool {
                 for (size_t k = 0; k < given->m_params.size(); ++k) {
                     const std::string want = render_type(required->m_params[k].m_type, wanted);
                     const std::string have = render_type(given->m_params[k].m_type, own);
-                    if (want != have) m_diag.error(at, where + ": parameter '" + name_of(given->m_params[k].m_name) + "' is '" + have + "'" + wants + "'" + want + "'");
+                    if (want != have) m_diag.error(at, "T0029", where + ": parameter '" + name_of(given->m_params[k].m_name) + "' is '" + have + "'" + wants + "'" + want + "'");
                 }
                 const std::string want_result = render_type(required->m_return_type, wanted);
                 const std::string have_result = render_type(given->m_return_type, own);
-                if (want_result != have_result) m_diag.error(at, where + " returns '" + have_result + "'" + wants + "'" + want_result + "'");
+                if (want_result != have_result) m_diag.error(at, "T0029", where + " returns '" + have_result + "'" + wants + "'" + want_result + "'");
                 // whoever sees the interface may call its functions
                 const bool visible = given->m_is_pub || (!interface->m_is_pub && (given->m_is_pkg || (!interface->m_is_pkg && (given->m_is_mod || !interface->m_is_mod))));
                 if (!visible) {
                     const std::string level = interface->m_is_pub ? "pub" : interface->m_is_pkg ? "pkg" : "mod";
-                    m_diag.error(at, where + " is less visible than the interface '" + interface_name + "' that declares it: write '" + level + " " +
+                    m_diag.error(at, "T0029", where + " is less visible than the interface '" + interface_name + "' that declares it: write '" + level + " " +
                                      (required->m_receiver.m_kind == ReceiverKind::None ? "static fn " : "fn ") + function_name + "'");
                 }
             }
@@ -1227,23 +1237,23 @@ namespace fool {
         if (condition->m_kind == ConstraintKind::Implements && m_pass0.find_interface(condition->m_name) != nullptr) return;   // `T: Shape`
         if (const size_t arity = builtin_ruleset_arity(name); arity != 0) {
             if (condition->m_kind == ConstraintKind::Implements ? arity != 1 : condition->m_args.size() != arity) {
-                m_diag.error(condition->m_span, "'" + name + "' takes " + std::to_string(arity) + " type(s)");
+                m_diag.error(condition->m_span, "T0030", "'" + name + "' takes " + std::to_string(arity) + " type(s)");
                 return;
             }
             if (name != "Implements") return;
             const TypeNode *entry = condition->m_args[1].m_type;
             if (entry != nullptr && entry->m_kind == TypeNodeKind::Path && !entry->m_path.empty() && m_pass0.header_interface(entry) == nullptr) {
                 const std::string given = name_of(entry->m_path.back());
-                if (m_pass0.find_ruleset(entry->m_path.back()) != nullptr) m_diag.error(condition->m_span, "'" + given + "' is a ruleset, not an interface: write '" + given + "<...>'");
-                else if (m_strict_names) m_diag.error(condition->m_span, "'" + given + "' is not an interface");
+                if (m_pass0.find_ruleset(entry->m_path.back()) != nullptr) m_diag.error(condition->m_span, "T0030", "'" + given + "' is a ruleset, not an interface: write '" + given + "<...>'");
+                else if (m_strict_names) m_diag.error(condition->m_span, "T0030", "'" + given + "' is not an interface");
             }
             return;
         }
         if (m_pass0.find_interface(condition->m_name) != nullptr) {
             const std::string subject = condition->m_args.empty() ? "T" : type_to_string(condition->m_args.front().m_type);
-            m_diag.error(condition->m_span, "'" + name + "' is an interface, not a ruleset: write 'Implements<" + subject + ", " + name + ">'");
+            m_diag.error(condition->m_span, "T0030", "'" + name + "' is an interface, not a ruleset: write 'Implements<" + subject + ", " + name + ">'");
         } else if (m_strict_names) {
-            m_diag.error(condition->m_span, "'" + name + "' is not a ruleset");
+            m_diag.error(condition->m_span, "T0030", "'" + name + "' is not a ruleset");
         }
     }
 
@@ -1282,12 +1292,12 @@ namespace fool {
                 if (first == nullptr) {
                     first = fn;
                 } else if (signature_of(fn) != signature_of(first)) {
-                    m_diag.error(fn->m_span, "declaration of '" + qualified_name(fn) + "' " + signature_of(fn) +
+                    m_diag.error(fn->m_span, "T0031", "declaration of '" + qualified_name(fn) + "' " + signature_of(fn) +
                                              " does not match its earlier declaration " + signature_of(first));
                 }
                 if (fn->m_has_body) {
                     if (first_body != nullptr) {
-                        m_diag.error(fn->m_span, "redefinition of '" + qualified_name(fn) + "'");
+                        m_diag.error(fn->m_span, "T0031", "redefinition of '" + qualified_name(fn) + "'");
                     } else {
                         first_body = fn;
                     }
@@ -1300,7 +1310,7 @@ namespace fool {
             for (const FunctionDeclNode *fn: group) {
                 if (fn->m_receiver.m_kind != ReceiverKind::None) {
                     use_file(m_diag, fn);
-                    m_diag.error(fn->m_span, "free function '" + name_of(fn->m_name) +
+                    m_diag.error(fn->m_span, "T0031", "free function '" + name_of(fn->m_name) +
                                              "' has a 'this' receiver; declare it as 'fn Type::" + name_of(fn->m_name) +
                                              "'");
                 }
@@ -1329,13 +1339,13 @@ namespace fool {
                 for (const FunctionDeclNode *impl: impls) {
                     use_file(m_diag, impl);
                     if (cls == nullptr && blueprint == nullptr && m_pass0.is_namespace(owner)) {
-                        m_diag.error(impl->m_span, "functions of namespace '" + name_of(owner) + "' are written inside its block, not as 'fn " +
+                        m_diag.error(impl->m_span, "T0031", "functions of namespace '" + name_of(owner) + "' are written inside its block, not as 'fn " +
                                                    name_of(owner) + "::" + name_of(method_name) + "'");
                     }
                     const bool foreign = cls != nullptr && !cls->m_file.empty() && !m_pass0.is_own_module(cls->m_module);
                     if (foreign || (cls == nullptr && (m_pass0.find_enum(owner) != nullptr || is_primitive_type_name(text_of(owner))))) {
                         const std::string what = foreign ? "belongs to another module" : m_pass0.find_enum(owner) != nullptr ? "is an enum" : "is a built-in type";
-                        m_diag.error(impl->m_span, "'" + name_of(method_name) + "' cannot be a member of '" + name_of(owner) + "', which " + what +
+                        m_diag.error(impl->m_span, "T0031", "'" + name_of(method_name) + "' cannot be a member of '" + name_of(owner) + "', which " + what +
                                                    ": members are defined for a class or struct, in the module that declares it (write a function that takes the value)");
                         continue;
                     }
@@ -1344,7 +1354,7 @@ namespace fool {
                         for (const FunctionDeclNode *method: cls->m_methods)
                             declared = declared || method->m_name == method_name;
                         if (!declared) {
-                            m_diag.error(impl->m_span,
+                            m_diag.error(impl->m_span,"T0031", 
                                          "method '" + name_of(method_name) + "' is not declared in class '" + name_of(
                                              owner) + "'");
                         }
@@ -1356,7 +1366,7 @@ namespace fool {
                             declared = declared || (member_fn != nullptr && member_fn->m_name == method_name);
                         }
                         if (!declared) {
-                            m_diag.error(impl->m_span,
+                            m_diag.error(impl->m_span,"T0031", 
                                          "blueprint '" + name_of(owner) + "' has no function '" + name_of(method_name) +
                                          "'");
                         }
@@ -1366,7 +1376,7 @@ namespace fool {
                             for (const GenericParam &param: blueprint->m_type_params)
                                 known = known || param.m_name == arg.m_name;
                             if (!known) {
-                                m_diag.error(impl->m_span,
+                                m_diag.error(impl->m_span,"T0031", 
                                              "blueprint '" + name_of(owner) + "' has no parameter '" + name_of(
                                                  arg.m_name) + "'");
                             }
@@ -1398,6 +1408,7 @@ namespace fool {
             check_const_fits_type(var->m_type, *value, var->m_span, "variable");
         }
         push_scope();
+        if (var->m_type != nullptr) mark_typed_place(var->m_initializer, var->m_type);
         check_expression(var->m_initializer);
         pop_scope();
     }
@@ -1411,13 +1422,13 @@ namespace fool {
     void TypeCheckerPass2::check_pinned_signature(const FunctionDeclNode *fn) const {
         for (const ParameterDecl &param: fn->m_params) {
             if (const ClassDeclNode *cls = pinned_class(static_type_of(param.m_type))) {
-                m_diag.error(param.m_span, "'" + name_of(cls->m_name) + "' is @pinned: a parameter takes it by reference ('&" + name_of(cls->m_name) +
+                m_diag.error(param.m_span, "T0032", "'" + name_of(cls->m_name) + "' is @pinned: a parameter takes it by reference ('&" + name_of(cls->m_name) +
                                            "' or '&const " + name_of(cls->m_name) + "'), since passing it by value would move it");
             }
         }
         if (fn->m_return_type == nullptr || fn->m_is_ctor) return;
         if (const ClassDeclNode *cls = pinned_class(static_type_of(fn->m_return_type))) {
-            m_diag.error(fn->m_span, "'" + name_of(cls->m_name) + "' is @pinned: only its constructors build one (in place), so '" + qualified_name(fn) +
+            m_diag.error(fn->m_span, "T0032", "'" + name_of(cls->m_name) + "' is @pinned: only its constructors build one (in place), so '" + qualified_name(fn) +
                                      "' cannot return it by value");
         }
     }
@@ -1430,17 +1441,17 @@ namespace fool {
                            (fast_cast<const UnaryExpr *>(value) != nullptr && static_cast<const UnaryExpr *>(value)->m_op == TokenKind::Star);
         if (!place) return;
         if (const ClassDeclNode *cls = pinned_class(infer_type(value))) {
-            m_diag.error(value->m_span, "'" + name_of(cls->m_name) + "' is @pinned: it stays where it was built, so it cannot be moved or copied in " +
+            m_diag.error(value->m_span, "T0033", "'" + name_of(cls->m_name) + "' is @pinned: it stays where it was built, so it cannot be moved or copied in " +
                                         std::string(what) + "; use a reference to it ('&...')");
         }
     }
 
     void TypeCheckerPass2::check_extern_rules(const FunctionDeclNode *fn) const {
         if (has_attribute(fn, "extern") && fn->m_has_body) {
-            m_diag.error(fn->m_span, "'@extern' function '" + qualified_name(fn) + "' cannot have a body");
+            m_diag.error(fn->m_span, "T0034", "'@extern' function '" + qualified_name(fn) + "' cannot have a body");
         }
         if (fn->m_c_variadic && !has_attribute(fn, "extern")) {
-            m_diag.error(fn->m_span, "'...' without a type is C's variadic part, only for an '@extern' function: a Fool function takes a type pack ('fn " +
+            m_diag.error(fn->m_span, "T0034", "'...' without a type is C's variadic part, only for an '@extern' function: a Fool function takes a type pack ('fn " +
                                      name_of(fn->m_name) + "<Ts...>(args: Ts...)')");
         }
     }
@@ -1470,7 +1481,7 @@ namespace fool {
                     if (name == nullptr || std::ranges::any_of(fn->m_params, [name](const ParameterDecl &p) { return p.m_name == name->m_identifier; })) continue;
                     const VarDeclNode *global = m_pass0.find_global(name->m_identifier);
                     if (global == nullptr || global->m_kind != BindingKind::Constx) {
-                        m_diag.error(arg.m_span, "'" + name_of(name->m_identifier) + "' is neither a parameter of '" + name_of(fn->m_name) +
+                        m_diag.error(arg.m_span, "T0035", "'" + name_of(name->m_identifier) + "' is neither a parameter of '" + name_of(fn->m_name) +
                                                  "' nor a 'constx' constant: a forwarding call passes only those and literals");
                     }
                 }
@@ -1527,7 +1538,7 @@ namespace fool {
         for (const ParameterDecl &param: fn->m_params) {
             check_type_expressions(param.m_type);   // `b: @type_of(a)`: the parameters before it are in scope
             if (lookup_in_current_scope(param.m_name) != nullptr) {
-                m_diag.error(param.m_span, "duplicate parameter name '" + name_of(param.m_name) + "'");
+                m_diag.error(param.m_span, "T0035", "duplicate parameter name '" + name_of(param.m_name) + "'");
                 continue;
             }
             SymbolBinding binding = make_binding(param.m_name, param.m_type, param.m_is_const ? BindingKind::Immutable : BindingKind::Mutable, param.m_span);
@@ -1543,11 +1554,12 @@ namespace fool {
 
         check_type_expressions(fn->m_return_type);   // `-> @type_of(a + b)`: every parameter is in scope
         check_statements(fn->m_body);
+        for (std::vector<UnresolvedUse>& uses : m_unresolved) report_undeclared(uses);   // not declared further down either
         if (fn->m_is_ctor && fn->m_has_body) check_constructor_init(fn, owner);
 
         if (const bool returns_value = !fn->m_is_ctor && fn->m_return_type != nullptr && fn->m_return_type->m_kind != TypeNodeKind::Never;
             fn->m_has_body && returns_value && !always_returns(fn->m_body)) {
-            m_diag.error(fn->m_span, "function '" + qualified_name(fn) + "' does not return a value on all paths");
+            m_diag.error(fn->m_span, "T0035", "function '" + qualified_name(fn) + "' does not return a value on all paths");
         }
 
         pop_scope();
@@ -1612,29 +1624,33 @@ namespace fool {
         if (stmt == nullptr) return;
 
         if (const auto *ret = fast_cast<const ReturnStmt *>(stmt)) {
+            if (ret->m_value != nullptr && m_current_fn != nullptr && m_current_fn->m_return_type != nullptr) mark_typed_place(ret->m_value, m_current_fn->m_return_type);
             if (ret->m_value != nullptr) check_expression(ret->m_value);
+            if (ret->m_value != nullptr) check_lambda_return(ret->m_value);
             if (m_current_fn == nullptr) return;
             const TypeNode *rt = m_current_fn->m_return_type;
             if (m_current_fn->m_is_ctor) {   // `return;` ends the constructor (CtorChecker.cpp proves the object is complete)
-                if (ret->m_value != nullptr) m_diag.error(ret->m_span, "a constructor builds its object field by field and returns nothing: remove the value");
+                if (ret->m_value != nullptr) m_diag.error(ret->m_span, "T0036", "a constructor builds its object field by field and returns nothing: remove the value");
                 return;
             }
             const bool is_void = rt == nullptr;
             const bool is_never = rt != nullptr && rt->m_kind == TypeNodeKind::Never;
             if (ret->m_value != nullptr && is_void) {
-                m_diag.error(ret->m_span, "void function '" + qualified_name(m_current_fn) + "' cannot return a value");
+                m_diag.error(ret->m_span, "T0036", "void function '" + qualified_name(m_current_fn) + "' cannot return a value");
             } else if (ret->m_value != nullptr && is_never) {
-                m_diag.error(ret->m_span, "function '" + qualified_name(m_current_fn) + "' never returns");
+                m_diag.error(ret->m_span, "T0036", "function '" + qualified_name(m_current_fn) + "' never returns");
             } else if (ret->m_value == nullptr && !is_void && !is_never) {
-                m_diag.error(ret->m_span,
+                m_diag.error(ret->m_span,"T0036", 
                              "non-void function '" + qualified_name(m_current_fn) + "' must return a value of type '" +
                              type_to_string(rt) + "'");
             } else if (ret->m_value != nullptr) {
                 const size_t errors_before_const_checks = m_diag.error_count();
-                const ConstTable constants = visible_constants(); // must outlive the evaluator, which keeps a reference
-                const ConstEvaluator evaluator(constants, m_diag, m_pass0.target().m_pointer_width, m_namespace, &m_pass0.const_functions());
-                if (const auto value = evaluator.evaluate(ret->m_value, /*report=*/false)) {
-                    check_const_fits_type(rt, *value, ret->m_span, "return value");
+                if (may_be_constant(ret->m_value)) {   // most returned values are not: no copy of the visible constants then
+                    const ConstTable constants = visible_constants(); // must outlive the evaluator, which keeps a reference
+                    const ConstEvaluator evaluator(constants, m_diag, m_pass0.target().m_pointer_width, m_namespace, &m_pass0.const_functions());
+                    if (const auto value = evaluator.evaluate(ret->m_value, /*report=*/false)) {
+                        check_const_fits_type(rt, *value, ret->m_span, "return value");
+                    }
                 }
                 if (m_diag.error_count() == errors_before_const_checks) {
                     check_assignable(static_type_of(rt), ret->m_value, "return value of '" + qualified_name(m_current_fn) + "'");
@@ -1644,7 +1660,7 @@ namespace fool {
             check_final_expression(expr_stmt->m_expr);
             if (const StaticType value = infer_type(expr_stmt->m_expr); value.m_kind == StaticType::Kind::Future) {
                 // the call only built the frame: nothing of the async fn runs until it is awaited or given to a runtime
-                m_diag.error(expr_stmt->m_expr->m_span, "calling the async fn '" + name_of(value.m_name) + "' only builds its future, and it is dropped here unused: write 'await " +
+                m_diag.error(expr_stmt->m_expr->m_span, "T0036", "calling the async fn '" + name_of(value.m_name) + "' only builds its future, and it is dropped here unused: write 'await " +
                                                         name_of(value.m_name) + "(...)', or keep the future in a variable");
             }
         } else if (const auto *decl_stmt = fast_cast<const DeclStmt *>(stmt)) {
@@ -1653,7 +1669,7 @@ namespace fool {
             // `@for (x in args)`: `x` is each value of the pack in turn; here it has the pack's type, whose bound says what it can do
             const SymbolBinding *pack = lookup(each->m_pack);
             if (pack == nullptr || !pack->m_is_pack) {
-                m_diag.error(each->m_pack_span, "'@for' goes through a pack parameter ('args: Ts...'), and '" + name_of(each->m_pack) + "' is not one" +
+                m_diag.error(each->m_pack_span, "T0036", "'@for' goes through a pack parameter ('args: Ts...'), and '" + name_of(each->m_pack) + "' is not one" +
                                                 std::string(pack == nullptr ? "" : ": write a 'for' loop for a range or a collection"));
                 return;
             }
@@ -1684,7 +1700,7 @@ namespace fool {
                     const auto value = evaluator.evaluate(literal, /*report=*/false);
                     if (!value || value->m_kind != ConstValue::Kind::Int) continue;
                     if (!value->fits(type.m_bits, type.m_signed)) {
-                        m_diag.error(literal->m_span, "the end " + value->to_string() + " of the range does not fit in '" + describe(type) +
+                        m_diag.error(literal->m_span, "T0036", "the end " + value->to_string() + " of the range does not fit in '" + describe(type) +
                                                       "', the type of the other end");
                     }
                 }
@@ -1752,9 +1768,9 @@ namespace fool {
             note_endless_loop(for_stmt, for_stmt->m_condition, for_stmt->m_body);   // before pop_scope: the loop variable may hide a constant
             pop_scope();
         } else if (fast_cast<const BreakStmt *>(stmt) != nullptr) {
-            if (m_loop_depth == 0) m_diag.error(stmt->m_span, "'break' outside of a loop");
+            if (m_loop_depth == 0) m_diag.error(stmt->m_span, "T0036", "'break' outside of a loop");
         } else if (fast_cast<const ContinueStmt *>(stmt) != nullptr) {
-            if (m_loop_depth == 0) m_diag.error(stmt->m_span, "'continue' outside of a loop");
+            if (m_loop_depth == 0) m_diag.error(stmt->m_span, "T0036", "'continue' outside of a loop");
         } else if (const auto *conditional = fast_cast<const ConditionalStmt *>(stmt)) {
             if (on_types(conditional)) {
                 for (const ConditionalBranch &branch: conditional->m_branches) {
@@ -1773,16 +1789,21 @@ namespace fool {
     }
 
     void TypeCheckerPass2::check_var_decl(const VarDeclNode *var) {
+        if (var->m_initializer != nullptr && var->m_type != nullptr) mark_typed_place(var->m_initializer, var->m_type);   // tells a result-only type argument
         if (var->m_initializer != nullptr) check_expression(var->m_initializer);
         if (var->m_initializer != nullptr && (var->m_take_arity >= 0 || !var->m_take_fields.empty() || var->m_take_rest)) check_binding(var);
         check_type_access(var->m_type, var->m_span);
         check_type_expressions(var->m_type);
 
         const size_t errors_before_const_checks = m_diag.error_count();
-        const ConstTable constants = visible_constants(); // must outlive the evaluator, which keeps a reference
+        // The visible constants are copied only when the initializer can be a constant (a `constx` always is): most are not.
+        const bool folds = var->m_kind == BindingKind::Constx || (var->m_type != nullptr && may_be_constant(var->m_initializer));
+        const ConstTable constants = folds ? visible_constants() : ConstTable{}; // must outlive the evaluator, which keeps a reference
         const ConstEvaluator evaluator(constants, m_diag, m_pass0.target().m_pointer_width, m_namespace, &m_pass0.const_functions());
         std::optional<ConstValue> constant;
-        if (var->m_kind == BindingKind::Constx) {
+        if (!folds) {
+            // nothing to fold
+        } else if (var->m_kind == BindingKind::Constx) {
             if (var->m_initializer != nullptr) {
                 if (const auto value = evaluator.evaluate(var->m_initializer)) {
                     check_const_fits_type(var->m_type, *value, var->m_span, "constant");
@@ -1803,11 +1824,11 @@ namespace fool {
         }
 
         if (var->m_type == nullptr && var->m_initializer != nullptr && infer_type(var->m_initializer).m_kind == StaticType::Kind::Null) {
-            m_diag.error(var->m_initializer->m_span, "cannot infer the type of '" + name_of(var->m_name) +
+            m_diag.error(var->m_initializer->m_span, "T0037", "cannot infer the type of '" + name_of(var->m_name) +
                                                      "' from 'null'; declare it, e.g. 'Entity? " + name_of(var->m_name) + " = null;'");
         }
         if (lookup_in_current_scope(var->m_name) != nullptr) {
-            m_diag.error(var->m_span, "redefinition of '" + name_of(var->m_name) + "' in this scope");
+            m_diag.error(var->m_span, "T0037", "redefinition of '" + name_of(var->m_name) + "' in this scope");
             return;
         }
         SymbolBinding binding = make_binding(var->m_name, var->m_type, var->m_kind, var->m_span);
@@ -1846,6 +1867,11 @@ namespace fool {
         }
         binding.m_constant = constant;
         binding.m_lambda = fast_cast<const LambdaExpr*>(var->m_initializer);
+        if (const CaptureHold hold = capture_hold(var->m_initializer); hold.m_lambda != nullptr) {
+            binding.m_holds = hold.m_lambda;   // a lambda that captures locals: it must not outlive them (check_lambda_return / _store)
+            binding.m_holds_level = hold.m_level;
+            binding.m_holds_name = hold.m_name;
+        }
         if (var->m_type == nullptr && var->m_initializer != nullptr) binding.m_static_type = settle_tuple(infer_type(var->m_initializer));
         // Any other initializer whose inferred type is a class (`const r = await read();`): the binding names that class, so a
         // method of one of its fields (`r.buf.len()`) resolves as it does for a declared type.
@@ -1887,13 +1913,13 @@ namespace fool {
         }
         for (const AttributeNode& attr : var->m_attributes) {
             if (name_of(attr.m_name) != "unsafe_narrowed") {
-                m_diag.error(attr.m_span, "unknown attribute '@" + name_of(attr.m_name) + "' on a local variable (expected unsafe_narrowed)");
+                m_diag.error(attr.m_span, "T0037", "unknown attribute '@" + name_of(attr.m_name) + "' on a local variable (expected unsafe_narrowed)");
                 continue;
             }
             // `@unsafe_narrowed var x: T? = ...`: its narrowing survives calls and writes through pointers
-            if (!attr.m_args.empty()) m_diag.error(attr.m_span, "'@unsafe_narrowed' takes no arguments");
+            if (!attr.m_args.empty()) m_diag.error(attr.m_span, "T0037", "'@unsafe_narrowed' takes no arguments");
             if (binding.m_static_type.known() && !binding.m_static_type.is_optional()) {
-                m_diag.error(attr.m_span, "'@unsafe_narrowed' applies to optional variables ('" + name_of(var->m_name) + "' is not one)");
+                m_diag.error(attr.m_span, "T0037", "'@unsafe_narrowed' applies to optional variables ('" + name_of(var->m_name) + "' is not one)");
             }
             binding.m_unsafe_narrowed = true;
         }
@@ -1915,16 +1941,71 @@ namespace fool {
         for (const StaticType *end: {&from, &to}) {
             if (!end->known()) continue;   // a type parameter: checked in each instance
             if (end->m_kind == StaticType::Kind::Int && !end->m_char) continue;
-            m_diag.error(test->m_span, "a range in a 'for' loop counts integers, found '" + describe(*end) + "'" +
+            m_diag.error(test->m_span, "T0038", "a range in a 'for' loop counts integers, found '" + describe(*end) + "'" +
                                        (end->m_kind == StaticType::Kind::Int ? "; loop over 'c as u32' and turn the number back with 'as'" : ""));
             return false;
         }
         const bool same = from.m_literal || to.m_literal || (from.m_bits == to.m_bits && from.m_signed == to.m_signed);
         if (from.known() && to.known() && !same) {
-            m_diag.error(test->m_span, "the two ends of a range must have the same type, found '" + describe(from) + "' and '" + describe(to) +
+            m_diag.error(test->m_span, "T0038", "the two ends of a range must have the same type, found '" + describe(from) + "' and '" + describe(to) +
                                        "'; convert one with 'as'");
             return false;
         }
+        return true;
+    }
+
+    const ClassDeclNode *TypeCheckerPass2::declared_class_of(const ExprNode *expr) {
+        // The class an expression that is not checked yet will have, read from the declarations it calls: `range(0, n)`,
+        // `v.walk().filter(f)` (each method's declared result). Null when that does not name a class.
+        const auto *call = fast_cast<const CallExpr *>(expr);
+        if (call == nullptr) return receiver_class(expr);
+        if (const auto *id = fast_cast<const IdentifierExpr *>(call->m_callee)) {
+            if (lookup(id->m_identifier) != nullptr) return nullptr;   // a variable holding a function
+            const FunctionDeclNode *fn = m_pass0.find_function_from(m_namespace, id->m_identifier);
+            return fn != nullptr ? class_named(fn->m_return_type) : nullptr;
+        }
+        if (const auto *member = fast_cast<const MemberExpr *>(call->m_callee)) {
+            const ClassDeclNode *holder = receiver_class(member->m_object);
+            if (holder == nullptr) holder = declared_class_of(member->m_object);
+            const std::string method_name = name_of(member->m_member);
+            if (holder == nullptr && (method_name == "walk" || method_name == "walkConst")) {
+                StaticType held = infer_type(member->m_object);   // `a.walk()` of an array: a `View` of @std:core (built in, see lower_array_method)
+                while (held.m_kind == StaticType::Kind::Reference && held.m_pointee) held = StaticType(*held.m_pointee);
+                if (held.m_kind == StaticType::Kind::Array) return m_pass0.find_class(StringInterner::get().intern("View"));
+            }
+            if (holder == nullptr) return nullptr;
+            const FunctionDeclNode *method = m_pass0.find_method_inherited(holder, member->m_member);
+            return method != nullptr ? class_named(method->m_return_type) : nullptr;
+        }
+        return receiver_class(expr);
+    }
+
+    bool TypeCheckerPass2::take_sequence_loop(const ForStmt *loop, const ClassDeclNode *cls) {
+        // A sequence (a view of @std:range, or any class with `next() -> T?` and no `iter()`): the loop pulls from a copy of it,
+        // `for (var it = v; ; ) { var n = it.next(); if (n == null) { break; } var x = n; ... }` (see Parser::parse_for_in).
+        if (cls == nullptr || loop->m_seq_init == nullptr || loop->m_body == nullptr || loop->m_body->m_statements.empty()) return false;
+        auto &interner = StringInterner::get();
+        if (m_pass0.find_method_inherited(cls, interner.intern("iter")) != nullptr ||
+            m_pass0.find_method_inherited(cls, interner.intern("constIter")) != nullptr) return false;
+        const FunctionDeclNode *next = m_pass0.find_method_inherited(cls, interner.intern("next"));
+        if (next == nullptr || next->m_return_type == nullptr || next->m_return_type->m_kind != TypeNodeKind::Optional) return false;
+        auto *element_decl = fast_cast<DeclStmt *>(loop->m_body->m_statements.front());
+        auto *element = element_decl != nullptr ? fast_cast<VarDeclNode *>(element_decl->m_decl) : nullptr;
+        if (element == nullptr) return false;
+        if (loop->m_each == ForEachForm::Ref || loop->m_each == ForEachForm::ConstRef) {
+            const std::string name = element->m_take_arity >= 0 ? "x" : name_of(element->m_name);
+            m_diag.error(loop->m_span, "T0039", "cannot loop with '&" + std::string(loop->m_each == ForEachForm::ConstRef ? "const " : "") + name + "' over '" +
+                                       name_of(cls->m_name) + "': a sequence gives values ('next()' returns them), not elements to refer to; write 'for (" +
+                                       name + " in ...)' (a walk's values are pointers: 'walk()' gives '*T', 'walkConst()' '*const T')");
+        }
+        auto *changed = const_cast<ForStmt *>(loop);
+        changed->m_init = loop->m_seq_init;
+        changed->m_condition = nullptr;
+        element->m_initializer = loop->m_seq_element;
+        element->m_read_only_view = false;
+        auto &statements = changed->m_body->m_statements;
+        statements.insert(statements.begin(), {loop->m_seq_next, loop->m_seq_stop});
+        changed->m_each = ForEachForm::None;   // a plain loop from here on (and if the tree is checked again)
         return true;
     }
 
@@ -1935,12 +2016,13 @@ namespace fool {
         const auto *start = cursor != nullptr ? fast_cast<const CallExpr *>(cursor->m_initializer) : nullptr;
         const auto *member = start != nullptr ? fast_cast<const MemberExpr *>(start->m_callee) : nullptr;
         if (member == nullptr) return;
-        const ClassDeclNode *cls = receiver_class(member->m_object);
-        if (cls == nullptr) return;   // not a class known here: `iter()` is looked up as written and its errors say what is missing
-
         auto &interner = StringInterner::get();
         const SymbolID iter_name = interner.intern("iter");
         const SymbolID const_name = interner.intern("constIter");
+        const ClassDeclNode *cls = receiver_class(member->m_object);
+        if (take_sequence_loop(loop, cls != nullptr ? cls : declared_class_of(member->m_object))) return;
+        if (cls == nullptr) return;   // not a class known here: `iter()` is looked up as written and its errors say what is missing
+
         const FunctionDeclNode *iter = m_pass0.find_method_inherited(cls, iter_name);
         const FunctionDeclNode *const_iter = m_pass0.find_method_inherited(cls, const_name);
         // The walk the loop takes is chosen here, before the call is checked; the tree is the one later passes lower.
@@ -1950,7 +2032,7 @@ namespace fool {
         // `constIter()` is only the extra read-only walk of a collection whose `iter()` can change the elements.
         if (iter == nullptr) {
             if (const_iter != nullptr) {
-                m_diag.error(loop->m_span, "cannot loop over '" + name_of(cls->m_name) +
+                m_diag.error(loop->m_span, "T0040", "cannot loop over '" + name_of(cls->m_name) +
                                            "': it has 'constIter()' but no 'iter()'; a read-only collection names its walk 'iter()' "
                                            "and has its 'next()' give '&const T'");
                 start_member->m_member = const_name;   // checked as the read-only walk, so the error is not repeated
@@ -1975,14 +2057,14 @@ namespace fool {
         const std::string head = "cannot loop with '&" + element + "' over '" + name_of(cls->m_name) + "'";
         const std::string fix = "; write '&const " + element + "' to read the elements";
         if (iter->m_receiver.m_kind == ReceiverKind::ByMutRef && !receiver_is_mutable(member->m_object)) {
-            m_diag.error(loop->m_span, head + ": it is read-only here, and changing its elements needs the mutable 'iter()'" + fix);
+            m_diag.error(loop->m_span, "T0040", head + ": it is read-only here, and changing its elements needs the mutable 'iter()'" + fix);
             if (const_iter != nullptr) start_member->m_member = const_name;
             return;
         }
         const ClassDeclNode *walker = class_named(iter->m_return_type);
         const FunctionDeclNode *next = walker != nullptr ? m_pass0.find_method_inherited(walker, interner.intern("next")) : nullptr;
         if (next != nullptr && next->m_return_type != nullptr && next->m_return_type->is_const_view()) {
-            m_diag.error(loop->m_span, head + ": its 'iter()' gives read-only elements ('" + name_of(walker->m_name) +
+            m_diag.error(loop->m_span, "T0040", head + ": its 'iter()' gives read-only elements ('" + name_of(walker->m_name) +
                                        "::next' returns a const reference)" + fix);
         }
     }
@@ -2027,7 +2109,7 @@ namespace fool {
             const bool plain_other = subject.m_kind == Kind::Int || subject.m_kind == Kind::Float || subject.m_kind == Kind::Bool ||
                                      subject.m_kind == Kind::Void || subject.m_kind == Kind::Null || subject.m_kind == Kind::Function;
             if (plain_other || (subject.m_kind == Kind::Named && subject.m_name != enum_name)) {
-                m_diag.error(subject_expr->m_span, "match value has type '" + describe(subject) + "', but its arms name enum '" +
+                m_diag.error(subject_expr->m_span, "T0041", "match value has type '" + describe(subject) + "', but its arms name enum '" +
                                                        name_of(enum_name) + "'");
             }
         }
@@ -2044,13 +2126,13 @@ namespace fool {
                 if (name == nullptr) name = first_payload_name(*other);
             }
             if (name != nullptr) {
-                m_diag.error(name->m_span, "'" + name_of(name->m_name) + "' cannot be named in a pattern with '|': write '_', or give each variant its own arm");
+                m_diag.error(name->m_span, "T0041", "'" + name_of(name->m_name) + "' cannot be named in a pattern with '|': write '_', or give each variant its own arm");
                 return;
             }
             for (const MatchArm *other: pattern.m_others) {
                 if (pattern.m_path.size() == 2 && other->m_path.size() == 2 && m_pass0.find_enum(other->m_path[0]) != nullptr &&
                     m_pass0.find_enum(other->m_path[0]) != m_pass0.find_enum(pattern.m_path[0])) {
-                    m_diag.error(other->m_span, "the variants joined with '|' must be of one enum: expected '" + name_of(pattern.m_path[0]) + "', found '" + name_of(other->m_path[0]) + "'");
+                    m_diag.error(other->m_span, "T0041", "the variants joined with '|' must be of one enum: expected '" + name_of(pattern.m_path[0]) + "', found '" + name_of(other->m_path[0]) + "'");
                     continue;
                 }
                 check_nested(*other);
@@ -2065,7 +2147,7 @@ namespace fool {
                     if (const auto *negated = fast_cast<const UnaryExpr *>(bound); negated != nullptr && negated->m_op == TokenKind::Minus) shape = negated->m_operand;
                     if (fast_cast<const IntegerLiteralExpr *>(shape) == nullptr && fast_cast<const FloatLiteralExpr *>(shape) == nullptr &&
                         fast_cast<const BooleanLiteralExpr *>(shape) == nullptr && fast_cast<const StringLiteralExpr *>(shape) == nullptr) {
-                        m_diag.error(bound->m_span, "a match pattern is a literal value (a number, character, string or 'true' / 'false'), a name, or 'Enum::Variant'");
+                        m_diag.error(bound->m_span, "T0041", "a match pattern is a literal value (a number, character, string or 'true' / 'false'), a name, or 'Enum::Variant'");
                         continue;
                     }
                     check_expression(bound);
@@ -2075,16 +2157,16 @@ namespace fool {
             const EnumDeclNode *inner_enum = m_pass0.find_enum(pattern.m_path[0]);
             const EnumVariant *inner_variant = nullptr;
             if (inner_enum == nullptr) {
-                m_diag.error(pattern.m_span, "'" + name_of(pattern.m_path[0]) + "' is not an enum, so '" + name_of(pattern.m_path[0]) + "::" + name_of(pattern.m_path[1]) + "' cannot be matched");
+                m_diag.error(pattern.m_span, "T0041", "'" + name_of(pattern.m_path[0]) + "' is not an enum, so '" + name_of(pattern.m_path[0]) + "::" + name_of(pattern.m_path[1]) + "' cannot be matched");
             } else {
                 for (const EnumVariant &candidate: inner_enum->m_variants) {
                     if (candidate.m_name == pattern.m_path[1]) inner_variant = &candidate;
                 }
-                if (inner_variant == nullptr) m_diag.error(pattern.m_span, "enum '" + name_of(pattern.m_path[0]) + "' has no variant '" + name_of(pattern.m_path[1]) + "'");
+                if (inner_variant == nullptr) m_diag.error(pattern.m_span, "T0041", "enum '" + name_of(pattern.m_path[0]) + "' has no variant '" + name_of(pattern.m_path[1]) + "'");
             }
             if (inner_variant != nullptr && pattern.m_has_bindings && pattern.m_bindings.size() != inner_variant->m_payload.size() &&
                 !(pattern.m_bindings.empty() && may_be_empty(inner_enum, inner_variant))) {
-                m_diag.error(pattern.m_span, "variant '" + name_of(pattern.m_path[0]) + "::" + name_of(pattern.m_path[1]) + "' carries " + std::to_string(inner_variant->m_payload.size()) +
+                m_diag.error(pattern.m_span, "T0041", "variant '" + name_of(pattern.m_path[0]) + "::" + name_of(pattern.m_path[1]) + "' carries " + std::to_string(inner_variant->m_payload.size()) +
                                              " value(s), but the pattern binds " + std::to_string(pattern.m_bindings.size()));
             }
             const bool usable = inner_variant != nullptr && pattern.m_bindings.size() == inner_variant->m_payload.size();
@@ -2094,7 +2176,7 @@ namespace fool {
                 if (binding.m_nested != nullptr) { check_nested(*binding.m_nested); continue; }
                 if (binding.m_ignored) continue;
                 if (lookup_in_current_scope(binding.m_name) != nullptr) {
-                    m_diag.error(binding.m_span, "'" + name_of(binding.m_name) + "' is bound twice in this pattern");
+                    m_diag.error(binding.m_span, "T0041", "'" + name_of(binding.m_name) + "' is bound twice in this pattern");
                     continue;
                 }
                 declare(make_binding(binding.m_name, usable && !generic_inner ? inner_variant->m_payload[i] : nullptr, BindingKind::Immutable, binding.m_span));
@@ -2107,14 +2189,14 @@ namespace fool {
         const StaticType subject_type = infer_type(subject_expr);
         for (const MatchArm &arm: arms) {
             if (wildcard_seen) {
-                m_diag.error(arm.m_span, "this arm can never run: an earlier '_' arm already matches everything");
+                m_diag.error(arm.m_span, "T0041", "this arm can never run: an earlier '_' arm already matches everything");
                 continue;
             }
             const bool named = arm.m_binding != INVALID_SYMBOL_ID;
             if (arm.m_wildcard || named || !arm.m_alternatives.empty()) {
                 scalar_match = scalar_match || named || !arm.m_alternatives.empty();
                 if (enum_decl != nullptr && (named || !arm.m_alternatives.empty())) {
-                    m_diag.error(arm.m_span, "this pattern names a value, but the other arms name variants of enum '" + name_of(enum_name) + "'");
+                    m_diag.error(arm.m_span, "T0041", "this pattern names a value, but the other arms name variants of enum '" + name_of(enum_name) + "'");
                 }
                 push_scope();
                 if (named) {
@@ -2130,7 +2212,7 @@ namespace fool {
                         const bool literal = fast_cast<const IntegerLiteralExpr *>(shape) != nullptr || fast_cast<const FloatLiteralExpr *>(shape) != nullptr ||
                                              fast_cast<const BooleanLiteralExpr *>(shape) != nullptr || fast_cast<const StringLiteralExpr *>(shape) != nullptr;
                         if (!literal) {
-                            m_diag.error(bound->m_span, "a match pattern is a literal value (a number, character, string or 'true' / 'false'), a name, or 'Enum::Variant'");
+                            m_diag.error(bound->m_span, "T0041", "a match pattern is a literal value (a number, character, string or 'true' / 'false'), a name, or 'Enum::Variant'");
                             continue;
                         }
                         check_expression(bound);
@@ -2153,10 +2235,10 @@ namespace fool {
             const EnumDeclNode *arm_enum = m_pass0.find_enum(arm.m_path[0]);
             const EnumVariant *variant = nullptr;
             if (arm_enum == nullptr) {
-                m_diag.error(arm.m_span, "'" + name_of(arm.m_path[0]) + "' is not an enum, so '" + name_of(arm.m_path[0]) + "::" +
+                m_diag.error(arm.m_span, "T0041", "'" + name_of(arm.m_path[0]) + "' is not an enum, so '" + name_of(arm.m_path[0]) + "::" +
                                          name_of(arm.m_path[1]) + "' cannot be matched");
             } else if (arm_enum != enum_decl) {
-                m_diag.error(arm.m_span, "all arms of a match must name the same enum: expected '" + name_of(enum_name) + "', found '" +
+                m_diag.error(arm.m_span, "T0041", "all arms of a match must name the same enum: expected '" + name_of(enum_name) + "', found '" +
                                          name_of(arm.m_path[0]) + "'");
             } else {
                 check_access(arm_enum, arm.m_span, "type", name_of(arm.m_path[0]));
@@ -2164,13 +2246,13 @@ namespace fool {
                     if (candidate.m_name == arm.m_path[1]) variant = &candidate;
                 }
                 if (variant == nullptr) {
-                    m_diag.error(arm.m_span, "enum '" + name_of(arm.m_path[0]) + "' has no variant '" + name_of(arm.m_path[1]) + "'");
+                    m_diag.error(arm.m_span, "T0041", "enum '" + name_of(arm.m_path[0]) + "' has no variant '" + name_of(arm.m_path[1]) + "'");
                 }
             }
 
             if (variant != nullptr && arm.m_has_bindings && arm.m_bindings.size() != variant->m_payload.size() &&
                 !(arm.m_bindings.empty() && may_be_empty(arm_enum, variant))) {
-                m_diag.error(arm.m_span, "variant '" + name_of(arm.m_path[0]) + "::" + name_of(arm.m_path[1]) + "' carries " +
+                m_diag.error(arm.m_span, "T0041", "variant '" + name_of(arm.m_path[0]) + "::" + name_of(arm.m_path[1]) + "' carries " +
                                          std::to_string(variant->m_payload.size()) + " value(s), but the pattern binds " +
                                          std::to_string(arm.m_bindings.size()));
             }
@@ -2183,7 +2265,7 @@ namespace fool {
                     if (binding.m_nested != nullptr) { check_nested(*binding.m_nested); continue; }
                     if (binding.m_ignored) continue;
                     if (lookup_in_current_scope(binding.m_name) != nullptr) {
-                        m_diag.error(binding.m_span, "'" + name_of(binding.m_name) + "' is bound twice in this pattern");
+                        m_diag.error(binding.m_span, "T0041", "'" + name_of(binding.m_name) + "' is bound twice in this pattern");
                         continue;
                     }
                     declare(make_binding(binding.m_name, generic ? nullptr : payload, BindingKind::Immutable, binding.m_span));
@@ -2202,7 +2284,7 @@ namespace fool {
         }
 
         if (scalar_match && !wildcard_seen && !(true_seen && false_seen)) {
-            m_diag.error(match_span, "match is not exhaustive: values are not all listed (add a '_' arm, or a name that takes the rest)");
+            m_diag.error(match_span, "T0041", "match is not exhaustive: values are not all listed (add a '_' arm, or a name that takes the rest)");
         }
 
         // Coverage looks inside the patterns: `Full(Shape::Circle(r))`, `Full(Shape::Square(..))` and `Full(Shape::Empty)`
@@ -2258,14 +2340,14 @@ namespace fool {
                     return arms[j].m_guard == nullptr && is_plain(arms[j]) && same_variant(reduced[j], pattern);
                 });
                 const std::string variant = arms[i].m_path.size() == 2 ? name_of(arms[i].m_path[0]) + "::" + name_of(arms[i].m_path[1]) : "";
-                m_diag.error(arms[i].m_span, plain ? "variant '" + variant + "' is already handled by an earlier arm"
+                m_diag.error(arms[i].m_span, "T0041", plain ? "variant '" + variant + "' is already handled by an earlier arm"
                                                    : std::string("this arm can never run: the arms before it already take every value it matches"));
             } else if (pattern.m_kind == CoverPattern::Kind::Or) {
                 std::vector<CoverRow> before = covered;
                 for (size_t k = 0; k < pattern.m_inside.size(); ++k) {
                     if (!search.useful(before, {&pattern.m_inside[k]})) {
                         const SourceSpan at = !arms[i].m_alternatives.empty() ? arms[i].m_alternatives[k].m_low->m_span : k == 0 ? arms[i].m_span : arms[i].m_others[k - 1]->m_span;
-                        m_diag.error(at, "this part of the pattern can never match: the patterns before it already take every value it matches");
+                        m_diag.error(at, "T0041", "this part of the pattern can never match: the patterns before it already take every value it matches");
                     }
                     before.push_back({&pattern.m_inside[k]});
                 }
@@ -2307,9 +2389,9 @@ namespace fool {
                 missing += (missing.empty() ? "" : ", ") + text;
             }
             if (!missing.empty()) {
-                m_diag.error(match_span, "match is not exhaustive: missing " + missing + " (or add a '_' arm)");
+                m_diag.error(match_span, "T0041", "match is not exhaustive: missing " + missing + " (or add a '_' arm)");
             } else if (search.gave_up()) {
-                m_diag.error(match_span, "the patterns of this match combine in too many ways to check that every value is covered: add a '_' arm ('_ => { @unreachable(); }' when nothing is left)");
+                m_diag.error(match_span, "T0041", "the patterns of this match combine in too many ways to check that every value is covered: add a '_' arm ('_ => { @unreachable(); }' when nothing is left)");
             }
         }
 
@@ -2330,7 +2412,7 @@ namespace fool {
             for (const auto &[node, type]: arm_types) {
                 if (!type.known() || &type == result) continue;
                 const std::string reason = conversion_error(merged, type);
-                if (!reason.empty()) m_diag.error(node->m_span, "the arms of a match give different types: " + reason);
+                if (!reason.empty()) m_diag.error(node->m_span, "T0041", "the arms of a match give different types: " + reason);
             }
         } else if (!arm_types.empty() && arm_types.front().second.m_kind == Kind::Null) {
             merged = arm_types.front().second;
@@ -2347,7 +2429,7 @@ namespace fool {
 
     void TypeCheckerPass2::check_final_expression(const ExprNode *expr) {
         if (const auto *intrinsic = fast_cast<const IntrinsicCallExpr *>(expr); intrinsic != nullptr && never_returns(expr)) {
-            if (!intrinsic->m_args.empty()) m_diag.error(intrinsic->m_span, "'@unreachable()' takes no arguments (to stop with a message, call 'Panic::abort(\"...\")')");
+            if (!intrinsic->m_args.empty()) m_diag.error(intrinsic->m_span, "T0042", "'@unreachable()' takes no arguments (to stop with a message, call 'Panic::abort(\"...\")')");
             return;
         }
         check_expression(expr);
@@ -2433,6 +2515,21 @@ namespace fool {
         if (const auto *unary = fast_cast<const UnaryExpr *>(expr)) return unary->m_op != TokenKind::Star && unary->m_op != TokenKind::Ampersand && may_be_constant(unary->m_operand);
         if (const auto *binary = fast_cast<const BinaryExpr *>(expr)) return binary->m_op != TokenKind::Equal && may_be_constant(binary->m_lhs) && may_be_constant(binary->m_rhs);
         if (const auto *cast = fast_cast<const CastExpr *>(expr)) return may_be_constant(cast->m_operand);
+        if (fast_cast<const IntrinsicCallExpr *>(expr) != nullptr) return true;   // `@size_of(T)`, ...: the evaluator decides
+        if (const auto *call = fast_cast<const CallExpr *>(expr)) {
+            // a call of a `constx fn` whose arguments may all be constants (`square(SIDE)`)
+            SymbolID name = INVALID_SYMBOL_ID;
+            if (const auto *id = fast_cast<const IdentifierExpr *>(call->m_callee)) name = id->m_identifier;
+            else if (const auto *path = fast_cast<const PathExpr *>(call->m_callee); path != nullptr && !path->m_segments.empty()) name = path->m_segments.back();
+            if (name == INVALID_SYMBOL_ID) return false;
+            for (const CallArg &arg : call->m_args) {
+                if (!may_be_constant(arg.m_expr)) return false;
+            }
+            for (const auto &[key, fn] : m_pass0.const_functions()) {
+                if (fn != nullptr && fn->m_name == name) return true;
+            }
+            return false;
+        }
         return false;
     }
 

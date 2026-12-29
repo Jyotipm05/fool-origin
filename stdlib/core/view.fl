@@ -1,0 +1,703 @@
+#import panic;
+
+/* `a < b`; for pointers (the walks), what they point to */
+fn lessOf<T>(a: &const T, b: &const T) -> bool {
+    @if IsPointer<T> {
+        return **a < **b;
+    } @else {
+        return *a < *b;
+    }
+}
+
+impl View<S, T> {
+    fn of(src: S) -> View<S, T> {
+        return View<S, T> { .src = src };
+    }
+
+    fn next() -> T? {
+        return self.src.next();
+    }
+
+    fn forEachWhile(f: fn(T) -> bool) -> bool {
+        var s = self.src;
+        return s.forEachWhile(f);
+    }
+
+    fn transform<U>(f: fn(T) -> U) -> View<Transform<S, T, U>, U> {
+        return View<Transform<S, T, U>, U> { .src = Transform<S, T, U> { .src = self.src, .f = f } };
+    }
+
+    fn filter(keep: fn(&const T) -> bool) -> View<Filter<S, T>, T> {
+        return View<Filter<S, T>, T> { .src = Filter<S, T> { .src = self.src, .keep = keep } };
+    }
+
+    fn filterTransform<U>(f: fn(T) -> U?) -> View<FilterTransform<S, T, U>, U> {
+        return View<FilterTransform<S, T, U>, U> { .src = FilterTransform<S, T, U> { .src = self.src, .f = f } };
+    }
+
+    fn take(n: usize) -> View<Take<S, T>, T> {
+        return View<Take<S, T>, T> { .src = Take<S, T> { .src = self.src, .left = n } };
+    }
+
+    fn skip(n: usize) -> View<Skip<S, T>, T> {
+        return View<Skip<S, T>, T> { .src = Skip<S, T> { .src = self.src, .left = n } };
+    }
+
+    fn takeWhile(keep: fn(&const T) -> bool) -> View<TakeWhile<S, T>, T> {
+        return View<TakeWhile<S, T>, T> { .src = TakeWhile<S, T> { .src = self.src, .keep = keep, .done = false } };
+    }
+
+    fn skipWhile(drop: fn(&const T) -> bool) -> View<SkipWhile<S, T>, T> {
+        return View<SkipWhile<S, T>, T> { .src = SkipWhile<S, T> { .src = self.src, .drop = drop, .skipping = true } };
+    }
+
+    fn enumerate() -> View<Enumerate<S, T>, (usize, T)> {
+        return View<Enumerate<S, T>, (usize, T)> { .src = Enumerate<S, T> { .src = self.src, .index = 0 } };
+    }
+
+    fn chain<S2>(other: View<S2, T>) -> View<Chain<S, S2, T>, T> {
+        return View<Chain<S, S2, T>, T> { .src = Chain<S, S2, T> { .first = self.src, .second = other.src, .onSecond = false } };
+    }
+
+    fn stepBy(step: usize) -> View<StepBy<S, T>, T> {
+        if (step == 0) {
+            Panic::abort("View: stepBy(0)");
+        }
+        return View<StepBy<S, T>, T> { .src = StepBy<S, T> { .src = self.src, .step = step, .started = false } };
+    }
+
+    fn inspect(f: fn(&const T)) -> View<Inspect<S, T>, T> {
+        return View<Inspect<S, T>, T> { .src = Inspect<S, T> { .src = self.src, .f = f } };
+    }
+
+    fn rev() -> View<S, T> {
+        return View<S, T> { .src = self.src.reversed() };
+    }
+
+    fn count() -> usize {
+        var n: usize = 0;
+        var s = self.src;
+        s.forEachWhile((x: T) -> bool capture=[n] {
+            n = n + 1;
+            return true;
+        });
+        return n;
+    }
+
+    fn sum() -> T {
+        var total = 0 as T;
+        var s = self.src;
+        s.forEachWhile((x: T) -> bool capture=[total] {
+            total = total + x;
+            return true;
+        });
+        return total;
+    }
+
+    fn product() -> T {
+        var total = 1 as T;
+        var s = self.src;
+        s.forEachWhile((x: T) -> bool capture=[total] {
+            total = total * x;
+            return true;
+        });
+        return total;
+    }
+
+    fn min() -> T? {
+        return self.minBy((a: &const T, b: &const T) -> bool {
+            return lessOf(a, b);
+        });
+    }
+
+    fn max() -> T? {
+        return self.maxBy((a: &const T, b: &const T) -> bool {
+            return lessOf(a, b);
+        });
+    }
+
+    fn minBy(less: fn(&const T, &const T) -> bool) -> T? {
+        var best: T? = null;
+        var s = self.src;
+        s.forEachWhile((x: T) -> bool capture=[best, less] {
+            if (best == null) {
+                best = x;
+                return true;
+            }
+            if (less(&x, &best)) {
+                best = x;
+            }
+            return true;
+        });
+        return best;
+    }
+
+    fn maxBy(less: fn(&const T, &const T) -> bool) -> T? {
+        var best: T? = null;
+        var s = self.src;
+        s.forEachWhile((x: T) -> bool capture=[best, less] {
+            if (best == null) {
+                best = x;
+                return true;
+            }
+            if (less(&best, &x)) {
+                best = x;
+            }
+            return true;
+        });
+        return best;
+    }
+
+    fn fold<A>(init: A, f: fn(A, T) -> A) -> A {
+        var acc = init;
+        var s = self.src;
+        s.forEachWhile((x: T) -> bool capture=[acc, f] {
+            acc = f(acc, x);
+            return true;
+        });
+        return acc;
+    }
+
+    fn reduce(f: fn(T, T) -> T) -> T? {
+        var acc: T? = null;
+        var s = self.src;
+        s.forEachWhile((x: T) -> bool capture=[acc, f] {
+            if (acc == null) {
+                acc = x;
+            } else {
+                acc = f(acc, x);
+            }
+            return true;
+        });
+        return acc;
+    }
+
+    fn first() -> T? {
+        var s = self.src;
+        return s.next();
+    }
+
+    fn last() -> T? {
+        var out: T? = null;
+        var s = self.src;
+        s.forEachWhile((x: T) -> bool capture=[out] {
+            out = x;
+            return true;
+        });
+        return out;
+    }
+
+    fn nth(n: usize) -> T? {
+        var left = n;
+        var out: T? = null;
+        var s = self.src;
+        s.forEachWhile((x: T) -> bool capture=[left, out] {
+            if (left == 0) {
+                out = x;
+                return false;
+            }
+            left = left - 1;
+            return true;
+        });
+        return out;
+    }
+
+    fn find(wanted: fn(&const T) -> bool) -> T? {
+        var out: T? = null;
+        var s = self.src;
+        s.forEachWhile((x: T) -> bool capture=[out, wanted] {
+            if (wanted(&x)) {
+                out = x;
+                return false;
+            }
+            return true;
+        });
+        return out;
+    }
+
+    fn position(wanted: fn(&const T) -> bool) -> usize? {
+        var at: usize = 0;
+        var out: usize? = null;
+        var s = self.src;
+        s.forEachWhile((x: T) -> bool capture=[at, out, wanted] {
+            if (wanted(&x)) {
+                out = at;
+                return false;
+            }
+            at = at + 1;
+            return true;
+        });
+        return out;
+    }
+
+    fn any(test: fn(&const T) -> bool) -> bool {
+        var s = self.src;
+        return !s.forEachWhile((x: T) -> bool capture=[test] {
+            return !test(&x);
+        });
+    }
+
+    fn all(test: fn(&const T) -> bool) -> bool {
+        var s = self.src;
+        return s.forEachWhile((x: T) -> bool capture=[test] {
+            return test(&x);
+        });
+    }
+
+    fn forEach(f: fn(T)) {
+        var s = self.src;
+        s.forEachWhile((x: T) -> bool capture=[f] {
+            f(x);
+            return true;
+        });
+    }
+
+    fn sizeHint() -> usize? {
+        @if ExactLen<S> {
+            return self.src.exactLen();
+        } @else {
+            return null;
+        }
+    }
+
+    fn collect<C>() -> C {
+        return self.collectInto(C::default());
+    }
+
+    fn collectInto<C>(into: C) -> C {
+        var out = into;
+        reserveFor(&self.src, &out);
+        var s = self.src;
+        s.forEachWhile((x: T) -> bool capture=[out] {
+            out.push(x);
+            return true;
+        });
+        return out;
+    }
+
+    fn appendTo<C>(dst: &C) -> usize {
+        reserveFor(&self.src, dst);
+        var s = self.src;
+        @if Reserves<C> {
+            /* the count is the growth: the loop then carries nothing but the container */
+            const before = dst.len();
+            s.forEachWhile((x: T) -> bool capture=[dst] {
+                dst.push(x);
+                return true;
+            });
+            return dst.len() - before;
+        }
+        var count: usize = 0;
+        s.forEachWhile((x: T) -> bool capture=[dst, count] {
+            dst.push(x);
+            count = count + 1;
+            return true;
+        });
+        return count;
+    }
+
+    fn refill<C>(dst: &C) -> usize {
+        dst.clear();
+        return self.appendTo(dst);
+    }
+
+    fn writeTo<D>(dst: D) -> usize {
+        var out = dst;
+        const room = out.len();
+        var count: usize = 0;
+        if (room == 0) {
+            return 0;
+        }
+        var s = self.src;
+        s.forEachWhile((x: T) -> bool capture=[out, count, room] {
+            *out.getMut(count) = x;
+            count = count + 1;
+            return count < room;
+        });
+        return count;
+    }
+}
+
+fn reserveFor<S, C>(src: &const S, dst: &C) {
+    @if Reserves<C> {
+        @if ExactLen<S> {
+            const wanted = src.exactLen();
+            if (wanted != 0) {
+                dst.reserve(dst.len() + wanted);
+            }
+        }
+    }
+}
+
+impl Walk<P> {
+    fn over(data: P, count: usize) -> View<Walk<P>, P> {
+        return View<Walk<P>, P> { .src = Walk<P> { .ptr = data, .front = 0, .back = count, .backwards = false } };
+    }
+
+    fn next() -> P? {
+        if (self.front == self.back) {
+            return null;
+        }
+        if (self.backwards) {
+            self.back = self.back - 1;
+            return self.ptr + self.back;
+        }
+        const at = self.front;
+        self.front = at + 1;
+        return self.ptr + at;
+    }
+
+    fn forEachWhile(f: fn(P) -> bool) -> bool {
+        const base = self.ptr;
+        if (self.backwards) {
+            var i = self.back;
+            const stop = self.front;
+            while (i > stop) {
+                i = i - 1;
+                if (!f(base + i)) {
+                    self.back = i;
+                    return false;
+                }
+            }
+            self.back = stop;
+            return true;
+        }
+        var i = self.front;
+        const stop = self.back;
+        while (i < stop) {
+            const at = i;
+            i = at + 1;
+            if (!f(base + at)) {
+                self.front = i;
+                return false;
+            }
+        }
+        self.front = stop;
+        return true;
+    }
+
+    fn reversed() -> Walk<P> {
+        return Walk<P> { .ptr = self.ptr, .front = self.front, .back = self.back, .backwards = !self.backwards };
+    }
+
+    fn exactLen() -> usize {
+        return self.back - self.front;
+    }
+}
+
+impl Transform<S, T, U> {
+    fn exactLen() -> usize {
+        return self.src.exactLen();
+    }
+
+    fn next() -> U? {
+        const x = self.src.next();
+        if (x == null) {
+            return null;
+        }
+        return self.f(x);
+    }
+
+    fn forEachWhile(g: fn(U) -> bool) -> bool {
+        const f = self.f;
+        return self.src.forEachWhile((x: T) -> bool capture=[f, g] {
+            return g(f(x));
+        });
+    }
+}
+
+impl Filter<S, T> {
+    fn next() -> T? {
+        while (true) {
+            const x = self.src.next();
+            if (x == null) {
+                return null;
+            }
+            if (self.keep(&x)) {
+                return x;
+            }
+        }
+        return null;
+    }
+
+    fn forEachWhile(g: fn(T) -> bool) -> bool {
+        const keep = self.keep;
+        return self.src.forEachWhile((x: T) -> bool capture=[keep, g] {
+            if (keep(&x)) {
+                return g(x);
+            }
+            return true;
+        });
+    }
+}
+
+impl FilterTransform<S, T, U> {
+    fn next() -> U? {
+        while (true) {
+            const x = self.src.next();
+            if (x == null) {
+                return null;
+            }
+            const y = self.f(x);
+            if (y != null) {
+                return y;
+            }
+        }
+        return null;
+    }
+
+    fn forEachWhile(g: fn(U) -> bool) -> bool {
+        const f = self.f;
+        return self.src.forEachWhile((x: T) -> bool capture=[f, g] {
+            const y = f(x);
+            if (y != null) {
+                return g(y);
+            }
+            return true;
+        });
+    }
+}
+
+impl Take<S, T> {
+    fn exactLen() -> usize {
+        const n = self.src.exactLen();
+        if (n < self.left) {
+            return n;
+        }
+        return self.left;
+    }
+
+    fn next() -> T? {
+        if (self.left == 0) {
+            return null;
+        }
+        self.left = self.left - 1;
+        return self.src.next();
+    }
+
+    fn forEachWhile(g: fn(T) -> bool) -> bool {
+        if (self.left == 0) {
+            return true;
+        }
+        var left = self.left;
+        var stopped = false;
+        self.src.forEachWhile((x: T) -> bool capture=[left, stopped, g] {
+            left = left - 1;
+            if (!g(x)) {
+                stopped = true;
+                return false;
+            }
+            return left > 0;
+        });
+        self.left = left;
+        return !stopped;
+    }
+}
+
+impl Skip<S, T> {
+    fn exactLen() -> usize {
+        const n = self.src.exactLen();
+        if (n > self.left) {
+            return n - self.left;
+        }
+        return 0;
+    }
+
+    fn next() -> T? {
+        while (self.left > 0) {
+            self.left = self.left - 1;
+            if (self.src.next() == null) {
+                return null;
+            }
+        }
+        return self.src.next();
+    }
+
+    fn forEachWhile(g: fn(T) -> bool) -> bool {
+        var left = self.left;
+        self.left = 0;
+        return self.src.forEachWhile((x: T) -> bool capture=[left, g] {
+            if (left > 0) {
+                left = left - 1;
+                return true;
+            }
+            return g(x);
+        });
+    }
+}
+
+impl TakeWhile<S, T> {
+    fn next() -> T? {
+        if (self.done) {
+            return null;
+        }
+        const x = self.src.next();
+        if (x == null) {
+            return null;
+        }
+        if (!self.keep(&x)) {
+            self.done = true;
+            return null;
+        }
+        return x;
+    }
+
+    fn forEachWhile(g: fn(T) -> bool) -> bool {
+        if (self.done) {
+            return true;
+        }
+        const keep = self.keep;
+        var done = false;
+        var stopped = false;
+        self.src.forEachWhile((x: T) -> bool capture=[keep, g, done, stopped] {
+            if (!keep(&x)) {
+                done = true;
+                return false;
+            }
+            if (!g(x)) {
+                stopped = true;
+                return false;
+            }
+            return true;
+        });
+        self.done = done;
+        return !stopped;
+    }
+}
+
+impl SkipWhile<S, T> {
+    fn next() -> T? {
+        while (true) {
+            const x = self.src.next();
+            if (x == null) {
+                return null;
+            }
+            if (!self.skipping || !self.drop(&x)) {
+                self.skipping = false;
+                return x;
+            }
+        }
+        return null;
+    }
+
+    fn forEachWhile(g: fn(T) -> bool) -> bool {
+        const drop = self.drop;
+        var skipping = self.skipping;
+        self.skipping = false;
+        return self.src.forEachWhile((x: T) -> bool capture=[drop, skipping, g] {
+            if (skipping) {
+                if (drop(&x)) {
+                    return true;
+                }
+                skipping = false;
+            }
+            return g(x);
+        });
+    }
+}
+
+impl Enumerate<S, T> {
+    fn exactLen() -> usize {
+        return self.src.exactLen();
+    }
+
+    fn next() -> (usize, T)? {
+        const x = self.src.next();
+        if (x == null) {
+            return null;
+        }
+        const at = self.index;
+        self.index = at + 1;
+        return (at, x);
+    }
+
+    fn forEachWhile(g: fn((usize, T)) -> bool) -> bool {
+        var index = self.index;
+        const finished = self.src.forEachWhile((x: T) -> bool capture=[index, g] {
+            const at = index;
+            index = at + 1;
+            return g((at, x));
+        });
+        self.index = index;
+        return finished;
+    }
+}
+
+impl Chain<S, S2, T> {
+    fn next() -> T? {
+        if (!self.onSecond) {
+            const x = self.first.next();
+            if (x != null) {
+                return x;
+            }
+            self.onSecond = true;
+        }
+        return self.second.next();
+    }
+
+    fn forEachWhile(g: fn(T) -> bool) -> bool {
+        if (!self.onSecond) {
+            if (!self.first.forEachWhile(g)) {
+                return false;
+            }
+            self.onSecond = true;
+        }
+        return self.second.forEachWhile(g);
+    }
+}
+
+impl StepBy<S, T> {
+    fn next() -> T? {
+        if (self.started) {
+            var gap = self.step - 1;
+            while (gap > 0) {
+                gap = gap - 1;
+                if (self.src.next() == null) {
+                    return null;
+                }
+            }
+        }
+        self.started = true;
+        return self.src.next();
+    }
+
+    fn forEachWhile(g: fn(T) -> bool) -> bool {
+        const step = self.step;
+        var gap: usize = 0;
+        if (self.started) {
+            gap = step - 1;
+        }
+        self.started = true;
+        return self.src.forEachWhile((x: T) -> bool capture=[step, gap, g] {
+            if (gap > 0) {
+                gap = gap - 1;
+                return true;
+            }
+            gap = step - 1;
+            return g(x);
+        });
+    }
+}
+
+impl Inspect<S, T> {
+    fn exactLen() -> usize {
+        return self.src.exactLen();
+    }
+
+    fn next() -> T? {
+        const x = self.src.next();
+        if (x == null) {
+            return null;
+        }
+        self.f(&x);
+        return x;
+    }
+
+    fn forEachWhile(g: fn(T) -> bool) -> bool {
+        const f = self.f;
+        return self.src.forEachWhile((x: T) -> bool capture=[f, g] {
+            f(&x);
+            return g(x);
+        });
+    }
+}

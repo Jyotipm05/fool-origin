@@ -1,0 +1,10 @@
+/* A map's key is read-only through its entry: `key()` gives `&const K`. */
+#import @std:core;
+
+fn main() -> i32 {
+    var map: HashMap<i32, i32> = { { 1, 2 } };
+    for (&e in map) {
+        *e.key() = 3;   // expect-error: cannot assign through a const reference or pointer returned by a call
+    }
+    return 0;
+}

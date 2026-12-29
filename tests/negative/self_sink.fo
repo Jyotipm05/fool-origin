@@ -1,0 +1,14 @@
+#import @std:core;
+#import @std:range;
+/* A sink that grows the container the chain walks: the walk's pointers would point into freed storage. */
+fn deref(p: *const i32) -> i32 { return *p; }
+fn main() {
+    var v = Vec<i32> { 1, 2, 3 };
+    // expect-error: 'appendTo' would grow 'v' while the chain still walks it
+    v.walkConst().transform(deref).appendTo(&v);
+    // expect-error: 'refill' would grow 'v' while the chain still walks it
+    v.walkConst().take(2).transform(deref).refill(&v);
+    var w = Vec<i32>::create();
+    v.walkConst().transform(deref).appendTo(&w);   // another container: fine
+    v.walkConst().transform(deref).writeTo(v.asSpan());   // overwrites in place, never grows: fine
+}

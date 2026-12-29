@@ -16,6 +16,16 @@ fn compare<T: Ordered>(a: &const T, b: &const T) -> i32 {
     }
 }
 
+fn same<T>(a: &const T, b: &const T) -> bool {
+    @if HasHash<T> {
+        return a.sameKey(b);
+    } @elif HasCompare<T> {
+        return a.compare(b) == 0;
+    } @else {
+        return *a == *b;
+    }
+}
+
 fn less<T: Ordered>(a: &const T, b: &const T) -> bool {
     @if HasCompare<T> {
         return a.compare(b) < 0;

@@ -63,7 +63,8 @@ struct Projection {
     SymbolID m_name{INVALID_SYMBOL_ID};      ///< Field
     LocalId m_local{NO_LOCAL};               ///< Index, Element: a local holding the index
     bool m_checked{true};                    ///< Element: the index is compared with the length first (false: proven in range)
-    SourceSpan m_span;                       ///< Element: where the index is written, for the message when it is out of range
+    bool m_must{false};                      ///< Unwrap: written `opt!`, so the program stops when the optional holds no value
+    SourceSpan m_span;                       ///< Element: where the index is written, for the message when it is out of range; Unwrap: where `!` is
 };
 
 /// Somewhere a value can be read from or written to: a local or a global, and a chain of projections.
@@ -107,7 +108,7 @@ enum class RvalueKind : uint8_t {
     Convert,    ///< implicit conversion of operands[0] to the destination type
     Cast,       ///< explicit cast, m_cast ; operands[0]
     AddrOf,     ///< `&m_place`
-    Unwrap,     ///< `T?` -> `T`
+    Unwrap,     ///< `T?` -> `T`; m_index 1 (`opt!`): the program stops when it holds no value
     Wrap,       ///< `T` -> `T?`
     Aggregate,  ///< a class value; operands in field declaration order
     ListItems,  ///< the operands stored in slots of this function's frame, one after the other; the value is the address of the first (`*T`)
@@ -195,6 +196,7 @@ struct Function {
     // 1. Member variables
     std::string m_name;
     const FunctionDeclNode* m_decl{nullptr};
+    uint8_t m_inline{0};                  ///< from hir::Function: 1 `@inline`, 2 `@inline(always)`, 3 `@inline(never)`
     bool m_is_instance{false};            ///< an instantiation of a generic: defined by every module that uses it
     bool m_is_private_copy{false};        ///< internal linkage: an async fn's copy for this module (see hir::Function)
     bool m_is_lambda{false};              ///< the body of a lambda: called with a closure environment before its parameters
@@ -212,6 +214,7 @@ struct Function {
     std::vector<Block> m_blocks;          ///< block 0 is the entry
     bool m_lowered{false};
     std::string m_reason;                 ///< why it is not lowered (when !m_lowered)
+    std::string_view m_reason_code;       ///< the reason's entry in docs/errors.md
     SourceSpan m_reason_span;
 };
 

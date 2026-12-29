@@ -106,7 +106,7 @@ private:
     }
 
     void require_complete(const InitState& state, const SourceSpan& span, const std::string& when) {
-        if (!complete(state)) m_diag.error(span, when + " before the field(s) " + missing(state) + " of '" + name_of(m_owner->m_name) + "' are initialized");
+        if (!complete(state)) m_diag.error(span, "T0006", when + " before the field(s) " + missing(state) + " of '" + name_of(m_owner->m_name) + "' are initialized");
     }
 
     // ---- expressions ---------------------------------------------------------------------------------------------
@@ -114,13 +114,13 @@ private:
     void expression(const ExprNode* expr, InitState& state) {
         if (expr == nullptr || state.m_dead) return;
         if (is_self(expr)) {   // `self` as a whole: a method call, `&self`, an argument
-            if (!complete(state)) m_diag.error(expr->m_span, "'" + name_of(m_self) + "' is used before the field(s) " + missing(state) + " are initialized");
+            if (!complete(state)) m_diag.error(expr->m_span, "T0007", "'" + name_of(m_self) + "' is used before the field(s) " + missing(state) + " are initialized");
             return;
         }
         if (const auto* member = fast_cast<const MemberExpr*>(expr)) {
             if (is_self(member->m_object)) {
                 if (const int index = field_index(member->m_member); index >= 0 && !state.m_init[static_cast<size_t>(index)]) {
-                    m_diag.error(expr->m_span, "field '" + name_of(member->m_member) + "' is read before it is initialized");
+                    m_diag.error(expr->m_span, "T0007", "field '" + name_of(member->m_member) + "' is read before it is initialized");
                 }
                 return;   // a read of one field; a method named like this is checked as a call below
             }
@@ -146,7 +146,7 @@ private:
         if (const auto* index = fast_cast<const IndexExpr*>(expr)) { expression(index->m_base, state); expression(index->m_index, state); return; }
         if (const auto* call = fast_cast<const CallExpr*>(expr)) {
             if (const auto* callee = fast_cast<const MemberExpr*>(call->m_callee); callee != nullptr && is_self(callee->m_object)) {
-                if (!complete(state)) m_diag.error(call->m_span, "a method of '" + name_of(m_self) + "' is called before the field(s) " + missing(state) + " are initialized");
+                if (!complete(state)) m_diag.error(call->m_span, "T0007", "a method of '" + name_of(m_self) + "' is called before the field(s) " + missing(state) + " are initialized");
             } else {
                 expression(call->m_callee, state);
             }
@@ -173,7 +173,7 @@ private:
         }
         if (const auto* lambda = fast_cast<const LambdaExpr*>(expr)) {
             for (const CaptureName& capture : lambda->m_captures) {
-                if (capture.m_name == m_self && !complete(state)) m_diag.error(capture.m_span, "'" + name_of(m_self) + "' is captured before the field(s) " + missing(state) + " are initialized");
+                if (capture.m_name == m_self && !complete(state)) m_diag.error(capture.m_span, "T0007", "'" + name_of(m_self) + "' is captured before the field(s) " + missing(state) + " are initialized");
             }
         }
     }
@@ -184,7 +184,7 @@ private:
             if (state.m_dead) return;
             for (const bool done : state.m_init) {
                 if (done) {
-                    m_diag.error(assign->m_span, "'" + name_of(m_self) + "' is assigned as a whole after some of its fields are initialized");
+                    m_diag.error(assign->m_span, "T0008", "'" + name_of(m_self) + "' is assigned as a whole after some of its fields are initialized");
                     break;
                 }
             }
@@ -196,7 +196,7 @@ private:
             if (state.m_dead) return;
             const auto slot = static_cast<size_t>(index);
             if (state.m_init[slot] && m_owner->m_fields[slot].m_where == nullptr) {
-                m_diag.error(assign->m_span, "field '" + name_of(m_owner->m_fields[slot].m_name) + "' is already initialized; a constructor sets each field once");
+                m_diag.error(assign->m_span, "T0008", "field '" + name_of(m_owner->m_fields[slot].m_name) + "' is already initialized; a constructor sets each field once");
             }
             state.m_init[slot] = true;
             return;

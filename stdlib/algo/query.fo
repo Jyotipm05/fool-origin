@@ -1,0 +1,56 @@
+/*
+   Questions about the elements of a container that keeps them side by side: a `Span`, a `Vec` and every array `[T; N]` (the
+   ruleset `Contiguous`, met by anything with `asSpan()`). The container is passed by reference and a value by `&const`:
+
+       const at = find(&names, &"fool");          // usize?: null when there is none
+       if (any(&scores, (s: &const i32) -> bool { return *s < 0; })) { ... }
+       const top = maxIndex(&readings);           // the first largest one
+
+   Positions are `usize?`. The ordered questions (`minIndex`, `isSorted`, `lowerBound`, ...) take the natural order of `Ordered`
+   types; the `...By` forms take a function `less(a, b)`: true when `a` comes first. Operations that a container's own structure
+   makes faster (a map's lookup, a set's `contains`) stay members of that container.
+*/
+#import @std:core;
+
+/// A container whose elements lie side by side: `c.asSpan()` gives them as a `Span<T>`.
+pub ruleset Contiguous<C, T> {
+    fn asSpan(this &self) -> Span<T>;
+}
+
+/* finding */
+pub fn find<C, T>(c: &C, x: &const T) -> usize? requires Contiguous<C, T>;                       /* the first position of `x` */
+pub fn findIf<C, T>(c: &C, p: fn(&const T) -> bool) -> usize? requires Contiguous<C, T>;         /* the first that `p` accepts */
+pub fn findLast<C, T>(c: &C, x: &const T) -> usize? requires Contiguous<C, T>;
+pub fn findLastIf<C, T>(c: &C, p: fn(&const T) -> bool) -> usize? requires Contiguous<C, T>;
+pub fn contains<C, T>(c: &C, x: &const T) -> bool requires Contiguous<C, T>;
+pub fn count<C, T>(c: &C, x: &const T) -> usize requires Contiguous<C, T>;
+pub fn countIf<C, T>(c: &C, p: fn(&const T) -> bool) -> usize requires Contiguous<C, T>;
+pub fn all<C, T>(c: &C, p: fn(&const T) -> bool) -> bool requires Contiguous<C, T>;    /* true for an empty container */
+pub fn any<C, T>(c: &C, p: fn(&const T) -> bool) -> bool requires Contiguous<C, T>;
+pub fn none<C, T>(c: &C, p: fn(&const T) -> bool) -> bool requires Contiguous<C, T>;
+
+/* two containers of one element type */
+pub fn startsWith<C, D, T>(c: &C, prefix: &D) -> bool requires Contiguous<C, T> && Contiguous<D, T>;
+pub fn endsWith<C, D, T>(c: &C, suffix: &D) -> bool requires Contiguous<C, T> && Contiguous<D, T>;
+pub fn search<C, D, T>(c: &C, part: &D) -> usize? requires Contiguous<C, T> && Contiguous<D, T>;       /* where `part` first starts */
+pub fn searchLast<C, D, T>(c: &C, part: &D) -> usize? requires Contiguous<C, T> && Contiguous<D, T>;
+pub fn equal<C, D, T>(a: &C, b: &D) -> bool requires Contiguous<C, T> && Contiguous<D, T>;             /* same length, same elements */
+pub fn mismatch<C, D, T>(a: &C, b: &D) -> usize? requires Contiguous<C, T> && Contiguous<D, T>;        /* the first position that differs */
+pub fn lexCompare<C, D, T: Ordered>(a: &C, b: &D) -> i32 requires Contiguous<C, T> && Contiguous<D, T>;   /* negative, 0 or positive */
+
+/* order */
+pub fn minIndex<C, T: Ordered>(c: &C) -> usize? requires Contiguous<C, T>;       /* the first smallest element; null when empty */
+pub fn maxIndex<C, T: Ordered>(c: &C) -> usize? requires Contiguous<C, T>;       /* the first largest element */
+pub fn minMaxIndex<C, T: Ordered>(c: &C) -> (usize, usize)? requires Contiguous<C, T>;   /* the first smallest and the last largest */
+pub fn minIndexBy<C, T>(c: &C, less: fn(&const T, &const T) -> bool) -> usize? requires Contiguous<C, T>;
+pub fn maxIndexBy<C, T>(c: &C, less: fn(&const T, &const T) -> bool) -> usize? requires Contiguous<C, T>;
+pub fn isSorted<C, T: Ordered>(c: &C) -> bool requires Contiguous<C, T>;
+pub fn isSortedBy<C, T>(c: &C, less: fn(&const T, &const T) -> bool) -> bool requires Contiguous<C, T>;
+pub fn isSortedUntil<C, T: Ordered>(c: &C) -> usize requires Contiguous<C, T>;   /* the length of the sorted start */
+
+/* sorted data */
+pub fn lowerBound<C, T: Ordered>(c: &C, x: &const T) -> usize requires Contiguous<C, T>;   /* the first position not before `x` */
+pub fn upperBound<C, T: Ordered>(c: &C, x: &const T) -> usize requires Contiguous<C, T>;   /* the first position after `x` */
+pub fn equalRange<C, T: Ordered>(c: &C, x: &const T) -> (usize, usize) requires Contiguous<C, T>;   /* the positions of every `x` */
+pub fn binarySearch<C, T: Ordered>(c: &C, x: &const T) -> usize? requires Contiguous<C, T>;
+pub fn includes<C, D, T: Ordered>(a: &C, b: &D) -> bool requires Contiguous<C, T> && Contiguous<D, T>;   /* every element of `b` is in `a` */
