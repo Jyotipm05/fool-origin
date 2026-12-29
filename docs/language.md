@@ -1217,6 +1217,10 @@ class Meter {
   its imports. Two imports that both give the name are an error naming both modules.
 - A class and its bases are one set. A derived class's method with another parameter list adds to the name, and the base's stay
   callable on a derived object; one with the same parameter list overrides or hides the base's, as before (`override`, `shadow`).
+- In a generic body, a call whose argument has a type parameter's type (`pick(x)`, `x.put(3)`, `*m * 3` with `x: T`) is chosen
+  per instance, by the same grades. A ruleset may ask for several parameter lists of one name (`fn put(this &self, k: i32);`
+  and `fn put(this &self, k: f64);`), and a class meets each with its own overload or one of a base. An instance that fits no
+  overload, or two as well, does not build (L0100).
 
 **What may differ.** The number and the types of the parameters. Never the result alone, and never the parameter names alone:
 `fn g(x: i32) -> i32` and `fn g(x: i32) -> i64` are an error. A const pair (`this &self` and `this &const self` with the same
@@ -3040,8 +3044,8 @@ A literal argument takes the element type the container gives: `find(&a, &4)` wi
 - **Interface default methods, dispatch through `&Interface`**, and the runtime test behind `@dynamic_cast`. Member functions for scalars and pointers.
 - **More of rulesets:** associated types (`type C::Item;`), `nothrow` requirements, `@size_of` in constant conditions, choosing an overload by the more specific condition.
 - `++` / `--` beyond integers, floats and the operators of classes. Unary operators (`-x`, `!x`) cannot be declared.
-- **More of overloading:** a generic body choosing an overload by more than its arguments' exact types, and an overloaded method
-  called on a value of a type parameter.
+- **More of overloading:** an instance's choice converting an argument (it takes exact types, literals and views); a ruleset
+  asking for a generic function among overloads of its name.
 - **`deserialize`**, compile-time evaluation of reflection, serialization code.
 - **Generics:** constant generic arguments; operators on values of a type parameter are checked only when instantiated.
 - **HIR for** reflection intrinsics, and generic functions or methods used as values (those functions are

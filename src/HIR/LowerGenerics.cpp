@@ -369,14 +369,57 @@ bool Lowerer::has_function(const RulesetDeclNode* ruleset, const FunctionDeclNod
     }
     const FunctionDeclNode* given = nullptr;
     const ClassDeclNode* holder = view->m_decl;
+    // the parameter types a function of the ruleset asks for, to tell the overloads of its name apart
+    const auto parameters = [this](const FunctionDeclNode* fn, const DeclNode* context, Bindings bindings) {
+        std::optional<ContextScope> scope_of;   // the ruleset's function is read where the requirement is (as below)
+        if (context != nullptr) scope_of.emplace(*this, context);
+        const SubstScope scope(*this, std::move(bindings));
+        std::vector<TypeId> types;
+        for (const ParameterDecl& p : fn->m_params) types.push_back(lower_type(p.m_type));
+        return types;
+    };
+    // A class and its bases are one set: the nearest function of the name with the asked parameter types, else (for the message
+    // below) the nearest of the name.
+    std::vector<TypeId> asked_parameters;
+    const FunctionDeclNode* nearest = nullptr;
+    const ClassDeclNode* nearest_holder = nullptr;
     for (int depth = 0; holder != nullptr && given == nullptr && depth < 64; ++depth) {
+        std::vector<const FunctionDeclNode*> alike;   // `put`, or its overloads `put(i32)`, `put(f64)`
         for (const FunctionDeclNode* method : holder->m_methods) {
-            if (method->m_name == wanted->m_name && !method->m_is_ctor && !method->m_is_dtor) given = method;
+            if (method->m_is_ctor || method->m_is_dtor) continue;
+            if (method->m_name == wanted->m_name || overload_base(method->m_name) == overload_base(wanted->m_name)) alike.push_back(method);
         }
-        if (given == nullptr) {
+        const ClassDeclNode* base = nullptr;
+        {
             const ContextScope context(*this, holder);
-            holder = m_pass0->base_class(holder);
+            base = m_pass0->base_class(holder);
         }
+        if (!alike.empty() && nearest == nullptr) {
+            nearest = alike.front();
+            nearest_holder = holder;
+        }
+        if (alike.size() == 1 && (base == nullptr || !wanted->m_type_params.empty())) {
+            given = alike.front();   // nothing else to choose from
+        } else if (!alike.empty() && wanted->m_type_params.empty()) {
+            if (asked_parameters.empty() && !wanted->m_params.empty()) {
+                Bindings asked = m_subst;
+                asked[self] = subject;
+                asked_parameters = parameters(wanted, nullptr, std::move(asked));
+            }
+            Bindings have = holder == view->m_decl ? view->m_bindings : Bindings{};
+            have[self] = holder == view->m_decl ? subject : named(holder->m_name, holder->m_module);
+            for (const FunctionDeclNode* method : alike) {
+                if (given == nullptr && method->m_type_params.empty() && method->m_params.size() == wanted->m_params.size() &&
+                    parameters(method, holder, have) == asked_parameters) {
+                    given = method;
+                }
+            }
+        }
+        if (given == nullptr) holder = base;
+    }
+    if (given == nullptr && nearest != nullptr) {
+        given = nearest;
+        holder = nearest_holder;
     }
     if (given == nullptr) {
         reason = where + ": '" + type_text + "' has no function of that name";

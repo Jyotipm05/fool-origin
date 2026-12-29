@@ -5,7 +5,7 @@
    chooses per instance, and a function value by its written type. `@sole` classes keep a const pair and an `override`.
    Constructors overload too, and a derived class adds parameter lists to a base method's name (the base's stay callable).
 */
-// expect-output: 1 2 3 4 1\n11 10 10\n3 3\n103\n4 77\n11 9 4\n6 7 8 5\n1000\n6 12 true\n8 3\n10 6\n0 3 2 7\n4\n100 2\n
+// expect-output: 1 2 3 4 1\n11 10 10\n3 3\n103\n4 77\n11 9 4\n6 7 8 5\n1000\n6 12 true\n8 3\n10 6\n0 3 2 7\n4\n100 2\n3 100 9 16\n
 
 #import @std:io;
 #import @std:core;
@@ -90,6 +90,16 @@ class Derived: Base {
     pub shadow fn name(this &const self) -> i32 { return 2; }     // the same parameter list: hides
 }
 
+// a generic body: the instance's types choose among a method's, an operator's and a function's overloads
+ruleset Puttable<T> {
+    fn put(this &self, k: i32);
+    fn put(this &self, k: f64);
+}
+fn fill<T>(x: &T) requires Puttable<T> { x.put(3); }
+fn fillHalf<T>(x: &T) requires Puttable<T> { x.put(0.5); }
+fn triple<T>(m: &const T) -> T { return *m * 3; }
+fn square<T>(m: &const T) -> T { return *m * *m; }
+
 fn main() {
     const big: i64 = 5;
     println("{} {} {} {} {}", show(7), show(big), show(2.5), show("x"), show(x: 3));
@@ -131,4 +141,10 @@ fn main() {
     println("{}", dv.n);
     dv.put(0.5);
     println("{} {}", dv.n, dv.name());
+
+    var gd = Derived::create();
+    fill(&gd);
+    print("{} ", gd.n);
+    fillHalf(&gd);
+    println("{} {} {}", gd.n, triple(&a).cents, square(&d).cents);
 }

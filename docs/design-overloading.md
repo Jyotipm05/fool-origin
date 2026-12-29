@@ -2,8 +2,8 @@
 
 Status: **accepted and built (2026-12-29), in a simpler form than this proposal.** docs/language.md "Overloading" has the rules
 as built: three grades per argument (exact, fits, converts; an integer literal prefers an integer to a float), a non-generic before a
-generic, `@sole` to forbid overloading, overloaded constructors, a class and its bases as one set, and the standard library unchanged
-except for `@sole`. Each overload
+generic, `@sole` to forbid overloading, overloaded constructors, a class and its bases as one set, a choice per instance for calls on
+a type parameter's values, and the standard library unchanged except for `@sole`. Each overload
 is named by its parameter types (`f(i32)`), which also names its symbol. What follows is the original proposal, kept for its reasoning.
 
 ## 1. What exists today

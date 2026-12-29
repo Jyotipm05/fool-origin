@@ -3481,3 +3481,21 @@ A program imports one module with different template arguments in two places.
 Messages:
 
 - module '...' is imported with different template arguments in one program: ... (...) and ... (...); a build compiles one copy of each module, so its imports must agree
+
+## L0100: No overload fits in this instance
+
+A generic body calls an overloaded name (a function, a method or an operator of a type parameter's value) whose choice the checker left to each instance, since the argument's type is a type parameter. In this instance the arguments fit none of the overloads, or two or more equally well; the grades are the checker's (T0081). The same code is given to a function value of an overloaded name with no function type to choose by.
+
+```fool
+fn pick(x: u8) -> i32 { return 1; }
+fn pick(x: i64) -> i32 { return 2; }
+fn use<T>(x: T) -> i32 { return pick(x); }
+const n = use(true);   // no 'pick' takes a bool
+```
+
+**Fix:** call the generic function with a type an overload takes, convert the argument in the body (`pick(x as i64)`), or give the function value its type (`const g: fn(i32) -> i32 = f;`).
+
+Messages:
+
+- no single overload of '...' takes (...) in this instance: ... (convert the argument with 'as T')
+- '...' has several parameter lists: ...

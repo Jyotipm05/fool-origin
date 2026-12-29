@@ -543,6 +543,11 @@ if (BUILD_TESTING)
               @FOOLC@ -q --build "${CMAKE_SOURCE_DIR}/tests/build_fail/target_arguments_win.fo"
               -o "${CMAKE_BINARY_DIR}/tests_llvm/target_arguments_win${CMAKE_EXECUTABLE_SUFFIX}"
               EXTRA "error\\[L0044\\]: .*cannot convert 'i32' to 'String<Global>'")
+    # A generic body's call of an overloaded name is chosen per instance; an instance whose argument fits no overload cannot build.
+    fool_case(llvm fail "an overload chosen per instance"
+              @FOOLC@ -q --build "${CMAKE_SOURCE_DIR}/tests/build_fail/overload_instance.fo"
+              -o "${CMAKE_BINARY_DIR}/tests_llvm/overload_instance${CMAKE_EXECUTABLE_SUFFIX}"
+              EXTRA "'use<bool>', which cannot be built: no single overload of 'pick' takes \\(bool\\)")
     # `for (x in v)` over a `Vec`: `&x` needs a mutable `Vec`, and the read-only forms (and `constIter()`'s `next()`) never change an element.
     foreach(FOR_IN_ERROR "for_in_vec.fo:10:[0-9]+: error[^:]*: cannot loop with '&x' over 'Vec': it is read-only here"
                          "for_in_vec.fo:18:[0-9]+: error[^:]*: cannot assign through 'x': it is a const reference"

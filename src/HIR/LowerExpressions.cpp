@@ -146,7 +146,7 @@ ExprPtr Lowerer::lower_expr(const ExprNode* e, TypeId expected) {
                     for (size_t k = 0; k < fn->m_params.size() && same; ++k) same = lower_type(fn->m_params[k].m_type) == ty(expected).m_params[k];
                     if (same) return lower_function_value(fn, id->m_span);
                 }
-                fail("L0073", "'" + name_of(id->m_identifier) + "' has several parameter lists: " +
+                fail("L0100", "'" + name_of(id->m_identifier) + "' has several parameter lists: " +
                               (typed ? "none takes the parameters of '" + m_module.m_types.text(expected) + "'" : "write the type of the one you mean ('const g: fn(i32) -> i32 = " + name_of(id->m_identifier) + ";')"),
                      id->m_span);
             }
@@ -874,15 +874,32 @@ ExprPtr Lowerer::lower_unary(const UnaryExpr* unary, TypeId expected) {
 
 ExprPtr Lowerer::late_operator(const ExprNode* lhs_node, ExprNode* rhs, const std::string& operator_name, SourceSpan span) {
     // `it + 3`, `it += 1` where `it` is a variable whose class the checker could not name (`var it = v.begin() + 1;`): the class's
-    // operator, found now that the type is known. Only for a variable: lowering it twice has no effect.
-    if (fast_cast<const IdentifierExpr*>(lhs_node) == nullptr) return nullptr;
+    // operator, found now that the type is known. Only for a variable, or what one points to (`*m * 3` with `m: &const T`):
+    // lowering it twice has no effect.
+    const auto* deref = fast_cast<const UnaryExpr*>(lhs_node);
+    const bool place = fast_cast<const IdentifierExpr*>(lhs_node) != nullptr ||
+                       (deref != nullptr && deref->m_op == TokenKind::Star && fast_cast<const IdentifierExpr*>(deref->m_operand) != nullptr);
+    if (!place) return nullptr;
     if (fast_cast<const NullLiteralExpr*>(rhs) != nullptr) return nullptr;   // `s != null`: whether the optional holds a value
     ExprPtr lhs = lower_expr(lhs_node, NO_TYPE);
     if (ty(lhs->m_type).m_kind == TypeKind::Pointer) return nullptr;   // `p[i]` of a pointer indexes memory; `p + n` moves it
     const TypeId type = value_type(lhs->m_type);
     if (ty(type).m_kind != TypeKind::Named) return nullptr;
     const SymbolID name = StringInterner::get().intern(operator_name);
-    const FunctionDeclNode* method = bound_function(type, name);
+    const FunctionDeclNode* method = nullptr;
+    if (const std::optional<ClassView> holder = lookup_class(type); holder.has_value()) {
+        // `money * 3` and `money * other` of an overloaded operator: the operand's type here chooses
+        if (const std::vector<FunctionDeclNode*> set = m_pass0->method_overloads(holder->m_decl, name); !set.empty()) {
+            CallExpr trial;
+            CallArg operand;
+            operand.m_expr = rhs;
+            operand.m_span = rhs->m_span;
+            trial.m_args.push_back(operand);
+            trial.m_span = span;
+            method = choose_late(set, &trial, &*holder);
+        }
+    }
+    if (method == nullptr) method = bound_function(type, name);
     if (method == nullptr || method->m_receiver.m_kind == ReceiverKind::None || method->m_params.size() != 1) return nullptr;
     ExprNode* argument = rhs;
     const auto* given = fast_cast<const UnaryExpr*>(rhs);
@@ -1374,40 +1391,80 @@ const FunctionDeclNode* Lowerer::bound_function(TypeId type, SymbolID name) {
     return nullptr;
 }
 
-const FunctionDeclNode* Lowerer::choose_late(const std::vector<FunctionDeclNode*>& set, const CallExpr* call) {
+const FunctionDeclNode* Lowerer::choose_late(const std::vector<FunctionDeclNode*>& set, const CallExpr* call, const ClassView* holder) {
+    // what each argument's type is known to be here, without lowering it: a local, what a local points to, a literal's own type
+    const std::function<TypeId(const ExprNode*)> known = [&](const ExprNode* expr) -> TypeId {
+        if (const auto* id = fast_cast<const IdentifierExpr*>(expr)) {
+            const auto local = find_local(id->m_identifier);
+            return local ? m_fn->m_locals[*local].m_type : NO_TYPE;
+        }
+        if (const auto* unary = fast_cast<const UnaryExpr*>(expr); unary != nullptr && unary->m_op == TokenKind::Star) {
+            const TypeId inner = known(unary->m_operand);
+            return inner != NO_TYPE && (ty(inner).m_kind == TypeKind::Reference || ty(inner).m_kind == TypeKind::Pointer) ? ty(inner).m_inner : NO_TYPE;
+        }
+        if (const auto* unary = fast_cast<const UnaryExpr*>(expr); unary != nullptr && unary->m_op == TokenKind::Ampersand) {
+            const TypeId inner = known(unary->m_operand);   // `&b`: a view of what `b` is
+            return inner != NO_TYPE ? view(TypeKind::Reference, false, value_type(inner)) : NO_TYPE;
+        }
+        if (fast_cast<const IntegerLiteralExpr*>(expr) != nullptr) return prim("i32");
+        if (fast_cast<const FloatLiteralExpr*>(expr) != nullptr) return prim("f64");
+        if (fast_cast<const BooleanLiteralExpr*>(expr) != nullptr) return prim("bool");
+        return NO_TYPE;
+    };
     std::vector<TypeId> given;   // NO_TYPE: not known here, so any parameter takes it
     given.reserve(call->m_args.size());
-    for (const CallArg& arg : call->m_args) {
-        TypeId type = NO_TYPE;
-        if (const auto* id = fast_cast<const IdentifierExpr*>(arg.m_expr)) {
-            if (const auto local = find_local(id->m_identifier)) type = value_type(m_fn->m_locals[*local].m_type);
-        } else if (fast_cast<const IntegerLiteralExpr*>(arg.m_expr) != nullptr) {
-            type = prim("i32");
-        } else if (fast_cast<const FloatLiteralExpr*>(arg.m_expr) != nullptr) {
-            type = prim("f64");
-        } else if (fast_cast<const BooleanLiteralExpr*>(arg.m_expr) != nullptr) {
-            type = prim("bool");
-        }
-        given.push_back(type);
-    }
-    std::vector<const FunctionDeclNode*> plain;
-    std::vector<const FunctionDeclNode*> generic;
+    for (const CallArg& arg : call->m_args) given.push_back(known(arg.m_expr));
+    // as the checker grades: 0 exact (a `&T` parameter taking a `T` operand too), 1 fits (an integer literal to another integer,
+    // a float literal to another float, a type not known here), 2 an integer literal to a float, -1 does not take it
+    const auto grade = [&](TypeId param, size_t k) {
+        const TypeId arg = given[k];
+        if (arg == NO_TYPE || param == arg) return arg == NO_TYPE ? 1 : 0;
+        const Type& wanted = ty(param);
+        if (wanted.m_kind == TypeKind::Reference && value_type(arg) == wanted.m_inner) return 0;   // `&const T` takes a `T` or a view of one
+        if (ty(arg).m_kind == TypeKind::Reference && ty(arg).m_inner == param) return 0;   // a local that holds a view, read
+        const ExprNode* expr = call->m_args[k].m_expr;
+        if (fast_cast<const IntegerLiteralExpr*>(expr) != nullptr) return wanted.m_kind == TypeKind::Int ? 1 : wanted.m_kind == TypeKind::Float ? 2 : -1;
+        if (fast_cast<const FloatLiteralExpr*>(expr) != nullptr) return wanted.m_kind == TypeKind::Float ? 1 : -1;
+        return -1;
+    };
+    struct Graded {
+        const FunctionDeclNode* m_fn;
+        std::vector<int> m_grades;
+    };
+    std::vector<Graded> viable;
     for (const FunctionDeclNode* fn : set) {
         if (fn->m_params.size() < given.size()) continue;
         bool fits = true;
         for (size_t k = fn->m_params.size(); k-- > given.size();) fits = fits && fn->m_params[k].m_default_value != nullptr;
-        for (size_t k = 0; k < given.size() && fits; ++k) {
-            if (call->m_args[k].m_label != INVALID_SYMBOL_ID) fits = fits && call->m_args[k].m_label == fn->m_params[k].m_name;
-            if (given[k] != NO_TYPE && fn->m_type_params.empty()) fits = fits && lower_type(fn->m_params[k].m_type) == given[k];
+        Graded graded{fn, std::vector<int>(given.size(), 1)};
+        std::vector<TypeId> params;
+        if (fits && fn->m_type_params.empty()) {   // a generic overload takes any argument (and loses to a plain one that fits as well)
+            const ContextScope context(*this, holder != nullptr ? static_cast<const DeclNode*>(holder->m_decl) : fn);
+            const SubstScope scope(*this, holder != nullptr ? holder->m_bindings : m_subst);
+            for (size_t k = 0; k < given.size(); ++k) params.push_back(lower_type(fn->m_params[k].m_type));
         }
-        if (fits) (fn->m_type_params.empty() ? plain : generic).push_back(fn);
+        for (size_t k = 0; k < given.size() && fits; ++k) {
+            if (call->m_args[k].m_label != INVALID_SYMBOL_ID) fits = call->m_args[k].m_label == fn->m_params[k].m_name;
+            if (fits && !params.empty()) graded.m_grades[k] = grade(params[k], k);
+            fits = fits && graded.m_grades[k] >= 0;
+        }
+        if (fits) viable.push_back(std::move(graded));
     }
-    const std::vector<const FunctionDeclNode*>& found = plain.empty() ? generic : plain;
-    if (found.size() == 1) return found.front();
+    const auto better = [](const Graded& a, const Graded& b) {
+        bool strictly = false;
+        for (size_t i = 0; i < a.m_grades.size(); ++i) {
+            if (a.m_grades[i] > b.m_grades[i]) return false;
+            strictly = strictly || a.m_grades[i] < b.m_grades[i];
+        }
+        return strictly || (!b.m_fn->m_type_params.empty() && a.m_fn->m_type_params.empty());
+    };
+    for (const Graded& a : viable) {
+        if (std::ranges::all_of(viable, [&](const Graded& b) { return &a == &b || better(a, b); })) return a.m_fn;
+    }
     std::string types;
     for (const TypeId type : given) types += (types.empty() ? "" : ", ") + (type == NO_TYPE ? std::string("?") : m_module.m_types.text(type));
-    fail("L0073", "no single overload of '" + name_of(overload_base(set.front()->m_name)) + "' takes (" + types + ") in this instance: " +
-                  (found.empty() ? "none has these parameter types" : "more than one does") + " (convert the argument with 'as T')", call->m_span);
+    fail("L0100", "no single overload of '" + name_of(overload_base(set.front()->m_name)) + "' takes (" + types + ") in this instance: " +
+                  (viable.empty() ? "none takes these types" : "more than one fits as well") + " (convert the argument with 'as T')", call->m_span);
 }
 
 const ResolvedCall* Lowerer::bind_late(const CallExpr* call, const FunctionDeclNode* method, const ExprNode* receiver) {
@@ -1476,7 +1533,7 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
                     // `C::create(n)` of an overloaded constructor or static function: the instance's argument types choose
                     if (const std::optional<ClassView> holder = lookup_class(bound->second); holder.has_value()) {
                         if (const std::vector<FunctionDeclNode*> set = m_pass0->method_overloads(holder->m_decl, path->m_segments[1]); !set.empty()) {
-                            function = choose_late(set, call);
+                            function = choose_late(set, call, &*holder);
                         }
                     }
                 }
@@ -1527,7 +1584,14 @@ ExprPtr Lowerer::lower_call(const CallExpr* call, TypeId expected) {
                     return array_builtin(std::move(object), name, constant, call);
                 }
             }
-            const FunctionDeclNode* method = bound_function(value_type(object->m_type), member->m_member);
+            // an overloaded method (or a class and its bases as one set): the instance's argument types choose
+            const FunctionDeclNode* method = nullptr;
+            if (const std::optional<ClassView> holder = lookup_class(value_type(object->m_type)); holder.has_value()) {
+                if (const std::vector<FunctionDeclNode*> set = m_pass0->method_overloads(holder->m_decl, member->m_member); !set.empty()) {
+                    method = choose_late(set, call, &*holder);
+                }
+            }
+            if (method == nullptr) method = bound_function(value_type(object->m_type), member->m_member);
             if (method != nullptr && method->m_receiver.m_kind == ReceiverKind::ByMutRef) {
                 // a const pair: `begin const` when the object cannot change (a `&const` / `*const` view, a `const` local)
                 const auto const_view = [&](TypeId type) {

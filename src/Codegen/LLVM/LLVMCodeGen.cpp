@@ -2058,6 +2058,12 @@ private:
             return symbol;
         }
         if (callee == nullptr || !has_attribute(callee, "extern")) {
+            // an instance of this module that could not be lowered (`use<bool>` whose call fits no overload): its own reason
+            for (const mir::Function& candidate : m_module.m_functions) {
+                if (!candidate.m_lowered && candidate.m_decl == callee && candidate.m_name == display && !candidate.m_reason.empty()) {
+                    throw Unsupported("a call to '" + display + "', which cannot be built: " + candidate.m_reason);
+                }
+            }
             throw Unsupported("a call to '" + display + "', which was not emitted (this module has no such function that the backend can emit)");
         }
         if (by_value) throw Unsupported("a class, enum or function value passed to or returned from the C function '" + display + "' (the C layout is not implemented yet)");
