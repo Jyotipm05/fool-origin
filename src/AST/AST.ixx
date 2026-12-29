@@ -153,7 +153,7 @@ public:
     std::vector<GenericArg> m_generic_args;
     TypeNode* m_inner{nullptr};          ///< Pointee / referent (Pointer, Reference), wrapped type (Optional), result (Function)
     std::vector<TypeNode*> m_param_types; ///< Parameter types (Function only)
-    ExprNode* m_expr{nullptr};           ///< TypeOf: the expression whose type this is
+    ExprNode* m_expr{nullptr};           ///< TypeOf: the expression whose type this is; Array: the length; Path: `Ts[i]`'s index, one type of a type pack
     bool m_keep_ref{false};              ///< TypeOf: `@ref_type_of`, the exact type (a place is `&T` / `&const T`); else references are removed
     uint64_t m_array_length{0};          ///< Array: N, once the module the type is written in has evaluated m_expr (resolve_type_paths); 0 before
     SymbolID m_decl_module{INVALID_SYMBOL_ID}; ///< Path naming a class, struct or enum: the module that declares it, resolved in the

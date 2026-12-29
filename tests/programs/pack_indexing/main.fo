@@ -1,0 +1,12 @@
+/*
+   Program test: pack indexing across modules. The library's generics index their packs (`args[0]`, and `args[LAST]` by a constant
+   of the library); each instance is made in this program from the library's interface.
+*/
+// expect-output: 2.5 true\n
+
+#import @std:io;
+#import {pickLast, pickFirst} from lib;
+
+fn main() {
+    println("{} {}", pickLast(1, 2.5), pickFirst(true, 3));
+}

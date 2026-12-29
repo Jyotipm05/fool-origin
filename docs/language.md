@@ -15,6 +15,15 @@ source, T for checking, L for lowering, linking and packages. [errors.md](errors
 the fix, and `foolc --explain T0046` prints that section. A test's `// expect-error:` may start with the code
 (`// expect-error: [T0046] the condition`).
 
+**Fixes.** A message whose advice is mechanical shows it as `fix: ...` below itself, and `foolc --fix file.fo` (or `--fix
+--project`, or with `--build`) applies those fixes and checks again; `--fix --dry-run` prints each change instead. The fixes
+so far: a missing `;` after a statement or declaration, `static` on a member function without a receiver, `7 as u8` for a
+number written with a type suffix (`7u8`), `pub` on a private declaration used from another file (not in the standard
+library, and not before attributes), and a misspelled name that is one or two letters off a single name in scope (`totl` →
+`total`). A fix is applied only while its file still reads as it did, and two fixes that touch the same place are not both
+taken. Fixing one mistake can uncover the next (a misspelled name is found once the parse errors before it are gone), so
+`--fix` checks again after applying and goes on while there is something new to fix; `--dry-run` shows the first round only.
+
 ---
 
 ## 1. Source files
@@ -147,7 +156,8 @@ The project root is the nearest folder above the file that holds a `fool.toml`, 
   (`area::square`), they are not found. The prefix is, strongest first: the `as p` of the import (for that file only), the
   `prefix` the importer's `fool.toml` gives the dependency (`shapes = { version = "1", prefix = "sh" }`), the `[package] prefix`
   of the package's own `fool.toml`, else the package name (`-` becomes `_`). A prefix is a name (letters, digits, `_`). The
-  standard library is the exception: its names stay unqualified.
+  standard library is the exception: its names stay unqualified. The import is written the same way, as in Cargo: the
+  package `my-lib` is `#import @pack:my_lib;` (`_` stands for `-` when only the name with `-` is declared).
 - **`use`** names an import's names without its prefix: `use geometry::area;`, `use geometry::perimeter as edge;`,
   `use geometry::*;` (`use ... as` keeps the original name too; `#import {a} as {x}` hides `a`, so the file writes only `x`:
   `'Shape' is imported as 'Form' in this file; write 'Form'`).
@@ -393,10 +403,11 @@ them (see "Who may run steps" below):
 name = "tls-demo"
 
 [build]
-out = ".fool_build/out"                    # where steps put their results (the default); `{out}` below
+out = "vendor-out"                         # where steps put their results; default: .fool_build/<target>/<profile>/out. `{out}` below
 allow_steps = true                         # --build may run this project's steps (default: false)
 allow_package_steps = ["zlib"]             # and those of these packages ("*": every package); default: none
 jobs = 4                                   # steps that run at the same time at most (default: the processor count)
+path = ["D:/tools/perl/bin"]               # folders put in front of PATH for every step (better in overwrite.toml)
 
 [build.steps.configure]                    # `perl Configure` writes the Makefile and the headers
 run     = ["perl", "Configure", "linux-x86_64", "no-shared", "no-tests"]
@@ -407,7 +418,7 @@ outputs = ["vendor/openssl/Makefile"]
 os      = ["linux", "macos"]               # skip the step elsewhere (linux, macos, windows, freebsd); default: everywhere
 
 [build.steps.openssl]                      # no `after`: waits for the step written before it (configure)
-run     = ["make", "-C", "vendor/openssl", "-j8", "build_libs"]
+run     = ["make", "-C", "vendor/openssl", "-j{jobs}", "build_libs"]
 inputs  = ["vendor/openssl/Makefile"]
 outputs = ["vendor/openssl/libssl.a", "vendor/openssl/libcrypto.a"]
 
@@ -421,6 +432,8 @@ outputs = ["{out}/shim.o"]
 search  = ["vendor/openssl"]               # -L
 libs    = ["ssl", "crypto"]                # -l
 objects = ["{out}/shim.o"]                 # object files, archives
+c_sources = ["native/glue.c"]              # C files compiled with the program
+include = ["vendor/openssl/include"]       # -I for those C files
 args    = ["-pthread"]                     # passed to clang as they are
 
 [link.windows]                             # the same keys per operating system; added to [link] on that system
@@ -450,8 +463,30 @@ libs = ["ws2_32", "crypt32"]
   would interpret its arguments, so an argument of one may not contain `%`, `!`, `"` or a line break.
 - **Placeholders** in `run`, `cwd`, `env` values, `inputs`, `outputs` and the `[link]` lists: `{out}` (the output folder, made
   if missing), `{project}` (the folder of this `fool.toml`), `{clang}` (the clang that links the program), `{os}`, `{arch}`
-  and `{target}` (for example `linux`, `x86_64`, `linux-x86_64`). `{{` and `}}` are literal braces; any other name is an error.
-  Relative paths in `inputs`, `outputs`, `objects`, `c_sources` and `search` are relative to the `fool.toml`.
+  and `{target}` (for example `linux`, `x86_64`, `linux-x86_64`), and `{jobs}` (how many steps may run at once: hand it to
+  `make -j{jobs}` or `jom /J {jobs}`; the stamp keeps `{jobs}` as written, so another `-j` runs nothing again). `{{` and `}}`
+  are literal braces; any other name is an error.
+  Relative paths in `inputs`, `outputs`, `objects`, `c_sources`, `include` and `search` are relative to the `fool.toml`.
+- **Where results go.** Each target and profile builds into its own folder, `<project>/.fool_build/<target>/<profile>/`, as
+  each CMake preset has its own build folder: step results in `out/` (`[build] out` names another folder), stamps in
+  `steps/`, and, for `foolc --build` without `-o`, the program in `bin/<package name>`. A package's steps use the package's own
+  `.fool_build`, under the profile of the build.
+- **Profiles** are the presets: how a build is made, chosen with `foolc --build --profile <name>`. `debug` and `release`
+  always exist (`--release` picks `release`; without either, `debug`); `[profiles.<name>]` in `fool.toml` or
+  `overwrite.toml` adds one or changes them. A flag on the command line wins over the profile.
+
+  ```toml
+  [profiles.fast]
+  inherits   = "release"           # start from another profile: debug, release or one declared here
+  release    = true                # optimized (-O3); unset: from `inherits`
+  debug_info = false               # unset: on when not `release`
+  lto        = false               # ThinLTO, which implies `release`
+  target     = "linux-x86_64"      # unset: the host
+  ```
+- **Tools on this machine.** `[build] path` (of the project being built, like `jobs`) puts folders in front of `PATH` for every
+  step it runs, its packages' included, and a step's own `path` adds more in front of those. The program is searched there
+  too. Where Perl or NASM live is this machine's business, so the place for it is `overwrite.toml`. The stamps record the
+  added folders, not the rest of `PATH`, so a change elsewhere in `PATH` runs nothing again.
 - **The linker.** Programs link with lld (`lld-link`, `ld.lld` or `ld64.lld`, for the target) when it is beside clang or on the
   `PATH`, and with the platform's linker otherwise. `linker = "system"` in `[link]` (or in `[link.<os>]`, which overrides
   `[link]` for that system) or `--system-linker` picks the platform's linker; `linker = "lld"` is the default. When a project
@@ -459,7 +494,8 @@ libs = ["ws2_32", "crypt32"]
 - **Up to date.** A step with `outputs` is skipped when every output exists, no input is newer than the oldest output, and
   its command, folder and environment are the same as the last time it ran. This is checked when the step's turn comes,
   after the steps it waits for, so an input they rewrote counts. A step without `outputs` always runs. Stamps and captured
-  output (`<step>.stdout`, `<step>.stderr`) are in `<project>/.fool_build/steps/`; delete that folder to force every step.
+  output (`<step>.stdout`, `<step>.stderr`) are in `<project>/.fool_build/<target>/<profile>/steps/`; delete that folder to force
+  every step.
 - **Telling the linker.** A step may print lines on its standard output that start with `fool:`; the rest of its output
   is passed through (hidden by `-q`) and the directives are saved with the step, so a skipped step still counts:
 
@@ -488,6 +524,34 @@ libs = ["ws2_32", "crypt32"]
   `--no-build-steps` skips them all (saved directives are not replayed either), for a build that only checks the Fool side.
 - **`[link]` of dependencies.** The libraries, objects and C sources of every package in use are added to the program's;
   `overwrite.toml` can change any of it on this machine (a different `search`, a system `libs` instead of the vendored one).
+- **Features.** A package can keep a heavy part optional, as vcpkg's and Cargo's features do: its steps, its link settings
+  and the lib files that use them belong to the feature, and a dependent that wants it turns it on.
+
+  ```toml
+  # the package (wave)
+  [features.tls]
+  description = "TLS through OpenSSL"
+  requires    = []                         # other features of this package it turns on
+  export      = ["tls"]                    # lib files only this feature opens (`tls`, `tls/*`)
+
+  [features.tls.link]                      # used only while the feature is on; [features.tls.link.windows] per system
+  include   = ["{out}/openssl/include"]
+  c_sources = ["native/tls_shim.c"]
+
+  [build.steps.openssl-build]
+  feature = "tls"                          # runs only while the feature is on
+  run     = ["make", "-j{jobs}", "build_libs"]
+
+  # a project that uses it
+  [dependencies]
+  wave = { path = "../wave", features = ["tls"] }
+  ```
+
+  A package's features are on for the whole build when any project or package that depends on it asks for them (one set
+  per package, so it is built once). While a feature is off, its steps do not run (and need no permission), its link tables
+  are not used, and importing one of its files is an error that says how to turn it on:
+  `'tls' of the package 'wave' belongs to its feature 'tls', which is off: ...`. Asking for a feature the package does not
+  declare is an error that lists the ones it has.
 
 A `build.fl` written in Fool itself (a script in the language, run by the compiler) is planned for after the standard library
 builds; the steps above stay its fallback and need nothing but the system's tools.
@@ -990,10 +1054,16 @@ count();                   // count<>: an empty pack
 - The type pack is the last type parameter and the pack parameter the last parameter; a function has at most one of each,
   and only the pack parameter names the type pack. A pack has no default. Types (classes, enums) do not hold packs: that waits
   for a Tuple type.
-- A pack is not a value. It is used three ways: `@for (x in args) { ... }` repeats the body once per value, with `x` that value
+- A pack is not a value. It is used four ways: `@for (x in args) { ... }` repeats the body once per value, with `x` that value
   and `Ts` its type inside (so `@if IsFloat<Ts>` chooses per value); `@len(args)` (or `@len(Ts)`) is the number of values, a
   `usize` constant of each instance; `args...` as the last argument of a call passes the values on one by one, to fixed
-  parameters first and then to the callee's own pack. `@for` is not a loop: `break` and `continue` belong to an enclosing loop.
+  parameters first and then to the callee's own pack; `args[i]` is one value and `Ts[i]` its type. `@for` is not a loop:
+  `break` and `continue` belong to an enclosing loop.
+- **Indexing a pack:** `args[0]` is the first value and `Ts[0]` the first type (`fn first<Ts...>(args: Ts...) -> Ts[0] {
+  return args[0]; }`). The index is a constant that is not negative (`args[N - 1]` with a `constx N`); the body is checked
+  with the pack's type and its bound, as inside `@for`. An instance whose pack is too short is an error naming its length, so
+  guard the use with `@if (@len(args) > 0) { ... }`. `Ts[0]` cannot be mistaken for an array type, which is written `[T; N]`;
+  inside `@for`, `Ts` is the current type and `Ts[0]` still the first.
 - The values after the fixed parameters go to the pack, by position (no labels). A call that passes a pack on takes all its
   arguments by position.
 - Like other generics, the body is checked once against the bounds (a value of `@for` has the pack's type), and a copy is made
@@ -1541,7 +1611,7 @@ Loops are checked until the state settles, so moving a variable inside a loop th
 | `use of moved value 'a'` / `use of 'a', which may have been moved` | assign it again, or restructure the paths |
 | `cannot move 'inner' out of its object` (a field) | borrow it: `&holder.inner` |
 | `cannot move a value out of a reference or pointer` (`*r`, `v[i]`) | borrow it, or `v.pop()` |
-| `a value that needs dropping has no name here` (`make().peek()`) | `var m = make(); m.peek();` |
+| `the 'Guard' that 'make(...)' returns needs dropping, but has no name here` (`make().peek()`) | `const m = make(); m.peek();` |
 | `cannot move 'a' where the expression may not run` (`ok && f(a)`) | an `if` statement |
 
 Values that do not need dropping (numbers, pointers, references, views, plain structs of them) are copied as before. An optional of

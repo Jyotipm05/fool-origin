@@ -1,0 +1,7 @@
+// An instance whose pack holds fewer values than an index asks for cannot build.
+
+fn second<Ts...>(args: Ts...) -> Ts[1] { return args[1]; }
+
+fn main() -> i32 {
+    return second(7);
+}

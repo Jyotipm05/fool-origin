@@ -1968,6 +1968,7 @@ RulesetDeclNode* Parser::parse_ruleset() {
             synchronize_statement();
         } else if (check(TokenKind::KwFn) || check(TokenKind::KwStatic) || check(TokenKind::KwAsync)) {
             // `fn len(this &const self) -> usize;`: a member function the first type parameter has; `fn T::name(...)` names another one
+            const SourceLocation static_at = current().m_span.m_start;   // where `static` is, or goes
             const bool is_static_fn = match(TokenKind::KwStatic);
             const bool is_async = match(TokenKind::KwAsync);
             if (consume(TokenKind::KwFn, "Expected 'fn' in a ruleset's function").m_kind == TokenKind::Invalid) {
@@ -1978,7 +1979,9 @@ RulesetDeclNode* Parser::parse_ruleset() {
                 if (is_static_fn && fn->m_receiver.m_kind != ReceiverKind::None) {
                     error(fn->m_span, "P0055", "a 'static' function has no receiver: remove 'static' or the 'this' parameter");
                 } else if (!is_static_fn && fn->m_receiver.m_kind == ReceiverKind::None) {
+                    const size_t errors = m_diag.error_count();
                     error(fn->m_span, "P0055", "'" + spelled(fn->m_name) + "' has no receiver, so it is a static function: write 'static fn'");
+                    if (m_diag.error_count() > errors) m_diag.fix("insert 'static'", {FixEdit::insert(static_at, "static ")});
                 }
                 if (fn->m_owner != INVALID_SYMBOL_ID && std::ranges::none_of(ruleset->m_type_params, [fn](const GenericParam& p) { return p.m_name == fn->m_owner; })) {
                     error(fn->m_span, "P0055", "'" + spelled(fn->m_owner) + "' is not a type parameter of ruleset '" + spelled(ruleset->m_name) + "'");
@@ -2173,6 +2176,7 @@ ClassDeclNode* Parser::parse_class(bool is_struct) {
             advance();
         }
         const bool wrote_dispatch = wrote_virtual || wrote_override || wrote_shadow || wrote_final;
+        const SourceLocation static_at = current().m_span.m_start;   // where `static` is, or goes
         const bool is_static = match(TokenKind::KwStatic);
         bool is_async = check(TokenKind::KwAsync);
         if (is_async) advance();
@@ -2239,7 +2243,9 @@ ClassDeclNode* Parser::parse_class(bool is_struct) {
                 if (is_static && fn->m_receiver.m_kind != ReceiverKind::None) {
                     error(fn->m_span, "P0058", "a 'static fn' has no receiver: remove 'static' or the 'this' parameter of '" + std::string(StringInterner::get().resolve(fn->m_name)) + "'");
                 } else if (!is_static && fn->m_receiver.m_kind == ReceiverKind::None) {
+                    const size_t errors = m_diag.error_count();
                     error(fn->m_span, "P0058", "'" + std::string(StringInterner::get().resolve(fn->m_name)) + "' has no receiver, so it is a static function: write 'static fn'");
+                    if (m_diag.error_count() > errors) m_diag.fix("insert 'static'", {FixEdit::insert(static_at, "static ")});
                 }
                 // `fn begin(this &self)` and `fn begin(this &const self)`: a const pair (C++'s `begin()` / `begin() const`). The call
                 // picks one by the object's constness; inside, the `&const` one is named `begin const`.

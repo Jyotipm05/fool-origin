@@ -1,0 +1,18 @@
+/*
+   `foolc --fix` test: each mistake below has a fix, and one run applies them all (the misspelled name and the private function
+   are found in the second round, once the parse errors are gone). tests/fix.cmake compares the result with main.fo.fixed.
+*/
+#import @std:io;
+#import {secret} from helper;
+
+class Point {
+    pub x: i32;
+    pub fn origin() -> Point { return Point{ .x = 0 }; }
+}
+
+fn main() {
+    const total: i32 = 40;
+    const small = 7u8;
+    println("{}", totl + 2)
+    println("{} {} {}", secret(1), Point::origin().x, small);
+}

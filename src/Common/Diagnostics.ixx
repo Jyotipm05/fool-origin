@@ -30,6 +30,45 @@ enum class Severity : uint8_t {
 };
 
 /**
+ * @struct FixEdit
+ * @brief One edit of a fix: the bytes [m_begin, m_end) of a file become m_text (an insertion when they are equal).
+ * @details m_line / m_column are where m_begin was when the source was read; `foolc --fix` applies the edit only while the file
+ *          still has that offset on that line and m_old there, so a changed file (or a span into macro output) is left alone.
+ */
+struct FixEdit {
+    // 1. Member variables
+    std::string m_file;     ///< empty: the file of the diagnostic it belongs to
+    uint32_t m_begin{0};
+    uint32_t m_end{0};
+    uint32_t m_line{0};
+    uint32_t m_column{0};
+    std::string m_old;      ///< the text it replaces (empty for an insertion)
+    std::string m_text;
+
+    // 3. Member functions
+    /// `text` put in at `at`
+    [[nodiscard]] static FixEdit insert(SourceLocation at, std::string text, std::string file = {}) {
+        return FixEdit{std::move(file), at.m_offset, at.m_offset, at.m_line, at.m_column, {}, std::move(text)};
+    }
+    /// `span`, which reads `old`, becomes `text`
+    [[nodiscard]] static FixEdit replace(SourceSpan span, std::string old, std::string text, std::string file = {}) {
+        return FixEdit{std::move(file), span.m_start.m_offset, span.m_end.m_offset, span.m_start.m_line, span.m_start.m_column, std::move(old), std::move(text)};
+    }
+};
+
+/**
+ * @struct Fix
+ * @brief What a diagnostic suggests, as words (`insert ';'`) and as edits that `foolc --fix` applies.
+ */
+struct Fix {
+    std::string m_label;
+    std::vector<FixEdit> m_edits;
+};
+
+/// Where every fix goes as it is reported, when set (`foolc --fix`): one list for all the engines of a run.
+inline std::vector<Fix>* g_fix_sink = nullptr;
+
+/**
  * @struct Diagnostic
  * @brief A single reported message with its originating file and span.
  */
@@ -40,6 +79,7 @@ struct Diagnostic {
     SourceSpan m_span;
     std::string m_message;
     std::string_view m_code;   ///< an error's entry in docs/errors.md (`T0340`): a letter for the phase (P parse, T check, L lower and link) and a number
+    std::optional<Fix> m_fix;  ///< the edit that removes it, when the message's own advice is mechanical
 
     // 2. Constructors
     Diagnostic() = default;
@@ -139,6 +179,18 @@ public:
     void error(SourceSpan span, std::string_view code, std::string message) { report(Severity::Error, span, std::move(message), code); }
     void warning(SourceSpan span, std::string message) { report(Severity::Warning, span, std::move(message)); }
     void note(SourceSpan span, std::string message) { report(Severity::Note, span, std::move(message)); }
+
+    /// The fix of the diagnostic reported last (call it right after reporting): shown below the message, applied by `foolc --fix`.
+    void fix(std::string label, std::vector<FixEdit> edits) {
+        if (m_diagnostics.empty() || edits.empty()) return;
+        Diagnostic& last = m_diagnostics.back();
+        for (FixEdit& edit : edits) {
+            if (edit.m_file.empty()) edit.m_file = last.m_file;
+        }
+        last.m_fix = Fix{std::move(label), std::move(edits)};
+        if (m_echo) std::cerr << "  fix: " << last.m_fix->m_label << " (foolc --fix applies it)\n";
+        if (g_fix_sink != nullptr) g_fix_sink->push_back(*last.m_fix);
+    }
 
     [[nodiscard]] size_t error_count() const { return m_error_count; }
     [[nodiscard]] size_t warning_count() const { return m_warning_count; }

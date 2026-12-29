@@ -2299,6 +2299,24 @@ Messages:
 - no overload of '...' takes ...): it is declared for ...
 - the call of '...' fits more than one overload as well: ...; give an argument its type ('7 as u8') to choose one
 
+## T0082: Bad pack index
+
+`args[i]` and `Ts[i]` pick one value or one type of a pack, so the index is a constant that is not negative, and only a pack parameter or a type pack of the function is indexed this way. Whether the pack holds that many values is known per instance (L0101).
+
+```fool
+fn first<Ts...>(args: Ts...) -> Ts[0] { return args[0]; }
+fn bad<Ts...>(i: usize, args: Ts...) -> i32 { const x = args[i]; return 0; }   // i is not a constant
+```
+
+**Fix:** write a constant index (`args[0]`, `args[N - 1]` with a `constx N`), or go through every value with `@for (x in args)`.
+
+Messages:
+
+- the index of a pack element is a constant ('...[0]'): each element has a type of its own, so it is chosen when the program is compiled
+- the index of a pack element is a constant integer ('...[0]')
+- the index ... of '...' is negative: the first element is '...[0]'
+- only a type pack of the function ('Ts...') is indexed, and '...' is not one: an array type is written '[...; N]'
+
 ## L0001: Cannot compile the modules
 
 clang could not be started or failed on a module.
@@ -2403,7 +2421,8 @@ A value with a destructor is moved from a place that keeps owning it: a field, a
 
 Messages:
 
-- a value that needs dropping has no name here: store it in a variable first
+- the '...' that '...(...)' returns needs dropping, but has no name here: write 'const x = ...(...);' first and use 'x'
+- this '...' needs dropping, but has no name here: store it first ('const x = ...;') and use 'x'
 - a global that needs dropping cannot be moved out
 - cannot move '...' out of its object: ... (borrow it with '&')
 - cannot move an element out of '[]': ... (borrow it with '&')
@@ -3257,6 +3276,7 @@ The fool.toml field is a name (letters, digits, `_`, not starting with a digit).
 Messages:
 
 - ...'...' must be a name (letters, digits and '_', not starting with a digit), not '...'
+- 'features....' must be a name (letters, digits, '_' and '-'), not '...'
 
 ## L0081: Bad `package.export`
 
@@ -3269,9 +3289,10 @@ Messages:
 - 'package.export' names lib files by path without '.fo' ('solid', 'geo/circle') or a folder's files ('geo/*'), not '...'
 - 'package.export' names ...the folder 'the file '....fo', which is not in '.../'
 
-## L0082: Bad `[package]`
+## L0082: Bad `[package]` or `[features]`
 
-`package` is a table, and its `export` an array of paths.
+`package` is a table, and its `export` an array of paths; each `[features.<name>]` is a table whose `requires`
+names features of the same package.
 
 **Fix:** follow the message.
 
@@ -3279,6 +3300,9 @@ Messages:
 
 - ...'package' must be a table, not ...
 - ...'package.export' must be an array of paths, such as ["solid", "geo/*"], not ...
+- ...'features' must be a table of features ([features.<name>]), not ...
+- feature '...' must be a table, not ...
+- feature '...' requires '...', which is not a feature of this package
 
 ## L0083: Bad `[packages]`
 
@@ -3294,7 +3318,8 @@ Messages:
 
 ## L0084: Bad `[dependencies]`
 
-A dependency is a version string or a table with `path` / `version`.
+A dependency is a version string or a table with `path` / `version`; the `features` it turns on are ones the
+package declares.
 
 **Fix:** `geo = "1.2"` or `geo = { path = "../geo" }`.
 
@@ -3304,6 +3329,7 @@ Messages:
 - ...'path' must be a string, not ...
 - dependency '...' must be a version string or a table, not ...
 - dependency '...': ...
+- the package '...' has no feature '...' (...)
 
 ## L0085: Not an array of strings
 
@@ -3372,7 +3398,8 @@ Messages:
 
 ## L0091: Bad `[build]`
 
-`build` is a table: `jobs` 1 to 1024, `steps` tables with string fields and `env` tables of strings.
+`build` is a table: `jobs` 1 to 1024, `steps` tables with string fields and `env` tables of strings; a step's `feature` is
+one that `[features]` declares.
 
 **Fix:** follow the message.
 
@@ -3386,6 +3413,7 @@ Messages:
 - environment variable '...' must be a string, not ...
 - build step '...' has no 'run' (the program and its arguments, as an array)
 - build step '...': unknown system '...' in 'os' (linux, macos, windows or freebsd)
+- build step '...' belongs to the feature '...', which [features] does not declare
 
 ## L0092: Bad source file
 
@@ -3406,8 +3434,8 @@ Messages:
 
 ## L0093: Unresolved import
 
-The imported module has no file, is a folder, is for other targets, or is a part imported from outside its
-module.
+The imported module has no file, is a folder, is for other targets, is a part imported from outside its
+module, or belongs to a package feature that is off.
 
 ```fool
 #import geo;   // no geo.fo
@@ -3427,6 +3455,7 @@ Messages:
 - template arguments need an import that names exactly one module, but '...' names ...
 - module '...' has no template parameter '...'
 - template argument '...' is specified more than once
+- '...' of the package '...' belongs to its feature '...', which is off: turn it on in the dependency, '... = { ..., features = ["..."] }'
 
 ## L0094: Bad part import
 
@@ -3499,3 +3528,40 @@ Messages:
 
 - no single overload of '...' takes (...) in this instance: ... (convert the argument with 'as T')
 - '...' has several parameter lists: ...
+
+## L0101: Pack index past the end
+
+An instance of a generic function indexes its pack past the values it was given: `args[1]` in an instance with one value, or `args[0]` in one with none.
+
+```fool
+fn second<Ts...>(args: Ts...) -> Ts[1] { return args[1]; }
+const x = second(7);   // the pack holds one value
+```
+
+**Fix:** pass enough values, or guard the use with `@if (@len(args) > 1) { ... }`, which is chosen per instance.
+
+Messages:
+
+- the index of '...[...]' is not a known constant
+- '...[...]' is past the end of the pack: in this instance it holds ... value(s)...
+- '...' indexes a type pack, and '...' is not the type pack of this function
+
+## L0102: Bad `[profiles]`
+
+Each `[profiles.<name>]` is a table named like a folder, and `inherits` names `debug`, `release` or another profile,
+without a cycle.
+
+```fool
+[profiles.fast]
+inherits = "relase"   # not a profile
+```
+
+**Fix:** name an existing profile in `inherits`.
+
+Messages:
+
+- 'profiles' must be a table of profiles ([profiles.<name>]), not ...
+- profile '...' must be a table, not ...
+- a profile is named with letters, digits, '_' and '-' (it names a folder), not '...'
+- profiles inherit from each other in a cycle: ...
+- profile '...' inherits '...', which is not a profile (debug, release, or one [profiles] declares)

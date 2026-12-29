@@ -68,7 +68,7 @@ fn from_reference(r: &Guard) {
 }
 
 fn temporary() -> i32 {
-    return Guard::make(2).peek();                        // expect-error: a value that needs dropping has no name here
+    return Guard::make(2).peek();                        // expect-error: the 'Guard' that 'Guard::make(...)' returns needs dropping, but has no name here: write 'const x = Guard::make(...);' first
 }
 
 fn conditional(flag: bool) {

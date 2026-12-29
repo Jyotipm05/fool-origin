@@ -325,6 +325,92 @@ int run_build_mode(Options& options) {
     return build_program(options, entry, modules, link, diag) && !diag.has_errors() ? 0 : 1;
 }
 
+/// `--build` of a file inside a project: picks the profile (`--profile`, else `release` with --release, else `debug`), applies what
+/// no flag set, and points the build at `<project>/.fool_build/<target>/<profile>/`. False (after saying why) for an unknown profile.
+bool apply_profile(Options& options, const fs::path& entry) {
+    std::error_code ec;
+    fs::path dir = fs::absolute(entry, ec).parent_path();
+    while (!dir.empty() && !fs::is_regular_file(dir / "fool.toml", ec)) {
+        if (dir.parent_path() == dir) dir.clear();
+        else dir = dir.parent_path();
+    }
+    const std::string name = !options.m_profile.empty() ? options.m_profile : options.m_release ? "release" : "debug";
+    if (dir.empty()) {
+        if (!options.m_profile.empty()) {
+            std::cerr << "foolc: --profile needs a project (a fool.toml beside the program or above it)\n";
+            return false;
+        }
+        return true;
+    }
+    fool::DiagnosticEngine quiet;   // the build loads the manifest again and reports its problems there
+    const fool::Manifest manifest = fool::load_manifest(dir, quiet);
+    const std::optional<fool::Profile> profile = manifest.profile(name);
+    if (!profile) {
+        std::string known = "debug, release";
+        for (const fool::Profile& declared : manifest.m_profiles) {
+            if (declared.m_name != "debug" && declared.m_name != "release") known += ", " + declared.m_name;
+        }
+        std::cerr << "foolc: the project has no profile '" << name << "' (its profiles: " << known << ")\n";
+        return false;
+    }
+    if (!options.m_release_given && profile->m_release) options.m_release = *profile->m_release;
+    if (!options.m_lto && profile->m_lto.value_or(false)) options.m_release = options.m_lto = true;
+    if (options.m_debug_info < 0 && profile->m_debug_info) options.m_debug_info = *profile->m_debug_info ? 1 : 0;
+    if (!options.m_target_given && !profile->m_target.empty()) {
+        if (!parse_target(profile->m_target, options.m_target)) {
+            std::cerr << "foolc: the profile '" << name << "' has an invalid target '" << profile->m_target << "' (expected <os>-<arch>, e.g. linux-x86_64)\n";
+            return false;
+        }
+        options.m_target_given = true;
+    }
+    options.m_profile = name;
+    options.m_build_dir = dir / ".fool_build" / (options.m_target.m_os + "-" + options.m_target.m_arch) / name;
+    if (options.m_output.empty()) {
+        fs::path program = options.m_build_dir / "bin" / (manifest.m_name.empty() ? entry.stem().string() : manifest.m_name);
+#ifdef _WIN32
+        program += ".exe";
+#endif
+        options.m_output = program.string();
+    }
+    fs::create_directories(fs::path(options.m_output).parent_path(), ec);
+    return true;
+}
+
+/// Checks or builds what the options name: one of the three modes (--build, --project, files).
+int run_checks(Options& options) {
+    if (options.m_build) {
+        if (options.m_project || options.m_files.size() != 1) {
+            std::cerr << "foolc: --build takes exactly one source file, the program's entry: foolc --build main.fl [-I root] -o prog\n";
+            return 2;
+        }
+        // `foolc --build <project folder>`: the program's entry is `main.fo` in its src folder (`[package] main_file`).
+        if (std::error_code ec; fs::is_directory(options.m_files.front(), ec)) {
+            const fs::path project = options.m_files.front();
+            fool::DiagnosticEngine manifest_diag;
+            const fool::Manifest manifest = fool::load_manifest(project, manifest_diag);
+            const fs::path src = fs::is_directory(project / manifest.m_src, ec) ? project / manifest.m_src : project;
+            const fs::path entry = src / manifest.m_main_file;
+            if (!fs::is_regular_file(entry, ec)) {
+                std::cerr << "foolc: the project '" << project.generic_string() << "' has no entry file '" << entry.generic_string()
+                          << "' (set [package] main_file in fool.toml, or name the file: foolc --build file.fo)\n";
+                return 2;
+            }
+            options.m_files.front() = entry.string();
+        }
+        if (!apply_profile(options, options.m_files.front())) return 2;
+        return run_build_mode(options);
+    }
+    if (options.m_files.empty()) options.m_project = true; // default: check the whole workspace
+    if (options.m_project) {
+        if (options.m_roots.empty()) {
+            options.m_roots.emplace_back("stdlib");
+            options.m_roots.emplace_back("examples");
+        }
+        return run_project_mode(options);
+    }
+    return run_file_mode(options);
+}
+
 int run_compiler(const int argc, char** argv) {
     Options options;
     if (const std::optional<int> stop = parse_options(argc, argv, options)) return *stop;
@@ -347,36 +433,27 @@ int run_compiler(const int argc, char** argv) {
     // Without --target, checking and building both mean the machine foolc runs on, so a check that passes on Windows is not a
     // check for Linux that then fails to build.
     if (!options.m_target_given) options.m_target = host_target();
-    if (options.m_build) {
-        if (options.m_project || options.m_files.size() != 1) {
-            std::cerr << "foolc: --build takes exactly one source file, the program's entry: foolc --build main.fl [-I root] -o prog\n";
-            return 2;
+    if (!options.m_fix) return run_checks(options);
+    // `--fix`: the run's fixes are collected as they are reported and applied, and the files checked again, which may show more
+    // (a misspelled name is found once the parse errors before it are gone): a few rounds, until a check has nothing to fix
+    constexpr int MAX_ROUNDS = 8;
+    for (int round = 1;; ++round) {
+        std::vector<fool::Fix> fixes;
+        fool::g_fix_sink = &fixes;
+        const int status = run_checks(options);
+        fool::g_fix_sink = nullptr;
+        if (fixes.empty()) {
+            if (round == 1) std::cout << "foolc: nothing to fix\n";
+            return status;
         }
-        // `foolc --build <project folder>`: the program's entry is `main.fo` in its src folder (`[package] main_file`).
-        if (std::error_code ec; fs::is_directory(options.m_files.front(), ec)) {
-            const fs::path project = options.m_files.front();
-            fool::DiagnosticEngine manifest_diag;
-            const fool::Manifest manifest = fool::load_manifest(project, manifest_diag);
-            const fs::path src = fs::is_directory(project / manifest.m_src, ec) ? project / manifest.m_src : project;
-            const fs::path entry = src / manifest.m_main_file;
-            if (!fs::is_regular_file(entry, ec)) {
-                std::cerr << "foolc: the project '" << project.generic_string() << "' has no entry file '" << entry.generic_string()
-                          << "' (set [package] main_file in fool.toml, or name the file: foolc --build file.fo)\n";
-                return 2;
-            }
-            options.m_files.front() = entry.string();
+        const size_t applied = fool::driver::apply_fixes(fixes, options.m_dry_run, std::cout);
+        if (options.m_dry_run || applied == 0) return status;
+        if (round == MAX_ROUNDS) {
+            std::cout << "foolc: stopped after " << MAX_ROUNDS << " rounds of fixes; run it again to go on\n";
+            return status;
         }
-        return run_build_mode(options);
+        std::cout << "foolc: checking again\n";
     }
-    if (options.m_files.empty()) options.m_project = true; // default: check the whole workspace
-    if (options.m_project) {
-        if (options.m_roots.empty()) {
-            options.m_roots.emplace_back("stdlib");
-            options.m_roots.emplace_back("examples");
-        }
-        return run_project_mode(options);
-    }
-    return run_file_mode(options);
 }
 
 struct CommandLine {

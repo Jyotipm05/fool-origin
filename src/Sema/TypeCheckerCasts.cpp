@@ -231,7 +231,7 @@ StaticType substitute_params(const StaticType& type, const std::vector<SymbolID>
 
 StaticType TypeCheckerPass2::instance_result(const FunctionDeclNode* method, const ClassDeclNode* owner, const StaticType& receiver,
                                              const std::vector<GenericArg>* written) const {
-    if (method->m_return_type == nullptr || method->m_return_type->m_is_auto) return {};
+    if (method->m_return_type == nullptr) return {};   // `&auto T` is typed as `&T`: the caller decides its constness
     std::vector<SymbolID> names;
     for (const GenericParam& param : owner->m_type_params) {
         if (param.m_pack) return {};
@@ -257,7 +257,9 @@ StaticType TypeCheckerPass2::infer_type(const ExprNode* expr) {
     if (expr == nullptr) return {};
     if (auto it = m_expr_types.find(expr); it != m_expr_types.end()) return it->second;
     StaticType type = compute_type(expr);
-    m_expr_types.emplace(expr, type);
+    // An unknown type asked for before `expr` is checked may become known by checking it (`ps[0]` has a type once its `operator[]`
+    // call is made), so it is kept only when the check of `expr` ends (check_expression records every type it visits).
+    if (type.known()) m_expr_types.emplace(expr, type);
     return type;
 }
 
@@ -410,7 +412,8 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
         }
     }
     if (const auto* index = fast_cast<const IndexExpr*>(expr)) {
-        // `a[i]` of an array (also through a reference to one): the element
+        // `a[i]` of an array (also through a reference to one): the element; `args[0]` of a pack: the pack's type, as in `@for`
+        if (is_pack_value(index->m_base)) return infer_type(index->m_base);
         StaticType base = infer_type(index->m_base);
         while (base.m_kind == Kind::Reference && base.m_pointee) base = StaticType(*base.m_pointee);
         if (base.m_kind == Kind::Array && base.m_pointee) return *base.m_pointee;
@@ -536,6 +539,22 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
             }
         }
         const FunctionDeclNode* fn = resolve_callee(call);
+        if (const auto* member = fast_cast<const MemberExpr*>(call->m_callee); fn != nullptr && member != nullptr && !fn->m_is_async && fn->m_type_params.empty()) {
+            // `ps[0]` with `ps: &Vec<P>` (a method found through the variable's class): a result that names the class's parameters
+            // (`&auto T`) is known through the receiver's type arguments, as below
+            const ClassDeclNode* owner = fn->m_owner != INVALID_SYMBOL_ID ? m_pass0.find_class(fn->m_owner) : receiver_class(member->m_object);
+            if (owner != nullptr && !owner->m_type_params.empty()) {
+                StaticType receiver = infer_type(member->m_object);
+                while (receiver.is_view() && receiver.m_pointee) receiver = StaticType(*receiver.m_pointee);
+                if (receiver.m_kind == Kind::Named && receiver.m_name == owner->m_name && !receiver.m_params.empty()) {
+                    StaticType result = instance_result(fn, owner, receiver, &member->m_generic_args);
+                    if (result.known() && result.m_kind != Kind::Void) {
+                        if (result.is_view() && fn->m_return_type->m_is_auto) result.m_const = !deduced_call_is_mutable(call);
+                        return result;
+                    }
+                }
+            }
+        }
         if (fn == nullptr) {
             // A method called on an expression: the call was bound when it was checked. A method of a generic class is left out
             // (its result may mention the class's parameters).
@@ -554,6 +573,8 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
                     if (receiver.m_kind == Kind::Named && receiver.m_name == owner->m_name) {
                         StaticType result = instance_result(resolved->m_callee, owner, receiver, &member->m_generic_args);
                         if (result.m_kind == Kind::Void) return {};
+                        // `v[0]` of a `Vec<T>` (`operator[]` gives `&auto T`): writable when the receiver is
+                        if (result.is_view() && resolved->m_callee->m_return_type->m_is_auto) result.m_const = !deduced_call_is_mutable(call);
                         return result;
                     }
                     if (!member->m_generic_args.empty()) {

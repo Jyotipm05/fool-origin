@@ -182,6 +182,8 @@ public:
     void group_overloads();
     /// The overloads of `name` called from inside namespace `current` (the nearest place that has a set; then imports), or none.
     [[nodiscard]] std::vector<FunctionDeclNode*> overloads_from(SymbolID current_namespace, SymbolID name) const;
+    /// The names of this module's own functions and variables (an overload set once, by its written name), for "did you mean".
+    [[nodiscard]] std::vector<SymbolID> value_names() const;
     /// The overloads of method `name` of `cls` (its own, then its bases'), or none when the name is not overloaded.
     [[nodiscard]] std::vector<FunctionDeclNode*> method_overloads(const ClassDeclNode* cls, SymbolID name) const;
     /// Gives each definition without `@pre` / `@post` those of its declaration (`pub fn f(x: i32) @pre(x > 0);` in the `.fo`, its

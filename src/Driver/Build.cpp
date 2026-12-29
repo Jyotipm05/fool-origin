@@ -577,7 +577,9 @@ bool run_project_build_steps(const fool::ModuleGraphPass1& graph, const Options&
             else if (resolution.failure(dependency.m_name) == nullptr) root = fool::locate_package(dependency.m_name, chain, manifest_of).m_root;
             if (!root.empty()) self(self, manifest_of(root), dependency.m_name, chain);
         }
-        order.push_back(fool::BuildProject{&manifest, name, chain.size() == 1});
+        fool::BuildProject built{&manifest, name, chain.size() == 1};
+        if (const fool::ResolvedPackage* resolved = resolution.find(name); resolved != nullptr && !built.m_root) built.m_features = resolved->m_features;
+        order.push_back(std::move(built));
     };
     const fool::Manifest& project = manifest_of(project_dir);
     visit(visit, project, project.m_name, {});
@@ -591,6 +593,7 @@ bool run_project_build_steps(const fool::ModuleGraphPass1& graph, const Options&
     environment.m_allow_all = options.m_allow_all_steps;
     environment.m_allowed = options.m_allowed_steps;
     environment.m_jobs = options.m_jobs;
+    if (!options.m_profile.empty()) environment.m_profile = options.m_profile;
     return fool::run_build_steps(order, environment, diag, link);
 }
 
@@ -666,6 +669,9 @@ bool build_program(const Options& options, const fs::path& source, const std::ve
     // linker takes only the ones a program calls. Elsewhere clang's default runtime (libgcc, or compiler-rt on macOS) has them.
     if (options.m_target.m_os == "windows") arguments.push_back("--rtlib=compiler-rt");
     for (const fs::path& object : objects) arguments.push_back(object.string());
+    if (!link.m_c_sources.empty()) {
+        for (const std::string& folder : link.m_include) arguments.push_back("-I" + folder);   // the headers the C sources use
+    }
     if (!link.m_c_sources.empty() || !link.m_objects.empty()) arguments.insert(arguments.end(), {"-x", "none"});   // the files below are typed by their extension
     arguments.insert(arguments.end(), link.m_c_sources.begin(), link.m_c_sources.end());
     arguments.insert(arguments.end(), link.m_objects.begin(), link.m_objects.end());

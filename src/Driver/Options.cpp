@@ -97,6 +97,8 @@ void print_usage() {
         "  -g, --debug-info       debug info (CodeView on Windows with a .pdb, DWARF elsewhere): source lines, functions, locals\n"
         "                         and their types; a debug build has it unless --no-debug-info, --emit-llvm and --release only with -g\n"
         "  --lto                  --build: --release with ThinLTO: functions are inlined across modules when linking (needs lld)\n"
+        "  --profile NAME         --build: use fool.toml's [profiles.NAME] (debug and release always exist; flags win over it);\n"
+        "                         a project builds into <project>/.fool_build/<target>/<profile>/\n"
         "  --system-linker        --build: link with the platform's default linker (link.exe, ld, ld64) instead of lld, which is\n"
         "                         used when it is beside clang or on the PATH\n"
         "  --clang <path>         the clang used by --build (default: $FOOL_CLANG, else `clang` on the PATH)\n"
@@ -113,6 +115,8 @@ void print_usage() {
         "  --toml-selftest        run the built-in fool.toml reader and version-matching checks\n"
         "  --bmi-selftest         run the built-in cache checks (SHA-256, codec, corruption, disk); extra\n"
         "                         files given on the command line are used as codec samples\n"
+        "  --fix                  apply the fixes that messages suggest (`fix: ...` below a message), then check again\n"
+        "  --dry-run              with --fix: print the changes instead of writing them\n"
         "  -q, --quiet            suppress the summary line\n"
         "  -v, --verbose          list the platform files (name@target.fl) left out for the target\n"
         "  --explain <code>       explain an error code (error[T0046]): what it means, an example and the fix\n"
@@ -191,7 +195,9 @@ std::optional<int> parse_options(const int argc, char** argv, Options& options) 
         } else if (arg == "-o" && i + 1 < argc) {
             options.m_output = argv[++i];
         } else if (arg == "--release") {
-            options.m_release = true;
+            options.m_release = options.m_release_given = true;
+        } else if (arg == "--profile" && i + 1 < argc) {
+            options.m_profile = argv[++i];
         } else if (arg == "-g" || arg == "--debug-info") {
             options.m_debug_info = 1;
         } else if (arg == "--no-debug-info") {
@@ -199,7 +205,7 @@ std::optional<int> parse_options(const int argc, char** argv, Options& options) 
         } else if (arg == "--system-linker") {
             options.m_system_linker = true;
         } else if (arg == "--lto") {
-            options.m_release = true;
+            options.m_release = options.m_release_given = true;
             options.m_lto = true;
         } else if (arg == "--clang" && i + 1 < argc) {
             options.m_clang = argv[++i];
@@ -239,6 +245,10 @@ std::optional<int> parse_options(const int argc, char** argv, Options& options) 
             options.m_checks.m_show_unchecked = true;
         } else if (arg == "-Werror") {
             options.m_werror = true;
+        } else if (arg == "--fix") {
+            options.m_fix = true;
+        } else if (arg == "--dry-run") {
+            options.m_dry_run = true;
         } else if (arg == "--cache") {
             options.m_use_cache = true;
         } else if (arg == "--cache-dir" && i + 1 < argc) {

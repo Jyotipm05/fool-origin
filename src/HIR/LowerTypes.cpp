@@ -181,6 +181,12 @@ TypeId Lowerer::lower_type(const TypeNode* node) {
     if (node->m_path.empty()) fail("L0067", "empty type path", node->m_span);
     const SymbolID last = node->m_path.back();
     const std::string text = name_of(last);
+    if (node->m_expr != nullptr) {
+        // `Ts[1]`: the second type of the pack in this instance (the same inside `@for`, where `Ts` itself is each type in turn)
+        const SymbolID element = pack_element(last, pack_index(node->m_expr, text, pack_size(last)));
+        if (const auto bound = m_subst.find(element); bound != m_subst.end()) return bound->second;
+        fail("L0101", "'" + type_to_string(node) + "' indexes a type pack, and '" + text + "' is not the type pack of this function", node->m_span);
+    }
     if (node->m_path.size() == 1 && node->m_generic_args.empty()) {
         if (const auto bound = m_subst.find(last); bound != m_subst.end()) return bound->second;   // a type argument in force
         if (const auto builtin = primitive(text)) return *builtin;

@@ -458,7 +458,9 @@ SymbolID ModuleGraphPass1::import_prefix(std::string_view importer, SymbolID tar
         return StringInterner::get().intern(dependency->m_prefix);
     }
     if (const Manifest& own = manifest_for(to.m_root); own.m_has_manifest && !own.m_prefix.empty()) return StringInterner::get().intern(own.m_prefix);
-    return StringInterner::get().intern(to.m_name);
+    std::string name = to.m_name;   // `wave-tls` is `wave_tls` in code
+    std::ranges::replace(name, '-', '_');
+    return StringInterner::get().intern(name);
 }
 
 std::string ModuleGraphPass1::file_module_name(const std::filesystem::path& file) const {
@@ -511,8 +513,17 @@ const Resolution& ModuleGraphPass1::resolution() const {
     return *m_resolution;
 }
 
+std::string ModuleGraphPass1::package_key(std::string_view written) const {
+    // `@pack:wave_tls` names the package `wave-tls` (a name with '-' cannot be written in code), as in Cargo
+    std::string name(written);
+    if (resolution().find(name) != nullptr || resolution().failure(name) != nullptr || name.find('_') == std::string::npos) return name;
+    std::string hyphened = name;
+    std::ranges::replace(hyphened, '_', '-');
+    return resolution().find(hyphened) != nullptr || resolution().failure(hyphened) != nullptr ? hyphened : name;
+}
+
 PackageLocation ModuleGraphPass1::find_package(std::string_view name, const std::filesystem::path& from) const {
-    const std::string package(name);
+    const std::string package = package_key(name);
     if (const ResolvedPackage* resolved = resolution().find(package)) return PackageLocation{resolved->m_root, {}};
     if (const std::string* failure = resolution().failure(package)) return PackageLocation{{}, *failure};
     // A package nothing declares: the first installed copy, without a version check.
@@ -523,7 +534,7 @@ PackageLocation ModuleGraphPass1::find_package(std::string_view name, const std:
     };
     add(project_root(from));
     for (const std::filesystem::path& dir : workspace_projects()) add(dir);
-    return locate_package(name, projects, [this](const std::filesystem::path& dir) -> const Manifest& { return manifest_for(dir); });
+    return locate_package(package, projects, [this](const std::filesystem::path& dir) -> const Manifest& { return manifest_for(dir); });
 }
 
 std::string ModuleGraphPass1::describe_projects() const {
@@ -620,7 +631,24 @@ std::filesystem::path ModuleGraphPass1::import_base(const ImportDeclNode& imp, c
                 const size_t slash = path.rfind('/');
                 const std::string folder = slash == std::string::npos ? "*" : path.substr(0, slash) + "/*";
                 const bool entry = path == fs::path(manifest.m_lib_file).stem().string();
-                if (!entry && !std::ranges::contains(manifest.m_export, path) && !std::ranges::contains(manifest.m_export, folder)) {
+                const auto lists = [&](const std::vector<std::string>& exports) { return std::ranges::contains(exports, path) || std::ranges::contains(exports, folder); };
+                // a file of a feature: open only while the feature is on (a dependent turns it on: `features = ["tls"]`)
+                const Feature* gate = nullptr;
+                for (const Feature& feature : manifest.m_features) {
+                    if (lists(feature.m_export)) {
+                        gate = &feature;
+                        break;
+                    }
+                }
+                if (gate != nullptr) {
+                    const ResolvedPackage* resolved = resolution().find(package_key(text_of(imp.m_pack)));
+                    if (resolved != nullptr && resolved->m_features.contains(gate->m_name)) break;
+                    error = "'" + path + "' of the package '" + std::string(text_of(imp.m_pack)) + "' belongs to its feature '" + gate->m_name +
+                            "', which is off: turn it on in the dependency, '" + std::string(text_of(imp.m_pack)) + " = { ..., features = [\"" +
+                            gate->m_name + "\"] }'";
+                    return {};
+                }
+                if (!entry && !lists(manifest.m_export)) {
                     std::string listed;
                     for (const std::string& item : manifest.m_export) listed += (listed.empty() ? "" : ", ") + item;
                     error = "'" + path + "' is not exported by the package '" + std::string(text_of(imp.m_pack)) + "'; " +

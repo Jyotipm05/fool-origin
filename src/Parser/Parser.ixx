@@ -47,6 +47,7 @@ class Parser {
     bool m_namespace_pkg{false};                   ///< ... is `pkg`: its members are visible in the package
     bool m_namespace_mod{false};                   ///< ... is `mod`: its members are visible in the module
     int m_speculation_depth{0};                    ///< >0: errors are swallowed and flagged instead
+    uint32_t m_last_error_at{UINT32_MAX};           ///< the offset of the last error reported, so a `;` fix is not offered after another error there
     bool m_speculation_failed{false};
     std::map<SymbolID, SymbolID> m_import_aliases;  ///< `#import {a} as {x} from ...`: `x` -> `a` for the names of types and paths of this file
     std::map<SymbolID, SymbolID> m_import_hidden;   ///< `a` -> `x`: the original names the file may not write

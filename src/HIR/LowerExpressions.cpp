@@ -1273,6 +1273,14 @@ ExprPtr Lowerer::lower_member(const MemberExpr* member) {
 }
 
 ExprPtr Lowerer::lower_index(const IndexExpr* index) {
+    if (const auto* id = fast_cast<const IdentifierExpr*>(index->m_base); id != nullptr && m_pack.has_value() && id->m_identifier == m_pack->m_values) {
+        // `args[1]`: the parameter `args#1` of this instance
+        auto value = std::make_unique<IdentifierExpr>(pack_element(m_pack->m_values, pack_index(index->m_index, name_of(id->m_identifier), m_pack->m_size)));
+        value->m_span = index->m_span;
+        const IdentifierExpr* element = value.get();
+        m_synthetic.push_back(std::move(value));
+        return lower_expr(element, NO_TYPE);
+    }
     const CallExpr* overloaded = m_checker->find_operator_call(index);
     ExprPtr late = overloaded == nullptr ? late_operator(index->m_base, index->m_index, "operator[]", index->m_span) : nullptr;
     if (overloaded != nullptr || late != nullptr) {

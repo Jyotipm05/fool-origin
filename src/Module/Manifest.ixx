@@ -18,6 +18,7 @@ module;
 #include <functional>
 #include <iosfwd>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -82,25 +83,28 @@ struct Dependency {
     std::string m_tag;
     std::string m_branch;
     std::string m_prefix;                ///< `prefix = "sh"`: what this project calls the package in code (empty: the package's own prefix)
+    std::vector<std::string> m_features; ///< `features = ["tls"]`: the package's optional parts this project turns on
     std::string m_file;                  ///< the file and position of the entry, for diagnostics
     uint32_t m_line{0};
     uint32_t m_column{0};
 };
 
 /// One `[build.steps.<name>]`: a command that `--build` runs before it compiles (for example `perl Configure` and `make` for a C
-/// library), once the project allows it (`[build] allow_steps`). Strings may use `{out}`, `{project}`, `{clang}`, `{os}`, `{arch}`
-/// and `{target}`. Steps that do not wait for each other (`after`) may run at the same time.
+/// library), once the project allows it (`[build] allow_steps`). Strings may use `{out}`, `{project}`, `{clang}`, `{os}`, `{arch}`,
+/// `{target}` and `{jobs}`. Steps that do not wait for each other (`after`) may run at the same time.
 struct BuildStep {
     // 1. Member variables FIRST
     std::string m_name;
     std::vector<std::string> m_run;                                  ///< the program and its arguments (no shell is involved)
     std::string m_cwd;                                               ///< relative to the project folder; empty: the project folder
     std::vector<std::pair<std::string, std::string>> m_env;          ///< variables set for the command
+    std::vector<std::string> m_path;                                 ///< folders put in front of PATH for the command (and to find it)
     std::vector<std::string> m_os;                                   ///< only on these systems (`linux`, `macos`, `windows`); empty: all
     std::vector<std::string> m_inputs;                               ///< files or folders: when one is newer than every output, the step runs again
     std::vector<std::string> m_outputs;                              ///< files or folders the step makes; none: the step always runs
     std::vector<std::string> m_after;                                ///< steps of the same project that must finish first
     bool m_has_after{false};                                         ///< `after` written (even empty); without it the step waits for the one before it
+    std::string m_feature;                                           ///< `feature = "tls"`: runs only when that feature is on; empty: always
 };
 
 /// What the linker is given besides the program's own IR: libraries, search folders, object files and C sources (clang compiles
@@ -111,14 +115,40 @@ struct LinkConfig {
     std::vector<std::string> m_search;       ///< `-L<folder>`
     std::vector<std::string> m_objects;      ///< passed as they are
     std::vector<std::string> m_c_sources;    ///< compiled by clang
+    std::vector<std::string> m_include;      ///< `-I<folder>` for the C sources (a library's headers)
     std::vector<std::string> m_args;         ///< passed as they are, last
     std::string m_linker;                    ///< `linker = "lld"` (the default: used when found) or `"system"` (the platform's linker); "": not set
 
     // 2. Member functions
     [[nodiscard]] bool empty() const {
-        return m_libs.empty() && m_search.empty() && m_objects.empty() && m_c_sources.empty() && m_args.empty() && m_linker.empty();
+        return m_libs.empty() && m_search.empty() && m_objects.empty() && m_c_sources.empty() && m_include.empty() && m_args.empty() && m_linker.empty();
     }
     void append(const LinkConfig& other);
+};
+
+/// One `[features.<name>]`: an optional part of a package that a dependent turns on (`features = ["tls"]` in its dependency entry).
+/// While it is off, its build steps do not run, its `link` is not used and the lib files of its `export` cannot be imported.
+struct Feature {
+    // 1. Member variables FIRST
+    std::string m_name;
+    std::string m_description;
+    std::vector<std::string> m_requires;                            ///< other features of the package this one turns on
+    std::vector<std::string> m_export;                              ///< lib files (`tls`, `tls/*`) only this feature opens
+    LinkConfig m_link;                                              ///< `[features.<name>.link]`
+    std::vector<std::pair<std::string, LinkConfig>> m_link_by_os;   ///< `[features.<name>.link.windows]`, ...
+};
+
+/// One `[profiles.<name>]`, as a CMake preset: how a build is made. `debug` and `release` exist without being written (and may be
+/// changed); `foolc --build --profile <name>` picks one, `--release` means `release`, and flags on the command line win over it.
+/// What a profile builds goes to `.fool_build/<target>/<profile>/`.
+struct Profile {
+    // 1. Member variables FIRST
+    std::string m_name;
+    std::string m_inherits;                  ///< the profile whose settings this one starts from (`inherits = "release"`)
+    std::optional<bool> m_release;           ///< optimized (-O1 per module); unset: from `inherits`, else off
+    std::optional<bool> m_debug_info;        ///< unset: from `inherits`, else on exactly when not `release`
+    std::optional<bool> m_lto;               ///< ThinLTO (implies `release`)
+    std::string m_target;                    ///< `linux-x86_64`; empty: from `inherits`, else the host
 };
 
 /**
@@ -142,21 +172,30 @@ struct Manifest {
     std::string m_packages{"packages"};  ///< the project's own install folder, relative to `m_dir`
     std::vector<Dependency> m_dependencies;
     std::vector<std::filesystem::path> m_collections;   ///< shared package collections searched after the install folder
-    std::string m_build_out{".fool_build/out"};         ///< `[build] out`: where the steps put what they make (`{out}`), relative to `m_dir`
+    std::string m_build_out;                             ///< `[build] out`: where the steps put what they make (`{out}`), relative to `m_dir`;
+                                                         ///< empty: `build/<target>/out` (one folder per target, as a native library is built per target)
     std::vector<BuildStep> m_steps;                      ///< `[build.steps.*]` in file order; `after` names known, acyclic, same systems
     // Read only from the project being built (a package cannot allow its own steps or set the build's limits):
     bool m_allow_steps{false};                           ///< `[build] allow_steps`: `--build` may run this project's own steps
     std::vector<std::string> m_allow_package_steps;      ///< `[build] allow_package_steps`: packages whose steps may run; `*`: all
     unsigned m_jobs{0};                                  ///< `[build] jobs`: steps run at the same time at most; 0: not set
+    std::vector<std::string> m_path;                     ///< `[build] path`: folders put in front of PATH for every step the build runs
     LinkConfig m_link;                                   ///< `[link]`
     CheckLevels m_checks;                                ///< `[checks]`: levels for this package's own code (design-async.md 6.3)
     std::vector<std::pair<std::string, LinkConfig>> m_link_by_os;   ///< `[link.linux]`, `[link.windows]`, ...
+    std::vector<Feature> m_features;                     ///< `[features.*]` in file order
+    std::vector<Profile> m_profiles;                     ///< `[profiles.*]` (read only from the project being built), `inherits` checked
 
     // 2. Member functions
     [[nodiscard]] const Dependency* find_dependency(std::string_view name) const;
     [[nodiscard]] std::filesystem::path packages_dir() const { return m_dir / m_packages; }
-    /// `[link]` with the table of `os` laid after it.
-    [[nodiscard]] LinkConfig link_for(std::string_view os) const;
+    /// `[link]` with the table of `os` laid after it, then the link tables of the features in `features` (each with its `os` table).
+    [[nodiscard]] LinkConfig link_for(std::string_view os, const std::set<std::string>& features = {}) const;
+    [[nodiscard]] const Feature* find_feature(std::string_view name) const;
+    /// The profile `name` with what it inherits filled in (`debug` and `release` are built in); nullopt when there is none.
+    [[nodiscard]] std::optional<Profile> profile(std::string_view name) const;
+    /// `requested` with the features each of them requires, transitively; names the package does not declare are left out.
+    [[nodiscard]] std::set<std::string> with_required(const std::set<std::string>& requested) const;
 };
 
 /// Reads `<dir>/fool.toml` and `<dir>/overwrite.toml` (either may be missing); problems are reported through `diag`.

@@ -393,7 +393,14 @@ private:
     /// Reads `e`; `value` says that its value is taken (moved, when it needs dropping) rather than just looked at in place.
     void eval(Expr& e, bool value) {
         if (!value && is_rvalue(e) && kind(e.m_type) == DropKind::Needs) {
-            error(e.m_span, "L0009", "a value that needs dropping has no name here: store it in a variable first");
+            // name the value and show the fix: `Url::encode(x).asView()` -> `const x = Url::encode(...);`, then use `x`
+            const std::string type = "'" + m_module.m_types.text(e.m_type) + "'";
+            if ((e.m_kind == ExprKind::Call || e.m_kind == ExprKind::CallValue) && !e.m_text.empty()) {
+                error(e.m_span, "L0009", "the " + type + " that '" + e.m_text + "(...)' returns needs dropping, but has no name here: write 'const x = " +
+                                             e.m_text + "(...);' first and use 'x'");
+            } else {
+                error(e.m_span, "L0009", "this " + type + " needs dropping, but has no name here: store it first ('const x = ...;') and use 'x'");
+            }
         }
         switch (e.m_kind) {
             case ExprKind::Local:

@@ -1,0 +1,5 @@
+#import @pack:my_lib;
+
+fn main() -> i32 {
+    return my_lib::seven() - 7;
+}

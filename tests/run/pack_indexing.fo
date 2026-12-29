@@ -1,0 +1,39 @@
+/*
+   Run test: pack indexing. `args[i]` is one value of a pack parameter and `Ts[i]` its type, for a constant `i`; inside `@for`
+   `Ts[0]` still names the pack's first type. An `@if` on `@len` keeps an index inside the pack of each instance.
+*/
+// expect-output: 7 2.5 7\n3 x\n1 0\n9 9 4\n
+
+#import @std:io;
+
+constx LAST: usize = 2;
+
+fn first<Ts...>(args: Ts...) -> Ts[0] { return args[0]; }
+fn last3<Ts...>(args: Ts...) -> Ts[LAST] { return args[LAST]; }
+fn second<Ts...>(args: Ts...) -> Ts[1] {
+    const value: Ts[1] = args[1];
+    return value;
+}
+
+// first/rest without recursion: the first value, then the others
+fn head_or<Ts...>(fallback: i64, args: Ts...) -> i64 {
+    @if (@len(args) > 0) { return args[0] as i64; } @else { return fallback; }
+}
+
+// `Ts[0]` inside `@for` is still the first type
+fn count_like_first<Ts...>(args: Ts...) -> i32 {
+    var n: i32 = 0;
+    @for (x in args) {
+        const as_first: Ts[0] = args[0];
+        n = n + 1;
+    }
+    return n;
+}
+
+fn main() {
+    println("{} {} {}", first(7, 2.5), second(7, 2.5), last3(1, 2, 7));
+    println("{} {}", count_like_first(1, 2, 3), "x");
+    println("{} {}", head_or(0, 1), head_or(0));
+    const p: i64 = first(9 as i64, true);
+    println("{} {} {}", p, first(9), count_like_first(true, 1, 2.0, 'c'));
+}

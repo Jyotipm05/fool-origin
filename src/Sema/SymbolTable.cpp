@@ -267,6 +267,7 @@ std::string type_to_string(const TypeNode* type) {
                 });
                 out += ">";
             }
+            if (type->m_expr != nullptr) out += "[" + expression_to_string(type->m_expr) + "]";   // `Ts[0]`
             return out;
         }
     }
@@ -630,6 +631,16 @@ void SymbolTablePass0::group_overloads() {
     }
     if (!m_overloads.empty()) m_has_overloads = true;
     ++s_generation;   // the lookups through views may answer differently now
+}
+
+std::vector<SymbolID> SymbolTablePass0::value_names() const {
+    std::vector<SymbolID> out;
+    out.reserve(m_functions.size() + m_globals.size());
+    for (const auto& entry : m_functions) out.push_back(overload_base(entry.first));
+    for (const auto& entry : m_globals) out.push_back(entry.first);
+    std::ranges::sort(out);
+    out.erase(std::ranges::unique(out).begin(), out.end());
+    return out;
 }
 
 std::vector<FunctionDeclNode*> SymbolTablePass0::overloads_from(SymbolID current_namespace, SymbolID name) const {
@@ -1195,6 +1206,11 @@ void SymbolTablePass0::check_selective_imports() const {
             } else if (!usable && private_hit != nullptr) {
                 m_diag.error(decl->m_span, "T0014", "'" + spelled + "' is private to '" + std::filesystem::path(std::string(private_hit->m_file)).filename().string() +
                                            "'; declare it `pub` to import it");
+                // as for a use (TypeCheckerPass2::check_access): `pub` first, when no attribute or other mark is there
+                if (private_hit->m_attributes.empty() && !private_hit->m_is_mod && !private_hit->m_is_pkg && !private_hit->m_file.empty() &&
+                    !std::string(text_of(private_hit->m_module)).starts_with("std:")) {
+                    m_diag.fix("declare '" + spelled + "' `pub`", {FixEdit::insert(private_hit->m_span.m_start, "pub ", std::string(private_hit->m_file))});
+                }
                 m_diag.set_current_file(std::string(private_hit->m_file));
                 m_diag.note(private_hit->m_span, "'" + spelled + "' is declared here without `pub`");
                 m_diag.set_current_file(std::string(decl->m_file));

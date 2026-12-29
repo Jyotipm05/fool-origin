@@ -55,6 +55,8 @@ struct Options {
     bool m_warn_shadow{false};
     fool::CheckLevels m_checks;   ///< `--check-level`, `--unchecked`, `--show-unchecked` (over the project's `[checks]`)
     bool m_werror{false};
+    bool m_fix{false};                     ///< `--fix`: apply the fixes the diagnostics suggest
+    bool m_dry_run{false};                 ///< `--fix --dry-run`: print them instead
     bool m_dump_calls{false};
     bool m_dump_types{false};
     bool m_dump_reflection{false};
@@ -69,6 +71,9 @@ struct Options {
     [[nodiscard]] bool wants_debug_info(bool building) const { return m_debug_info > 0 || (building && m_debug_info < 0 && !m_release); }
     bool m_system_linker{false};           ///< --system-linker: link with the platform's default linker instead of lld
     bool m_lto{false};                     ///< --lto: --release with ThinLTO (inlining across modules at link time; needs lld)
+    bool m_release_given{false};           ///< --release or --lto was written (a profile does not change it then)
+    std::string m_profile;                 ///< --profile NAME: a `[profiles.NAME]` of fool.toml; empty: `release` with --release, else `debug`
+    std::filesystem::path m_build_dir;     ///< --build of a project: `<project>/.fool_build/<target>/<profile>` (results, steps, program)
     bool m_keep_ll{false};                 ///< --keep-ll: keep `<output>.ll` after a build
     bool m_no_steps{false};                ///< --no-build-steps: do not run the `[build.steps]` of fool.toml before a build
     bool m_allow_all_steps{false};         ///< --allow-build-steps: run the steps of the project and of every package
@@ -96,6 +101,9 @@ void print_usage();
 /// `foolc --explain T0046`: prints the section of docs/errors.md for the code (built into foolc, src/Driver/Explain.cpp).
 /// False, with a message on `out`, for a code that has none.
 bool explain_error(std::string_view code, std::ostream& out);
+/// `foolc --fix`: applies the fixes the run reported, each whole or not at all (one whose file changed since, or that overlaps a fix
+/// already taken, is left out); with `dry_run`, prints each change instead. Returns how many fixes it applied (or would apply).
+size_t apply_fixes(const std::vector<fool::Fix>& fixes, bool dry_run, std::ostream& out);
 
 /// The platform foolc runs on: what `--build` targets unless `--target` says otherwise, because clang links for the host. Checking
 /// keeps the fixed default (linux-x86_64) so that a check gives the same answer on every machine.

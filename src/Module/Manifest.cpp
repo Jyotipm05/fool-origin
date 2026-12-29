@@ -49,19 +49,72 @@ void LinkConfig::append(const LinkConfig& other) {
     m_search.insert(m_search.end(), other.m_search.begin(), other.m_search.end());
     m_objects.insert(m_objects.end(), other.m_objects.begin(), other.m_objects.end());
     m_c_sources.insert(m_c_sources.end(), other.m_c_sources.begin(), other.m_c_sources.end());
+    m_include.insert(m_include.end(), other.m_include.begin(), other.m_include.end());
     m_args.insert(m_args.end(), other.m_args.begin(), other.m_args.end());
     if (other.m_linker == "system" || m_linker.empty()) m_linker = other.m_linker;   // across projects: one that needs the system linker gets it
 }
 
-LinkConfig Manifest::link_for(std::string_view os) const {
+LinkConfig Manifest::link_for(std::string_view os, const std::set<std::string>& features) const {
     LinkConfig config = m_link;
-    for (const auto& [name, extra] : m_link_by_os) {
-        if (name == os) {
-            config.append(extra);
-            if (!extra.m_linker.empty()) config.m_linker = extra.m_linker;   // [link.<os>] overrides [link]
+    const auto add_system = [&](const std::vector<std::pair<std::string, LinkConfig>>& tables) {
+        for (const auto& [name, extra] : tables) {
+            if (name == os) {
+                config.append(extra);
+                if (!extra.m_linker.empty()) config.m_linker = extra.m_linker;   // [link.<os>] overrides [link]
+            }
         }
+    };
+    add_system(m_link_by_os);
+    for (const Feature& feature : m_features) {
+        if (!features.contains(feature.m_name)) continue;
+        config.append(feature.m_link);
+        add_system(feature.m_link_by_os);
     }
     return config;
+}
+
+std::optional<Profile> Manifest::profile(std::string_view name) const {
+    Profile result;
+    result.m_name = std::string(name);
+    std::string next(name);
+    std::set<std::string> seen;   // `inherits` was checked for cycles; this only stops a bad file from looping
+    bool found = false;
+    while (!next.empty() && seen.insert(next).second) {
+        const auto it = std::ranges::find(m_profiles, next, &Profile::m_name);
+        if (it == m_profiles.end()) {
+            if (next == "release" && !result.m_release) result.m_release = true;   // the built-in ones
+            if (next == "debug" || next == "release") found = true;
+            break;
+        }
+        found = true;
+        if (!result.m_release && it->m_release) result.m_release = it->m_release;
+        if (!result.m_debug_info && it->m_debug_info) result.m_debug_info = it->m_debug_info;
+        if (!result.m_lto && it->m_lto) result.m_lto = it->m_lto;
+        if (result.m_target.empty()) result.m_target = it->m_target;
+        // a written `debug` or `release` that inherits nothing still starts from the built-in one of its name
+        if (it->m_inherits.empty() && it->m_name == "release" && !result.m_release) result.m_release = true;
+        next = it->m_inherits;
+    }
+    if (!found) return std::nullopt;
+    return result;
+}
+
+const Feature* Manifest::find_feature(std::string_view name) const {
+    const auto it = std::ranges::find(m_features, name, &Feature::m_name);
+    return it == m_features.end() ? nullptr : &*it;
+}
+
+std::set<std::string> Manifest::with_required(const std::set<std::string>& requested) const {
+    std::set<std::string> on;
+    std::vector<std::string> work(requested.begin(), requested.end());
+    while (!work.empty()) {
+        const std::string name = std::move(work.back());
+        work.pop_back();
+        const Feature* feature = find_feature(name);
+        if (feature == nullptr || !on.insert(name).second) continue;
+        work.insert(work.end(), feature->m_requires.begin(), feature->m_requires.end());
+    }
+    return on;
 }
 
 namespace {
@@ -328,6 +381,7 @@ void read_dependencies(Reporter& reporter, const toml::Value& root, Manifest& ma
             string_field(reporter, entry, "branch", "branch", dependency.m_branch);
             string_field(reporter, entry, "prefix", "prefix", dependency.m_prefix);
             check_prefix(reporter, entry, "prefix", dependency.m_prefix);
+            string_list(reporter, entry, "features", where, dependency.m_features);
             if (const toml::Value* path = entry.find("path")) {
                 if (!path->is_string()) {
                     reporter.error(*path, "L0084", std::string("'path' must be a string, not ") + toml::Value::describe(path->m_kind));
@@ -336,7 +390,7 @@ void read_dependencies(Reporter& reporter, const toml::Value& root, Manifest& ma
                     dependency.m_path_from_overwrite = path->m_origin == 1;
                 }
             }
-            warn_unknown_keys(reporter, entry, {"version", "path", "git", "branch", "tag", "rev", "prefix"}, where);
+            warn_unknown_keys(reporter, entry, {"version", "path", "git", "branch", "tag", "rev", "prefix", "features"}, where);
         } else {
             reporter.error(entry, "L0084", "dependency '" + dependency.m_name + "' must be a version string or a table, not " +
                                   toml::Value::describe(entry.m_kind));
@@ -458,6 +512,7 @@ void read_link_table(Reporter& reporter, const toml::Value& table, const std::st
     string_list(reporter, table, "search", where, link.m_search);
     string_list(reporter, table, "objects", where, link.m_objects);
     string_list(reporter, table, "c_sources", where, link.m_c_sources);
+    string_list(reporter, table, "include", where, link.m_include);
     string_list(reporter, table, "args", where, link.m_args);
     const std::string linker_where = where.substr(1, where.size() - 2) + ".linker";
     if (string_field(reporter, table, "linker", linker_where.c_str(), link.m_linker) && !link.m_linker.empty() && link.m_linker != "lld" &&
@@ -466,27 +521,124 @@ void read_link_table(Reporter& reporter, const toml::Value& table, const std::st
         link.m_linker.clear();
     }
     if (!allow_systems) {
-        warn_unknown_keys(reporter, table, {"libs", "search", "objects", "c_sources", "args", "linker"}, where);
+        warn_unknown_keys(reporter, table, {"libs", "search", "objects", "c_sources", "include", "args", "linker"}, where);
+    }
+}
+
+/// A `[link]` table (`name` is how it is written, `link` or `features.tls.link`) and its system tables.
+void read_link_tables(Reporter& reporter, const toml::Value& link, const std::string& name, LinkConfig& common,
+                      std::vector<std::pair<std::string, LinkConfig>>& by_os) {
+    if (!link.is_table()) {
+        reporter.error(link, "L0089", "'" + name + "' must be a table, not " + toml::Value::describe(link.m_kind));
+        return;
+    }
+    read_link_table(reporter, link, "[" + name + "]", common, true);
+    for (const auto& [key, item] : std::views::zip(link.m_keys, link.m_items)) {
+        if (key == "libs" || key == "search" || key == "objects" || key == "c_sources" || key == "include" || key == "args" || key == "linker") continue;
+        if (!item.is_table() || !std::ranges::any_of(kOperatingSystems, [&](const char* system) { return key == system; })) {
+            reporter.warning(item, "unknown key '" + key + "' in [" + name + "] (ignored; a system table is [" + name + ".linux], [" + name +
+                                   ".macos], [" + name + ".windows] or [" + name + ".freebsd])");
+            continue;
+        }
+        LinkConfig config;
+        read_link_table(reporter, item, "[" + name + "." + key + "]", config, false);
+        by_os.emplace_back(key, std::move(config));
     }
 }
 
 void read_link(Reporter& reporter, const toml::Value& root, Manifest& manifest) {
-    const toml::Value* link = root.find("link");
-    if (link == nullptr) return;
-    if (!link->is_table()) {
-        reporter.error(*link, "L0089", std::string("'link' must be a table, not ") + toml::Value::describe(link->m_kind));
+    if (const toml::Value* link = root.find("link")) read_link_tables(reporter, *link, "link", manifest.m_link, manifest.m_link_by_os);
+}
+
+/// `[profiles.<name>]`: how builds are made (see Profile).
+void read_profiles(Reporter& reporter, const toml::Value& root, Manifest& manifest) {
+    const toml::Value* profiles = root.find("profiles");
+    if (profiles == nullptr) return;
+    if (!profiles->is_table()) {
+        reporter.error(*profiles, "L0102", std::string("'profiles' must be a table of profiles ([profiles.<name>]), not ") + toml::Value::describe(profiles->m_kind));
         return;
     }
-    read_link_table(reporter, *link, "[link]", manifest.m_link, true);
-    for (const auto& [key, item] : std::views::zip(link->m_keys, link->m_items)) {
-        if (key == "libs" || key == "search" || key == "objects" || key == "c_sources" || key == "args" || key == "linker") continue;
-        if (!item.is_table() || !std::ranges::any_of(kOperatingSystems, [&](const char* name) { return key == name; })) {
-            reporter.warning(item, "unknown key '" + key + "' in [link] (ignored; a system table is [link.linux], [link.macos], [link.windows] or [link.freebsd])");
+    const auto name_char = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_' || c == '-'; };
+    for (const auto& [name, item] : std::views::zip(profiles->m_keys, profiles->m_items)) {
+        const std::string where = "[profiles." + name + "]";
+        if (!item.is_table()) {
+            reporter.error(item, "L0102", "profile '" + name + "' must be a table, not " + toml::Value::describe(item.m_kind));
             continue;
         }
-        LinkConfig config;
-        read_link_table(reporter, item, "[link." + key + "]", config, false);
-        manifest.m_link_by_os.emplace_back(key, std::move(config));
+        if (name.empty() || !std::ranges::all_of(name, name_char)) {
+            reporter.error(item, "L0102", "a profile is named with letters, digits, '_' and '-' (it names a folder), not '" + name + "'");
+            continue;
+        }
+        Profile profile;
+        profile.m_name = name;
+        string_field(reporter, item, "inherits", (where + ".inherits").c_str(), profile.m_inherits);
+        bool flag = false;
+        if (item.find("release") != nullptr && bool_field(reporter, item, "release", (where + ".release").c_str(), flag)) profile.m_release = flag;
+        if (item.find("debug_info") != nullptr && bool_field(reporter, item, "debug_info", (where + ".debug_info").c_str(), flag)) profile.m_debug_info = flag;
+        if (item.find("lto") != nullptr && bool_field(reporter, item, "lto", (where + ".lto").c_str(), flag)) profile.m_lto = flag;
+        string_field(reporter, item, "target", (where + ".target").c_str(), profile.m_target);
+        warn_unknown_keys(reporter, item, {"inherits", "release", "debug_info", "lto", "target"}, where);
+        manifest.m_profiles.push_back(std::move(profile));
+    }
+    for (const Profile& profile : manifest.m_profiles) {   // `inherits` names a profile, and never comes back to where it started
+        std::string next = profile.m_inherits;
+        std::vector<std::string> chain{profile.m_name};
+        while (!next.empty()) {
+            if (std::ranges::contains(chain, next)) {
+                std::string shown;
+                for (const std::string& step : chain) shown += step + " -> ";
+                reporter.error(*profiles->find(profile.m_name), "L0102", "profiles inherit from each other in a cycle: " + shown + next);
+                break;
+            }
+            chain.push_back(next);
+            const auto it = std::ranges::find(manifest.m_profiles, next, &Profile::m_name);
+            if (it == manifest.m_profiles.end()) {
+                if (next != "debug" && next != "release") {
+                    reporter.error(*profiles->find(profile.m_name), "L0102", "profile '" + profile.m_name + "' inherits '" + next +
+                                                                              "', which is not a profile (debug, release, or one [profiles] declares)");
+                }
+                break;
+            }
+            next = it->m_inherits;
+        }
+    }
+}
+
+/// `[features.<name>]`: optional parts of the package. Checked against the rest of the file: what `requires` and a step's
+/// `feature` name must be declared here.
+void read_features(Reporter& reporter, const toml::Value& root, Manifest& manifest) {
+    const toml::Value* features = root.find("features");
+    if (features == nullptr) return;
+    if (!features->is_table()) {
+        reporter.error(*features, "L0082", std::string("'features' must be a table of features ([features.<name>]), not ") + toml::Value::describe(features->m_kind));
+        return;
+    }
+    const auto identifier_char = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_' || c == '-'; };
+    for (const auto& [name, item] : std::views::zip(features->m_keys, features->m_items)) {
+        const std::string where = "[features." + name + "]";
+        if (!item.is_table()) {
+            reporter.error(item, "L0082", "feature '" + name + "' must be a table, not " + toml::Value::describe(item.m_kind));
+            continue;
+        }
+        if (name.empty() || !std::ranges::all_of(name, identifier_char)) {
+            reporter.error(item, "L0080", "'features." + name + "' must be a name (letters, digits, '_' and '-'), not '" + name + "'");
+            continue;
+        }
+        Feature feature;
+        feature.m_name = name;
+        string_field(reporter, item, "description", (where + ".description").c_str(), feature.m_description);
+        string_list(reporter, item, "requires", where, feature.m_requires);
+        string_list(reporter, item, "export", where, feature.m_export);
+        if (const toml::Value* link = item.find("link")) read_link_tables(reporter, *link, "features." + name + ".link", feature.m_link, feature.m_link_by_os);
+        warn_unknown_keys(reporter, item, {"description", "requires", "export", "link"}, where);
+        manifest.m_features.push_back(std::move(feature));
+    }
+    for (const Feature& feature : manifest.m_features) {
+        for (const std::string& required : feature.m_requires) {
+            if (manifest.find_feature(required) == nullptr) {
+                reporter.error(*features->find(feature.m_name), "L0082", "feature '" + feature.m_name + "' requires '" + required + "', which is not a feature of this package");
+            }
+        }
     }
 }
 
@@ -522,7 +674,7 @@ void read_build(Reporter& reporter, const toml::Value& root, Manifest& manifest)
         return;
     }
     string_field(reporter, *build, "out", "build.out", manifest.m_build_out);
-    check_folder_name(reporter, *build, "out", manifest.m_build_out, ".fool_build/out");
+    check_folder_name(reporter, *build, "out", manifest.m_build_out, "");
     bool_field(reporter, *build, "allow_steps", "build.allow_steps", manifest.m_allow_steps);
     string_list(reporter, *build, "allow_package_steps", "build", manifest.m_allow_package_steps);
     if (const toml::Value* jobs = build->find("jobs")) {
@@ -532,7 +684,8 @@ void read_build(Reporter& reporter, const toml::Value& root, Manifest& manifest)
             manifest.m_jobs = static_cast<unsigned>(jobs->m_integer);
         }
     }
-    warn_unknown_keys(reporter, *build, {"out", "steps", "allow_steps", "allow_package_steps", "jobs"}, "[build]");
+    string_list(reporter, *build, "path", "build", manifest.m_path);
+    warn_unknown_keys(reporter, *build, {"out", "steps", "allow_steps", "allow_package_steps", "jobs", "path"}, "[build]");
     const toml::Value* steps = build->find("steps");
     if (steps == nullptr) return;
     if (!steps->is_table()) {
@@ -554,6 +707,8 @@ void read_build(Reporter& reporter, const toml::Value& root, Manifest& manifest)
         string_list(reporter, item, "inputs", where, step.m_inputs);
         string_list(reporter, item, "outputs", where, step.m_outputs);
         string_list(reporter, item, "after", where, step.m_after);
+        string_list(reporter, item, "path", where, step.m_path);
+        string_field(reporter, item, "feature", (where + ".feature").c_str(), step.m_feature);
         step.m_has_after = item.find("after") != nullptr;
         if (const toml::Value* env = item.find("env")) {
             if (!env->is_table()) {
@@ -568,7 +723,7 @@ void read_build(Reporter& reporter, const toml::Value& root, Manifest& manifest)
                 }
             }
         }
-        warn_unknown_keys(reporter, item, {"run", "cwd", "env", "os", "inputs", "outputs", "after"}, where);
+        warn_unknown_keys(reporter, item, {"run", "cwd", "env", "os", "inputs", "outputs", "after", "path", "feature"}, where);
         if (step.m_run.empty()) {
             reporter.error(item, "L0091", "build step '" + name + "' has no 'run' (the program and its arguments, as an array)");
             continue;
@@ -700,9 +855,20 @@ Manifest load_manifest(const fs::path& dir, DiagnosticEngine& diag) {
     read_dependencies(reporter, merged, manifest);
     read_build(reporter, merged, manifest);
     read_link(reporter, merged, manifest);
+    read_features(reporter, merged, manifest);
+    read_profiles(reporter, merged, manifest);
     read_checks(reporter, merged, manifest);
+    if (const toml::Value* build = merged.find("build"); build != nullptr && build->is_table()) {
+        const toml::Value* steps = build->find("steps");
+        for (const BuildStep& step : manifest.m_steps) {
+            if (step.m_feature.empty() || manifest.find_feature(step.m_feature) != nullptr || steps == nullptr) continue;
+            const toml::Value* item = steps->find(step.m_name);
+            reporter.error(item != nullptr && item->find("feature") != nullptr ? *item->find("feature") : *steps, "L0091",
+                           "build step '" + step.m_name + "' belongs to the feature '" + step.m_feature + "', which [features] does not declare");
+        }
+    }
     for (const auto& [key, item] : std::views::zip(merged.m_keys, merged.m_items)) {
-        if (key != "package" && key != "packages" && key != "dependencies" && key != "build" && key != "link" && key != "checks") {
+        if (key != "package" && key != "packages" && key != "dependencies" && key != "build" && key != "link" && key != "checks" && key != "features" && key != "profiles") {
             reporter.warning(item, "unknown table '" + key + "' (ignored)");
         }
     }

@@ -142,6 +142,7 @@ struct UnresolvedUse {
     // 1. Member variables
     SymbolID m_name{INVALID_SYMBOL_ID};
     SourceSpan m_span;
+    SymbolID m_close{INVALID_SYMBOL_ID};   ///< a name in scope where it was used that is spelled almost the same ("did you mean")
 };
 
 /**
@@ -179,6 +180,7 @@ class TypeCheckerPass2 {
     std::vector<ResolvedCall> m_resolved_calls;                       ///< in the order the calls were checked
     std::unordered_map<const CallExpr*, size_t> m_resolved_call_index;
     std::unordered_map<const CallExpr*, const FunctionDeclNode*> m_chosen_overload;   ///< the overload each call of an overloaded name chose
+    std::unordered_map<const ExprNode*, uint64_t> m_pack_indexes;   ///< the value of each index of a pack element (`args[1]`, `Ts[N - 1]`)
     std::unordered_set<const CallExpr*> m_deferred_overloads;   ///< calls whose overload the instance's argument types choose (HIR)
     bool m_grading_operator{false};   ///< choosing an overloaded operator: a `&T` parameter takes its operand by reference
     std::deque<CallExpr> m_operator_calls;                            ///< `a + b` of a class read as `a.operator+(b)`: the calls the checker builds (stable addresses)
@@ -264,6 +266,11 @@ public:
     [[nodiscard]] const ResolvedCall* find_resolved_call(const CallExpr* call) const;
     /// The call an operator expression (`a + b`, `a += b`, `a[i]`) of a class means: `a.operator+(b)`; null for a built-in operator.
     [[nodiscard]] const CallExpr* find_operator_call(const ExprNode* expr) const;
+    /// The value of the index of `args[i]` / `Ts[i]` (the index expression), worked out when the body was checked
+    [[nodiscard]] std::optional<uint64_t> pack_index(const ExprNode* index) const {
+        const auto found = m_pack_indexes.find(index);
+        return found != m_pack_indexes.end() ? std::optional<uint64_t>(found->second) : std::nullopt;
+    }
     void check_binding(const VarDeclNode* hidden);
     [[nodiscard]] StaticType settle_tuple(StaticType type) const;
     /// `await join(a, b)`: the output of a future a generic function returns, with its type parameters bound from the arguments
@@ -293,6 +300,11 @@ private:
     /// "use of undeclared identifier" (called when a function or lambda body ends; cleared afterwards).
     void report_undeclared(std::vector<UnresolvedUse>& uses);
     SymbolBinding* lookup(SymbolID name);
+    /// A local in scope or a function or variable of this module spelled almost like `name` (one or two letters off, or another
+    /// case), when exactly one is closest; else INVALID_SYMBOL_ID.
+    [[nodiscard]] SymbolID close_name(SymbolID name) const;
+    /// "use of undeclared identifier 'x'", with "did you mean" and its fix when a name is close
+    void report_undeclared_name(SymbolID name, SourceSpan span, SymbolID close) const;
     SymbolBinding* lookup_in_current_scope(SymbolID name);
     SymbolBinding* declare(SymbolBinding binding);
     void warn_if_shadowing(const SymbolBinding& binding) const;
@@ -503,6 +515,11 @@ private:
     void check_serialize_call(const CallExpr* call);
     void check_reflection_intrinsic(const IntrinsicCallExpr* intrinsic);
     void check_pack_length(const IntrinsicCallExpr* intrinsic);
+    /// `args[0]` / `Ts[0]`: the index of one element of a pack is a constant that is not negative (T0082); whether the pack holds that
+    /// many values is known per instance (L0101).
+    void check_pack_index(const ExprNode* index, std::string_view pack);
+    /// `args` in `args[0]`: a pack parameter of this function
+    [[nodiscard]] bool is_pack_value(const ExprNode* expr);
     void check_c_variadic_argument(const ExprNode* value, std::string_view display_name);   ///< what C's `...` can take   ///< `@len(args)` / `@len(Ts)` names a pack
     void check_slice(const IntrinsicCallExpr* intrinsic);   ///< `@slice<Base>(derived)`: the argument must derive from the type
     /// The type an intrinsic argument stands for: a type name (`Player`, `i32`) or the type of a value.

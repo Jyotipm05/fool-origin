@@ -23,6 +23,7 @@
 
 module;
 
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -44,6 +45,7 @@ struct BuildEnvironment {
     bool m_allow_all{false};        ///< `--allow-build-steps`: the steps of the project and of every package may run
     std::vector<std::string> m_allowed;   ///< `--allow-build-steps=a,b`: these packages (or the project, by its name) may run steps
     unsigned m_jobs{0};             ///< `-j N`: steps run at the same time at most; 0: `[build] jobs`, else the processor count
+    std::string m_profile{"debug"};   ///< results and stamps go to `<project>/.fool_build/<os>-<arch>/<profile>/`
 };
 
 /// One project whose steps a build runs.
@@ -52,6 +54,7 @@ struct BuildProject {
     const Manifest* m_manifest{nullptr};
     std::string m_name;             ///< what the project being built calls it (the `[dependencies]` key); the project: its package name
     bool m_root{false};             ///< the project being built: its manifest decides what may run
+    std::set<std::string> m_features;   ///< its features that are on (what its dependents asked for, with what those require)
 };
 
 /// Runs the steps of `projects` (packages first, the project being built last, one project after the other) and adds each

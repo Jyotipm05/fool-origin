@@ -530,6 +530,8 @@ private:
     [[nodiscard]] const TypeNode* pack_element_type(const TypeNode* type, SymbolID pack, size_t index);
     /// How many types the pack `pack` holds in the type arguments in force (`Ts#0`, `Ts#1`, ... are bound).
     [[nodiscard]] size_t pack_size(SymbolID pack) const;
+    /// `args[i]` / `Ts[i]`: i, which this instance's pack of `size` values must hold (L0101); `written` is the pack's name in messages
+    [[nodiscard]] size_t pack_index(const ExprNode* index, std::string_view written, size_t size);
     /// The type parameters of `fn` with its pack written out as `count` parameters `Ts#0`, `Ts#1`, ..., each with the pack's bound.
     [[nodiscard]] static std::vector<GenericParam> expanded_type_params(const FunctionDeclNode* fn, size_t count);
     /// `'T'`, or `the pack 'Ts' (its value 2)` for an element of a pack: for messages.

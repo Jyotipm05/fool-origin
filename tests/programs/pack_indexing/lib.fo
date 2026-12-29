@@ -1,0 +1,6 @@
+// The library of the pack-indexing program: generics that index their packs, one by a constant of this module.
+
+constx LAST: usize = 1;
+
+pub fn pickLast<Ts...>(args: Ts...) -> Ts[LAST] { return args[LAST]; }
+pub fn pickFirst<Ts...>(args: Ts...) -> Ts[0] { return args[0]; }

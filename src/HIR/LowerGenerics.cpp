@@ -774,6 +774,23 @@ size_t Lowerer::pack_size(SymbolID pack) const {
     return count;
 }
 
+size_t Lowerer::pack_index(const ExprNode* index, std::string_view written, size_t size) {
+    std::optional<uint64_t> value;
+    if (const auto* literal = fast_cast<const IntegerLiteralExpr*>(index); literal != nullptr && literal->m_high == 0 && literal->m_value >= 0) {
+        value = static_cast<uint64_t>(literal->m_value);   // `args[0]`
+    } else {
+        value = m_checker->pack_index(index);   // `args[N - 1]`: worked out when the body was checked
+    }
+    const std::string name(written);
+    if (!value.has_value()) fail("L0101", "the index of '" + name + "[...]' is not a known constant", index->m_span);
+    if (*value >= size) {
+        fail("L0101", "'" + name + "[" + std::to_string(*value) + "]' is past the end of the pack: in this instance it holds " + std::to_string(size) + " value(s)" +
+                      (size == 0 ? std::string(" (guard the use with '@if (@len(") + name + ") > " + std::to_string(*value) + ")')" : " (indexes 0 to " + std::to_string(size - 1) + ")"),
+             index->m_span);
+    }
+    return static_cast<size_t>(*value);
+}
+
 std::vector<GenericParam> Lowerer::expanded_type_params(const FunctionDeclNode* fn, size_t count) {
     std::vector<GenericParam> out;
     for (const GenericParam& param : fn->m_type_params) {

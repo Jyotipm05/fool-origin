@@ -1,0 +1,6 @@
+# A package named with '-' (`my-lib`) is written with '_' in code, as in Cargo: `@pack:my_lib`, and its prefix `my_lib::`.
+[package]
+name = "hyphen-app"
+
+[dependencies]
+my-lib = { path = "packages/my-lib" }

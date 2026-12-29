@@ -103,8 +103,10 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
         ~RecordType() {
             if (const auto* assign = fast_cast<const BinaryExpr*>(m_expr); assign != nullptr && is_assignment_token(assign->m_op)) {
                 (void)m_self.infer_type(assign->m_lhs);
+                m_self.m_expr_types.try_emplace(assign->m_lhs);   // unknown: recorded as such now that it is checked
             }
             (void)m_self.infer_type(m_expr);
+            m_self.m_expr_types.try_emplace(m_expr);
         }
     } record_type{*this, expr};
 
@@ -128,8 +130,8 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
         if (!is_known_name(id->m_identifier) && !is_generic_parameter(id->m_identifier)) {
             // Resolves nowhere: if a variable of this name is declared further down this block, it is a use before its declaration.
             // With strict names, one that is never declared is reported when the body ends (report_undeclared).
-            if (!m_unresolved.empty()) m_unresolved.back().push_back({id->m_identifier, expr->m_span});
-            else if (m_strict_names) m_diag.error(expr->m_span, "T0051", "use of undeclared identifier '" + name_of(id->m_identifier) + "'");
+            if (!m_unresolved.empty()) m_unresolved.back().push_back({id->m_identifier, expr->m_span, close_name(id->m_identifier)});
+            else if (m_strict_names) report_undeclared_name(id->m_identifier, expr->m_span, close_name(id->m_identifier));
         }
     } else if (const auto* spread = fast_cast<const SpreadExpr*>(expr)) {
         const auto* id = fast_cast<const IdentifierExpr*>(spread->m_operand);
@@ -285,9 +287,14 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
         check_type_expressions(cast->m_target);
         if (!check_enum_cast(cast) && cast->m_cast_kind != CastKind::Unchecked) check_named_cast(cast);
     } else if (const auto* member = fast_cast<const MemberExpr*>(expr)) {
-        check_pointer_member(member);
+        // the object first: its type is recorded once, and `ps[0]` has one only after its `operator[]` call is made
         check_member_access(member);
+        check_pointer_member(member);
     } else if (const auto* index = fast_cast<const IndexExpr*>(expr)) {
+        if (is_pack_value(index->m_base)) {   // `args[0]`: one value of the pack, with the pack's type here
+            check_pack_index(index->m_index, name_of(fast_cast<const IdentifierExpr*>(index->m_base)->m_identifier));
+            return;
+        }
         const size_t errors_before = m_diag.error_count();
         check_expression(index->m_base);
         if (m_diag.error_count() == errors_before) {
@@ -387,6 +394,31 @@ void TypeCheckerPass2::check_pack_length(const IntrinsicCallExpr* intrinsic) {
         }
     }
     if (!pack) m_diag.error(intrinsic->m_span, "T0053", "'@len' takes a pack: a pack parameter ('@len(args)') or a type pack ('@len(Ts)')");
+}
+
+bool TypeCheckerPass2::is_pack_value(const ExprNode* expr) {
+    const auto* id = fast_cast<const IdentifierExpr*>(expr);
+    const SymbolBinding* binding = id != nullptr ? lookup(id->m_identifier) : nullptr;
+    return binding != nullptr && binding->m_is_pack;
+}
+
+void TypeCheckerPass2::check_pack_index(const ExprNode* index, std::string_view pack) {
+    const std::string name(pack);
+    if (!may_be_constant(index)) {
+        m_diag.error(index->m_span, "T0082", "the index of a pack element is a constant ('" + name + "[0]'): each element has a type of its own, so it is chosen when the program is compiled");
+        return;
+    }
+    check_expression(index);
+    const ConstTable constants = visible_constants();
+    const ConstEvaluator evaluator(constants, m_diag, m_pass0.target().m_pointer_width, m_namespace, &m_pass0.const_functions());
+    const auto value = evaluator.evaluate(index, /*report=*/false);
+    if (!value.has_value() || value->m_kind != ConstValue::Kind::Int) {
+        m_diag.error(index->m_span, "T0082", "the index of a pack element is a constant integer ('" + name + "[0]')");
+    } else if (!value->m_unsigned && value->m_int < 0) {
+        m_diag.error(index->m_span, "T0082", "the index " + std::to_string(value->m_int) + " of '" + name + "' is negative: the first element is '" + name + "[0]'");
+    } else {
+        m_pack_indexes[index] = value->m_wide ? UINT64_MAX : static_cast<uint64_t>(value->m_int);
+    }
 }
 
 void TypeCheckerPass2::check_slice(const IntrinsicCallExpr* intrinsic) {
@@ -1078,6 +1110,7 @@ const CallExpr* TypeCheckerPass2::make_operator_call(const ExprNode* expr, ExprN
     if (cls == nullptr) return nullptr;
     const SymbolID name = StringInterner::get().intern(std::string(operator_name));
     const FunctionDeclNode* method = m_pass0.find_method(cls, name);
+
     const FunctionDeclNode* overload = nullptr;
     if (method == nullptr) {
         // `money * 2` and `money * other` of an overloaded operator: the operand decides, taken by reference where the overload says so
@@ -1141,6 +1174,7 @@ const ClassDeclNode* TypeCheckerPass2::receiver_class(const ExprNode* expr) {
         // not a class: `t.0` of a tuple takes its class from the element type (below)
     }
     if (const auto* call = fast_cast<const CallExpr*>(expr)) {
+        // not `infer_type(call)`: it may be computing this call's type right now (a generic result is found through the operator below)
         const ResolvedCall* resolved = find_resolved_call(call);
         return resolved != nullptr ? class_named(resolved->m_callee->m_return_type) : nullptr;
     }
@@ -1150,7 +1184,10 @@ const ClassDeclNode* TypeCheckerPass2::receiver_class(const ExprNode* expr) {
         static const SymbolID prefix_star = StringInterner::get().intern("prefix operator*");
         if (operand == nullptr || m_pass0.find_method(operand, prefix_star) == nullptr) return operand;
     }
-    if (const CallExpr* call = find_operator_call(expr); call != nullptr && fast_cast<const UnaryExpr*>(expr) == nullptr) return receiver_class(call);   // `(v << 1) << 2`: the class `operator<<` returns
+    if (const CallExpr* call = find_operator_call(expr); call != nullptr && fast_cast<const UnaryExpr*>(expr) == nullptr) {
+        if (const ClassDeclNode* cls = receiver_class(call)) return cls;   // `(v << 1) << 2`: the class `operator<<` returns
+        // `v[0]`: `operator[]` returns `&auto T`, so the class is the inferred type of the element (below)
+    }
     StaticType type = infer_type(expr);
     while (type.is_view() && type.m_pointee) type = StaticType(*type.m_pointee);
     return type.m_kind == StaticType::Kind::Named ? m_pass0.find_class(type.m_name, type.m_module) : nullptr;

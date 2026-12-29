@@ -28,6 +28,7 @@ add_executable(foolc
         src/Driver/IRMerge.cpp
         src/Driver/Expect.cpp
         src/Driver/Explain.cpp
+        src/Driver/Fix.cpp
         src/Common/Platform.cpp
         src/Common/StringInterner.cpp
         src/Lexer/Lexer.cpp
@@ -312,6 +313,8 @@ if (BUILD_TESTING)
     # `type` aliases are transparent, through a prefix and with parameters.
     add_project_test(foolc_project_type_alias type_alias "checked .* 0 error.s." "project;positive")
     add_project_test(foolc_project_type_alias_bad type_alias_bad "main.fo:4:13: error[^:]*: the type alias 'Loop' stands for itself.*main.fo:9:12: error[^:]*: the type alias 'Box' takes 1 type argument.s., not 0.*main.fo:10:12: error[^:]*: the type alias 'Hidden' is private to 'geo.fo'" "project;negative")
+    # A package named with '-' is imported with '_' (`@pack:my_lib` is `my-lib`), and its prefix is `my_lib::`.
+    add_project_test(foolc_project_pkg_hyphen pkg_hyphen "checked 2 module.s. .* 0 error.s." "project;packages;positive")
     # A package's entry file: `#import @pack:name;` imports lib.fo, or `[package] lib_file`.
     add_project_test(foolc_project_pkg_entry pkg_entry "checked .* 0 error.s." "project;packages;positive")
     add_project_test(foolc_project_pkg_entry_bad pkg_entry_bad "fool.toml:4:12: error[^:]*: 'lib_file' names a '.fo' file.*fool.toml:5:[0-9]+: error[^:]*: 'package.export' names the file 'nothere.fo'.*not 'geo/../x'.*not 'a.fo'.*not '[*]/x'.*main.fo:1:1: error[^:]*: unresolved import '@pack:bare': the package 'bare' has no entry file 'lib.fo'.*'hidden' is not exported by the package 'shapes'; its fool.toml 'export' lists: solid, geo/[*].*'geo/deep/core' is not exported by the package 'shapes'" "project;packages;negative")
@@ -447,6 +450,8 @@ if (BUILD_TESTING)
     fool_case(negative ok "error codes documented" @CMAKE@ -DROOT=@SOURCE@ -P @SOURCE@/tests/error_codes.cmake)
     fool_case(negative ok "explain a code" @FOOLC@ --explain t0046 EXTRA "^## T0046: Non-bool condition.*[*][*]Fix:[*][*]")
     fool_case(negative fail "explain an unknown code" @FOOLC@ --explain X0001 EXTRA "no error code 'X0001'")
+    # `foolc --fix`: each folder of tests/fix gives its .fixed files, and `--dry-run` changes nothing.
+    fool_case(negative ok "foolc --fix" @CMAKE@ -DFOOLC=@FOOLC@ -DSOURCE=@SOURCE@ -DBINARY=@BINARY@ -P @SOURCE@/tests/fix.cmake)
     fool_group_test(negative negative)
 
     # 6. Positive regression fixtures (must produce no errors).
@@ -548,6 +553,11 @@ if (BUILD_TESTING)
               @FOOLC@ -q --build "${CMAKE_SOURCE_DIR}/tests/build_fail/overload_instance.fo"
               -o "${CMAKE_BINARY_DIR}/tests_llvm/overload_instance${CMAKE_EXECUTABLE_SUFFIX}"
               EXTRA "'use<bool>', which cannot be built: no single overload of 'pick' takes \\(bool\\)")
+    # `args[1]` / `Ts[1]` in an instance whose pack holds one value: past the end, named with the pack's length.
+    fool_case(llvm fail "a pack index past the end of an instance's pack"
+              @FOOLC@ -q --build "${CMAKE_SOURCE_DIR}/tests/build_fail/pack_index_past_end.fo"
+              -o "${CMAKE_BINARY_DIR}/tests_llvm/pack_index_past_end${CMAKE_EXECUTABLE_SUFFIX}"
+              EXTRA "error\\[L0101\\]: .*'Ts\\[1\\]' is past the end of the pack: in this instance it holds 1 value")
     # `for (x in v)` over a `Vec`: `&x` needs a mutable `Vec`, and the read-only forms (and `constIter()`'s `next()`) never change an element.
     foreach(FOR_IN_ERROR "for_in_vec.fo:10:[0-9]+: error[^:]*: cannot loop with '&x' over 'Vec': it is read-only here"
                          "for_in_vec.fo:18:[0-9]+: error[^:]*: cannot assign through 'x': it is a const reference"

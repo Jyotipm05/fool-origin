@@ -14,7 +14,9 @@
 module;
 
 #include <algorithm>
+#include <cctype>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -22,6 +24,7 @@ module;
 #include <mutex>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -62,6 +65,11 @@ std::string read_all(const fs::path& path) {
 
 bool runs_on(const BuildStep& step, std::string_view os) {
     return step.m_os.empty() || std::ranges::contains(step.m_os, os);
+}
+
+/// A step of this build: of this system, and of no feature or of one that is on.
+bool active(const BuildStep& step, std::string_view os, const std::set<std::string>& features) {
+    return runs_on(step, os) && (step.m_feature.empty() || features.contains(step.m_feature));
 }
 
 std::string join(const std::vector<std::string>& parts, std::string_view separator) {
@@ -123,6 +131,7 @@ struct StepRun {
     StepState m_state{StepState::Waiting};
     std::vector<std::string> m_argv;
     std::vector<std::pair<std::string, std::string>> m_variables;
+    std::vector<std::string> m_path;   ///< folders before PATH: the step's `path`, then the build's
     fs::path m_cwd;
     std::vector<fs::path> m_inputs;
     std::vector<fs::path> m_outputs;
@@ -149,6 +158,7 @@ class Runner {
     DiagnosticEngine& m_diag;
     LinkConfig& m_link;
     unsigned m_jobs;
+    const std::vector<std::string>& m_build_path;   ///< `[build] path` of the project being built, absolute
     fs::path m_dir;
     fs::path m_out;
     fs::path m_stamps;
@@ -161,13 +171,18 @@ class Runner {
     bool m_ok{true};
 
 public:
-    Runner(const BuildProject& project, const BuildEnvironment& environment, DiagnosticEngine& diag, LinkConfig& link, unsigned jobs)
-        : m_project(project), m_manifest(*project.m_manifest), m_environment(environment), m_diag(diag), m_link(link), m_jobs(std::max(1u, jobs)) {
+    Runner(const BuildProject& project, const BuildEnvironment& environment, DiagnosticEngine& diag, LinkConfig& link, unsigned jobs,
+           const std::vector<std::string>& build_path)
+        : m_project(project), m_manifest(*project.m_manifest), m_environment(environment), m_diag(diag), m_link(link), m_jobs(std::max(1u, jobs)),
+          m_build_path(build_path) {
         std::error_code ec;
         m_dir = fs::absolute(m_manifest.m_dir, ec).lexically_normal();
         if (!m_dir.empty() && m_dir.filename().empty()) m_dir = m_dir.parent_path();
-        m_out = (m_dir / m_manifest.m_build_out).lexically_normal();
-        m_stamps = m_dir / ".fool_build" / "steps";
+        // `.fool_build/<target>/<profile>/`, as a CMake preset has its own build folder: what a step makes is for one target and
+        // one profile
+        const fs::path target_dir = m_dir / ".fool_build" / (m_environment.m_os + "-" + m_environment.m_arch) / m_environment.m_profile;
+        m_out = m_manifest.m_build_out.empty() ? target_dir / "out" : (m_dir / m_manifest.m_build_out).lexically_normal();
+        m_stamps = target_dir / "steps";
     }
     Runner(const Runner&) = delete;
     Runner& operator=(const Runner&) = delete;
@@ -200,7 +215,7 @@ private:
     /// waits for nothing unfinished goes next).
     void plan() {
         for (const BuildStep& step : m_manifest.m_steps) {
-            if (!runs_on(step, m_environment.m_os)) continue;
+            if (!active(step, m_environment.m_os, m_project.m_features)) continue;
             StepRun run;
             run.m_step = &step;
             run.m_where = "build step '" + step.m_name + "'" + (m_project.m_root ? std::string() : " of package '" + m_project.m_name + "'");
@@ -308,6 +323,7 @@ private:
         run.m_state = StepState::Running;
         std::vector<platform::EnvironmentChange> changes;
         for (const auto& [name, value] : run.m_variables) changes.emplace_back(name, value);
+        if (!run.m_path.empty()) changes.emplace_back("PATH", with_path(run));
         m_threads[index] = std::thread([this, index, changes = std::move(changes)] {
             StepRun& step = m_steps[index];   // only this thread touches m_result until it reports back
             step.m_result = platform::run_process(step.m_argv, step.m_cwd, changes, step.m_stdout_file, step.m_stderr_file);
@@ -377,7 +393,9 @@ private:
     }
 
     /// `{out}`, `{project}`, `{clang}`, `{os}`, `{arch}`, `{target}`; `{{` and `}}` are a brace.
-    std::optional<std::string> expand(std::string_view text, const std::string& where) {
+    /// `for_key`: the text the stamp remembers, where `{jobs}` stays as written (how many jobs a step may use does not change what
+    /// it makes, so `-j 4` after `-j 12` does not run it again).
+    std::optional<std::string> expand(std::string_view text, const std::string& where, bool for_key = false) {
         std::string out;
         for (size_t i = 0; i < text.size(); ++i) {
             const char c = text[i];
@@ -397,8 +415,9 @@ private:
                 else if (name == "os") out += m_environment.m_os;
                 else if (name == "arch") out += m_environment.m_arch;
                 else if (name == "target") out += m_environment.m_os + "-" + m_environment.m_arch;
+                else if (name == "jobs") out += for_key ? std::string("{jobs}") : std::to_string(m_jobs);
                 else {
-                    fail(where + ": unknown placeholder '{" + name + "}' (known: {out} {project} {clang} {os} {arch} {target})");
+                    fail(where + ": unknown placeholder '{" + name + "}' (known: {out} {project} {clang} {os} {arch} {target} {jobs})");
                     return std::nullopt;
                 }
                 i = close;
@@ -409,6 +428,36 @@ private:
                 out += c;
             }
         }
+        return out;
+    }
+
+    /// PATH for `run`: its folders, then the PATH it would have had (its own `env` one, else this process's).
+    static std::string with_path(const StepRun& run) {
+#ifdef _WIN32
+        constexpr char separator = ';';
+#else
+        constexpr char separator = ':';
+#endif
+        std::string out;
+        for (const std::string& folder : run.m_path) {
+            out += folder;
+            out += separator;
+        }
+        std::optional<std::string> rest;
+        for (const auto& [name, value] : run.m_variables) {
+#ifdef _WIN32
+            const bool is_path = name.size() == 4 && std::ranges::equal(name, std::string_view("PATH"), [](char a, char b) { return std::toupper(static_cast<unsigned char>(a)) == b; });
+#else
+            const bool is_path = name == "PATH";
+#endif
+            if (is_path) rest = value;
+        }
+        if (!rest) {
+            const char* inherited = std::getenv("PATH");
+            rest = inherited != nullptr ? inherited : "";
+        }
+        if (rest->empty()) out.pop_back();
+        else out += *rest;
         return out;
     }
 
@@ -449,9 +498,22 @@ private:
             if (!path) return false;
             run.m_outputs.push_back(*path);
         }
+        for (const std::string& text : step.m_path) {
+            std::optional<fs::path> folder = expand_path(text, m_dir, run.m_where);
+            if (!folder) return false;
+            run.m_path.push_back(folder->make_preferred().string());
+        }
+        run.m_path.insert(run.m_path.end(), m_build_path.begin(), m_build_path.end());
         run.m_key = run.m_cwd.string();
-        for (const std::string& argument : run.m_argv) run.m_key += "\x1f" + argument;
-        for (const auto& [name, value] : run.m_variables) run.m_key += "\x1e" + name + "=" + value;
+        const auto keyed = [&](const std::string& written, const std::string& expanded) {
+            return written.find("{jobs}") == std::string::npos ? expanded : expand(written, run.m_where, true).value_or(expanded);
+        };
+        for (size_t i = 0; i < run.m_argv.size(); ++i) run.m_key += "\x1f" + keyed(step.m_run[i], run.m_argv[i]);
+        for (size_t i = 0; i < run.m_variables.size(); ++i) {
+            run.m_key += "\x1e" + run.m_variables[i].first + "=" + keyed(step.m_env[i].second, run.m_variables[i].second);
+        }
+        // the added folders only: the rest of PATH is the machine's, and a change there should not rebuild everything
+        for (const std::string& folder : run.m_path) run.m_key += "\x1d" + folder;
         // Each step has files of its own, so steps that run at the same time never share one.
         run.m_stamp = m_stamps / (step.m_name + ".stamp");
         run.m_directives_file = m_stamps / (step.m_name + ".directives");
@@ -533,7 +595,7 @@ private:
 
     /// The project's own `[link]` (and the table of this system), with placeholders expanded and paths made absolute.
     void add_project_link() {
-        const LinkConfig config = m_manifest.link_for(m_environment.m_os);
+        const LinkConfig config = m_manifest.link_for(m_environment.m_os, m_project.m_features);
         const std::string where = "[link] of " + (m_manifest.m_name.empty() ? m_dir.filename().string() : m_manifest.m_name);
         m_link.m_libs.insert(m_link.m_libs.end(), config.m_libs.begin(), config.m_libs.end());
         if (config.m_linker == "system" || m_link.m_linker.empty()) m_link.m_linker = config.m_linker;
@@ -545,6 +607,9 @@ private:
         }
         for (const std::string& text : config.m_c_sources) {
             if (const std::optional<fs::path> path = expand_path(text, m_dir, where)) m_link.m_c_sources.push_back(path->string());
+        }
+        for (const std::string& text : config.m_include) {
+            if (const std::optional<fs::path> path = expand_path(text, m_dir, where)) m_link.m_include.push_back(path->string());
         }
         for (const std::string& text : config.m_args) {
             if (const std::optional<std::string> expanded = expand(text, where)) m_link.m_args.push_back(*expanded);
@@ -577,7 +642,7 @@ bool run_build_steps(const std::vector<BuildProject>& projects, const BuildEnvir
     for (const BuildProject& project : projects) {
         std::vector<std::string> names;
         for (const BuildStep& step : project.m_manifest->m_steps) {
-            if (runs_on(step, environment.m_os)) names.push_back(step.m_name);
+            if (active(step, environment.m_os, project.m_features)) names.push_back(step.m_name);
         }
         if (names.empty() || allowed(project, root, environment)) continue;
         const std::string saved = diag.current_file();
@@ -590,8 +655,14 @@ bool run_build_steps(const std::vector<BuildProject>& projects, const BuildEnvir
 
     unsigned jobs = environment.m_jobs != 0 ? environment.m_jobs : root.m_jobs;
     if (jobs == 0) jobs = std::max(1u, std::thread::hardware_concurrency());
+    std::vector<std::string> build_path;   // `[build] path` of the project being built (its overwrite.toml: this machine's tools)
+    for (const std::string& folder : root.m_path) {
+        std::error_code ec;
+        const fs::path given(folder);
+        build_path.push_back((given.is_absolute() ? given : fs::absolute(root.m_dir, ec) / given).lexically_normal().make_preferred().string());
+    }
     for (const BuildProject& project : projects) {   // a package's steps finish before those of the projects that use it
-        if (!Runner(project, environment, diag, link, jobs).run()) return false;
+        if (!Runner(project, environment, diag, link, jobs, build_path).run()) return false;
     }
     return true;
 }

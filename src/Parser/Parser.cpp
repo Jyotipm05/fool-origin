@@ -68,6 +68,7 @@ void Parser::error(const SourceSpan& span, std::string_view code, std::string me
         m_speculation_failed = true;
         return;
     }
+    m_last_error_at = span.m_start.m_offset;
     m_diag.error(span, code, std::move(message));
 }
 
@@ -106,8 +107,13 @@ bool Parser::fits_nesting(int extra) {
 
 Token Parser::consume(TokenKind k, std::string_view err_msg) {
     if (check(k)) return advance();
+    const size_t errors = m_diag.error_count();
+    // an error already reported at this token (`f(x ?: y)`: the `:` was not an expression) means the `;` is not what is missing
+    const bool first_here = m_last_error_at != current().m_span.m_start.m_offset;
     error_here("P0013", std::string(err_msg) + ", found '" + std::string(current().m_raw_lexeme.empty()
               ? token_kind_to_str(current().m_kind) : current().m_raw_lexeme) + "'");
+    // a missing `;` goes right after what came before it (other tokens may belong elsewhere: `f(a b)` is not `f(a) b)`)
+    if (k == TokenKind::Semicolon && first_here && m_cursor > 0 && m_diag.error_count() > errors) m_diag.fix("insert ';'", {FixEdit::insert(previous_end(), ";")});
     return Token{TokenKind::Invalid, INVALID_SYMBOL_ID, std::string_view{}, current().m_span};
 }
 
@@ -683,7 +689,14 @@ ExprNode* Parser::literal_suffix_call(ExprNode* literal, const Token& number) {
     }
     if (name == "i8" || name == "i16" || name == "i32" || name == "i64" || name == "i128" || name == "isize" || name == "u8" || name == "u16" ||
         name == "u32" || name == "u64" || name == "u128" || name == "usize" || name == "f32" || name == "f64" || name == "f128") {
+        const size_t errors = m_diag.error_count();
         error(SourceSpan{number.m_span.m_start, suffix.m_span.m_end}, "P0018", "number literals take no type suffix: write '" + std::string(digits) + " as " + name + "', or give the variable a type");
+        if (m_diag.error_count() > errors) {
+            const std::string cast = std::string(digits) + " as " + name;
+            const bool member = check(TokenKind::Dot);   // `7u8.max()`: `(7 as u8).max()`
+            m_diag.fix("write '" + cast + "'", {FixEdit::replace(SourceSpan{number.m_span.m_start, suffix.m_span.m_end}, std::string(digits) + name,
+                                                                 member ? "(" + cast + ")" : cast)});
+        }
         return literal;
     }
     const bool is_float = number.m_kind == TokenKind::FloatLiteral;
@@ -1366,6 +1379,19 @@ TypeNode* Parser::parse_type_without_optional(bool allow_generic_args) {
     }
     if (allow_generic_args && check(TokenKind::Less)) {
         path->m_generic_args = parse_generic_args();
+    }
+    if (path->m_path.size() == 1 && path->m_generic_args.empty() && check(TokenKind::OpenBracket)) {
+        // `Ts[0]`: one type of a type pack (the checker makes sure `Ts` is one); an array type is `[T; N]`
+        advance();
+        const bool saved_angle = m_in_angle_list;
+        const bool saved_no_struct = m_no_struct_literal;
+        m_in_angle_list = false;
+        m_no_struct_literal = false;
+        path->m_expr = parse_expression();
+        m_in_angle_list = saved_angle;
+        m_no_struct_literal = saved_no_struct;
+        if (path->m_expr == nullptr) return nullptr;
+        consume(TokenKind::CloseBracket, "Expected ']' after the index of a type pack, e.g. Ts[0]");
     }
     path->m_span = span_from(start);
     return path;

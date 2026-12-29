@@ -245,6 +245,7 @@ private:
     void fail(const std::string& name, const std::vector<Requirement>& requirements);
     void warn_overrides();
     Resolution build_result() const;
+    void enable_features(Resolution& result);   ///< each package's features that are on (ResolvedPackage::m_features)
     void write_locks(const Resolution& result);
     void push(const std::string& name, const Candidate& candidate) {
         m_chosen[name] = m_stack.size();
@@ -625,6 +626,35 @@ Resolution Resolver::build_result() const {
     return result;
 }
 
+void Resolver::enable_features(Resolution& result) {
+    // What every manifest of the build asks of each package (the roots and the chosen packages): one set per package, as Cargo
+    // unifies features, so a package is built once with all of them.
+    std::map<std::string, std::set<std::string>> requested;
+    const auto ask = [&](const Manifest& manifest) {
+        for (const Dependency& dep : manifest.m_dependencies) {
+            const ResolvedPackage* package = result.find(dep.m_name);
+            if (package == nullptr) continue;
+            const Manifest& target = m_manifest_of(package->m_root);
+            for (const std::string& feature : dep.m_features) {
+                if (target.find_feature(feature) != nullptr) {
+                    requested[dep.m_name].insert(feature);
+                    continue;
+                }
+                std::string known;
+                for (const Feature& declared : target.m_features) known += (known.empty() ? "" : ", ") + declared.m_name;
+                report_at(m_diag, Severity::Error, dep.m_file, dep.m_line, dep.m_column,
+                          "the package '" + dep.m_name + "' has no feature '" + feature + "' (" +
+                              (known.empty() ? std::string("it declares none") : "its features: " + known) + ")", "L0084");
+            }
+        }
+    };
+    for (const Manifest* root : m_roots) ask(*root);
+    for (const auto& [name, package] : result.m_packages) ask(m_manifest_of(package.m_root));
+    for (auto& [name, package] : result.m_packages) {
+        if (const auto it = requested.find(name); it != requested.end()) package.m_features = m_manifest_of(package.m_root).with_required(it->second);
+    }
+}
+
 void Resolver::write_locks(const Resolution& result) {
     for (size_t i = 0; i < m_roots.size(); ++i) {
         const Manifest& root = *m_roots[i];
@@ -713,6 +743,7 @@ Resolution Resolver::run() {
     }
     warn_overrides();
     Resolution result = build_result();
+    enable_features(result);
     write_locks(result);
     return result;
 }

@@ -1,0 +1,25 @@
+/*
+   Negative test: pack indexing. Only a pack is indexed this way, and its index is a constant that is not negative.
+*/
+
+fn by_variable<Ts...>(i: usize, args: Ts...) -> i32 {
+    const x = args[i];   // expect-error: the index of a pack element is a constant
+    return 0;
+}
+
+fn negative<Ts...>(args: Ts...) -> i32 {
+    const x = args[-1];   // expect-error: the index -1 of 'args' is negative
+    return 0;
+}
+
+fn not_a_pack<T>(x: T) -> i32 {
+    const y: T[0] = x;   // expect-error: only a type pack of the function ('Ts...') is indexed, and 'T' is not one
+    return 0;
+}
+
+fn type_by_variable<Ts...>(i: usize, args: Ts...) -> i32 {
+    const y: Ts[i] = args[0];   // expect-error: the index of a pack element is a constant
+    return 0;
+}
+
+fn main() -> i32 { return 0; }

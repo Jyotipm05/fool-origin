@@ -9,6 +9,7 @@
 
 module;
 #include <algorithm>
+#include <cctype>
 #include <array>
 #include <functional>
 #include <filesystem>
@@ -422,6 +423,11 @@ namespace fool {
         } else {
             m_diag.error(span, "T0018", std::string(what) + " '" + name + "' is private to '" + file +
                                "'; declare it `pub` to use it from another file (or `mod` for this module, `pkg` for this package)");
+            // `pub` goes first in the declaration; with attributes before it (`@inline fn`), where is left to the writer, and the
+            // standard library is not changed from a program
+            if (decl->m_attributes.empty() && !decl->m_file.empty() && !name_of(decl->m_module).starts_with("std:")) {
+                m_diag.fix("declare '" + name + "' `pub`", {FixEdit::insert(decl->m_span.m_start, "pub ", std::string(decl->m_file))});
+            }
             note_declared_here(decl->m_file, decl->m_span, name);
         }
     }
@@ -531,6 +537,19 @@ namespace fool {
 
     void TypeCheckerPass2::check_type_expressions(const TypeNode *type) {
         if (type == nullptr) return;
+        if (type->m_kind == TypeNodeKind::Path && type->m_expr != nullptr) {
+            // `Ts[0]`: one type of a type pack of this function; here it is the pack's type, with its bound
+            bool pack = false;
+            if (m_current_fn != nullptr && type->m_path.size() == 1) {
+                for (const GenericParam &param: m_current_fn->m_type_params) pack = pack || (param.m_pack && param.m_name == type->m_path.front());
+            }
+            const std::string name = type->m_path.empty() ? std::string() : name_of(type->m_path.back());
+            if (!pack) {
+                m_diag.error(type->m_span, "T0082", "only a type pack of the function ('Ts...') is indexed, and '" + name + "' is not one: an array type is written '[" + name + "; N]'");
+            } else {
+                check_pack_index(type->m_expr, name);
+            }
+        }
         if (type->m_kind == TypeNodeKind::TypeOf) {
             ++m_unevaluated;
             check_expression(type->m_expr);
@@ -755,9 +774,78 @@ namespace fool {
 
     void TypeCheckerPass2::report_undeclared(std::vector<UnresolvedUse>& uses) {
         if (m_strict_names) {
-            for (const UnresolvedUse& use : uses) m_diag.error(use.m_span, "T0051", "use of undeclared identifier '" + name_of(use.m_name) + "'");
+            for (const UnresolvedUse& use : uses) report_undeclared_name(use.m_name, use.m_span, use.m_close);
         }
         uses.clear();
+    }
+
+    void TypeCheckerPass2::report_undeclared_name(const SymbolID name, const SourceSpan span, const SymbolID close) const {
+        const std::string written = name_of(name);
+        if (close == INVALID_SYMBOL_ID) {
+            m_diag.error(span, "T0051", "use of undeclared identifier '" + written + "'");
+            return;
+        }
+        const std::string meant = name_of(close);
+        m_diag.error(span, "T0051", "use of undeclared identifier '" + written + "' (did you mean '" + meant + "'?)");
+        if (span.m_end.m_offset - span.m_start.m_offset == written.size()) m_diag.fix("write '" + meant + "'", {FixEdit::replace(span, written, meant)});
+    }
+
+    namespace {
+        /// Edits from `a` to `b` (insert, remove, change, or swap two neighbours), stopping early once it passes `limit`.
+        size_t spelling_distance(const std::string_view a, const std::string_view b, const size_t limit) {
+            if ((a.size() > b.size() ? a.size() - b.size() : b.size() - a.size()) > limit) return limit + 1;
+            std::vector<size_t> before(b.size() + 1), row(b.size() + 1), next(b.size() + 1);
+            for (size_t j = 0; j <= b.size(); ++j) row[j] = j;
+            for (size_t i = 1; i <= a.size(); ++i) {
+                next[0] = i;
+                size_t best = next[0];
+                for (size_t j = 1; j <= b.size(); ++j) {
+                    const bool same = a[i - 1] == b[j - 1];
+                    next[j] = std::min({row[j] + 1, next[j - 1] + 1, row[j - 1] + (same ? 0 : 1)});
+                    if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) next[j] = std::min(next[j], before[j - 2] + 1);
+                    best = std::min(best, next[j]);
+                }
+                if (best > limit) return limit + 1;
+                before = row;
+                row = next;
+            }
+            return row[b.size()];
+        }
+
+        std::string lowered(std::string_view text) {
+            std::string out(text);
+            for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return out;
+        }
+    } // namespace
+
+    SymbolID TypeCheckerPass2::close_name(const SymbolID name) const {
+        const std::string written = name_of(name);
+        if (written.size() < 2) return INVALID_SYMBOL_ID;   // `x` is close to every one-letter name
+        const size_t limit = written.size() <= 4 ? 1 : 2;
+        SymbolID best = INVALID_SYMBOL_ID;
+        size_t best_distance = limit + 1;
+        bool tied = false;
+        const auto consider = [&](const SymbolID candidate) {
+            if (candidate == name || candidate == INVALID_SYMBOL_ID || candidate == best) return;
+            const std::string text = name_of(candidate);
+            if (text.empty() || text.find_first_of("#<( ") != std::string::npos) return;   // made-up names: `args#0`, `f(i32)`
+            // another case only (`count` for `Count`) is the closest there is
+            const size_t distance = lowered(text) == lowered(written) ? 0 : spelling_distance(written, text, limit);
+            if (distance > limit) return;
+            if (distance < best_distance) {
+                best = candidate;
+                best_distance = distance;
+                tied = false;
+            } else if (distance == best_distance) {
+                tied = true;
+            }
+        };
+        for (const std::vector<SymbolBinding>& scope : m_scopes) {
+            for (const SymbolBinding& binding : scope) consider(binding.m_name);
+        }
+        for (const SymbolID candidate : m_pass0.value_names()) consider(candidate);
+        return tied ? INVALID_SYMBOL_ID : best;
     }
 
     SymbolBinding *TypeCheckerPass2::lookup(const SymbolID name) {

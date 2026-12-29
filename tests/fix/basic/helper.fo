@@ -1,0 +1,2 @@
+// `foolc --fix` test: `secret` is used from main.fo, so the fix declares it `pub`.
+fn secret(x: i32) -> i32 { return x * 2; }

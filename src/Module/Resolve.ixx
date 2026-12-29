@@ -18,6 +18,7 @@ module;
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -48,6 +49,7 @@ struct ResolvedPackage {
     bool m_override{false};                  ///< chosen by a `path` in a root's `overwrite.toml`
     bool m_locked{false};                    ///< the version recorded in `fool.lock`
     std::vector<std::string> m_dependencies; ///< the names of its own dependencies
+    std::set<std::string> m_features;        ///< its features that are on: those its dependents ask for, with what they require
 };
 
 /// The outcome of a resolution. A package is in at most one of the two maps; one in neither was never required.

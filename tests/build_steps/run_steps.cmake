@@ -2,7 +2,7 @@
 #
 #   cmake -DFOOLC=<foolc> -DCLANG=<clang> -DFIXTURE=<tests/build_steps/basic> -DWORK=<dir> -P run_steps.cmake
 #
-# The fixture is copied to WORK first, because the steps leave their stamps and outputs in `<project>/.fool_build`.
+# The fixture is copied to WORK first, because the steps leave their stamps and outputs in `<project>/.fool_build/<target>/<profile>/`.
 
 cmake_minimum_required(VERSION 3.20)
 
@@ -294,5 +294,85 @@ expect_log("resolved version 2" "helper 2\\.0\\.0 step ran in [^\n]*helper@2\\.0
 expect_no_log("resolved version 2" "helper 1\\.0\\.0 step ran")
 file(REMOVE_RECURSE "${PROJECT}/packages")
 file(REMOVE "${PROJECT}/fool.lock")
+
+# 15. Outputs and stamps go to .fool_build/<target>/<profile>/ (a folder per target and profile, as each CMake preset has its own),
+#     and a profile of fool.toml (`[profiles.fast]`, here starting from the built-in `release`) is picked with --profile. Without
+#     -o, the program goes to its bin/ folder, named after the package.
+file(GLOB GENERATED "${PROJECT}/.fool_build/*/debug/out/generated.c")
+file(GLOB STAMPS "${PROJECT}/.fool_build/*/debug/steps/generate.stamp")
+if(NOT GENERATED OR NOT STAMPS)
+    message(FATAL_ERROR "default output folder: .fool_build/<target>/debug/out/generated.c and .../debug/steps/generate.stamp expected")
+endif()
+write_manifest("allow_steps = true" "[profiles.fast]\ninherits = \"release\"\ndebug_info = false\n")
+execute_process(COMMAND "${FOOLC}" --build --clang "${CLANG}" --profile fast "${PROJECT}"
+                WORKING_DIRECTORY "${PROJECT}" OUTPUT_VARIABLE OUT ERROR_VARIABLE ERR RESULT_VARIABLE BUILD_RC ENCODING UTF-8)
+set(BUILD_LOG "${OUT}${ERR}")
+expect_success("--profile fast")
+set(EXE_SUFFIX "")
+if(CMAKE_HOST_WIN32)
+    set(EXE_SUFFIX ".exe")
+endif()
+file(GLOB FAST_PROGRAM "${PROJECT}/.fool_build/*/fast/bin/steps${EXE_SUFFIX}")
+file(GLOB FAST_STAMP "${PROJECT}/.fool_build/*/fast/steps/generate.stamp")
+if(NOT FAST_PROGRAM OR NOT FAST_STAMP)
+    message(FATAL_ERROR "--profile fast: .fool_build/<target>/fast/bin/steps${EXE_SUFFIX} and .../fast/steps/generate.stamp expected")
+endif()
+execute_process(COMMAND "${FAST_PROGRAM}" RESULT_VARIABLE FAST_RC)
+if(NOT FAST_RC EQUAL 52)
+    message(FATAL_ERROR "--profile fast: the program exited with ${FAST_RC}, not 52")
+endif()
+build(--profile slow)
+expect_failure("unknown profile" "the project has no profile 'slow' \\(its profiles: debug, release, fast\\)")
+write_manifest("allow_steps = true" "[profiles.a]\ninherits = \"b\"\n\n[profiles.b]\ninherits = \"a\"\n\n[profiles.c]\ninherits = \"relase\"\n")
+build()
+expect_failure("profile inherits" "profiles inherit from each other in a cycle: a -> b -> a.*profile 'c' inherits 'relase', which is not a profile")
+
+# 16. `[build] path` puts folders in front of PATH for every step, and `{jobs}` is how many steps may run at once.
+file(WRITE "${PROJECT}/tools/jobs.cmake" "message(STATUS \"jobs=\${JOBS}\")\nfile(WRITE \"\${OUT}\" \"\${JOBS}\")\n")
+file(WRITE "${PROJECT}/tools/show_path.cmake" "file(TO_CMAKE_PATH \"\$ENV{PATH}\" seen)\nmessage(STATUS \"path seen: \${seen}\")\n")
+write_manifest("allow_steps = true\njobs = 3\npath = [\"extra-tools\"]"
+               "[build.steps.show]\nrun = [\"cmake\", \"-P\", \"tools/show_path.cmake\"]\n\n[build.steps.jobs]\nrun = [\"cmake\", \"-DJOBS={jobs}\", \"-DOUT={out}/jobs.txt\", \"-P\", \"tools/jobs.cmake\"]\noutputs = [\"{out}/jobs.txt\"]\n")
+build()
+expect_success("build.path")
+expect_log("build.path" "path seen: [^\n]*extra-tools")
+expect_log("{jobs}" "jobs=3")
+build(-j 5)   # the job count is not part of what the stamp remembers
+expect_success("{jobs} and stamps")
+expect_log("{jobs} and stamps" "build step 'jobs': up to date")
+
+# 17. Features: a package's optional part. While it is off its step does not run, its link tables are not used and its lib
+#     files cannot be imported; a dependent turns it on with `features = [...]`, which runs the step and compiles its C source
+#     with its `include` folder (the C file needs the header found there).
+set(OPT "${PROJECT}/packages/opt")
+file(MAKE_DIRECTORY "${OPT}/lib" "${OPT}/native" "${OPT}/include")
+file(WRITE "${OPT}/fool.toml" "[package]\nname = \"opt\"\n\n[features.extra]\ndescription = \"an optional part\"\nexport = [\"extra\"]\n\n[features.extra.link]\ninclude = [\"include\"]\nc_sources = [\"native/extra.c\"]\n\n[build.steps.mark]\nfeature = \"extra\"\nrun = [\"cmake\", \"-E\", \"echo\", \"opt feature step ran\"]\n")
+file(WRITE "${OPT}/include/extra.h" "#define EXTRA_VALUE 7\n")
+file(WRITE "${OPT}/native/extra.c" "#include \"extra.h\"\nint extra_value(void) { return EXTRA_VALUE; }\n")
+file(WRITE "${OPT}/lib/lib.fo" "pub fn base() -> i32 { return 1; }\n")
+file(WRITE "${OPT}/lib/extra.fo" "@extern(\"C\", link_name = \"extra_value\")\npub fn extraValue() -> i32;\n")
+file(WRITE "${PROJECT}/src/uses_extra.fo" "#import * from @pack:opt:extra;\nfn main() -> i32 { return extraValue(); }\n")
+function(build_extra)
+    execute_process(COMMAND "${FOOLC}" --build --clang "${CLANG}" "${PROJECT}/src/uses_extra.fo" -o "${EXE}"
+                    WORKING_DIRECTORY "${PROJECT}" OUTPUT_VARIABLE OUT ERROR_VARIABLE ERR RESULT_VARIABLE RC ENCODING UTF-8)
+    set(BUILD_RC "${RC}" PARENT_SCOPE)
+    set(BUILD_LOG "${OUT}${ERR}" PARENT_SCOPE)
+endfunction()
+write_manifest("allow_steps = true\nallow_package_steps = [\"opt\"]" "[dependencies]\nopt = { path = \"packages/opt\" }\n")
+file(REMOVE "${PROJECT}/fool.lock")
+build()
+expect_success("feature off")
+expect_no_log("feature off: its step does not run" "opt feature step ran")
+build_extra()
+expect_failure("feature off: its file cannot be imported" "belongs to its feature 'extra', which is off")
+write_manifest("allow_steps = true\nallow_package_steps = [\"opt\"]" "[dependencies]\nopt = { path = \"packages/opt\", features = [\"extra\"] }\n")
+build_extra()
+expect_success("feature on")
+expect_log("feature on: its step runs" "opt feature step ran")
+expect_exit_status(7)
+write_manifest("allow_steps = true" "[dependencies]\nopt = { path = \"packages/opt\", features = [\"extar\"] }\n")
+build()
+expect_failure("unknown feature" "the package 'opt' has no feature 'extar' \\(its features: extra\\)")
+file(REMOVE_RECURSE "${OPT}")
+file(REMOVE "${PROJECT}/src/uses_extra.fo" "${PROJECT}/fool.lock")
 
 message(STATUS "build steps: all checks passed")

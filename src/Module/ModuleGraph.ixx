@@ -243,6 +243,8 @@ private:
     /// Where the package `name` is, for an import in `from`: the version resolved for the workspace when `name` is in the
     /// dependency graph, else (an undeclared package) the importing file's project first, then the workspace projects.
     [[nodiscard]] PackageLocation find_package(std::string_view name, const std::filesystem::path& from) const;
+    /// The package `@pack:<written>` means: `written`, or with '_' read as '-' when only that name is declared (`wave_tls` -> `wave-tls`).
+    [[nodiscard]] std::string package_key(std::string_view written) const;
 };
 
 } // namespace fool
