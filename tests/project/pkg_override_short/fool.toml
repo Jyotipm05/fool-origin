@@ -1,0 +1,6 @@
+[package]
+name = "override-short"
+
+[dependencies]
+left = "1"
+shapes = "1"   # the short form: the override keeps this requirement

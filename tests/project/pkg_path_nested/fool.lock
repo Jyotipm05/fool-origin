@@ -1,0 +1,19 @@
+# fool.lock: the package versions foolc resolved for this project. Written by foolc; commit it with fool.toml.
+lock-version = 1
+
+[package.kit]
+version = "1.4.0"
+source = "installed"
+dependencies = []
+
+[package.liba]
+version = "1.0.0"
+source = "path"
+path = "libs/liba"
+dependencies = ["kit", "libb"]
+
+[package.libb]
+version = "1.0.0"
+source = "path"
+path = "libs/libb"
+dependencies = []

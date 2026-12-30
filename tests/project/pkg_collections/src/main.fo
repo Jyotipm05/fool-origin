@@ -1,0 +1,4 @@
+#import @pack:kit;
+#import @pack:tool;
+
+fn main() -> i32 { return kit::value() + tool::value(); }

@@ -295,7 +295,9 @@ collections = ["~/.fool/packages", "D:/fool/packages"]    # shared package colle
 shapes = { path = "../shapes-fork" }                      # work on a dependency without touching fool.toml
 ```
 
-`overwrite.toml` is laid over `fool.toml` key by key (tables merge, anything else is replaced), so it can name any setting;
+`overwrite.toml` is laid over `fool.toml` key by key (tables merge, anything else is replaced; a dependency written as a
+version string in one file and as a table in the other is read as `{ version = "..." }` first, so `kit = "1"` under an
+override's `kit = { path = "..." }` keeps its requirement), so it can name any setting;
 the usual uses are the machine's package collection and local copies of dependencies. Keep it out of version control.
 Paths are relative to the project folder; `~` is the home folder. Problems are reported against the file they are in, with
 line and column; unknown keys and tables are warnings.
@@ -313,7 +315,9 @@ shared copy serves every project that depends on it. Several versions of one pac
 packages as `name@version` (`~/.fool/packages/shapes@1.4.2`, `shapes@2.0.0`); a plain `name` folder is one more candidate.
 
 Installed packages are not scanned up front: a package's sources are read only when something imports it (its
-`fool.toml` is read during resolution, below). `foolc --show-packages` prints each project's settings, where every
+`fool.toml` is read during resolution, below). That holds for a `packages` folder or a collection inside the project
+folder too: it is never checked as the project's own code. `foolc --show-packages` (with `--project`, `--build` or a
+file) prints each project's settings, where every
 dependency resolves, and the resolved version of every package in the graph.
 
 ### Versions and resolution
@@ -590,15 +594,51 @@ libs = ["ws2_32", "crypt32"]
 
   ```fool
   pub fn level() -> i32 { return @option("log_level"); }          // the value, typed as its literal would be
-  @if (option("log_level") >= 2) { trace(); }                     // a condition: only the chosen branch is compiled
-  @if (option("mode") == "fast") { ... }                          // text is compared with == / != and a string
+  @if (@option("log_level") >= 2) { trace(); }                    // a condition: only the chosen branch is compiled
+  @if (@option("mode") == "fast") { ... }                         // text is compared with == / != and a string
   ```
+
+  The spelling without `@` (`option("log_level")`) still works in a condition for one release, with a warning.
 
   The value is, strongest first: `-D kit/log_level=3` on the command line (a bare `-D log_level=3` is the project's own
   option), the build's profile, the dependents' `options` (two that ask for different values are an error: one copy of the
   package is built), else the default. Code reads the options of its own package only. A build step gets the value as
   `{option:log_level}` (`1` / `0` for a bool), and its stamp records it, so changing the option runs the step again. Every
   value is checked against the declaration: `-D kit/log_level=7` is `the option 'log_level' is one of 0, 1, 2, 3, not 7`.
+- **Package facts and `[info]`** let code inspect this package and its direct dependencies at compile time, including inside
+  top-level `@if` / `@elif` / `@else` blocks that choose `#import` lines:
+
+  ```toml
+  # the dependency (kit)
+  [info]
+  async_io    = true
+  wire_format = 3
+  ```
+
+  ```fool
+  @if (@version("kit") >= "2.1") {         // semantic MAJOR.MINOR.PATCH comparison
+      #import @pack:kit:async;
+  } @else {
+      #import @pack:kit:blocking;
+  }
+  @if (@version("kit") ~ "^2.1") { ... }   // requirement matching (`~`)
+  @if (@has("kit") && @feature("kit", "tls")) { ... }
+  @if (@info("kit", "async_io")) { ... }
+  @if (@option("kit", "log_level") >= 2) { ... }
+  @if (@version() >= "1.0") { ... }        // this package's own version
+  const BUILT_WITH: StringView = @version("kit");   // the same spelling gives the value
+  ```
+
+  The queries are intrinsics, written with `@` as a condition and as a value, so they never meet the program's own names: a
+  `constx fn version(...)` stays an ordinary function.
+
+  `[info]` accepts bool, integer and string values with identifier-like keys (`L0104`). Only direct dependencies may be
+  queried; unknown names list what is declared, and querying `@version`/`@info`/`@feature`/`@option` on an absent optional
+  dependency is an error (guard with `@has("name")`). In a top-level `@if` that controls `#import` lines, only `@version`,
+  `@info`, `@has`, `@feature`, `@option`, `def`, `#params`, `os` and `arch` are allowed. A condition on package facts alone is
+  decided before imports are read, so the other branches' imports are never loaded; one that uses `def` or `#params` is
+  decided per import's template arguments, so all its branches' imports are loaded. Build step stamps include direct
+  dependencies' versions, `[info]`, enabled features and options so changing them re-runs dependent steps.
 
 A `build.fl` written in Fool itself (a script in the language, run by the compiler) is planned for after the standard library
 builds; the steps above stay its fallback and need nothing but the system's tools.

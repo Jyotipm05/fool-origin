@@ -27,48 +27,9 @@ module;
 export module fool.manifest;
 
 import fool.diagnostics;
+export import fool.version;
 
 export namespace fool {
-
-/// A package version: `MAJOR.MINOR.PATCH`, missing parts 0.
-struct Version {
-    // 1. Member variables FIRST
-    uint64_t m_major{0};
-    uint64_t m_minor{0};
-    uint64_t m_patch{0};
-
-    // 2. Member functions
-    [[nodiscard]] std::string to_string() const;
-    friend auto operator<=>(const Version&, const Version&) = default;
-};
-
-/// Reads `1`, `1.4` or `1.4.2` (plain numbers, no leading zeros); nothing on anything else.
-std::optional<Version> parse_version(std::string_view text);
-
-/// One comparison of a requirement (`>=1.4.0`).
-struct VersionComparator {
-    enum class Op : uint8_t { Eq, Gt, Ge, Lt, Le };
-
-    // 1. Member variables FIRST
-    Op m_op{Op::Eq};
-    Version m_version;
-
-    // 2. Member functions
-    [[nodiscard]] bool matches(const Version& version) const;
-};
-
-/// A dependency's version requirement, as the comparisons that must all hold; none accepts any version.
-struct VersionReq {
-    // 1. Member variables FIRST
-    std::vector<VersionComparator> m_all;
-
-    // 2. Member functions
-    [[nodiscard]] bool any() const { return m_all.empty(); }
-    [[nodiscard]] bool matches(const Version& version) const;
-};
-
-/// Reads a requirement (`*`, `1.4`, `1.*`, `=1.4.2`, `^1.4`, `~1.4.2`, `>=1.2, <2`); false with `error` set when it cannot.
-bool parse_requirement(std::string_view text, VersionReq& out, std::string& error);
 
 /// The value of a package option: a bool, an integer or text.
 struct OptionValue {
@@ -222,7 +183,8 @@ struct Manifest {
     std::vector<std::pair<std::string, LinkConfig>> m_link_by_os;   ///< `[link.linux]`, `[link.windows]`, ...
     std::vector<Feature> m_features;                     ///< `[features.*]` in file order
     std::vector<Profile> m_profiles;
-    std::vector<OptionDecl> m_options;                   ///< `[options.*]` in file order                     ///< `[profiles.*]` (read only from the project being built), `inherits` checked
+    std::vector<OptionDecl> m_options;                   ///< `[options.*]` in file order
+    std::vector<std::pair<std::string, OptionValue>> m_info;   ///< `[info]` facts published to dependents (bool, int, text)
 
     // 2. Member functions
     [[nodiscard]] const Dependency* find_dependency(std::string_view name) const;
@@ -233,6 +195,9 @@ struct Manifest {
     [[nodiscard]] const OptionDecl* find_option(std::string_view name) const;
     /// `name1, name2, ...` of the declared options, for messages.
     [[nodiscard]] std::string option_names() const;
+    [[nodiscard]] const OptionValue* find_info(std::string_view name) const;
+    /// `name1, name2, ...` of the declared `[info]` keys, for messages.
+    [[nodiscard]] std::string info_names() const;
     /// The profile `name` with what it inherits filled in (`debug` and `release` are built in); nullopt when there is none.
     [[nodiscard]] std::optional<Profile> profile(std::string_view name) const;
     /// `requested` with the features each of them requires, transitively; names the package does not declare are left out.
@@ -241,11 +206,6 @@ struct Manifest {
 
 /// Reads `<dir>/fool.toml` and `<dir>/overwrite.toml` (either may be missing); problems are reported through `diag`.
 Manifest load_manifest(const std::filesystem::path& dir, DiagnosticEngine& diag);
-
-/// Whether the version `actual` satisfies `requirement` (see parse_requirement): empty or `*` accepts anything, a plain
-/// number is a prefix (`1` matches `1.4.2`, `1.4` does not match `1.5.0`). A requirement or version that cannot be read
-/// matches nothing (except an empty requirement).
-bool version_matches(std::string_view requirement, std::string_view actual);
 
 /// Where a package was found, or why it was not.
 struct PackageLocation {

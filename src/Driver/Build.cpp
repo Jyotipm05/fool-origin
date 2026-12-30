@@ -597,10 +597,21 @@ bool run_project_build_steps(const fool::ModuleGraphPass1& graph, const Options&
             else if (resolution.failure(dependency.m_name) == nullptr) root = fool::locate_package(dependency.m_name, chain, manifest_of).m_root;
             if (!root.empty()) self(self, manifest_of(root), dependency.m_name, chain);
         }
-        fool::BuildProject built{&manifest, name, chain.size() == 1, {}, {}};
+        fool::BuildProject built{&manifest, name, chain.size() == 1, {}, {}, {}};
         if (const fool::ResolvedPackage* resolved = resolution.find(name); resolved != nullptr && !built.m_root) built.m_features = resolved->m_features;
         if (const auto values = resolution.m_options.find(built.m_root ? manifest.m_name : name); values != resolution.m_options.end()) {
             for (const auto& [option, value] : values->second) built.m_options[option] = value.plain();
+        }
+        for (const fool::Dependency& dependency : manifest.m_dependencies) {
+            const fool::ResolvedPackage* resolved = resolution.find(dependency.m_name);
+            if (resolved == nullptr) continue;
+            const fool::Manifest& dep_manifest = manifest_of(resolved->m_root);
+            built.m_deps_key += dependency.m_name + "@" + (resolved->m_version.empty() ? dep_manifest.m_version : resolved->m_version) + ";";
+            for (const auto& [k, v] : dep_manifest.m_info) built.m_deps_key += "i:" + k + "=" + v.plain() + ";";
+            for (const std::string& f : resolved->m_features) built.m_deps_key += "f:" + f + ";";
+            if (const auto opts = resolution.m_options.find(dependency.m_name); opts != resolution.m_options.end()) {
+                for (const auto& [k, v] : opts->second) built.m_deps_key += "o:" + k + "=" + v.plain() + ";";
+            }
         }
         order.push_back(std::move(built));
     };

@@ -308,6 +308,7 @@ int run_build_mode(Options& options) {
     if (!options.m_no_steps && !run_project_build_steps(graph, options, entry, diag, link)) return 1;
 
     graph.index_search_paths();
+    if (options.m_show_packages) std::cout << graph.describe_projects();
     // The entry is one privacy unit with the files that share its stem (`app.fo` declares what `app.fl` defines).
     for (const char* extension : {".fo", ".fl"}) {
         fs::path partner = entry;

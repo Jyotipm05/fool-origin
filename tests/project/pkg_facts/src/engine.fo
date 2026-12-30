@@ -1,0 +1,10 @@
+// Imports chosen by a template parameter: the importer passes FAST = 1, so `fastpath` is the one used.
+#params FAST = 0;
+
+@if (FAST == 1) {
+    #import fastpath;
+    pub fn speed() -> i32 { return fast_value(); }
+} @else {
+    #import slowpath;
+    pub fn speed() -> i32 { return slow_value(); }
+}

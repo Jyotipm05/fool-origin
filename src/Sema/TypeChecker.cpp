@@ -384,7 +384,7 @@ namespace fool {
         return m_pass0.is_package_visible(type) ? "`pkg`" : m_pass0.is_module_visible(type) ? "`mod`" : "without `pub`";
     }
 
-    bool TypeCheckerPass2::check_method_ceiling(const FunctionDeclNode *method, const DeclNode *type, const std::string &method_name,
+    bool TypeCheckerPass2::check_method_ceiling(const FunctionDeclNode * /*method*/, const DeclNode *type, const std::string &method_name,
                                                 const SourceSpan span) const {
         // A member is never more visible than its type.
         if (is_limited_by_type(type)) {

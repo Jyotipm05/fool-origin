@@ -1,0 +1,3 @@
+#import @pack:libb;
+
+pub fn value() -> i32 { return libb::value(); }

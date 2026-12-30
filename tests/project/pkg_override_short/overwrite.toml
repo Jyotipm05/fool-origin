@@ -1,0 +1,3 @@
+# Personal: try a local fork of shapes everywhere in the graph, left's own dependency included.
+[dependencies]
+shapes = { path = "fork/shapes" }

@@ -198,7 +198,7 @@ public:
                     m_result.m_functions.push_back({raw_symbol(fn.m_decl, fn.m_name), {m_calls.begin(), m_calls.end()}});
                 }
             } catch (const Unsupported& problem) {
-                m_result.m_skipped.push_back({fn.m_name, problem.what(), raw_symbol(fn.m_decl, fn.m_name)});
+                m_result.m_skipped.push_back({fn.m_name, problem.what(), raw_symbol(fn.m_decl, fn.m_name), {}});
             }
         }
 

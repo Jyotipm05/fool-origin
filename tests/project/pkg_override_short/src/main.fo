@@ -1,0 +1,3 @@
+#import @pack:left:api;
+
+fn run() -> i32 { return left::left_value(); }

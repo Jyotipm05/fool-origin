@@ -1,0 +1,30 @@
+#import @std:core;
+#import engine<FAST = 1>;
+
+@if (@version("kit") >= "2.1" && @version("kit") < "2.10" && @version("kit") ~ "^2.3" && @info("kit", "async_io") && @info("kit", "wire_format") == 3 && @info("kit", "abi") == "v2" && @has("kit") && @feature("kit", "fast") && !@feature("kit", "slow") && @option("kit", "log_level") == 2 && @version() == "1.2.3" && os != "" && arch != "") {
+    #import @pack:kit:async;
+} @else {
+    #import @pack:kit:blocking;
+}
+
+// the spelling without `@`, kept for one release: it warns
+@if (option("kit", "log_level") == 2) {
+    const OLD_SPELLING: i32 = 1;
+}
+
+pub fn run() -> i32 {
+    const v: StringView = @version("kit");
+    const own_v: StringView = @version();
+    const wire: i32 = @info("kit", "wire_format");
+    const lvl: i32 = @option("kit", "log_level");
+    const has_kit: bool = @has("kit");
+    const fast: bool = @feature("kit", "fast");
+    if (has_kit && fast && wire == 3 && lvl == 2 && v.len() > 0 && own_v.len() > 0 && speed() == 7) {
+        return kit::kit_value();
+    }
+    return 0;
+}
+
+fn main() -> i32 {
+    return run();
+}

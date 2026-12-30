@@ -1,0 +1,9 @@
+[package]
+name = "facts-bad-app"
+version = "0.1.0"
+
+[info]
+bad_list = [1, 2]
+
+[dependencies]
+kit = { path = "packages/kit" }

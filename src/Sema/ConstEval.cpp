@@ -12,7 +12,10 @@ module;
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <map>
 #include <optional>
+#include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -20,6 +23,8 @@ module;
 #include <vector>
 
 module fool.sema;
+
+import fool.version;
 
 namespace fool {
 
@@ -159,6 +164,7 @@ struct ConstRun {
 
 
 std::string ConstValue::to_string() const {
+    if (is_text()) return std::string(StringInterner::get().resolve(m_text));
     switch (m_kind) {
         case Kind::Int:
             if (m_wide) return wide().to_string(!m_unsigned);
@@ -216,6 +222,230 @@ std::optional<ConstValue> ConstEvaluator::fail(const ExprNode* expr, bool report
     return std::nullopt;
 }
 
+namespace {
+
+std::optional<std::string_view> unquote_literal(const ExprNode* expr) {
+    const auto* text = fast_cast<const StringLiteralExpr*>(expr);
+    if (text == nullptr || text->m_value.size() < 2 || text->m_value.front() != '"' || text->m_value.back() != '"') return std::nullopt;
+    return text->m_value.substr(1, text->m_value.size() - 2);
+}
+
+template <typename Map>
+std::string map_keys(const Map& map) {
+    std::string out;
+    for (const auto& [key, value] : map) out += (out.empty() ? "" : ", ") + key;
+    return out;
+}
+
+std::string set_names(const std::set<std::string>& names) {
+    std::string out;
+    for (const std::string& name : names) out += (out.empty() ? "" : ", ") + name;
+    return out;
+}
+
+const DepFacts* find_dep(const PackageFacts* facts, std::string_view dep_name, std::string& error) {
+    if (facts == nullptr || !facts->m_known) {
+        error = "package facts are unavailable (no fool.toml for this file)";
+        return nullptr;
+    }
+    const auto it = facts->m_deps.find(std::string(dep_name));
+    if (it != facts->m_deps.end()) return &it->second;
+    if (facts->m_declared_deps.contains(std::string(dep_name))) {
+        error = "dependency '" + std::string(dep_name) + "' is not part of this build (guard it with @has(\"" + std::string(dep_name) + "\"))";
+        return nullptr;
+    }
+    const std::string known = set_names(facts->m_declared_deps);
+    error = "'" + std::string(dep_name) + "' is not a direct dependency of this package (" +
+            (known.empty() ? std::string("it declares none") : "direct dependencies: " + known) + ")";
+    return nullptr;
+}
+
+bool is_package_fact_name(std::string_view name) {
+    return name == "version" || name == "info" || name == "has" || name == "feature" || name == "option";
+}
+
+} // namespace
+
+bool resolve_package_fact(std::string_view name, std::span<const ExprNode* const> args,
+                          const PackageFacts* facts, const ConstTable& table,
+                          ConstValue& out, std::string& error) {
+    if (name == "version") {
+        if (args.empty()) {
+            if (facts == nullptr || !facts->m_known || facts->m_version.empty()) {
+                error = "this package declares no [package] version in fool.toml";
+                return false;
+            }
+            out = ConstValue::from_version(StringInterner::get().intern(facts->m_version));
+            return true;
+        }
+        if (args.size() != 1) {
+            error = "@version(...) takes 0 arguments (this package) or 1 dependency name: @version(\"kit\")";
+            return false;
+        }
+        const auto dep_name = unquote_literal(args[0]);
+        if (!dep_name) {
+            error = "@version(...) takes a dependency name as a string: @version(\"kit\")";
+            return false;
+        }
+        const DepFacts* dep = find_dep(facts, *dep_name, error);
+        if (dep == nullptr) return false;
+        if (dep->m_version.empty()) {
+            error = "dependency '" + std::string(*dep_name) + "' declares no [package] version in its fool.toml";
+            return false;
+        }
+        out = ConstValue::from_version(StringInterner::get().intern(dep->m_version));
+        return true;
+    }
+    if (name == "has") {
+        const auto dep_name = args.size() == 1 ? unquote_literal(args[0]) : std::nullopt;
+        if (!dep_name) {
+            error = "@has(...) takes one dependency name as a string: @has(\"kit\")";
+            return false;
+        }
+        // A name the package does not list is a typo, not an absent dependency: it is reported as the other queries do.
+        if (facts != nullptr && facts->m_known && !facts->m_declared_deps.contains(std::string(*dep_name))) {
+            return find_dep(facts, *dep_name, error) != nullptr;
+        }
+        out = ConstValue::from_bool(facts != nullptr && facts->m_deps.contains(std::string(*dep_name)));
+        return true;
+    }
+    if (name == "feature") {
+        if (args.size() == 1) {
+            const auto feat = unquote_literal(args[0]);
+            if (!feat) {
+                error = "@feature(...) takes a feature name as a string: @feature(\"tls\") or @feature(\"kit\", \"tls\")";
+                return false;
+            }
+            if (facts == nullptr || !facts->m_known) {
+                error = "package facts are unavailable (no fool.toml for this file)";
+                return false;
+            }
+            const std::string key(*feat);
+            if (!facts->m_declared_features.contains(key)) {
+                const std::string known = set_names(facts->m_declared_features);
+                error = "this package has no feature '" + key + "' (" +
+                        (known.empty() ? std::string("it declares none") : "its features: " + known) + ")";
+                return false;
+            }
+            out = ConstValue::from_bool(facts->m_features.contains(key));
+            return true;
+        }
+        if (args.size() == 2) {
+            const auto dep_name = unquote_literal(args[0]);
+            const auto feat = unquote_literal(args[1]);
+            if (!dep_name || !feat) {
+                error = "@feature(...) takes strings: @feature(\"kit\", \"tls\")";
+                return false;
+            }
+            const DepFacts* dep = find_dep(facts, *dep_name, error);
+            if (dep == nullptr) return false;
+            const std::string key(*feat);
+            if (!dep->m_declared_features.contains(key)) {
+                const std::string known = set_names(dep->m_declared_features);
+                error = "dependency '" + std::string(*dep_name) + "' has no feature '" + key + "' (" +
+                        (known.empty() ? std::string("it declares none") : "its features: " + known) + ")";
+                return false;
+            }
+            out = ConstValue::from_bool(dep->m_features.contains(key));
+            return true;
+        }
+        error = "@feature(...) takes 1 or 2 string arguments: @feature(\"tls\") or @feature(\"kit\", \"tls\")";
+        return false;
+    }
+    if (name == "info") {
+        if (args.size() == 1) {
+            const auto key_name = unquote_literal(args[0]);
+            if (!key_name) {
+                error = "@info(...) takes strings: @info(\"key\") or @info(\"kit\", \"key\")";
+                return false;
+            }
+            if (facts == nullptr || !facts->m_known) {
+                error = "package facts are unavailable (no fool.toml for this file)";
+                return false;
+            }
+            const auto it = facts->m_info.find(std::string(*key_name));
+            if (it == facts->m_info.end()) {
+                const std::string known = map_keys(facts->m_info);
+                error = "this package has no [info] key '" + std::string(*key_name) + "' (" +
+                        (known.empty() ? std::string("it declares none") : "its [info] keys: " + known) + ")";
+                return false;
+            }
+            out = it->second;
+            return true;
+        }
+        if (args.size() == 2) {
+            const auto dep_name = unquote_literal(args[0]);
+            const auto key_name = unquote_literal(args[1]);
+            if (!dep_name || !key_name) {
+                error = "@info(...) takes strings: @info(\"kit\", \"async_io\")";
+                return false;
+            }
+            const DepFacts* dep = find_dep(facts, *dep_name, error);
+            if (dep == nullptr) return false;
+            const auto it = dep->m_info.find(std::string(*key_name));
+            if (it == dep->m_info.end()) {
+                const std::string known = map_keys(dep->m_info);
+                error = "dependency '" + std::string(*dep_name) + "' has no [info] key '" + std::string(*key_name) + "' (" +
+                        (known.empty() ? std::string("it declares none") : "its [info] keys: " + known) + ")";
+                return false;
+            }
+            out = it->second;
+            return true;
+        }
+        error = "@info(...) takes 1 or 2 string arguments: @info(\"key\") or @info(\"kit\", \"async_io\")";
+        return false;
+    }
+    if (name == "option") {
+        if (args.size() == 1) {
+            const auto opt_name = unquote_literal(args[0]);
+            if (!opt_name) {
+                error = "@option(...) takes the option's name as a string: @option(\"log_level\")";
+                return false;
+            }
+            const std::string key(*opt_name);
+            if (const auto found = table.find(StringInterner::get().intern("option:" + key)); found != table.end()) {
+                out = found->second;
+                return true;
+            }
+            if (facts != nullptr && facts->m_known) {
+                if (const auto it = facts->m_options.find(key); it != facts->m_options.end()) {
+                    out = it->second;
+                    return true;
+                }
+                const std::string known = map_keys(facts->m_options);
+                error = "the package has no option '" + key + "' (" +
+                        (known.empty() ? std::string("it declares none") : "its options: " + known) + ")";
+                return false;
+            }
+            error = "the package has no option '" + key + "' (options are declared in its fool.toml: [options." + key + "] default = ...)";
+            return false;
+        }
+        if (args.size() == 2) {
+            const auto dep_name = unquote_literal(args[0]);
+            const auto opt_name = unquote_literal(args[1]);
+            if (!dep_name || !opt_name) {
+                error = "@option(...) takes strings: @option(\"kit\", \"log_level\")";
+                return false;
+            }
+            const DepFacts* dep = find_dep(facts, *dep_name, error);
+            if (dep == nullptr) return false;
+            const auto it = dep->m_options.find(std::string(*opt_name));
+            if (it == dep->m_options.end()) {
+                const std::string known = map_keys(dep->m_options);
+                error = "dependency '" + std::string(*dep_name) + "' has no option '" + std::string(*opt_name) + "' (" +
+                        (known.empty() ? std::string("it declares none") : "its options: " + known) + ")";
+                return false;
+            }
+            out = it->second;
+            return true;
+        }
+        error = "@option(...) takes 1 or 2 string arguments: @option(\"log_level\") or @option(\"kit\", \"log_level\")";
+        return false;
+    }
+    error = "unknown package fact '" + std::string(name) + "'";
+    return false;
+}
+
 std::optional<ConstValue> ConstEvaluator::evaluate(const ExprNode* expr, bool report) const {
     if (expr == nullptr) return std::nullopt;
 
@@ -229,6 +459,9 @@ std::optional<ConstValue> ConstEvaluator::evaluate(const ExprNode* expr, bool re
     if (const auto* lit = fast_cast<const BooleanLiteralExpr*>(expr)) return ConstValue::from_bool(lit->m_value);
 
     if (const auto* path = fast_cast<const PathExpr*>(expr)) {
+        if (m_import_condition) {
+            return fail(expr, report, "only @version, @info, @has, @feature, @option, def, #params, os and arch are allowed in a top-level @if that controls imports");
+        }
         // `ns::NAME`: a constant of a namespace, stored under its qualified name.
         const std::string joined = join(path->m_segments, "::", [](SymbolID segment) { return std::string(StringInterner::get().resolve(segment)); });
         auto it = m_table.find(StringInterner::get().intern(joined));
@@ -248,8 +481,25 @@ std::optional<ConstValue> ConstEvaluator::evaluate(const ExprNode* expr, bool re
             const size_t cut = ns_text.rfind("::");
             ns = cut == std::string_view::npos ? INVALID_SYMBOL_ID : StringInterner::get().intern(std::string(ns_text.substr(0, cut)));
         }
+        if (m_import_condition) {
+            const std::string_view name = StringInterner::get().resolve(id->m_identifier);
+            const bool param = !m_facts_only && m_import_params != nullptr && m_import_params->contains(id->m_identifier);
+            if (!param && name != "os" && name != "arch") {
+                return fail(expr, report, "'" + std::string(name) +
+                                          "' is not allowed in a top-level @if that controls imports (only @version, @info, @has, @feature, @option, def, #params, os and arch)");
+            }
+        }
         auto it = m_table.find(id->m_identifier);
         if (it != m_table.end()) return it->second;
+        if (m_facts != nullptr) {
+            const std::string_view name = StringInterner::get().resolve(id->m_identifier);
+            if (name == "os" && !m_facts->m_os.empty()) return ConstValue::from_text(StringInterner::get().intern(m_facts->m_os));
+            if (name == "arch" && !m_facts->m_arch.empty()) return ConstValue::from_text(StringInterner::get().intern(m_facts->m_arch));
+        }
+        if (m_import_condition) {
+            return fail(expr, report, "'" + std::string(StringInterner::get().resolve(id->m_identifier)) +
+                                      "' is not allowed in a top-level @if that controls imports (only @version, @info, @has, @feature, @option, def, #params, os and arch)");
+        }
         return fail(expr, report, "'" + std::string(StringInterner::get().resolve(id->m_identifier)) +
                                   "' is not a known compile-time constant");
     }
@@ -264,9 +514,24 @@ std::optional<ConstValue> ConstEvaluator::evaluate(const ExprNode* expr, bool re
         return evaluate(pick->m_args[condition->truthy() ? 1 : 2], report);
     }
 
+    // `@version("kit")`, `@info`, `@has`, `@feature`, `@option`: facts of this package and its direct dependencies. The `@`
+    // keeps them apart from the program's own functions, so a `constx fn version(...)` stays callable.
+    if (const auto* fact = fast_cast<const IntrinsicCallExpr*>(expr); fact != nullptr && fact->m_type == nullptr &&
+                                                                       is_package_fact_name(StringInterner::get().resolve(fact->m_name))) {
+        const std::string_view name = StringInterner::get().resolve(fact->m_name);
+        ConstValue out;
+        std::string error;
+        if (!resolve_package_fact(name, std::span<const ExprNode* const>(fact->m_args.data(), fact->m_args.size()), m_facts, m_table, out, error)) {
+            return fail(expr, report, std::move(error));
+        }
+        return out;
+    }
+
     if (const auto* call = fast_cast<const CallExpr*>(expr)) {
         const auto* callee = fast_cast<const IdentifierExpr*>(call->m_callee);
-        if (callee != nullptr && StringInterner::get().resolve(callee->m_identifier) == "def") {
+        const std::string_view fn_name = callee != nullptr ? StringInterner::get().resolve(callee->m_identifier) : std::string_view();
+        if (callee != nullptr && fn_name == "def") {
+            if (m_facts_only) return fail(expr, report, "def(...) is decided when the module is checked");
             if (call->m_args.size() != 1 || call->m_args[0].m_label != INVALID_SYMBOL_ID) {
                 return fail(expr, report, "def(...) takes exactly one name");
             }
@@ -274,18 +539,24 @@ std::optional<ConstValue> ConstEvaluator::evaluate(const ExprNode* expr, bool re
             if (name == nullptr) return fail(expr, report, "def(...) expects an identifier");
             return ConstValue::from_bool(m_table.contains(name->m_identifier));
         }
-        if (callee != nullptr && StringInterner::get().resolve(callee->m_identifier) == "option") {
-            // `option("log_level")`: a setting of the code's package (fool.toml `[options]`, set by dependents, a profile or -D)
-            const auto* text = call->m_args.size() == 1 ? fast_cast<const StringLiteralExpr*>(call->m_args[0].m_expr) : nullptr;
-            if (text == nullptr || text->m_value.size() < 2 || text->m_value.front() != '"') {
-                return fail(expr, report, "option(...) takes the option's name as a string: option(\"log_level\")");
+        if (callee != nullptr && fn_name == "option") {
+            // The older spelling of `@option(...)`, kept for one release: it warns, then works the same.
+            const ExprNode* args[2]{nullptr, nullptr};
+            if (call->m_args.size() > 2) return fail(expr, report, "@option(...) takes 1 or 2 string arguments: @option(\"log_level\") or @option(\"kit\", \"log_level\")");
+            for (size_t i = 0; i < call->m_args.size(); ++i) {
+                if (call->m_args[i].m_label != INVALID_SYMBOL_ID) return fail(expr, report, "@option(...) does not take named arguments");
+                args[i] = call->m_args[i].m_expr;
             }
-            const std::string name(text->m_value.substr(1, text->m_value.size() - 2));
-            const auto found = m_table.find(StringInterner::get().intern("option:" + name));
-            if (found == m_table.end()) {
-                return fail(expr, report, "the package has no option '" + name + "' (options are declared in its fool.toml: [options." + name + "] default = ...)");
+            ConstValue out;
+            std::string error;
+            if (!resolve_package_fact("option", std::span<const ExprNode* const>(args, call->m_args.size()), m_facts, m_table, out, error)) {
+                return fail(expr, report, std::move(error));
             }
-            return found->second;
+            if (report && !m_facts_only) m_diag.warning(expr->m_span, "'option(...)' is written '@option(...)' now; the form without '@' will be removed");
+            return out;
+        }
+        if (m_import_condition) {
+            return fail(expr, report, "only @version, @info, @has, @feature, @option, def, #params, os and arch are allowed in a top-level @if that controls imports");
         }
         return eval_call(call, report);
     }
@@ -511,19 +782,63 @@ std::optional<ConstValue> ConstEvaluator::eval_binary(const BinaryExpr* expr, bo
         return ConstValue::from_bool(rhs->truthy());
     }
 
-    // A text option against a string literal: `option("mode") == "fast"` (string literals are no constants otherwise)
+    // Version requirement matching: `version("kit") ~ "^2.1"`
+    if (expr->m_op == TokenKind::Tilde) {
+        const auto lhs = evaluate(expr->m_lhs, report);
+        if (!lhs) return std::nullopt;
+        if (!lhs->is_version()) {
+            return fail(expr, report, "'~' matches a package version against a requirement: @version(\"kit\") ~ \"^2.1\"");
+        }
+        const auto req_text = unquote_literal(expr->m_rhs);
+        if (!req_text) {
+            return fail(expr, report, "'~' takes a version requirement string on the right: @version(\"kit\") ~ \"^2.1\"");
+        }
+        VersionReq req;
+        std::string req_error;
+        if (!parse_requirement(*req_text, req, req_error)) {
+            return fail(expr->m_rhs, report, "invalid version requirement '" + std::string(*req_text) + "': " + req_error);
+        }
+        const std::string_view ver_text = StringInterner::get().resolve(lhs->m_text);
+        const std::optional<Version> version = parse_version(ver_text);
+        if (!version) return fail(expr->m_lhs, report, "'" + std::string(ver_text) + "' is not a valid version");
+        return ConstValue::from_bool(req.matches(*version));
+    }
+
+    // Version comparison against a string literal: `@version("kit") >= "2.1"` (or reversed `"2.1" <= @version("kit")`)
     const bool equality = expr->m_op == TokenKind::EqualEqual || expr->m_op == TokenKind::ExclaimEqual;
+    const bool ordering = expr->m_op == TokenKind::Less || expr->m_op == TokenKind::LessEqual ||
+                          expr->m_op == TokenKind::Greater || expr->m_op == TokenKind::GreaterEqual;
     const auto* lhs_text = fast_cast<const StringLiteralExpr*>(expr->m_lhs);
     const auto* rhs_text = fast_cast<const StringLiteralExpr*>(expr->m_rhs);
-    if (equality && (lhs_text != nullptr) != (rhs_text != nullptr)) {
-        const StringLiteralExpr* literal = lhs_text != nullptr ? lhs_text : rhs_text;
+    if ((equality || ordering) && (lhs_text != nullptr) != (rhs_text != nullptr)) {
+        const ExprNode* literal_node = lhs_text != nullptr ? expr->m_lhs : expr->m_rhs;
+        const auto wanted = unquote_literal(literal_node);
         auto other = evaluate(lhs_text != nullptr ? expr->m_rhs : expr->m_lhs, report);
         if (!other) return std::nullopt;
-        if (!other->is_text() || literal->m_value.size() < 2 || literal->m_value.front() != '"') {
-            return fail(expr, report, "a string is compared only with a text option ('option(\"mode\") == \"fast\"')");
+        if (!other->is_text() || !wanted) {
+            return fail(expr, report, "a string is compared only with a text option, an [info] string or a version");
         }
-        const std::string_view wanted = literal->m_value.substr(1, literal->m_value.size() - 2);
-        const bool same = StringInterner::get().resolve(other->m_text) == wanted;
+        if (other->is_version()) {
+            const std::optional<Version> other_ver = parse_version(StringInterner::get().resolve(other->m_text));
+            const std::optional<Version> lit_ver = parse_version(*wanted);
+            if (!other_ver) return fail(expr, report, "'" + std::string(StringInterner::get().resolve(other->m_text)) + "' is not a valid version");
+            if (!lit_ver) return fail(literal_node, report, "'" + std::string(*wanted) + "' is not a valid version (expected MAJOR.MINOR.PATCH)");
+            const Version& v_lhs = lhs_text != nullptr ? *lit_ver : *other_ver;
+            const Version& v_rhs = lhs_text != nullptr ? *other_ver : *lit_ver;
+            switch (expr->m_op) {
+                case TokenKind::EqualEqual:   return ConstValue::from_bool(v_lhs == v_rhs);
+                case TokenKind::ExclaimEqual: return ConstValue::from_bool(v_lhs != v_rhs);
+                case TokenKind::Less:         return ConstValue::from_bool(v_lhs < v_rhs);
+                case TokenKind::LessEqual:    return ConstValue::from_bool(v_lhs <= v_rhs);
+                case TokenKind::Greater:      return ConstValue::from_bool(v_lhs > v_rhs);
+                case TokenKind::GreaterEqual: return ConstValue::from_bool(v_lhs >= v_rhs);
+                default: break;
+            }
+        }
+        if (!equality) {
+            return fail(expr, report, "a text option or [info] string is compared with '==' or '!=' ('@option(\"mode\") == \"fast\"')");
+        }
+        const bool same = StringInterner::get().resolve(other->m_text) == *wanted;
         return ConstValue::from_bool(expr->m_op == TokenKind::EqualEqual ? same : !same);
     }
 
@@ -531,10 +846,24 @@ std::optional<ConstValue> ConstEvaluator::eval_binary(const BinaryExpr* expr, bo
     auto rhs = evaluate(expr->m_rhs, report);
     if (!lhs || !rhs) return std::nullopt;
     if (lhs->is_text() || rhs->is_text()) {
+        if ((equality || ordering) && lhs->is_version() && rhs->is_version()) {
+            const std::optional<Version> v_lhs = parse_version(StringInterner::get().resolve(lhs->m_text));
+            const std::optional<Version> v_rhs = parse_version(StringInterner::get().resolve(rhs->m_text));
+            if (!v_lhs || !v_rhs) return fail(expr, report, "invalid version in comparison");
+            switch (expr->m_op) {
+                case TokenKind::EqualEqual:   return ConstValue::from_bool(*v_lhs == *v_rhs);
+                case TokenKind::ExclaimEqual: return ConstValue::from_bool(*v_lhs != *v_rhs);
+                case TokenKind::Less:         return ConstValue::from_bool(*v_lhs < *v_rhs);
+                case TokenKind::LessEqual:    return ConstValue::from_bool(*v_lhs <= *v_rhs);
+                case TokenKind::Greater:      return ConstValue::from_bool(*v_lhs > *v_rhs);
+                case TokenKind::GreaterEqual: return ConstValue::from_bool(*v_lhs >= *v_rhs);
+                default: break;
+            }
+        }
         if (equality && lhs->is_text() && rhs->is_text()) {
             return ConstValue::from_bool((lhs->m_text == rhs->m_text) == (expr->m_op == TokenKind::EqualEqual));
         }
-        return fail(expr, report, "a text option is compared with '==' or '!=' and a string ('option(\"mode\") == \"fast\"')");
+        return fail(expr, report, "a text option or [info] string is compared with '==' or '!=' and a string ('@option(\"mode\") == \"fast\"')");
     }
 
     bool use_float = lhs->m_kind == ConstValue::Kind::Float || rhs->m_kind == ConstValue::Kind::Float;

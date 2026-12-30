@@ -125,6 +125,17 @@ std::string Manifest::option_names() const {
     return names;
 }
 
+const OptionValue* Manifest::find_info(std::string_view name) const {
+    const auto it = std::ranges::find(m_info, name, &std::pair<std::string, OptionValue>::first);
+    return it == m_info.end() ? nullptr : &it->second;
+}
+
+std::string Manifest::info_names() const {
+    std::string names;
+    for (const auto& [name, value] : m_info) names += (names.empty() ? "" : ", ") + name;
+    return names;
+}
+
 std::optional<Profile> Manifest::profile(std::string_view name) const {
     Profile result;
     result.m_name = std::string(name);
@@ -686,6 +697,26 @@ void read_options(Reporter& reporter, const toml::Value& root, Manifest& manifes
     }
 }
 
+/// `[info]`: bool, integer or string facts a package publishes to its dependents.
+void read_info(Reporter& reporter, const toml::Value& root, Manifest& manifest) {
+    const toml::Value* info = root.find("info");
+    if (info == nullptr) return;
+    if (!info->is_table()) {
+        reporter.error(*info, "L0104", std::string("'info' must be a table of facts ([info]), not ") + toml::Value::describe(info->m_kind));
+        return;
+    }
+    const auto name_char = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_'; };
+    for (const auto& [name, item] : std::views::zip(info->m_keys, info->m_items)) {
+        if (name.empty() || !std::ranges::all_of(name, name_char) || std::isdigit(static_cast<unsigned char>(name.front())) != 0) {
+            reporter.error(item, "L0104", "an [info] key is named like a variable (letters, digits and '_'), not '" + name + "'");
+            continue;
+        }
+        if (auto value = option_value(reporter, item, "[info]." + name, "L0104")) {
+            manifest.m_info.emplace_back(name, std::move(*value));
+        }
+    }
+}
+
 /// `[profiles.<name>]`: how builds are made (see Profile).
 void read_profiles(Reporter& reporter, const toml::Value& root, Manifest& manifest) {
     const toml::Value* profiles = root.find("profiles");
@@ -876,93 +907,37 @@ void read_build(Reporter& reporter, const toml::Value& root, Manifest& manifest)
     check_step_order(reporter, manifest.m_steps, items);
 }
 
-std::string_view trim(std::string_view text) {
-    while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) text.remove_prefix(1);
-    while (!text.empty() && (text.back() == ' ' || text.back() == '\t')) text.remove_suffix(1);
-    return text;
+/// `kit = "1"` as the table it stands for, `kit = { version = "1" }`. The version keeps where the string was written; the
+/// table takes the position of `where`, the table it is merged with, so a warning about that entry points at it.
+void dependency_as_table(toml::Value& value, const toml::Value& where) {
+    toml::Value table(toml::Kind::Table);
+    table.m_line = where.m_line;
+    table.m_column = where.m_column;
+    table.m_origin = where.m_origin;
+    table.m_keys.emplace_back("version");
+    table.m_items.push_back(std::move(value));
+    value = std::move(table);
 }
 
-/// Reads the dot-separated numbers of a version; `allow_wildcard` stops at a final `*` part. Returns the number of parts read
-/// (1 to 3), or 0 when the text is not a version.
-size_t read_version_parts(std::string_view text, uint64_t (&parts)[3], bool allow_wildcard, bool& wildcard) {
-    wildcard = false;
-    parts[0] = parts[1] = parts[2] = 0;
-    size_t count = 0;
-    while (true) {
-        const size_t dot = text.find('.');
-        const std::string_view part = text.substr(0, dot);
-        if (allow_wildcard && part == "*" && dot == std::string_view::npos) {
-            wildcard = true;
-            return count;
-        }
-        if (count == 3 || part.empty() || part.size() > 18 || (part.size() > 1 && part.front() == '0')) return 0;
-        uint64_t value = 0;
-        for (const char c : part) {
-            if (c < '0' || c > '9') return 0;
-            value = value * 10 + static_cast<uint64_t>(c - '0');
-        }
-        parts[count++] = value;
-        if (dot == std::string_view::npos) return count;
-        text.remove_prefix(dot + 1);
+/// Before `overwrite.toml` is laid over `fool.toml`: a dependency written as a version string in one file and as a table in
+/// the other is read as `{ version = "..." }` in both, so the merge keeps what each says (`kit = "1"` and an override's
+/// `kit = { path = ".." }` give a path that must still satisfy "1"; an override's `kit = "2"` keeps the other keys).
+void align_dependency_forms(toml::Value& base, toml::Value& overlay) {
+    const auto entry = [](toml::Value& table, std::string_view key) -> toml::Value* {
+        if (!table.is_table()) return nullptr;
+        const auto found = std::ranges::find(table.m_keys, key);
+        return found == table.m_keys.end() ? nullptr : &table.m_items[static_cast<size_t>(found - table.m_keys.begin())];
+    };
+    toml::Value* const ours = entry(base, "dependencies");
+    toml::Value* const theirs = entry(overlay, "dependencies");
+    if (ours == nullptr || theirs == nullptr || !ours->is_table() || !theirs->is_table()) return;
+    for (size_t i = 0; i < theirs->m_keys.size(); ++i) {
+        toml::Value* const mine = entry(*ours, theirs->m_keys[i]);
+        if (mine == nullptr) continue;
+        toml::Value& over = theirs->m_items[i];
+        if (mine->is_string() && over.is_table()) dependency_as_table(*mine, over);
+        else if (mine->is_table() && over.is_string()) dependency_as_table(over, *mine);
     }
-}
-
-/// `>=` the first `count` parts and `<` the version with part `bump` raised by one (parts after it zero).
-void add_bounded(VersionReq& out, const uint64_t (&parts)[3], size_t bump) {
-    const Version low{parts[0], parts[1], parts[2]};
-    Version high{bump == 0 ? parts[0] + 1 : parts[0], bump == 1 ? parts[1] + 1 : (bump > 1 ? parts[1] : 0),
-                 bump == 2 ? parts[2] + 1 : 0};
-    out.m_all.push_back({VersionComparator::Op::Ge, low});
-    out.m_all.push_back({VersionComparator::Op::Lt, high});
-}
-
-bool parse_requirement_part(std::string_view text, VersionReq& out, std::string& error) {
-    using Op = VersionComparator::Op;
-    struct Prefix { const char* text; Op op; };
-    static constexpr Prefix kOperators[] = {{">=", Op::Ge}, {"<=", Op::Le}, {">", Op::Gt}, {"<", Op::Lt}, {"=", Op::Eq}};
-    uint64_t parts[3];
-    bool wildcard = false;
-    for (const Prefix& prefix : kOperators) {
-        if (!text.starts_with(prefix.text)) continue;
-        const std::string_view rest = trim(text.substr(std::char_traits<char>::length(prefix.text)));
-        if (read_version_parts(rest, parts, false, wildcard) == 0) {
-            error = "'" + std::string(rest) + "' is not a version (expected MAJOR.MINOR.PATCH)";
-            return false;
-        }
-        out.m_all.push_back({prefix.op, Version{parts[0], parts[1], parts[2]}});
-        return true;
-    }
-    if (text.starts_with('^') || text.starts_with('~')) {
-        const bool caret = text.front() == '^';
-        const std::string_view rest = trim(text.substr(1));
-        const size_t count = read_version_parts(rest, parts, false, wildcard);
-        if (count == 0) {
-            error = "'" + std::string(rest) + "' is not a version (expected MAJOR.MINOR.PATCH)";
-            return false;
-        }
-        if (!caret) {
-            add_bounded(out, parts, count == 1 ? 0 : 1);
-        } else if (parts[0] > 0 || count == 1) {
-            add_bounded(out, parts, 0);
-        } else if (parts[1] > 0 || count == 2) {
-            add_bounded(out, parts, 1);
-        } else {
-            add_bounded(out, parts, 2);
-        }
-        return true;
-    }
-    const size_t count = read_version_parts(text, parts, true, wildcard);
-    if (count == 0 && !wildcard) {
-        error = "'" + std::string(text) + "' is not a version requirement (expected for example 1.4, ^1.4.2, ~1.4, >=1.2, <2 or *)";
-        return false;
-    }
-    if (count == 0) return true;                       // `*`
-    if (count == 3) {
-        out.m_all.push_back({Op::Eq, Version{parts[0], parts[1], parts[2]}});
-        return true;
-    }
-    add_bounded(out, parts, count - 1);                // `1` = 1.x, `1.4` = 1.4.x
-    return true;
 }
 
 }  // namespace
@@ -984,6 +959,7 @@ Manifest load_manifest(const fs::path& dir, DiagnosticEngine& diag) {
             continue;
         }
         parsed.m_root.set_origin(origin);
+        if (origin == 1) align_dependency_forms(merged, parsed.m_root);
         toml::merge(merged, parsed.m_root);
     }
 
@@ -995,6 +971,7 @@ Manifest load_manifest(const fs::path& dir, DiagnosticEngine& diag) {
     read_features(reporter, merged, manifest);
     read_profiles(reporter, merged, manifest);
     read_options(reporter, merged, manifest);
+    read_info(reporter, merged, manifest);
     read_checks(reporter, merged, manifest);
     if (const toml::Value* build = merged.find("build"); build != nullptr && build->is_table()) {
         const toml::Value* steps = build->find("steps");
@@ -1006,67 +983,11 @@ Manifest load_manifest(const fs::path& dir, DiagnosticEngine& diag) {
         }
     }
     for (const auto& [key, item] : std::views::zip(merged.m_keys, merged.m_items)) {
-        if (key != "package" && key != "packages" && key != "dependencies" && key != "build" && key != "link" && key != "checks" && key != "features" && key != "profiles" && key != "options") {
+        if (key != "package" && key != "packages" && key != "dependencies" && key != "build" && key != "link" && key != "checks" && key != "features" && key != "profiles" && key != "options" && key != "info") {
             reporter.warning(item, "unknown table '" + key + "' (ignored)");
         }
     }
     return manifest;
-}
-
-std::string Version::to_string() const {
-    return std::to_string(m_major) + "." + std::to_string(m_minor) + "." + std::to_string(m_patch);
-}
-
-std::optional<Version> parse_version(std::string_view text) {
-    uint64_t parts[3];
-    bool wildcard = false;
-    if (read_version_parts(text, parts, false, wildcard) == 0) return std::nullopt;
-    return Version{parts[0], parts[1], parts[2]};
-}
-
-bool VersionComparator::matches(const Version& version) const {
-    switch (m_op) {
-        case Op::Eq: return version == m_version;
-        case Op::Gt: return version > m_version;
-        case Op::Ge: return version >= m_version;
-        case Op::Lt: return version < m_version;
-        case Op::Le: return version <= m_version;
-    }
-    return false;
-}
-
-bool VersionReq::matches(const Version& version) const {
-    return std::ranges::all_of(m_all, [&](const VersionComparator& comparator) { return comparator.matches(version); });
-}
-
-bool parse_requirement(std::string_view text, VersionReq& out, std::string& error) {
-    out = VersionReq{};
-    text = trim(text);
-    if (text.empty() || text == "*") return true;
-    if (text.find("||") != std::string_view::npos) {
-        error = "alternatives ('||') in a version requirement are not supported";
-        return false;
-    }
-    while (true) {
-        const size_t comma = text.find(',');
-        const std::string_view part = trim(text.substr(0, comma));
-        if (part.empty()) {
-            error = "empty part in the version requirement";
-            return false;
-        }
-        if (!parse_requirement_part(part, out, error)) return false;
-        if (comma == std::string_view::npos) return true;
-        text.remove_prefix(comma + 1);
-    }
-}
-
-bool version_matches(std::string_view requirement, std::string_view actual) {
-    VersionReq parsed;
-    std::string error;
-    if (!parse_requirement(requirement, parsed, error)) return false;
-    if (parsed.any()) return true;
-    const std::optional<Version> version = parse_version(trim(actual));
-    return version.has_value() && parsed.matches(*version);
 }
 
 PackageLocation locate_package(std::string_view name, const std::vector<const Manifest*>& projects,

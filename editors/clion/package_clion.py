@@ -1,6 +1,5 @@
 import os
 import zipfile
-import shutil
 import plistlib
 import json
 from pathlib import Path
@@ -12,7 +11,6 @@ def package():
     json_path = syntaxes_dir / "Fool.tmLanguage.json"
     plist_path = syntaxes_dir / "Fool.tmLanguage"
     output_zip = base_dir / "Fool.tmbundle.zip"
-    root_zip = base_dir.parent.parent / "Fool.tmbundle.zip"
 
     # 1. Convert JSON to XML plist format
     print(f"Generating Apple XML plist: {plist_path} ...")
@@ -31,8 +29,6 @@ def package():
                 zf.write(file, arcname)
                 print(f"  Added {arcname}")
                 
-    shutil.copy2(output_zip, root_zip)
-    print(f"Copied bundle zip to {root_zip}")
     print("Done!")
 
 if __name__ == '__main__':

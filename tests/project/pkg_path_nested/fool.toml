@@ -1,0 +1,6 @@
+# liba is found by a relative path; liba names libb by a path relative to its own fool.toml.
+[package]
+name = "path-app"
+
+[dependencies]
+liba = { path = "libs/liba" }

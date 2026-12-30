@@ -263,6 +263,7 @@ void check_file_with_imports(const fs::path& path, fool::DiagnosticEngine& diag,
         graph.add_project(graph.project_dir_of(fs::absolute(path, ignored).parent_path()));
     }
     graph.index_search_paths();
+    if (options.m_show_packages) std::cout << graph.describe_projects();
     // The unit's main files (`file.fo`, `file.fl` for `file@posix.fl`); a part (`m.p.fl`) is checked without them.
     if (const fool::SourceFileName name = fool::parse_source_file_name(path); name.m_error.empty() && name.m_part.empty()) {
         for (const char* extension : {".fo", ".fl"}) {
@@ -379,6 +380,7 @@ std::unique_ptr<CheckedModule> check_module_group(const fool::ModuleGraphPass1& 
     auto table = std::make_unique<fool::SymbolTablePass0>(target, diag);
     const auto package = graph.module_packages().find(node.m_name);
     table->set_packages(&graph.module_packages(), package != graph.module_packages().end() ? package->second : std::string());
+    table->define_facts(graph.package_facts(node));   // first: a `#params` default may read them
     table->define_parameters(node.m_parameters, overrides);
     table->define_options(graph.option_constants(node));
     for (const fool::ModuleFile& file : node.m_files) {

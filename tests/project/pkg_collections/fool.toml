@@ -1,0 +1,8 @@
+# kit = "1": the highest 1.x anywhere (1.9.0 in ~/collection-b). tool has no version anywhere: the first folder in
+# search order wins (packages/, then the collections in the order listed).
+[package]
+name = "collections-app"
+
+[dependencies]
+kit = "1"
+tool = "*"

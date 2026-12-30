@@ -1,0 +1,3 @@
+pub fn kit_value() -> i32 {
+    return 42;
+}

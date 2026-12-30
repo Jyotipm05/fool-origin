@@ -1,0 +1,19 @@
+[package]
+name = "kit"
+version = "2.3.1"
+export = ["async", "blocking"]
+
+[info]
+async_io = true
+wire_format = 3
+abi = "v2"
+
+[features.fast]
+description = "fast path"
+
+[features.slow]
+description = "slow path"
+
+[options.log_level]
+default = 1
+values = [0, 1, 2, 3]

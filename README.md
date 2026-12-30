@@ -500,8 +500,7 @@ fool-origin/
 │   └── sys/                   # process and environment
 ├── tests/                     # positive/negative/borrow/warn regression tests, project and cache fixtures
 ├── CMakeLists.txt             # Modern CMake build configuration (Ninja + C++23 modules)
-├── CMakePresets.json          # `cmake --preset default`
-└── fool-vscode-0.1.0.vsix     # Packaged VSIX ready for installation
+└── CMakePresets.json          # `cmake --preset default`
 ```
 
 ---
@@ -824,7 +823,7 @@ The `examples/` directory contains verified test cases:
 
 ### VS Code / Cursor
 
-A complete Visual Studio Code / Cursor extension is provided in `editors/vscode/` and packaged as [`fool-vscode-0.1.0.vsix`](fool-vscode-0.1.0.vsix).
+A complete Visual Studio Code / Cursor extension is provided in `editors/vscode/` and packaged as [`fool-vscode-0.1.0.vsix`](editors/vscode/fool-vscode-0.1.0.vsix).
 
 #### Installation:
 

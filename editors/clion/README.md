@@ -43,7 +43,7 @@ All `.fo`, `.fl`, and `.fex` files will immediately display syntax highlighting!
 If you prefer a single archive:
 1. Open **Settings** -> **Editor** -> **TextMate Bundles**.
 2. Click **`+` (Add)**.
-3. Select `Fool.tmbundle.zip` (located in the repository root or in `editors/clion/`).
+3. Select `Fool.tmbundle.zip` (in `editors/clion/`).
 4. Click **Apply** -> **OK**.
 
 ---
@@ -81,5 +81,5 @@ To repackage the archive after modifying grammar rules:
 ```bash
 python editors/clion/package_clion.py
 ```
-This updates `editors/clion/Fool.tmbundle.zip` and the root `Fool.tmbundle.zip`.
+This updates `editors/clion/Fool.tmbundle.zip`.
 

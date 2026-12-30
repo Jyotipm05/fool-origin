@@ -34,6 +34,17 @@ namespace {
 
 std::string_view text_of(SymbolID id) { return StringInterner::get().resolve(id); }
 
+/// Whether any branch holds an `#import` line, directly or in a nested `@if` block.
+bool holds_import(const std::vector<ConditionalDeclBranch>& branches) {
+    return std::ranges::any_of(branches, [](const ConditionalDeclBranch& branch) {
+        return std::ranges::any_of(branch.m_declarations, [](const DeclNode* decl) {
+            if (fast_cast<const ImportDeclNode*>(decl) != nullptr) return true;
+            const auto* block = fast_cast<const ConditionalDeclBlock*>(decl);
+            return block != nullptr && holds_import(block->m_branches);
+        });
+    });
+}
+
 std::string_view last_segment(std::string_view module_path) {
     const size_t pos = module_path.rfind(':');
     return pos == std::string_view::npos ? module_path : module_path.substr(pos + 1);
@@ -356,11 +367,15 @@ void assign_source_module(ModuleAST* module, SymbolID name) {
 // ---------------------------------------------------------------------------------------------
 
 SymbolTablePass0::SymbolTablePass0(TargetConfig target, DiagnosticEngine& diag)
-    : m_target(std::move(target)), m_diag(diag) {}
+    : m_target(std::move(target)), m_diag(diag) {
+    m_facts.m_os = m_target.m_os;
+    m_facts.m_arch = m_target.m_arch;
+}
 
 void SymbolTablePass0::define_parameters(const std::vector<ModuleParam>& params, const ConstTable& overrides) {
-    ConstEvaluator evaluator(m_definitions, m_diag, m_target.m_pointer_width);
+    ConstEvaluator evaluator(m_definitions, m_diag, m_target.m_pointer_width, INVALID_SYMBOL_ID, nullptr, &m_facts);
     for (const ModuleParam& param : params) {
+        m_param_names.insert(param.m_name);
         auto override_it = overrides.find(param.m_name);
         if (override_it != overrides.end()) {
             m_definitions[param.m_name] = override_it->second;
@@ -486,8 +501,9 @@ bool SymbolTablePass0::evaluate_target_attributes(const DeclNode* decl) {
     return !saw_target;
 }
 
-bool SymbolTablePass0::select_branch_conditions(const std::vector<ExprNode*>& conditions, size_t& chosen) {
-    ConstEvaluator evaluator(m_definitions, m_diag, m_target.m_pointer_width);
+bool SymbolTablePass0::select_branch_conditions(const std::vector<ExprNode*>& conditions, size_t& chosen, bool controls_imports) {
+    ConstEvaluator evaluator(m_definitions, m_diag, m_target.m_pointer_width, INVALID_SYMBOL_ID, nullptr, &m_facts);
+    if (controls_imports) evaluator.set_import_condition(&m_param_names);
     for (size_t i = 0; i < conditions.size(); ++i) {
         if (conditions[i] == nullptr) { // @else
             chosen = i;
@@ -794,7 +810,7 @@ void SymbolTablePass0::collect_one(DeclNode* decl, SymbolID section) {
         std::vector<ExprNode*> conditions;
         for (const ConditionalDeclBranch& branch : block->m_branches) conditions.push_back(branch.m_condition);
         size_t chosen = conditions.size();
-        if (!select_branch_conditions(conditions, chosen)) return;
+        if (!select_branch_conditions(conditions, chosen, holds_import(block->m_branches))) return;
         for (size_t i = 0; i < block->m_branches.size(); ++i) {
             if (i == chosen) {
                 for (DeclNode* child : block->m_branches[i].m_declarations) collect_one(child, INVALID_SYMBOL_ID);
@@ -889,7 +905,7 @@ void SymbolTablePass0::register_declaration(DeclNode* decl) {
             if (same && var->m_kind == BindingKind::Constx && var->m_initializer != nullptr) {
                 DiagnosticEngine scratch;
                 scratch.set_echo(false);
-                ConstEvaluator evaluator(m_definitions, scratch, m_target.m_pointer_width, var->m_namespace);
+                ConstEvaluator evaluator(m_definitions, scratch, m_target.m_pointer_width, var->m_namespace, nullptr, &m_facts);
                 auto value = evaluator.evaluate(var->m_initializer);
                 auto previous = m_definitions.find(key);
                 same = value.has_value() && previous != m_definitions.end() &&
@@ -905,7 +921,7 @@ void SymbolTablePass0::register_declaration(DeclNode* decl) {
             // Quietly first: a constant that calls an imported `constx fn` (or uses one that does) waits for the imports
             DiagnosticEngine scratch;
             scratch.set_echo(false);
-            ConstEvaluator evaluator(m_definitions, scratch, m_target.m_pointer_width, var->m_namespace, &m_const_functions);
+            ConstEvaluator evaluator(m_definitions, scratch, m_target.m_pointer_width, var->m_namespace, &m_const_functions, &m_facts);
             if (auto value = evaluator.evaluate(var->m_initializer)) {
                 m_definitions[key] = with_declared_type(*value, var->m_type, m_target.m_pointer_width);
             } else {
@@ -936,7 +952,7 @@ void SymbolTablePass0::evaluate_deferred_constants() {
             take(m_definitions, constants, name);
             take(m_const_functions, functions, name);
         }
-        ConstEvaluator evaluator(constants, m_diag, m_target.m_pointer_width, var->m_namespace, &functions);
+        ConstEvaluator evaluator(constants, m_diag, m_target.m_pointer_width, var->m_namespace, &functions, &m_facts);
         if (auto value = evaluator.evaluate(var->m_initializer)) {
             m_definitions[deferred.m_key] = with_declared_type(*value, var->m_type, m_target.m_pointer_width);
             evaluated.push_back(deferred.m_key);
@@ -1588,7 +1604,7 @@ void SymbolTablePass0::resolve_expr_path(PathExpr* path) const {
 /// The N of `[T; N]`: a constant expression of this module (a literal, a `constx`, arithmetic on them), at least 1.
 void SymbolTablePass0::resolve_array_length(TypeNode* type) const {
     if (type->m_array_length != 0 || type->m_expr == nullptr) return;
-    const ConstEvaluator evaluator(m_definitions, m_diag, m_target.m_pointer_width);
+    const ConstEvaluator evaluator(m_definitions, m_diag, m_target.m_pointer_width, INVALID_SYMBOL_ID, nullptr, &m_facts);
     const std::optional<ConstValue> value = evaluator.evaluate(type->m_expr, false);
     if (!value || value->m_kind != ConstValue::Kind::Int || value->m_wide) {
         m_diag.error(type->m_expr->m_span, "T0017", "the length of an array is a constant integer: a literal, a 'constx' or arithmetic on them, as in [u8; 16]");

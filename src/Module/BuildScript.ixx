@@ -57,6 +57,7 @@ struct BuildProject {
     bool m_root{false};             ///< the project being built: its manifest decides what may run
     std::set<std::string> m_features;   ///< its features that are on (what its dependents asked for, with what those require)
     std::map<std::string, std::string> m_options;   ///< `{option:name}`: its options' values, as a step gets them (`1` / `0`, a number, text)
+    std::string m_deps_key;                         ///< direct dependencies' versions, info, features and options, included in the step stamp key
 };
 
 /// Runs the steps of `projects` (packages first, the project being built last, one project after the other) and adds each

@@ -235,21 +235,21 @@ ExprPtr Lowerer::lower_expr(const ExprNode* e, TypeId expected) {
             out->m_int = static_cast<int64_t>(count);
             return out;
         }
-        if (name_of(intrinsic->m_name) == "option") {
-            // `@option("name")`: the value of a package option, as a literal
-            const auto* text = intrinsic->m_args.size() == 1 ? fast_cast<const StringLiteralExpr*>(intrinsic->m_args[0]) : nullptr;
-            if (text == nullptr || text->m_value.size() < 2 || text->m_value.front() != '"') fail("L0103", "'@option' takes the option's name as a string: @option(\"log_level\")", e->m_span);
-            const std::string name(text->m_value.substr(1, text->m_value.size() - 2));
-            const auto found = m_pass0->definitions().find(StringInterner::get().intern("option:" + name));
-            if (found == m_pass0->definitions().end()) {
-                fail("L0103", "the package has no option '" + name + "' (options are declared in its fool.toml: [options." + name + "] default = ...)", e->m_span);
+        if (const std::string intr = name_of(intrinsic->m_name);
+            intr == "option" || intr == "info" || intr == "version" || intr == "has" || intr == "feature") {
+            ConstValue value;
+            std::string error;
+            if (!resolve_package_fact(intr, std::span<const ExprNode* const>(intrinsic->m_args.data(), intrinsic->m_args.size()),
+                                      &m_pass0->facts(), m_pass0->definitions(), value, error)) {
+                fail(intr == "option" ? "L0103" : "L0104", std::move(error), e->m_span);
             }
-            const ConstValue& value = found->second;
             if (value.is_text()) {
                 std::string literal = "\"";
                 for (const char c : StringInterner::get().resolve(value.m_text)) {
-                    if (c == '"' || c == '\\') literal += '\\';
-                    if (c == '\n') literal += "\\n";
+                    if (c == '"' || c == '\\') { literal += '\\'; literal += c; }
+                    else if (c == '\n') literal += "\\n";
+                    else if (c == '\r') literal += "\\r";
+                    else if (c == '\t') literal += "\\t";
                     else literal += c;
                 }
                 ExprPtr out = node(ExprKind::StrLit, named_in_scope(StringInterner::get().intern("StringView")), e->m_span);

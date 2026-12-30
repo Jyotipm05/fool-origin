@@ -160,6 +160,8 @@ class SymbolTablePass0 {
     std::string m_own_package;                                           ///< the package of the module collected
     std::vector<const ModuleAST*> m_files;                              ///< the files collected, for resolve_type_paths
     SymbolID m_module_prefix{INVALID_SYMBOL_ID};                        ///< the module's `#prefix name;`
+    PackageFacts m_facts;                                                ///< package & direct-dependency facts (PK15)
+    std::set<SymbolID> m_param_names;                                   ///< the module's `#params`, which an import-controlling `@if` may name
     enum class Marks : uint8_t { Pub, Pkg, Mod };
     /// Another declaration of the same function or constant (in this table or an imported one) carries the mark.
     [[nodiscard]] bool marked_by_twin(const DeclNode* decl, Marks marks) const;
@@ -174,6 +176,9 @@ public:
     void define_parameters(const std::vector<ModuleParam>& params, const ConstTable& overrides = {});
     /// The package options the module's code reads (`option("x")`, keyed `option:x`; see ModuleGraphPass1::option_constants).
     void define_options(const ConstTable& options) { for (const auto& [key, value] : options) m_definitions[key] = value; }
+    /// The package and direct-dependency facts (`version`, `info`, `has`, `feature`, `option`).
+    void define_facts(PackageFacts facts) { m_facts = std::move(facts); }
+    [[nodiscard]] const PackageFacts& facts() const { return m_facts; }
     /// Collects the active declarations of `module`; only those of `section` when it is valid.
     void collect_declarations(const ModuleAST* module, SymbolID section = INVALID_SYMBOL_ID);
     /// Gives each method of an `impl` block that wrote no receiver the receiver of its declaration in the class (or blueprint).
@@ -325,7 +330,9 @@ private:
     void collect_one(DeclNode* decl, SymbolID section);
     void register_declaration(DeclNode* decl);
     void validate_attributes(const DeclNode* decl);
-    bool select_branch_conditions(const std::vector<ExprNode*>& conditions, size_t& chosen);
+    /// `controls_imports`: the block holds `#import` lines, so its conditions may use only what the module graph can see
+    /// (package facts, `def`, `#params`, `os`, `arch`).
+    bool select_branch_conditions(const std::vector<ExprNode*>& conditions, size_t& chosen, bool controls_imports = false);
 };
 
 } // namespace fool

@@ -1,0 +1,7 @@
+# The project and liba give libb two different folders: one package, one folder.
+[package]
+name = "path-conflict-app"
+
+[dependencies]
+liba = { path = "libs/liba" }
+libb = { path = "libs/libb-fork" }

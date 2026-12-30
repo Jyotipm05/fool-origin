@@ -145,7 +145,8 @@ int Parser::get_precedence(TokenKind k) {
         case TokenKind::Less:
         case TokenKind::LessEqual:
         case TokenKind::Greater:
-        case TokenKind::GreaterEqual:  return 5;
+        case TokenKind::GreaterEqual:
+        case TokenKind::Tilde:         return 5;
         case TokenKind::Pipe:          return 6;
         case TokenKind::Caret:         return 7;
         case TokenKind::Ampersand:     return 8;

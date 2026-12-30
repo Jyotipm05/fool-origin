@@ -137,6 +137,7 @@ class ModuleGraphPass1 {
     std::filesystem::path m_std_root{"stdlib"};            ///< what `@std:` means
     bool m_prelude{false};                                 ///< `--prelude` (see set_prelude)
     mutable std::map<std::string, Manifest> m_manifests;   ///< `fool.toml` / `overwrite.toml` of each project folder, loaded on first use
+    mutable std::unordered_map<std::string, PackageFacts> m_facts_cache;   ///< manifest dir -> PackageFacts
     ResolveOptions m_resolve_options;                      ///< `--locked`, `--update-lock`
     mutable std::optional<Resolution> m_resolution;        ///< the packages' versions for the workspace, resolved on first use
     std::map<SymbolID, std::string> m_module_packages;     ///< module -> `ModulePackage::m_key` of its files, for `pkg`
@@ -153,12 +154,17 @@ class ModuleGraphPass1 {
     };
     std::vector<PendingMacroFile> m_pending_macros;
     std::map<std::string, MacroScope> m_macro_scopes;   ///< by file path: the macros each pending file can call
+    void collect_active_imports(const ModuleAST* ast, const std::filesystem::path& file_path,
+                                std::vector<ImportDeclNode*>& out) const;
 
 public:
     /// The folder of the nearest `fool.toml` at or above `dir` (empty when there is none): the project a file belongs to.
     [[nodiscard]] std::filesystem::path project_dir_of(const std::filesystem::path& dir) const { return find_manifest_dir(dir); }
     /// The option values of the package `node` belongs to, as the constants `option("name")` reads (keyed `option:name`).
     [[nodiscard]] ConstTable option_constants(const ModuleNode& node) const;
+    /// The package and direct-dependency facts (`version`, `info`, `has`, `feature`, `option`) for `file` or `node`.
+    [[nodiscard]] const PackageFacts& package_facts(const std::filesystem::path& file) const;
+    [[nodiscard]] const PackageFacts& package_facts(const ModuleNode& node) const;
     // 2. Constructors and Destructors in the MIDDLE
     ModuleGraphPass1(Arena& arena, DiagnosticEngine& diag, TargetConfig target);
     ~ModuleGraphPass1() = default;

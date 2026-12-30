@@ -1130,10 +1130,21 @@ Messages:
 - '...' has no parameter '...'
 - too many arguments for '...'
 - '...' needs the argument '...'
-- option(...) takes the option's name as a string: option("log_level")
+- @option(...) takes the option's name as a string: @option("log_level")
 - the package has no option '...' (options are declared in its fool.toml: [options....] default = ...)
-- a string is compared only with a text option ('option("mode") == "fast"')
-- a text option is compared with '==' or '!=' and a string ('option("mode") == "fast"')
+- a string is compared only with a text option, an [info] string or a version
+- a text option or [info] string is compared with '==' or '!=' and a string ('@option("mode") == "fast"')
+- a text option or [info] string is compared with '==' or '!=' ('@option("mode") == "fast"')
+- '...' is not allowed in a top-level @if that controls imports (only @version, @info, @has, @feature, @option, def, #params, os and arch)
+- only @version, @info, @has, @feature, @option, def, #params, os and arch are allowed in a top-level @if that controls imports
+- '~' matches a package version against a requirement: @version("kit") ~ "^2.1"
+- '~' takes a version requirement string on the right: @version("kit") ~ "^2.1"
+- invalid version requirement '...': ...
+- '...' is not a valid version
+- '...' is not a valid version (expected MAJOR.MINOR.PATCH)
+- invalid version in comparison
+- @option(...) does not take named arguments
+- @option(...) takes 1 or 2 string arguments: @option("log_level") or @option("kit", "log_level")
 
 ## T0006: Object used before its fields are set
 
@@ -1771,6 +1782,7 @@ Messages:
 - operator '...' cannot be applied to '...' and '...'
 - operator '...' cannot be applied to '...' and '...': arithmetic is not defined on characters; cast to an integer first (for example 'c as u32')
 - mismatched operand types for '...': '...' and '...'; convert one side with @static_cast
+- binary '~' is only for compile-time version requirement checks (for example '@if (@version("kit") ~ "^2.1")')
 
 ## T0048: Bad pointer arithmetic
 
@@ -3602,3 +3614,36 @@ Messages:
 - ...: '...' has no option '...' (...)
 - '@option' takes the option's name as a string: @option("log_level")
 - the package has no option '...' (options are declared in its fool.toml: [options....] default = ...)
+
+## L0104: Bad `[info]` or dependency info query
+
+`[info]` in `fool.toml` maps identifier-like keys to bool, integer or string values promised to dependents. Queries (`version`,
+`info`, `has`, `feature`, `option`) read only this package or its direct dependencies, and name only what they declare.
+
+```fool
+[info]
+wire_format = [1, 2]   # must be a bool, an integer or a string
+```
+
+**Fix:** use a bool, integer or string value in `[info]`, and query only direct dependencies and declared keys.
+
+Messages:
+
+- 'info' must be a table of facts ([info]), not ...
+- an [info] key is named like a variable (letters, digits and '_'), not '...'
+- ... must be a bool, an integer or a string, not ...
+- package facts are unavailable (no fool.toml for this file)
+- dependency '...' is not part of this build (guard it with @has("..."))
+- '...' is not a direct dependency of this package (...)
+- this package declares no [package] version in fool.toml
+- dependency '...' declares no [package] version in its fool.toml
+- this package has no feature '...' (...)
+- dependency '...' has no feature '...' (...)
+- this package has no [info] key '...' (...)
+- dependency '...' has no [info] key '...' (...)
+- dependency '...' has no option '...' (...)
+- @version(...) takes 0 arguments (this package) or 1 dependency name: @version("kit")
+- @has(...) takes one dependency name as a string: @has("kit")
+- @feature(...) takes 1 or 2 string arguments: @feature("tls") or @feature("kit", "tls")
+- @info(...) takes 1 or 2 string arguments: @info("key") or @info("kit", "async_io")
+- @option(...) takes 1 or 2 string arguments: @option("log_level") or @option("kit", "log_level")

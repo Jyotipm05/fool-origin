@@ -20,6 +20,7 @@ module;
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -57,7 +58,8 @@ struct ConstValue {
     uint8_t m_bits{0};            ///< Int: width of its type; 0: a literal, or arithmetic that left the range of its type
     double m_float{0.0};
     bool m_bool{false};
-    SymbolID m_text{INVALID_SYMBOL_ID};   ///< a text option (`option("mode")`): its interned text; `m_kind` stays Int (0)
+    SymbolID m_text{INVALID_SYMBOL_ID};   ///< text (`option`, `info`, `version`): its interned text; `m_kind` stays Int (0)
+    bool m_is_version{false};             ///< `m_text` holds a package version (compared as MAJOR.MINOR.PATCH, and with `~`)
 
     // 2. Constructors
     ConstValue() = default;
@@ -70,9 +72,12 @@ struct ConstValue {
     static ConstValue from_wide_bits(Wide128 bits, unsigned width, bool is_signed);
     static ConstValue from_float(double v) { ConstValue c; c.m_kind = Kind::Float; c.m_float = v; return c; }
     static ConstValue from_bool(bool v) { ConstValue c; c.m_kind = Kind::Bool; c.m_bool = v; return c; }
-    /// Text, as a package option has it: only compared with `==` / `!=` against a string literal, in `@if`.
+    /// Text, as a package option or `[info]` fact has it: compared with `==` / `!=` against a string literal, in `@if`.
     static ConstValue from_text(SymbolID text) { ConstValue c; c.m_text = text; return c; }
+    /// A package version (`version()` / `version("kit")`): compared semantically and tested with `~` against a requirement.
+    static ConstValue from_version(SymbolID text) { ConstValue c; c.m_text = text; c.m_is_version = true; return c; }
     [[nodiscard]] bool is_text() const { return m_text != INVALID_SYMBOL_ID; }
+    [[nodiscard]] bool is_version() const { return m_is_version && m_text != INVALID_SYMBOL_ID; }
 
     // 3. Member functions
     [[nodiscard]] bool truthy() const {
@@ -147,6 +152,37 @@ class ConstInterpreter;   ///< runs the body of a `constx fn` (ConstEval.cpp)
  * @details Replaces the former string-based @if evaluator. Works on the parsed expression tree so
  *          `&&`, `||`, `!`, parentheses and comparisons compose correctly.
  */
+/// Facts exposed by one direct dependency (`version`, `info`, `feature`, `option`).
+struct DepFacts {
+    // 1. Member variables FIRST
+    std::string m_version;                       ///< empty when the dependency states no version
+    std::map<std::string, ConstValue> m_info;    ///< `[info]` values
+    std::map<std::string, ConstValue> m_options; ///< resolved `[options]` values
+    std::set<std::string> m_features;            ///< enabled features
+    std::set<std::string> m_declared_features;   ///< declared features (for error messages)
+};
+
+/// Facts a package and its direct dependencies expose to compile-time code.
+struct PackageFacts {
+    // 1. Member variables FIRST
+    bool m_known{false};                         ///< true when backed by a manifest
+    std::string m_name;                          ///< this package's name
+    std::string m_version;                       ///< this package's version (empty when undeclared)
+    std::string m_os;                            ///< target OS (for `os == "linux"` in `@if`)
+    std::string m_arch;                          ///< target arch (for `arch == "x86_64"` in `@if`)
+    std::map<std::string, ConstValue> m_info;    ///< this package's own `[info]`
+    std::map<std::string, ConstValue> m_options; ///< this package's own resolved `[options]`
+    std::set<std::string> m_features;            ///< this package's own enabled features
+    std::set<std::string> m_declared_features;   ///< this package's own declared features
+    std::map<std::string, DepFacts> m_deps;      ///< direct dependencies present in this build
+    std::set<std::string> m_declared_deps;       ///< all direct dependencies listed in fool.toml (for absent vs unknown)
+};
+
+/// Evaluates `version`, `info`, `has`, `feature`, `option` from `facts` / `table`. Returns false with `error` set on bad usage.
+[[nodiscard]] bool resolve_package_fact(std::string_view name, std::span<const ExprNode* const> args,
+                                        const PackageFacts* facts, const ConstTable& table,
+                                        ConstValue& out, std::string& error);
+
 class ConstEvaluator {
     // 1. Member variables FIRST on top with 'm_' prefix
     const ConstTable& m_table;
@@ -154,6 +190,10 @@ class ConstEvaluator {
     unsigned m_pointer_width{64}; ///< Width of usize/isize on the target, for constant casts
     SymbolID m_namespace{INVALID_SYMBOL_ID}; ///< Qualified namespace the expression sits in: bare names try its constants first
     const ConstFunctions* m_functions{nullptr}; ///< The `constx fn` that calls may reach; nullptr: calls are not constant expressions
+    const PackageFacts* m_facts{nullptr};       ///< Package and direct-dependency facts (`version`, `info`, `has`, `feature`, `option`)
+    bool m_import_condition{false};             ///< True when evaluating a top-level `@if` controlling `#import` lines
+    const std::set<SymbolID>* m_import_params{nullptr};   ///< With m_import_condition: the `#params` such a condition may name
+    bool m_facts_only{false};                   ///< The module graph's pass: `def` and `#params` are left for the module's check
     ConstFrame* m_frame{nullptr};            ///< Inside a `constx fn`: its locals, which names find before the constants
     ConstRun* m_run{nullptr};                ///< Inside a call: the limits and the call chain it shares with the calls around it
 
@@ -162,13 +202,24 @@ class ConstEvaluator {
 public:
     // 2. Constructors and Destructors in the MIDDLE
     ConstEvaluator(const ConstTable& table, DiagnosticEngine& diag, unsigned pointer_width = 64,
-                   SymbolID qualified_namespace = INVALID_SYMBOL_ID, const ConstFunctions* functions = nullptr)
-        : m_table(table), m_diag(diag), m_pointer_width(pointer_width), m_namespace(qualified_namespace), m_functions(functions) {}
+                   SymbolID qualified_namespace = INVALID_SYMBOL_ID, const ConstFunctions* functions = nullptr,
+                   const PackageFacts* facts = nullptr)
+        : m_table(table), m_diag(diag), m_pointer_width(pointer_width), m_namespace(qualified_namespace), m_functions(functions), m_facts(facts) {}
     /// The evaluator only keeps a reference; binding it to a temporary would leave it dangling.
     ConstEvaluator(const ConstTable&& table, DiagnosticEngine& diag, unsigned pointer_width = 64,
-                   SymbolID qualified_namespace = INVALID_SYMBOL_ID, const ConstFunctions* functions = nullptr) = delete;
+                   SymbolID qualified_namespace = INVALID_SYMBOL_ID, const ConstFunctions* functions = nullptr,
+                   const PackageFacts* facts = nullptr) = delete;
 
     // 3. Member functions LAST at the bottom
+    /// Restricts evaluation to what a top-level `@if` controlling `#import` lines may use:
+    /// `version`, `info`, `has`, `feature`, `option`, `def`, `#params` (the names in `params`), `os`, `arch`.
+    /// `facts_only` (the module graph, which does not know an import's template arguments) fails on `def` and `#params`
+    /// instead of deciding them, so the graph follows every branch of such a block.
+    void set_import_condition(const std::set<SymbolID>* params, bool facts_only = false) {
+        m_import_condition = true;
+        m_import_params = params;
+        m_facts_only = facts_only;
+    }
     /// Returns nullopt (after reporting, unless `report` is false) if `expr` is not a constant expression.
     [[nodiscard]] std::optional<ConstValue> evaluate(const ExprNode* expr, bool report = true) const;
 

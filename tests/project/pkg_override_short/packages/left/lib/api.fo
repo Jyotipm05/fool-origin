@@ -1,0 +1,3 @@
+#import @pack:shapes:area;
+
+pub fn left_value() -> i32 { return shapes::area() + 1; }

@@ -42,7 +42,6 @@ An index only: the details are in the sections it links to.
 | Item | Section |
 | :--- | :--- |
 | A2. Header conformance (`class X: Base, I1, I2`) | [2.4 Phases](#phases) |
-| A3. Remove `impl Type { }` (see the 2026-12-22 note in 2.4: `impl Type` now stays) | [2.4 Phases](#phases) |
 | A4. Unnamed primary `ctor`, `Type(...)`, `super(...)` | [2.4 Phases](#phases) |
 | A5. `@copy` / `@move`, `ctor ~copy`, the last-use decision | [2.4 Phases](#phases) |
 | Iteration leftovers: `Iterable`, adaptors | [2.5](#25-control-flow-and-patterns) |
@@ -374,7 +373,7 @@ follow later, since the self-hosted compiler is built on enums and `match`, not 
 | :--- | :--- | :--- |
 | **A1. Conformance coherence** | P1 | **Done:** `impl I for T;` declarations in `.fo` files (each needs its block in the module), one `impl` per `(I, T)` pair in a module, the orphan rule across packages. Left: cross-module duplicate detection at link time, and requiring the `.fo` declaration whenever the unit has a `.fo`. |
 | **A2. Header conformance** | P1 | `class X: Base, I1, I2` and `struct S: I`; Sema checks that the base comes first and that every listed interface has an `impl`, and that an `impl I for T` of a type declared in the same package is listed in its header. |
-| **A3. Remove `impl Type { }`** | P1 | A `foolc --migrate` rewrite to `fn Type::m`, one release with a deprecation warning, then an error. 94 blocks in 51 files of `stdlib/`, `tests/` and `examples/`. Update the editor grammars. |
+| **A3. `impl Type { }`** | — | **Kept** (decided 2026-12-22; see section 2.2): `impl Type { ... }` stays for method bodies of a class or struct in its own module. |
 | **A4. Constructors** | P1 | Unnamed primary `ctor` and `Type(...)`, `super(...)`; migrate the `self.super = ...` uses. |
 | **A5. `@copy` / `@move`** | P1 | The intrinsics `@copy(x)` / `@move(x)`, the "owning values copy or move explicitly unless `@implicit ctor ~copy`" rule, `ctor ~copy` (and `= default` / `= delete`); no automatic move on last use (decided 2026-12-24). Touches `CtorChecker.cpp`, the move tracking in Pass 2, `HIR/Drops.cpp`. |
 | **A6. `override` / `shadow` / `virtual` as checks** | P1 | **Done:** parsed and checked only (`check_dispatch_modifiers` in `TypeChecker.cpp`; tests `dispatch_modifiers.fl` in `tests/positive` and `tests/negative`), plus `final`; stored in the BMI's async flag byte. |
@@ -572,8 +571,8 @@ follow later, since the self-hosted compiler is built on enums and `match`, not 
   target is still checked alone.
 
 ### Code health
-- **P2** Replace the remaining 9 `dynamic_cast`s in `src/` (`TypeCheckerCasts.cpp`, `Common.ixx`, `Parser.cpp`, `AST.ixx`) with a
-  kind tag and `switch` (most AST/HIR casts are already tag-based).
+- **Done:** Only one C++ `dynamic_cast` remains in `src/`, inside `fast_cast` (`src/Common/Common.ixx`), which caches results per
+  dynamic type (the other matches for `dynamic_cast` are comments/strings for Fool's `@dynamic_cast<*T>(expr)`).
 - **Done (partial):** Split `Parser/ParserDecl.cpp` (now `ParserDecl.cpp`, `ParserMacro.cpp`, `ParserTypes.cpp`),
   `Sema/TypeChecker.cpp` (match checking/exhaustiveness moved to `TypeCheckerMatch.cpp`), and `HIR/LowerExpressions.cpp`
   (calls/literals/await moved to `LowerCalls.cpp`). `HIR/Lower.cpp` was already split into `LowerTypes.cpp`, `LowerGenerics.cpp`,
@@ -600,8 +599,7 @@ follow later, since the self-hosted compiler is built on enums and `match`, not 
 - **P3** A test runner (`foolc test`) for Fool projects.
 
 ### Repository
-- **P3** Remove the duplicated binaries in the root (`fool-vscode-0.1.0.vsix`, `Fool.tmbundle.zip`, already under
-  `editors/`); publish them as release assets instead.
+- **Done:** Removed duplicated binaries in the root (`fool-vscode-0.1.0.vsix`, `Fool.tmbundle.zip`, already under `editors/`).
 - **Done:** `instruction.md` updated from C++20 / CMake 4.0+ to C++23 / CMake 3.28+.
 
 ---

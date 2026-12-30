@@ -1,0 +1,6 @@
+[package]
+name = "liba"
+version = "1.0.0"
+
+[dependencies]
+libb = { path = "../libb" }

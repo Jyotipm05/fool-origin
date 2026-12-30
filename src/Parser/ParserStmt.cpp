@@ -266,7 +266,6 @@ bool Parser::parse_match_pattern(MatchArm& arm) {
 }
 
 bool Parser::parse_match_pattern_head(MatchArm& arm) {
-    const SourceLocation arm_start = current().m_span.m_start;
     const TokenKind first = current().m_kind;
     const bool is_wild = first == TokenKind::Identifier && current().m_raw_lexeme == "_" &&
                          (peek().m_kind == TokenKind::FatArrow || peek().m_kind == TokenKind::KwIf);

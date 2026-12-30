@@ -1,0 +1,19 @@
+#import @pack:kit;
+
+constx SECRET: i32 = 1;
+@if (SECRET == 1) {
+    #import @std:core;
+}
+
+@if (@version("nope") >= "1.0") { const a: i32 = 1; }
+@if (@info("kit", "missing_key")) { const b: i32 = 1; }
+@if (@feature("kit", "missing_feat")) { const c: i32 = 1; }
+@if (@version("kit") ~ "not-a-req!!") { const d: i32 = 1; }
+@if (@version("kit") >= "not-a-ver") { const e: i32 = 1; }
+@if (@option("kit", "no_opt") == 1) { const f: i32 = 1; }
+@if (@has("kti")) { const g: i32 = 1; }
+
+fn main() -> i32 {
+    const x: bool = 1 ~ 2;
+    return kit::ok();
+}

@@ -261,6 +261,12 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
                 }
             }
         }
+        if (binary->m_op == TokenKind::Tilde) {
+            if (!lhs_checked) check_expression(binary->m_lhs);
+            check_expression(binary->m_rhs);
+            m_diag.error(binary->m_span, "T0047", "binary '~' is only for compile-time version requirement checks (for example '@if (@version(\"kit\") ~ \"^2.1\")')");
+            return;
+        }
         if (binary->m_op == TokenKind::Equal) {
             check_assignment(binary);
         } else if (is_assignment_token(binary->m_op)) {

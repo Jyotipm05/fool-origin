@@ -10,7 +10,6 @@ import json
 
 def build_vsix():
     vscode_dir = os.path.dirname(os.path.abspath(__file__))
-    project_root = os.path.dirname(os.path.dirname(vscode_dir))
     
     with open(os.path.join(vscode_dir, "package.json"), "r", encoding="utf-8") as f:
         pkg = json.load(f)
@@ -23,7 +22,6 @@ def build_vsix():
     
     vsix_filename = f"{ext_id}-{version}.vsix"
     output_path = os.path.join(vscode_dir, vsix_filename)
-    root_output_path = os.path.join(project_root, vsix_filename)
 
     content_types_xml = """<?xml version="1.0" encoding="utf-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -91,12 +89,8 @@ def build_vsix():
             else:
                 print(f"  ! Missing file: {abs_path}")
 
-    # Copy to project root for convenience
-    import shutil
-    shutil.copy2(output_path, root_output_path)
     print(f"\nVSIX successfully built:")
     print(f"  - {output_path}")
-    print(f"  - {root_output_path}")
 
 if __name__ == "__main__":
     build_vsix()

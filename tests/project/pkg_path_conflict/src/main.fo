@@ -1,0 +1,3 @@
+#import @pack:liba;
+
+fn main() -> i32 { return liba::value(); }

@@ -74,7 +74,7 @@ void print_usage() {
         "  --std-root <dir>       where '@std:' imports look (default: stdlib)\n"
         "  --graph                print the module compilation order (project mode)\n"
         "  --expand               print the source of each file that uses macros, with every call replaced by its expansion\n"
-        "  --show-packages        print each project's fool.toml settings and where its packages resolve (project mode)\n"
+        "  --show-packages        print each project's fool.toml settings and where its packages resolve\n"
         "  --locked               never write fool.lock; a resolution that differs from it is an error\n"
         "  --update-lock          ignore the versions in fool.lock, pick the highest compatible ones and write them\n"
         "  --check-borrow         also run the opt-in borrow checker (aliasing XOR mutability)\n"

@@ -520,6 +520,7 @@ private:
         }
         // the added folders only: the rest of PATH is the machine's, and a change there should not rebuild everything
         for (const std::string& folder : run.m_path) run.m_key += "\x1d" + folder;
+        if (!m_project.m_deps_key.empty()) run.m_key += "\x1c" + m_project.m_deps_key;
         // Each step has files of its own, so steps that run at the same time never share one.
         run.m_stamp = m_stamps / (step.m_name + ".stamp");
         run.m_directives_file = m_stamps / (step.m_name + ".directives");

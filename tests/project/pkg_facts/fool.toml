@@ -1,0 +1,6 @@
+[package]
+name = "facts-app"
+version = "1.2.3"
+
+[dependencies]
+kit = { path = "packages/kit", features = ["fast"], options = { log_level = 2 } }

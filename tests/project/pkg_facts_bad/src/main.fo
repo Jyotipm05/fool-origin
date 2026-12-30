@@ -1,0 +1,23 @@
+constx SECRET: i32 = 1;
+
+@if (SECRET == 1) {
+    #import @pack:kit;
+}
+
+@if (@version("nope") >= "1.0") {
+    const a: i32 = 1;
+}
+@if (@info("kit", "missing_key")) {
+    const b: i32 = 1;
+}
+@if (@feature("kit", "missing_feat")) {
+    const c: i32 = 1;
+}
+@if (@version("kit") ~ "not-a-req!!") {
+    const d: i32 = 1;
+}
+
+fn main() -> i32 {
+    const bad: bool = (1 ~ 2);
+    return 0;
+}

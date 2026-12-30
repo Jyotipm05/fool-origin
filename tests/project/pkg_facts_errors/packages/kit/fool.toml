@@ -1,0 +1,9 @@
+[package]
+name = "kit"
+version = "1.0.0"
+
+[info]
+wire_format = 1
+
+[features.tls]
+description = "tls"

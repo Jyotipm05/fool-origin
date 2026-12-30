@@ -31,6 +31,7 @@ add_executable(foolc
         src/Driver/Fix.cpp
         src/Common/Platform.cpp
         src/Common/StringInterner.cpp
+        src/Common/Version.cpp
         src/Lexer/Lexer.cpp
         src/Parser/Parser.cpp
         src/Parser/ParserDecl.cpp
@@ -85,6 +86,7 @@ target_sources(foolc
         src/Common/Common.ixx
         src/Common/Diagnostics.ixx
         src/Common/Platform.ixx
+        src/Common/Version.ixx
         src/Lexer/Lexer.ixx
         src/AST/AST.ixx
         src/Parser/Parser.ixx
@@ -403,10 +405,13 @@ if (BUILD_TESTING)
     add_package_test(foolc_pkg_iface_bad_iface pkg_iface_bad "main.fo:8:49: error[^:]*: method 'Token::secret' is visible only in its package" "project;packages;negative")
     add_package_test(foolc_pkg_iface_bad_function pkg_iface_bad "main.fo:8:62: error[^:]*: .*function 'helper'" "project;packages;negative")
     add_package_test(foolc_pkg_global pkg_global "collections:.*pkg_global/collection.*mathx 2 -> tests/project/pkg_global/collection/mathx.*localtool [*] -> tests/project/pkg_global/packages/localtool.*checked 3 module.s. from 3 file.s.*, 0 error" "project;packages;positive")
-    add_package_test(foolc_pkg_override pkg_override "tools -> tests/project/pkg_override/checkout/tools.*checked 2 module.s. from 2 file.s.*, 0 error" "project;packages;positive")
+    add_package_test(foolc_pkg_override pkg_override "tools 1.9.0 -> tests/project/pkg_override/checkout/tools.*checked 2 module.s. from 2 file.s.*, 0 error" "project;packages;positive")
     add_package_test(foolc_pkg_chain pkg_chain "outer 1 -> tests/project/pkg_chain/packages/outer.*checked 3 module.s. from 3 file.s.*, 0 error" "project;packages;positive")
     add_package_test(foolc_pkg_renamed_folders pkg_folders "project renamed-folders .*src: source, lib: vendor.*checked 3 module.s. from 3 file.s.*, 0 error" "project;packages;positive")
     add_package_test(foolc_pkg_version pkg_version "main.fo:1:1: error[^:]*: unresolved import '@pack:shapes:area': package 'shapes' 1.2.0 in '[^']*packages/shapes' does not satisfy the required version '2'" "project;packages;negative")
+    add_package_test(foolc_pkg_facts pkg_facts "checked [0-9]+ module.s. from [0-9]+ file.s.*, 0 error.*warning: 'option[(][.][.][.][)]' is written '@option[(][.][.][.][)]' now" "project;packages;positive")
+    add_package_test(foolc_pkg_facts_bad pkg_facts_bad "error\\[L0104\\]: \\[info\\]\\.bad_list must be a bool, an integer or a string, not an array" "project;packages;negative")
+    add_package_test(foolc_pkg_facts_errors pkg_facts_errors "9 error.*error\\[T0005\\]: 'SECRET' is not allowed in a top-level @if that controls imports.*'nope' is not a direct dependency.*has no \\[info\\] key 'missing_key'.*has no feature 'missing_feat'.*invalid version requirement 'not-a-req!!'.*'not-a-ver' is not a valid version.*has no option 'no_opt'.*'kti' is not a direct dependency of this package .direct dependencies: kit.*binary '~' is only for compile-time version requirement checks" "project;packages;negative")
     add_package_test(foolc_pkg_git_source pkg_missing "package 'remote' is not installed .expected in '[^']*packages/remote'; also looked in '[^']*shared-one/remote', '[^']*shared-two/remote'.; its git source 'https://example.com/remote.git' needs the package manager" "project;packages;negative")
     add_package_test(foolc_pkg_bad_path pkg_missing "dependency 'nopath' points to '[^']*does/not/exist', which is not a folder" "project;packages;negative")
     add_package_test(foolc_pkg_undeclared pkg_missing "package 'undeclared' is not installed" "project;packages;negative")
@@ -435,6 +440,25 @@ if (BUILD_TESTING)
     # An overwrite.toml path replaces shapes for the whole graph; left's requirement becomes a warning; fool.lock leaves it out.
     add_package_test(foolc_pkg_override_graph pkg_override_graph "overwrite.toml:3:10: warning: override of 'shapes' .2.0.0. does not satisfy '\\^1' required by override-app -> left 1.0.0; using it anyway" "project;packages;positive" --locked)
     add_package_test(foolc_pkg_override_graph_resolved pkg_override_graph "shapes 2.0.0 -> tests/project/pkg_override_graph/fork/shapes .path, override.*checked 3 module.s. from 3 file.s.*, 0 error" "project;packages;positive" --locked)
+    # The short form `shapes = "1"` under an override's `{ path = ... }` keeps its requirement, so the override is warned about.
+    add_package_test(foolc_pkg_override_short pkg_override_short "overwrite.toml:3:10: warning: override of 'shapes' .2.0.0. does not satisfy '1' required by override-short; using it anyway.*shapes 2.0.0 -> tests/project/pkg_override_short/fork/shapes .path, override" "project;packages;positive" --locked)
+    # A relative path dependency whose own fool.toml names another by a path relative to itself; the lock records both
+    # relative to the project.
+    add_package_test(foolc_pkg_path_nested pkg_path_nested "kit 1.4.0 -> tests/project/pkg_path_nested/packages/kit@1.4.0 .installed, locked.*liba 1.0.0 -> tests/project/pkg_path_nested/libs/liba .path, locked.*libb 1.0.0 -> tests/project/pkg_path_nested/libs/libb .path, locked.*checked 4 module.s. from 4 file.s.*, 0 error" "project;packages;positive" --locked)
+    add_package_test(foolc_pkg_path_conflict pkg_path_conflict "fool.toml:7:8: error[^:]*: no version of package 'libb' satisfies every dependant.    path-conflict-app requires libb from path '[^']*libs/libb-fork'.    path-conflict-app -> liba 1.0.0 requires libb from path '[^']*libs/libb'" "project;packages;negative")
+    # Collections in order, the first through `~` (HOME points into the test), and packages/ too: kit = "1" takes the highest
+    # 1.x anywhere, the unversioned tool the first folder in search order. Collections inside the project are not indexed as
+    # its own code, with -I relative or absolute.
+    foreach(ROOT tests/project/pkg_collections @SOURCE@/tests/project/pkg_collections)
+        fool_case(packages ok "pkg_collections ${ROOT}" @CMAKE@ -E env HOME=@SOURCE@/tests/project/pkg_collections/home
+                  @FOOLC@ --project --show-packages --locked -I ${ROOT}
+                  EXTRA "collections:.*home/collection-b.*kit 1.9.0 -> [^ ]*home/collection-b/kit@1.9.0 .installed, locked.*tool .unversioned. -> [^ ]*pkg_collections/packages/tool .installed.*checked 3 module.s. from 3 file.s.*, 0 error")
+    endforeach()
+    # --show-packages also reports when checking one file and when building.
+    fool_case(packages ok "show-packages with a file" @FOOLC@ --show-packages --locked tests/project/pkg_path_nested/src/main.fo
+              EXTRA "resolved packages:.*liba 1.0.0 -> [^ ]*pkg_path_nested/libs/liba .path, locked")
+    fool_case(packages ok "show-packages with --build" @FOOLC@ --build tests/project/pkg_path_nested --show-packages --locked
+              -o @BINARY@/show_packages_build.exe EXTRA "resolved packages:.*libb 1.0.0 -> [^ ]*pkg_path_nested/libs/libb .path, locked.*built")
     fool_group_test(packages project packages positive negative)
 
     # 4. Per-file parse + local checks for every example and stdlib file.

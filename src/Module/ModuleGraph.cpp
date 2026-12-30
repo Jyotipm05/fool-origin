@@ -70,15 +70,23 @@ bool role_for_extension(const std::filesystem::path& path, FileRole& role) {
     return false;
 }
 
-/// Imports may sit inside top-level `@if` blocks; the graph conservatively follows all branches.
-void collect_imports(const std::vector<DeclNode*>& decls, std::vector<ImportDeclNode*>& out) {
-    for (DeclNode* decl : decls) {
-        if (auto* imp = fast_cast<ImportDeclNode*>(decl)) {
-            out.push_back(imp);
-        } else if (auto* block = fast_cast<ConditionalDeclBlock*>(decl)) {
-            for (const ConditionalDeclBranch& branch : block->m_branches) collect_imports(branch.m_declarations, out);
+/// True if `decls` contain an `#import` (directly or nested inside a `@if` block).
+bool decls_contain_import(const std::vector<DeclNode*>& decls) {
+    for (const DeclNode* decl : decls) {
+        if (fast_cast<const ImportDeclNode*>(decl) != nullptr) return true;
+        if (const auto* block = fast_cast<const ConditionalDeclBlock*>(decl)) {
+            for (const ConditionalDeclBranch& branch : block->m_branches) {
+                if (decls_contain_import(branch.m_declarations)) return true;
+            }
         }
     }
+    return false;
+}
+
+ConstValue option_to_const(const OptionValue& value) {
+    if (value.m_kind == OptionValue::Kind::Bool) return ConstValue::from_bool(value.m_bool);
+    if (value.m_kind == OptionValue::Kind::Int) return ConstValue::from_int(value.m_int);
+    return ConstValue::from_text(StringInterner::get().intern(value.m_text));
 }
 
 } // namespace
@@ -95,10 +103,13 @@ void ModuleGraphPass1::add_project(const std::filesystem::path& dir) {
 }
 
 void ModuleGraphPass1::index_search_paths() {
-    // Installed packages are not part of the project: they are loaded when something imports them, not indexed up front.
+    // Installed packages are not part of the project: they are loaded when something imports them, not indexed up front. That
+    // holds for the project's `packages` folder and for its collections, which may sit inside the project too.
     std::set<std::string> installed;
     for (const std::filesystem::path& project : workspace_projects()) {
-        installed.insert(folder_key(manifest_for(project).packages_dir()));   // also reports manifest problems up front
+        const Manifest& manifest = manifest_for(project);   // also reports manifest problems up front
+        installed.insert(folder_key(manifest.packages_dir()));
+        for (const std::filesystem::path& collection : manifest.m_collections) installed.insert(folder_key(collection));
     }
     (void)resolution();   // conflicts are reported even for packages nothing imports
     std::vector<std::filesystem::path> files;
@@ -417,7 +428,8 @@ ModulePackage ModuleGraphPass1::package_of_uncached(const std::filesystem::path&
         root = project;
         // A package installed in the project's `packages` folder or a collection.
         std::vector<fs::path> installs{absolute_normal(manifest.packages_dir())};
-        for (const fs::path& collection : manifest.m_collections) installs.push_back(absolute_normal(collection.is_absolute() ? collection : project / collection));
+        // Collections are already joined to the project folder by load_manifest: joining again doubles a relative path.
+        for (const fs::path& collection : manifest.m_collections) installs.push_back(absolute_normal(collection));
         for (const fs::path& install : installs) {
             const auto relative = inside(dir, install);
             if (!relative || relative->empty()) continue;
@@ -467,12 +479,118 @@ ConstTable ModuleGraphPass1::option_constants(const ModuleNode& node) const {
     if (values == resolution().m_options.end()) return table;
     auto& interner = StringInterner::get();
     for (const auto& [name, value] : values->second) {
-        const SymbolID key = interner.intern("option:" + name);
-        if (value.m_kind == OptionValue::Kind::Bool) table[key] = ConstValue::from_bool(value.m_bool);
-        else if (value.m_kind == OptionValue::Kind::Int) table[key] = ConstValue::from_int(value.m_int);
-        else table[key] = ConstValue::from_text(interner.intern(value.m_text));
+        table[interner.intern("option:" + name)] = option_to_const(value);
     }
     return table;
+}
+
+const PackageFacts& ModuleGraphPass1::package_facts(const std::filesystem::path& file) const {
+    const std::filesystem::path dir = find_manifest_dir(file.parent_path());
+    const std::string key = dir.generic_string();
+    if (const auto cached = m_facts_cache.find(key); cached != m_facts_cache.end()) return cached->second;
+
+    PackageFacts facts;
+    facts.m_os = m_target.m_os;
+    facts.m_arch = m_target.m_arch;
+    if (!dir.empty()) {
+        const Manifest& manifest = manifest_for(dir);
+        if (manifest.m_has_manifest) {
+            facts.m_known = true;
+            facts.m_name = manifest.m_name;
+            facts.m_version = manifest.m_version;
+            const Resolution& resolved = resolution();
+            const std::string pkg_name = package_of(file).m_name;
+            if (const auto* pkg = resolved.find(pkg_name)) {
+                if (!pkg->m_version.empty()) facts.m_version = pkg->m_version;
+                facts.m_features = pkg->m_features;
+            }
+            for (const Feature& feat : manifest.m_features) facts.m_declared_features.insert(feat.m_name);
+            for (const auto& [name, value] : manifest.m_info) facts.m_info[name] = option_to_const(value);
+            for (const OptionDecl& opt : manifest.m_options) facts.m_options[opt.m_name] = option_to_const(opt.m_default);
+            if (const auto opts = resolved.m_options.find(pkg_name); opts != resolved.m_options.end()) {
+                for (const auto& [name, value] : opts->second) facts.m_options[name] = option_to_const(value);
+            }
+            for (const Dependency& dep : manifest.m_dependencies) {
+                facts.m_declared_deps.insert(dep.m_name);
+                const ResolvedPackage* target = resolved.find(dep.m_name);
+                if (target == nullptr) continue;
+                const Manifest& dep_manifest = manifest_for(target->m_root);
+                DepFacts dep_facts;
+                dep_facts.m_version = target->m_version.empty() ? dep_manifest.m_version : target->m_version;
+                dep_facts.m_features = target->m_features;
+                for (const Feature& feat : dep_manifest.m_features) dep_facts.m_declared_features.insert(feat.m_name);
+                for (const auto& [name, value] : dep_manifest.m_info) dep_facts.m_info[name] = option_to_const(value);
+                for (const OptionDecl& opt : dep_manifest.m_options) dep_facts.m_options[opt.m_name] = option_to_const(opt.m_default);
+                if (const auto opts = resolved.m_options.find(dep.m_name); opts != resolved.m_options.end()) {
+                    for (const auto& [name, value] : opts->second) dep_facts.m_options[name] = option_to_const(value);
+                }
+                facts.m_deps.emplace(dep.m_name, std::move(dep_facts));
+            }
+        }
+    }
+    return m_facts_cache.emplace(key, std::move(facts)).first->second;
+}
+
+const PackageFacts& ModuleGraphPass1::package_facts(const ModuleNode& node) const {
+    if (!node.m_files.empty()) return package_facts(node.m_files.front().m_path);
+    static const PackageFacts empty;
+    return empty;
+}
+
+void ModuleGraphPass1::collect_active_imports(const ModuleAST* ast, const std::filesystem::path& file_path,
+                                              std::vector<ImportDeclNode*>& out) const {
+    if (ast == nullptr) return;
+    // Fast path: most files have only unconditional top-level `#import` lines and never need package facts or ConstEvaluator.
+    bool needs_eval = false;
+    for (const DeclNode* decl : ast->m_declarations) {
+        if (const auto* block = fast_cast<const ConditionalDeclBlock*>(decl)) {
+            for (const ConditionalDeclBranch& branch : block->m_branches) {
+                if (decls_contain_import(branch.m_declarations)) { needs_eval = true; break; }
+            }
+            if (needs_eval) break;
+        }
+    }
+    if (!needs_eval) {
+        for (DeclNode* decl : ast->m_declarations) {
+            if (auto* imp = fast_cast<ImportDeclNode*>(decl)) out.push_back(imp);
+        }
+        return;
+    }
+
+    // Only conditions on package facts are decided here. One that names a `#params` value or uses `def` depends on the
+    // template arguments of each import of the module, which the graph does not know yet: every branch is followed, and
+    // the module's check (SymbolTablePass0, which also reports the errors) chooses one.
+    const PackageFacts& facts = package_facts(file_path);
+    const ConstTable none;
+    DiagnosticEngine quiet;
+    quiet.set_echo(false);
+    ConstEvaluator evaluator(none, quiet, m_target.m_pointer_width, INVALID_SYMBOL_ID, nullptr, &facts);
+    evaluator.set_import_condition(nullptr, /*facts_only=*/true);
+    auto walk = [&](auto&& self, const std::vector<DeclNode*>& decls) -> void {
+        for (DeclNode* decl : decls) {
+            if (auto* imp = fast_cast<ImportDeclNode*>(decl)) {
+                out.push_back(imp);
+            } else if (auto* block = fast_cast<ConditionalDeclBlock*>(decl)) {
+                if (!std::ranges::any_of(block->m_branches, [](const ConditionalDeclBranch& branch) { return decls_contain_import(branch.m_declarations); })) continue;
+                for (const ConditionalDeclBranch& branch : block->m_branches) {
+                    if (branch.m_condition == nullptr) {
+                        self(self, branch.m_declarations);
+                        break;
+                    }
+                    const auto value = evaluator.evaluate(branch.m_condition, false);
+                    if (!value) {
+                        for (const ConditionalDeclBranch& any : block->m_branches) self(self, any.m_declarations);
+                        break;
+                    }
+                    if (value->truthy()) {
+                        self(self, branch.m_declarations);
+                        break;
+                    }
+                }
+            }
+        }
+    };
+    walk(walk, ast->m_declarations);
 }
 
 SymbolID ModuleGraphPass1::import_prefix(std::string_view importer, SymbolID target) const {
@@ -744,7 +862,7 @@ bool ModuleGraphPass1::resolve_imports() {
     for (size_t i = 0; i < m_files.size(); ++i) {
         const std::filesystem::path from = m_files[i].m_path;
         std::vector<ImportDeclNode*> imports;
-        collect_imports(m_files[i].m_ast->m_declarations, imports);
+        collect_active_imports(m_files[i].m_ast, from, imports);
         for (ImportDeclNode* imp : imports) {
             if (imp->m_root == ImportRoot::Part) {
                 // `#import [parse];` in `net/http.fl` (or in another part, `net/http.lex.fl`): the files `net/http.parse.*`.
@@ -765,7 +883,7 @@ bool ModuleGraphPass1::resolve_imports() {
         std::set<std::string> dependencies;
         for (const ModuleFile& file : node.m_files) {
             std::vector<ImportDeclNode*> imports;
-            collect_imports(file.m_ast->m_declarations, imports);
+            collect_active_imports(file.m_ast, file.m_path, imports);
             m_diag.set_current_file(file.m_path.string());
 
             for (ImportDeclNode* imp : imports) {
@@ -832,14 +950,6 @@ bool ModuleGraphPass1::resolve_imports() {
                 }
                 if (resolved.m_targets.empty()) {
                     m_diag.error(imp->m_span, "L0093", "module '" + module_name + "' imports itself ('" + spelled + "' names only its own files)");
-                    continue;
-                }
-                if (resolved.m_targets.empty()) {
-                    if (!imp->m_template_args.empty()) {
-                        m_diag.error(imp->m_span, "L0093", "template arguments need an import of another module, but '" + spelled + "' names only files of '" +
-                                                  module_name + "'");
-                    }
-                    m_resolved[imp] = std::move(resolved);
                     continue;
                 }
 
@@ -988,7 +1098,7 @@ bool ModuleGraphPass1::expand_macros() {
             }
         }
         std::vector<ImportDeclNode*> imports;
-        collect_imports(pending.m_first->m_declarations, imports);
+        collect_active_imports(pending.m_first, file.m_path, imports);
         for (const ImportDeclNode* imp : imports) {
             const ResolvedImport* resolved = resolved_import(imp);
             if (resolved == nullptr) continue;
@@ -1059,8 +1169,8 @@ bool ModuleGraphPass1::expand_macros() {
         // The imports of the new tree are the same, in the same order: they keep what `resolve_imports` found.
         std::vector<ImportDeclNode*> before;
         std::vector<ImportDeclNode*> after;
-        collect_imports(pending.m_first->m_declarations, before);
-        collect_imports(final_ast->m_declarations, after);
+        collect_active_imports(pending.m_first, file.m_path, before);
+        collect_active_imports(final_ast, file.m_path, after);
         if (before.size() == after.size()) {
             for (size_t i = 0; i < before.size(); ++i) {
                 const auto resolved = m_resolved.find(before[i]);

@@ -1,0 +1,4 @@
+#import @pack:kit;
+#import @pack:libb;
+
+pub fn value() -> i32 { return kit::value() + libb::value(); }
