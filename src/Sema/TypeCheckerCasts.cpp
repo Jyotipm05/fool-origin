@@ -470,6 +470,22 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
                 result->m_generic_args.empty() || result->m_generic_args.front().m_type == nullptr) return {};
             return static_type_of(result->m_generic_args.front().m_type);
         }
+        if (intrinsic->m_type == nullptr && text_of(intrinsic->m_name) == "option" && intrinsic->m_args.size() == 1) {
+            // `@option("name")`: a package option's value, typed as its literal would be (text stays untyped, as a string literal)
+            const auto* text = fast_cast<const StringLiteralExpr*>(intrinsic->m_args.front());
+            if (text == nullptr || text->m_value.size() < 2) return {};
+            const auto found = m_pass0.definitions().find(StringInterner::get().intern("option:" + std::string(text->m_value.substr(1, text->m_value.size() - 2))));
+            if (found == m_pass0.definitions().end() || found->second.is_text()) return {};
+            StaticType type;
+            if (found->second.m_kind == ConstValue::Kind::Bool) {
+                type.m_kind = Kind::Bool;
+                type.m_bits = 8;
+            } else {
+                type.m_kind = Kind::Int;
+                type.m_literal = true;
+            }
+            return type;
+        }
         if (intrinsic->m_type == nullptr && text_of(intrinsic->m_name) == "contract check") {
             StaticType none;
             none.m_kind = Kind::Void;

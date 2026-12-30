@@ -157,6 +157,8 @@ class ModuleGraphPass1 {
 public:
     /// The folder of the nearest `fool.toml` at or above `dir` (empty when there is none): the project a file belongs to.
     [[nodiscard]] std::filesystem::path project_dir_of(const std::filesystem::path& dir) const { return find_manifest_dir(dir); }
+    /// The option values of the package `node` belongs to, as the constants `option("name")` reads (keyed `option:name`).
+    [[nodiscard]] ConstTable option_constants(const ModuleNode& node) const;
     // 2. Constructors and Destructors in the MIDDLE
     ModuleGraphPass1(Arena& arena, DiagnosticEngine& diag, TargetConfig target);
     ~ModuleGraphPass1() = default;

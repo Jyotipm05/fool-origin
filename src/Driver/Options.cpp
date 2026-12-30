@@ -97,6 +97,8 @@ void print_usage() {
         "  -g, --debug-info       debug info (CodeView on Windows with a .pdb, DWARF elsewhere): source lines, functions, locals\n"
         "                         and their types; a debug build has it unless --no-debug-info, --emit-llvm and --release only with -g\n"
         "  --lto                  --build: --release with ThinLTO: functions are inlined across modules when linking (needs lld)\n"
+        "  -D NAME=value          --build: set the entry file's '#params NAME' (a number) or '#str NAME' (text), or an option of\n"
+        "                         the project's fool.toml ([options.NAME]); -D pkg/NAME=value sets an option of a package\n"
         "  --profile NAME         --build: use fool.toml's [profiles.NAME] (debug and release always exist; flags win over it);\n"
         "                         a project builds into <project>/.fool_build/<target>/<profile>/\n"
         "  --system-linker        --build: link with the platform's default linker (link.exe, ld, ld64) instead of lld, which is\n"
@@ -196,6 +198,24 @@ std::optional<int> parse_options(const int argc, char** argv, Options& options) 
             options.m_output = argv[++i];
         } else if (arg == "--release") {
             options.m_release = options.m_release_given = true;
+        } else if (arg == "-D" || (arg.starts_with("-D") && arg.size() > 2)) {
+            std::string text;
+            if (arg == "-D") {
+                if (i + 1 >= argc) {
+                    std::cerr << "foolc: -D needs NAME=value (e.g. -D LOG_LEVEL=3)\n";
+                    return 2;
+                }
+                text = argv[++i];
+            } else {
+                text = std::string(arg.substr(2));
+            }
+            text.erase(0, text.find_first_not_of(" \t"));   // `"-D NAME=value"` written as one argument
+            const size_t equal = text.find('=');
+            if (equal == std::string::npos || equal == 0) {
+                std::cerr << "foolc: -D takes NAME=value, not '" << text << "' (e.g. -D LOG_LEVEL=3, -D TITLE=demo)\n";
+                return 2;
+            }
+            options.m_defines.emplace_back(text.substr(0, equal), text.substr(equal + 1));
         } else if (arg == "--profile" && i + 1 < argc) {
             options.m_profile = argv[++i];
         } else if (arg == "-g" || arg == "--debug-info") {

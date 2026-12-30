@@ -11,6 +11,7 @@ module;
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -73,6 +74,57 @@ LinkConfig Manifest::link_for(std::string_view os, const std::set<std::string>& 
     return config;
 }
 
+std::string OptionValue::shown() const {
+    if (m_kind == Kind::Bool) return m_bool ? "true" : "false";
+    if (m_kind == Kind::Int) return std::to_string(m_int);
+    return "\"" + m_text + "\"";
+}
+
+std::string OptionValue::plain() const {
+    if (m_kind == Kind::Bool) return m_bool ? "1" : "0";
+    if (m_kind == Kind::Int) return std::to_string(m_int);
+    return m_text;
+}
+
+std::string OptionDecl::problem(const OptionValue& value) const {
+    if (value.m_kind != m_default.m_kind) {
+        return "the option '" + m_name + "' takes " + OptionValue::kind_name(m_default.m_kind) + ", not " + value.shown();
+    }
+    if (!m_values.empty() && std::ranges::find(m_values, value) == m_values.end()) {
+        std::string allowed;
+        for (const OptionValue& one : m_values) allowed += (allowed.empty() ? "" : ", ") + one.shown();
+        return "the option '" + m_name + "' is one of " + allowed + ", not " + value.shown();
+    }
+    return {};
+}
+
+std::optional<OptionValue> OptionDecl::from_text(std::string_view text) const {
+    OptionValue value;
+    value.m_kind = m_default.m_kind;
+    if (value.m_kind == OptionValue::Kind::Bool) {
+        if (text == "true" || text == "1") value.m_bool = true;
+        else if (text == "false" || text == "0") value.m_bool = false;
+        else return std::nullopt;
+    } else if (value.m_kind == OptionValue::Kind::Int) {
+        const auto [at, error] = std::from_chars(text.data(), text.data() + text.size(), value.m_int);
+        if (error != std::errc{} || at != text.data() + text.size()) return std::nullopt;
+    } else {
+        value.m_text = std::string(text);
+    }
+    return value;
+}
+
+const OptionDecl* Manifest::find_option(std::string_view name) const {
+    const auto it = std::ranges::find(m_options, name, &OptionDecl::m_name);
+    return it == m_options.end() ? nullptr : &*it;
+}
+
+std::string Manifest::option_names() const {
+    std::string names;
+    for (const OptionDecl& option : m_options) names += (names.empty() ? "" : ", ") + option.m_name;
+    return names;
+}
+
 std::optional<Profile> Manifest::profile(std::string_view name) const {
     Profile result;
     result.m_name = std::string(name);
@@ -91,6 +143,9 @@ std::optional<Profile> Manifest::profile(std::string_view name) const {
         if (!result.m_debug_info && it->m_debug_info) result.m_debug_info = it->m_debug_info;
         if (!result.m_lto && it->m_lto) result.m_lto = it->m_lto;
         if (result.m_target.empty()) result.m_target = it->m_target;
+        for (const auto& [key, value] : it->m_options) {   // a profile's own value wins over the one it inherits
+            if (std::ranges::find(result.m_options, key, &std::pair<std::string, OptionValue>::first) == result.m_options.end()) result.m_options.emplace_back(key, value);
+        }
         // a written `debug` or `release` that inherits nothing still starts from the built-in one of its name
         if (it->m_inherits.empty() && it->m_name == "release" && !result.m_release) result.m_release = true;
         next = it->m_inherits;
@@ -257,6 +312,8 @@ void check_prefix(Reporter& reporter, const toml::Value& table, const char* key,
 }
 
 bool bool_field(Reporter& reporter, const toml::Value& table, const char* key, const char* where, bool& out);
+void read_option_values(Reporter& reporter, const toml::Value& table, const std::string& where, const char* code,
+                        std::vector<std::pair<std::string, OptionValue>>& out);
 bool string_list(Reporter& reporter, const toml::Value& table, const char* key, const std::string& where, std::vector<std::string>& out);
 
 /// `export` names files of the lib folder by path, without `.fo` (`solid`, `geo/circle`), or every file directly in a folder
@@ -382,6 +439,7 @@ void read_dependencies(Reporter& reporter, const toml::Value& root, Manifest& ma
             string_field(reporter, entry, "prefix", "prefix", dependency.m_prefix);
             check_prefix(reporter, entry, "prefix", dependency.m_prefix);
             string_list(reporter, entry, "features", where, dependency.m_features);
+            read_option_values(reporter, entry, where, "L0103", dependency.m_options);
             if (const toml::Value* path = entry.find("path")) {
                 if (!path->is_string()) {
                     reporter.error(*path, "L0084", std::string("'path' must be a string, not ") + toml::Value::describe(path->m_kind));
@@ -390,7 +448,7 @@ void read_dependencies(Reporter& reporter, const toml::Value& root, Manifest& ma
                     dependency.m_path_from_overwrite = path->m_origin == 1;
                 }
             }
-            warn_unknown_keys(reporter, entry, {"version", "path", "git", "branch", "tag", "rev", "prefix", "features"}, where);
+            warn_unknown_keys(reporter, entry, {"version", "path", "git", "branch", "tag", "rev", "prefix", "features", "options"}, where);
         } else {
             reporter.error(entry, "L0084", "dependency '" + dependency.m_name + "' must be a version string or a table, not " +
                                   toml::Value::describe(entry.m_kind));
@@ -550,6 +608,84 @@ void read_link(Reporter& reporter, const toml::Value& root, Manifest& manifest) 
     if (const toml::Value* link = root.find("link")) read_link_tables(reporter, *link, "link", manifest.m_link, manifest.m_link_by_os);
 }
 
+/// A TOML scalar as an option value; nullopt (reported) for a float, an array or a table.
+std::optional<OptionValue> option_value(Reporter& reporter, const toml::Value& value, const std::string& where, const char* code) {
+    OptionValue out;
+    switch (value.m_kind) {
+        case toml::Kind::Boolean: out.m_kind = OptionValue::Kind::Bool; out.m_bool = value.m_boolean; return out;
+        case toml::Kind::Integer: out.m_kind = OptionValue::Kind::Int; out.m_int = value.m_integer; return out;
+        case toml::Kind::String: out.m_kind = OptionValue::Kind::Text; out.m_text = value.m_string; return out;
+        default:
+            reporter.error(value, code, where + " must be a bool, an integer or a string, not " + toml::Value::describe(value.m_kind));
+            return std::nullopt;
+    }
+}
+
+/// `options = { name = value, ... }` of a dependency or a profile.
+void read_option_values(Reporter& reporter, const toml::Value& table, const std::string& where, const char* code,
+                        std::vector<std::pair<std::string, OptionValue>>& out) {
+    const toml::Value* options = table.find("options");
+    if (options == nullptr) return;
+    if (!options->is_table()) {
+        reporter.error(*options, code, where + ".options must be a table ({ log_level = 2 }), not " + toml::Value::describe(options->m_kind));
+        return;
+    }
+    for (const auto& [name, value] : std::views::zip(options->m_keys, options->m_items)) {
+        if (auto parsed = option_value(reporter, value, where + ".options." + name, code)) out.emplace_back(name, std::move(*parsed));
+    }
+}
+
+/// `[options.<name>]`: settings of the package that its code reads at compile time.
+void read_options(Reporter& reporter, const toml::Value& root, Manifest& manifest) {
+    const toml::Value* options = root.find("options");
+    if (options == nullptr) return;
+    if (!options->is_table()) {
+        reporter.error(*options, "L0103", std::string("'options' must be a table of options ([options.<name>]), not ") + toml::Value::describe(options->m_kind));
+        return;
+    }
+    const auto name_char = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_'; };
+    for (const auto& [name, item] : std::views::zip(options->m_keys, options->m_items)) {
+        const std::string where = "[options." + name + "]";
+        if (!item.is_table()) {
+            reporter.error(item, "L0103", "option '" + name + "' must be a table with a 'default', not " + toml::Value::describe(item.m_kind));
+            continue;
+        }
+        if (name.empty() || !std::ranges::all_of(name, name_char) || std::isdigit(static_cast<unsigned char>(name.front())) != 0) {
+            reporter.error(item, "L0103", "an option is named like a variable (letters, digits and '_'), not '" + name + "'");
+            continue;
+        }
+        OptionDecl option;
+        option.m_name = name;
+        string_field(reporter, item, "description", (where + ".description").c_str(), option.m_description);
+        const toml::Value* fallback = item.find("default");
+        if (fallback == nullptr) {
+            reporter.error(item, "L0103", "option '" + name + "' needs a 'default' (a bool, an integer or a string)");
+            continue;
+        }
+        const std::optional<OptionValue> value = option_value(reporter, *fallback, where + ".default", "L0103");
+        if (!value) continue;
+        option.m_default = *value;
+        if (const toml::Value* values = item.find("values")) {
+            if (!values->is_array()) {
+                reporter.error(*values, "L0103", where + ".values must be an array of the allowed values");
+            } else {
+                for (const toml::Value& allowed : values->m_items) {
+                    const std::optional<OptionValue> one = option_value(reporter, allowed, where + ".values", "L0103");
+                    if (!one) continue;
+                    if (one->m_kind != option.m_default.m_kind) {
+                        reporter.error(allowed, "L0103", where + ".values: " + one->shown() + " is not " + OptionValue::kind_name(option.m_default.m_kind) + " like the default");
+                        continue;
+                    }
+                    option.m_values.push_back(*one);
+                }
+                if (const std::string problem = option.problem(option.m_default); !problem.empty()) reporter.error(*fallback, "L0103", "the default: " + problem);
+            }
+        }
+        warn_unknown_keys(reporter, item, {"description", "default", "values"}, where);
+        manifest.m_options.push_back(std::move(option));
+    }
+}
+
 /// `[profiles.<name>]`: how builds are made (see Profile).
 void read_profiles(Reporter& reporter, const toml::Value& root, Manifest& manifest) {
     const toml::Value* profiles = root.find("profiles");
@@ -577,7 +713,8 @@ void read_profiles(Reporter& reporter, const toml::Value& root, Manifest& manife
         if (item.find("debug_info") != nullptr && bool_field(reporter, item, "debug_info", (where + ".debug_info").c_str(), flag)) profile.m_debug_info = flag;
         if (item.find("lto") != nullptr && bool_field(reporter, item, "lto", (where + ".lto").c_str(), flag)) profile.m_lto = flag;
         string_field(reporter, item, "target", (where + ".target").c_str(), profile.m_target);
-        warn_unknown_keys(reporter, item, {"inherits", "release", "debug_info", "lto", "target"}, where);
+        read_option_values(reporter, item, where, "L0102", profile.m_options);
+        warn_unknown_keys(reporter, item, {"inherits", "release", "debug_info", "lto", "target", "options"}, where);
         manifest.m_profiles.push_back(std::move(profile));
     }
     for (const Profile& profile : manifest.m_profiles) {   // `inherits` names a profile, and never comes back to where it started
@@ -857,6 +994,7 @@ Manifest load_manifest(const fs::path& dir, DiagnosticEngine& diag) {
     read_link(reporter, merged, manifest);
     read_features(reporter, merged, manifest);
     read_profiles(reporter, merged, manifest);
+    read_options(reporter, merged, manifest);
     read_checks(reporter, merged, manifest);
     if (const toml::Value* build = merged.find("build"); build != nullptr && build->is_table()) {
         const toml::Value* steps = build->find("steps");
@@ -868,7 +1006,7 @@ Manifest load_manifest(const fs::path& dir, DiagnosticEngine& diag) {
         }
     }
     for (const auto& [key, item] : std::views::zip(merged.m_keys, merged.m_items)) {
-        if (key != "package" && key != "packages" && key != "dependencies" && key != "build" && key != "link" && key != "checks" && key != "features" && key != "profiles") {
+        if (key != "package" && key != "packages" && key != "dependencies" && key != "build" && key != "link" && key != "checks" && key != "features" && key != "profiles" && key != "options") {
             reporter.warning(item, "unknown table '" + key + "' (ignored)");
         }
     }

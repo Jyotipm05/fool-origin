@@ -1,0 +1,18 @@
+/*
+   Run test: the parameters of a program's entry file. `#str` declares text and `#params` numbers, each with a default, and
+   `foolc --build -D NAME=value` replaces it (here LEVEL and TITLE; GREETING keeps its default). A parameter is a value in code
+   as well as in `@if`.
+*/
+// build-flags: -D LEVEL=3 -D "TITLE=Wave \"server\""
+// expect-output: Wave "server" says hi\nlevel 3\n
+
+#import @std:io;
+
+#params LEVEL = 1;
+#str TITLE = "fool", GREETING = "hi";
+
+fn main() -> i32 {
+    println("{} says {}", TITLE, GREETING);
+    @if (LEVEL >= 2) { println("level {}", LEVEL); }
+    return 0;
+}

@@ -122,6 +122,8 @@ ModuleAST* Parser::parse_module() {
             parse_module_header();
         } else if (check(TokenKind::Hash) && current().m_raw_lexeme == "#params") {
             parse_params_directive();
+        } else if (check(TokenKind::Hash) && current().m_raw_lexeme == "#str") {
+            parse_str_directive();
         } else if (check(TokenKind::Hash) && current().m_raw_lexeme == "#prefix") {
             parse_prefix_directive();
         } else if (check(TokenKind::KwImpl)) {
@@ -234,6 +236,44 @@ void Parser::parse_params_directive(bool record) {
     m_current_module->m_parameters = std::move(params);
     // Placement errors point here: the span of the module line, or of `#params` in a file that has none.
     if (m_current_module->m_module_name == INVALID_SYMBOL_ID) m_current_module->m_module_span = span_from(directive.m_span.m_start);
+}
+
+void Parser::parse_str_directive() {
+    // Each name becomes a private module-level `const NAME = "text";`, marked so that `foolc -D NAME=...` can replace its text
+    // in the program's entry file. Unlike `#params`, a string is never an import argument (`#import m<A = "x">`): each value
+    // would compile another copy of the module, for text that a constructor argument or a `const` passes as well.
+    const Token directive = advance();   // '#str'
+    bool any = false;
+    while (!check(TokenKind::Semicolon) && !is_at_end()) {
+        const Token name = consume(TokenKind::Identifier, "Expected a name after '#str' ('#str TITLE = \"text\";')");
+        if (name.m_kind == TokenKind::Invalid) {
+            synchronize_declaration();
+            return;
+        }
+        consume(TokenKind::Equal, "Expected '=' and a string after '#str " + std::string(name.m_raw_lexeme) + "'");
+        if (!check(TokenKind::StringLiteral)) {
+            error_here("P0033", "a '#str' parameter has a string literal as its default: '#str " + std::string(name.m_raw_lexeme) +
+                                    " = \"text\";' (for a number, use '#params')");
+            synchronize_declaration();
+            return;
+        }
+        const Token text = advance();
+        auto* literal = m_arena.create<StringLiteralExpr>(stable_text(text.m_raw_lexeme));
+        literal->m_span = text.m_span;
+        auto* type = m_arena.create<TypeNode>(TypeNodeKind::Path);   // a module-level constant has a written type: `StringView`
+        type->m_path.push_back(StringInterner::get().intern("StringView"));
+        type->m_span = name.m_span;
+        m_current_module->m_type_paths.push_back(type);
+        auto* var = m_arena.create<VarDeclNode>(name.m_symbol_id, type, literal, BindingKind::Immutable);
+        var->m_str_param = true;
+        var->m_span = SourceSpan{name.m_span.m_start, text.m_span.m_end};
+        var->m_module = m_current_section;
+        m_current_module->m_declarations.push_back(var);
+        any = true;
+        if (!match(TokenKind::Comma)) break;
+    }
+    consume(TokenKind::Semicolon, "Expected ';' after '#str'");
+    if (!any) error(directive.m_span, "P0033", "'#str' names no parameter: write 'NAME = \"text\"', e.g. '#str TITLE = \"fool\";'");
 }
 
 SymbolID Parser::parse_part_name(const std::string& before) {
@@ -693,6 +733,11 @@ DeclNode* Parser::parse_declaration() {
                     error_here("P0042", "'#params' is written at the top level of a file, without '@if' or attributes");
                 }
                 parse_params_directive(false);
+                return nullptr;
+            }
+            if (current().m_raw_lexeme == "#str") {
+                error_here("P0042", "'#str' is written at the top level of a file, without visibility, '@if' or attributes (its constants are private to the file)");
+                synchronize_declaration();
                 return nullptr;
             }
             if (current().m_raw_lexeme == "#prefix") {

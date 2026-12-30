@@ -30,10 +30,22 @@ import fool.manifest;
 export namespace fool {
 
 /// How the resolver treats `fool.lock`.
+/// A value for a package option from outside the manifests: the build's profile, or `-D`.
+struct OptionOverride {
+    // 1. Member variables FIRST
+    std::string m_package;       ///< the package (`-D wave/log_level=...`); empty: the project being built
+    std::string m_name;
+    OptionValue m_value;         ///< from a profile: as written
+    std::string m_text;          ///< from `-D`: read as the option's kind (used when `m_from_text`)
+    bool m_from_text{false};
+    std::string m_source;        ///< `-D wave/log_level=3`, `profile 'release'`: named in errors
+};
+
 struct ResolveOptions {
     // 1. Member variables FIRST
     bool m_update_lock{false};   ///< `--update-lock`: ignore the recorded versions (pick the highest) and write the result
     bool m_locked{false};        ///< `--locked`: never write; a result that differs from the file is an error
+    std::vector<OptionOverride> m_option_overrides;   ///< applied in order, after what the manifests ask (a later one wins)
 };
 
 /// The version chosen for one package.
@@ -57,6 +69,7 @@ struct Resolution {
     // 1. Member variables FIRST
     std::map<std::string, ResolvedPackage> m_packages;
     std::map<std::string, std::string> m_failures;   ///< name -> why it could not be resolved (already reported)
+    std::map<std::string, std::map<std::string, OptionValue>> m_options;   ///< package (or root project) name -> its options' values
 
     // 2. Member functions
     [[nodiscard]] const ResolvedPackage* find(const std::string& name) const {

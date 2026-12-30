@@ -421,7 +421,7 @@ private:
         }
         case DeclVar: {
             const auto* n = static_cast<const VarDeclNode*>(d);
-            sym(n->m_name); type(n->m_type); expr(n->m_initializer); u8(static_cast<uint8_t>(n->m_kind)); boolean(n->m_read_only_view);
+            sym(n->m_name); type(n->m_type); expr(n->m_initializer); u8(static_cast<uint8_t>(n->m_kind)); boolean(n->m_read_only_view); boolean(n->m_str_param);
             u32(static_cast<uint32_t>(n->m_take_arity + 1)); syms(n->m_take_fields); boolean(n->m_take_rest);
             break;
         }
@@ -1174,6 +1174,7 @@ private:
             n->m_initializer = expr();
             n->m_kind = enum8<BindingKind>(static_cast<uint8_t>(BindingKind::Constx));
             n->m_read_only_view = boolean();
+            n->m_str_param = boolean();
             // stored as arity + 1 (0: not a tuple binding); a corrupt count is clamped, never overflowed
             const uint32_t take_arity = u32();
             n->m_take_arity = take_arity == 0 ? -1 : static_cast<int>(std::min<uint32_t>(take_arity - 1, INT32_MAX));

@@ -375,4 +375,42 @@ expect_failure("unknown feature" "the package 'opt' has no feature 'extar' \\(it
 file(REMOVE_RECURSE "${OPT}")
 file(REMOVE "${PROJECT}/src/uses_extra.fo" "${PROJECT}/fool.lock")
 
+# 18. Options: a package's `[options]` reach its code (`@option("x")`, `@if (option("x") == "...")`) and its steps
+#     (`{option:x}`). A dependent sets them (`options = { ... }`), a profile overrides that, and -D overrides both; values are
+#     checked against the declaration.
+set(KIT "${PROJECT}/packages/kit")
+file(MAKE_DIRECTORY "${KIT}/lib")
+file(WRITE "${KIT}/fool.toml" "[package]\nname = \"kit\"\n\n[options.level]\ndefault = 1\nvalues = [0, 1, 2, 3]\n\n[options.mode]\ndefault = \"safe\"\nvalues = [\"safe\", \"fast\"]\n\n[build.steps.show]\nrun = [\"cmake\", \"-E\", \"echo\", \"kit mode={option:mode}\"]\n")
+file(WRITE "${KIT}/lib/lib.fo" "pub fn level() -> i32 { return @option(\"level\"); }\npub fn fast() -> i32 {\n    @if (option(\"mode\") == \"fast\") { return 1; } @else { return 0; }\n}\n")
+file(WRITE "${PROJECT}/src/uses_kit.fo" "#import @pack:kit;\nfn main() -> i32 { return kit::level() * 10 + kit::fast(); }\n")
+function(build_kit)
+    execute_process(COMMAND "${FOOLC}" --build --clang "${CLANG}" ${ARGN} "${PROJECT}/src/uses_kit.fo" -o "${EXE}"
+                    WORKING_DIRECTORY "${PROJECT}" OUTPUT_VARIABLE OUT ERROR_VARIABLE ERR RESULT_VARIABLE RC ENCODING UTF-8)
+    set(BUILD_RC "${RC}" PARENT_SCOPE)
+    set(BUILD_LOG "${OUT}${ERR}" PARENT_SCOPE)
+endfunction()
+write_manifest("allow_steps = true\nallow_package_steps = [\"kit\"]"
+               "[dependencies]\nkit = { path = \"packages/kit\", options = { level = 2 } }\n\n[profiles.speed]\noptions = { \"kit/mode\" = \"fast\" }\n")
+file(REMOVE "${PROJECT}/fool.lock")
+build_kit()
+expect_success("options from the dependency")
+expect_exit_status(20)
+expect_log("{option:mode}" "kit mode=safe")
+build_kit(--profile speed)
+expect_success("options from a profile")
+expect_exit_status(21)
+expect_log("{option:mode} from a profile" "kit mode=fast")
+build_kit(-D kit/level=3)
+expect_success("options from -D")
+expect_exit_status(30)
+build_kit(-D kit/level=7)
+expect_failure("option value" "foolc: error[^:]*: -D kit/level=7: the option 'level' is one of 0, 1, 2, 3, not 7")
+build_kit(-D kit/speed=1)
+expect_failure("unknown option" "'kit' has no option 'speed' \\(its options: level, mode\\)")
+write_manifest("allow_steps = true" "[dependencies]\nkit = { path = \"packages/kit\", options = { level = \"2\" } }\n")
+build_kit()
+expect_failure("option kind" "the option 'level' takes an integer, not \"2\"")
+file(REMOVE_RECURSE "${KIT}")
+file(REMOVE "${PROJECT}/src/uses_kit.fo" "${PROJECT}/fool.lock")
+
 message(STATUS "build steps: all checks passed")

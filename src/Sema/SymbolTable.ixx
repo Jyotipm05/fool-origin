@@ -172,6 +172,8 @@ public:
     // 3. Member functions LAST at the bottom
     /// Evaluates module parameter defaults (or the caller-supplied overrides) into the definition table.
     void define_parameters(const std::vector<ModuleParam>& params, const ConstTable& overrides = {});
+    /// The package options the module's code reads (`option("x")`, keyed `option:x`; see ModuleGraphPass1::option_constants).
+    void define_options(const ConstTable& options) { for (const auto& [key, value] : options) m_definitions[key] = value; }
     /// Collects the active declarations of `module`; only those of `section` when it is valid.
     void collect_declarations(const ModuleAST* module, SymbolID section = INVALID_SYMBOL_ID);
     /// Gives each method of an `impl` block that wrote no receiver the receiver of its declaration in the class (or blueprint).

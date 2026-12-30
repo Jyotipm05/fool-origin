@@ -416,8 +416,14 @@ private:
                 else if (name == "arch") out += m_environment.m_arch;
                 else if (name == "target") out += m_environment.m_os + "-" + m_environment.m_arch;
                 else if (name == "jobs") out += for_key ? std::string("{jobs}") : std::to_string(m_jobs);
-                else {
-                    fail(where + ": unknown placeholder '{" + name + "}' (known: {out} {project} {clang} {os} {arch} {target} {jobs})");
+                else if (name.starts_with("option:") && m_project.m_options.contains(name.substr(7))) out += m_project.m_options.at(name.substr(7));
+                else if (name.starts_with("option:")) {
+                    std::string known;
+                    for (const auto& [option, value] : m_project.m_options) known += (known.empty() ? "" : ", ") + option;
+                    fail(where + ": '{" + name + "}' names no option of " + describe_project() + " (" + (known.empty() ? std::string("it declares none") : "its options: " + known) + ")");
+                    return std::nullopt;
+                } else {
+                    fail(where + ": unknown placeholder '{" + name + "}' (known: {out} {project} {clang} {os} {arch} {target} {jobs} {option:name})");
                     return std::nullopt;
                 }
                 i = close;

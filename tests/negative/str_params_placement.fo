@@ -1,0 +1,2 @@
+// `#str` is written at the top level without visibility: its constants are private to the file.
+pub #str NAME = "x";   // expect-error: '#str' is written at the top level of a file, without visibility

@@ -210,6 +210,19 @@ void ModuleGraphPass1::add_source_file(const std::filesystem::path& path) {
             ast->m_declarations.insert(ast->m_declarations.begin(), line->m_declarations.front());
         }
     }
+    // `#str NAME = "text";` declares a private `const NAME: StringView`: the file imports StringView's module for it, so a
+    // lone `main.fo` needs no import of its own for its string parameters.
+    if (ast != nullptr && package_of(path).m_name != "std" && std::ranges::any_of(ast->m_declarations, [](const DeclNode* decl) {
+            const auto* var = fast_cast<const VarDeclNode*>(decl);
+            return var != nullptr && var->m_str_param;
+        })) {
+        static const std::string view_import = "#import @std:core:string_view;";
+        Lexer lexer(view_import, path.string(), m_diag);
+        Parser parser(lexer.tokenize_all(), m_arena, m_diag);
+        if (const ModuleAST* line = parser.parse_module(); line != nullptr && !line->m_declarations.empty()) {
+            ast->m_declarations.insert(ast->m_declarations.begin(), line->m_declarations.front());
+        }
+    }
     assign_source_file(ast, path.string());
     m_files_by_unit[unit_key(path.string())].push_back(m_files.size());
     m_files.push_back(ModuleFile{path, role, ast});
@@ -445,6 +458,21 @@ ModulePackage ModuleGraphPass1::package_of_uncached(const std::filesystem::path&
         }
     }
     return out;
+}
+
+ConstTable ModuleGraphPass1::option_constants(const ModuleNode& node) const {
+    ConstTable table;
+    if (node.m_files.empty()) return table;
+    const auto values = resolution().m_options.find(package_of(node.m_files.front().m_path).m_name);
+    if (values == resolution().m_options.end()) return table;
+    auto& interner = StringInterner::get();
+    for (const auto& [name, value] : values->second) {
+        const SymbolID key = interner.intern("option:" + name);
+        if (value.m_kind == OptionValue::Kind::Bool) table[key] = ConstValue::from_bool(value.m_bool);
+        else if (value.m_kind == OptionValue::Kind::Int) table[key] = ConstValue::from_int(value.m_int);
+        else table[key] = ConstValue::from_text(interner.intern(value.m_text));
+    }
+    return table;
 }
 
 SymbolID ModuleGraphPass1::import_prefix(std::string_view importer, SymbolID target) const {
@@ -832,8 +860,21 @@ bool ModuleGraphPass1::resolve_imports() {
                 for (const ImportArg& arg : imp->m_template_args) {
                     const bool known = std::ranges::any_of(dep.m_parameters, [&](const ModuleParam& p) { return p.m_name == arg.m_name; });
                     if (!known) {
-                        m_diag.error(arg.m_span, "L0093", "module '" + target_name + "' has no template parameter '" +
-                                                 std::string(text_of(arg.m_name)) + "'");
+                        const bool is_str = std::ranges::any_of(dep.m_files, [&](const ModuleFile& f) {
+                            return f.m_ast != nullptr && std::ranges::any_of(f.m_ast->m_declarations, [&](const DeclNode* decl) {
+                                const auto* var = fast_cast<const VarDeclNode*>(decl);
+                                return var != nullptr && var->m_str_param && var->m_name == arg.m_name;
+                            });
+                        });
+                        if (is_str) {
+                            m_diag.error(arg.m_span, "L0093", "'" + std::string(text_of(arg.m_name)) + "' of module '" + target_name +
+                                                     "' is a '#str' parameter, which an import cannot set: pass the text at run time (a "
+                                                     "constructor argument or a 'const'), or set it on the program's entry with 'foolc -D " +
+                                                     std::string(text_of(arg.m_name)) + "=...'");
+                        } else {
+                            m_diag.error(arg.m_span, "L0093", "module '" + target_name + "' has no template parameter '" +
+                                                     std::string(text_of(arg.m_name)) + "'");
+                        }
                         continue;
                     }
                     if (!given.insert(arg.m_name).second) {

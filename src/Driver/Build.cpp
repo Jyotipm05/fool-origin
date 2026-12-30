@@ -597,8 +597,11 @@ bool run_project_build_steps(const fool::ModuleGraphPass1& graph, const Options&
             else if (resolution.failure(dependency.m_name) == nullptr) root = fool::locate_package(dependency.m_name, chain, manifest_of).m_root;
             if (!root.empty()) self(self, manifest_of(root), dependency.m_name, chain);
         }
-        fool::BuildProject built{&manifest, name, chain.size() == 1, {}};
+        fool::BuildProject built{&manifest, name, chain.size() == 1, {}, {}};
         if (const fool::ResolvedPackage* resolved = resolution.find(name); resolved != nullptr && !built.m_root) built.m_features = resolved->m_features;
+        if (const auto values = resolution.m_options.find(built.m_root ? manifest.m_name : name); values != resolution.m_options.end()) {
+            for (const auto& [option, value] : values->second) built.m_options[option] = value.plain();
+        }
         order.push_back(std::move(built));
     };
     const fool::Manifest& project = manifest_of(project_dir);

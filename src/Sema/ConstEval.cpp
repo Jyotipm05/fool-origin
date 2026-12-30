@@ -274,6 +274,19 @@ std::optional<ConstValue> ConstEvaluator::evaluate(const ExprNode* expr, bool re
             if (name == nullptr) return fail(expr, report, "def(...) expects an identifier");
             return ConstValue::from_bool(m_table.contains(name->m_identifier));
         }
+        if (callee != nullptr && StringInterner::get().resolve(callee->m_identifier) == "option") {
+            // `option("log_level")`: a setting of the code's package (fool.toml `[options]`, set by dependents, a profile or -D)
+            const auto* text = call->m_args.size() == 1 ? fast_cast<const StringLiteralExpr*>(call->m_args[0].m_expr) : nullptr;
+            if (text == nullptr || text->m_value.size() < 2 || text->m_value.front() != '"') {
+                return fail(expr, report, "option(...) takes the option's name as a string: option(\"log_level\")");
+            }
+            const std::string name(text->m_value.substr(1, text->m_value.size() - 2));
+            const auto found = m_table.find(StringInterner::get().intern("option:" + name));
+            if (found == m_table.end()) {
+                return fail(expr, report, "the package has no option '" + name + "' (options are declared in its fool.toml: [options." + name + "] default = ...)");
+            }
+            return found->second;
+        }
         return eval_call(call, report);
     }
     return fail(expr, report, "expression is not a compile-time constant");
@@ -498,9 +511,31 @@ std::optional<ConstValue> ConstEvaluator::eval_binary(const BinaryExpr* expr, bo
         return ConstValue::from_bool(rhs->truthy());
     }
 
+    // A text option against a string literal: `option("mode") == "fast"` (string literals are no constants otherwise)
+    const bool equality = expr->m_op == TokenKind::EqualEqual || expr->m_op == TokenKind::ExclaimEqual;
+    const auto* lhs_text = fast_cast<const StringLiteralExpr*>(expr->m_lhs);
+    const auto* rhs_text = fast_cast<const StringLiteralExpr*>(expr->m_rhs);
+    if (equality && (lhs_text != nullptr) != (rhs_text != nullptr)) {
+        const StringLiteralExpr* literal = lhs_text != nullptr ? lhs_text : rhs_text;
+        auto other = evaluate(lhs_text != nullptr ? expr->m_rhs : expr->m_lhs, report);
+        if (!other) return std::nullopt;
+        if (!other->is_text() || literal->m_value.size() < 2 || literal->m_value.front() != '"') {
+            return fail(expr, report, "a string is compared only with a text option ('option(\"mode\") == \"fast\"')");
+        }
+        const std::string_view wanted = literal->m_value.substr(1, literal->m_value.size() - 2);
+        const bool same = StringInterner::get().resolve(other->m_text) == wanted;
+        return ConstValue::from_bool(expr->m_op == TokenKind::EqualEqual ? same : !same);
+    }
+
     auto lhs = evaluate(expr->m_lhs, report);
     auto rhs = evaluate(expr->m_rhs, report);
     if (!lhs || !rhs) return std::nullopt;
+    if (lhs->is_text() || rhs->is_text()) {
+        if (equality && lhs->is_text() && rhs->is_text()) {
+            return ConstValue::from_bool((lhs->m_text == rhs->m_text) == (expr->m_op == TokenKind::EqualEqual));
+        }
+        return fail(expr, report, "a text option is compared with '==' or '!=' and a string ('option(\"mode\") == \"fast\"')");
+    }
 
     bool use_float = lhs->m_kind == ConstValue::Kind::Float || rhs->m_kind == ConstValue::Kind::Float;
     const Exact left = Exact::of(*lhs);   // integers and bools; not read for floats

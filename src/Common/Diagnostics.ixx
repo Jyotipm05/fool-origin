@@ -90,9 +90,14 @@ struct Diagnostic {
     [[nodiscard]] std::string format() const {
         const char* label = (m_severity == Severity::Error) ? "error"
                           : (m_severity == Severity::Warning) ? "warning" : "note";
-        std::string out = m_file.empty() ? std::string("<input>") : m_file;
-        out += ":" + std::to_string(m_span.m_start.m_line) + ":" + std::to_string(m_span.m_start.m_column);
-        out += ": ";
+        std::string out;
+        if (m_file.empty() && m_span.m_start.m_line == 0) {
+            out = "foolc: ";   // about the command line, not a place in a file (`-D kit/level=1`)
+        } else {
+            out = m_file.empty() ? std::string("<input>") : m_file;
+            out += ":" + std::to_string(m_span.m_start.m_line) + ":" + std::to_string(m_span.m_start.m_column);
+            out += ": ";
+        }
         out += label;
         if (!m_code.empty()) {
             out += "[";

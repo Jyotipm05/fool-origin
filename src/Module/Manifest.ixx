@@ -70,6 +70,26 @@ struct VersionReq {
 /// Reads a requirement (`*`, `1.4`, `1.*`, `=1.4.2`, `^1.4`, `~1.4.2`, `>=1.2, <2`); false with `error` set when it cannot.
 bool parse_requirement(std::string_view text, VersionReq& out, std::string& error);
 
+/// The value of a package option: a bool, an integer or text.
+struct OptionValue {
+    // 1. Member variables FIRST
+    enum class Kind : uint8_t { Bool, Int, Text };
+    Kind m_kind{Kind::Bool};
+    bool m_bool{false};
+    int64_t m_int{0};
+    std::string m_text;
+
+    // 2. Member functions
+    [[nodiscard]] bool operator==(const OptionValue& other) const {
+        return m_kind == other.m_kind && (m_kind == Kind::Bool ? m_bool == other.m_bool : m_kind == Kind::Int ? m_int == other.m_int : m_text == other.m_text);
+    }
+    /// As written in fool.toml: `true`, `3`, `"debug"`.
+    [[nodiscard]] std::string shown() const;
+    /// As a placeholder gives it to a build step: `1` / `0`, the number, the text.
+    [[nodiscard]] std::string plain() const;
+    [[nodiscard]] static const char* kind_name(Kind kind) { return kind == Kind::Bool ? "a bool" : kind == Kind::Int ? "an integer" : "text"; }
+};
+
 /// One `[dependencies]` entry.
 struct Dependency {
     // 1. Member variables FIRST
@@ -84,6 +104,7 @@ struct Dependency {
     std::string m_branch;
     std::string m_prefix;                ///< `prefix = "sh"`: what this project calls the package in code (empty: the package's own prefix)
     std::vector<std::string> m_features; ///< `features = ["tls"]`: the package's optional parts this project turns on
+    std::vector<std::pair<std::string, OptionValue>> m_options;   ///< `options = { log_level = 1 }`: values for the package's options
     std::string m_file;                  ///< the file and position of the entry, for diagnostics
     uint32_t m_line{0};
     uint32_t m_column{0};
@@ -128,6 +149,21 @@ struct LinkConfig {
 
 /// One `[features.<name>]`: an optional part of a package that a dependent turns on (`features = ["tls"]` in its dependency entry).
 /// While it is off, its build steps do not run, its `link` is not used and the lib files of its `export` cannot be imported.
+/// `[options.<name>]`: a setting of a package that code reads at compile time (`@if (option("log_level") >= 2)`, `@option("x")`).
+struct OptionDecl {
+    // 1. Member variables FIRST
+    std::string m_name;
+    std::string m_description;
+    OptionValue m_default;
+    std::vector<OptionValue> m_values;       ///< allowed values; empty: any value of the default's kind
+
+    // 2. Member functions
+    /// Why `value` cannot be this option's value (another kind, or not among `values`); empty when it can.
+    [[nodiscard]] std::string problem(const OptionValue& value) const;
+    /// `text` (from `-D`) read as this option's kind: `true` / `false` / `1` / `0`, a number, or the text itself.
+    [[nodiscard]] std::optional<OptionValue> from_text(std::string_view text) const;
+};
+
 struct Feature {
     // 1. Member variables FIRST
     std::string m_name;
@@ -149,6 +185,7 @@ struct Profile {
     std::optional<bool> m_debug_info;        ///< unset: from `inherits`, else on exactly when not `release`
     std::optional<bool> m_lto;               ///< ThinLTO (implies `release`)
     std::string m_target;                    ///< `linux-x86_64`; empty: from `inherits`, else the host
+    std::vector<std::pair<std::string, OptionValue>> m_options;   ///< `options = { log_level = 0, "wave/log_level" = 1 }` (own first, then inherited)
 };
 
 /**
@@ -184,7 +221,8 @@ struct Manifest {
     CheckLevels m_checks;                                ///< `[checks]`: levels for this package's own code (design-async.md 6.3)
     std::vector<std::pair<std::string, LinkConfig>> m_link_by_os;   ///< `[link.linux]`, `[link.windows]`, ...
     std::vector<Feature> m_features;                     ///< `[features.*]` in file order
-    std::vector<Profile> m_profiles;                     ///< `[profiles.*]` (read only from the project being built), `inherits` checked
+    std::vector<Profile> m_profiles;
+    std::vector<OptionDecl> m_options;                   ///< `[options.*]` in file order                     ///< `[profiles.*]` (read only from the project being built), `inherits` checked
 
     // 2. Member functions
     [[nodiscard]] const Dependency* find_dependency(std::string_view name) const;
@@ -192,6 +230,9 @@ struct Manifest {
     /// `[link]` with the table of `os` laid after it, then the link tables of the features in `features` (each with its `os` table).
     [[nodiscard]] LinkConfig link_for(std::string_view os, const std::set<std::string>& features = {}) const;
     [[nodiscard]] const Feature* find_feature(std::string_view name) const;
+    [[nodiscard]] const OptionDecl* find_option(std::string_view name) const;
+    /// `name1, name2, ...` of the declared options, for messages.
+    [[nodiscard]] std::string option_names() const;
     /// The profile `name` with what it inherits filled in (`debug` and `release` are built in); nullopt when there is none.
     [[nodiscard]] std::optional<Profile> profile(std::string_view name) const;
     /// `requested` with the features each of them requires, transitively; names the package does not declare are left out.

@@ -473,6 +473,8 @@ Messages:
 - '#params' names no parameter: write 'NAME = default', e.g. '#params FAST = 0;'
 - a file has one '#params': write all its parameters there ('#params A = 0, B = 1;')
 - this file's 'module' line already gives template parameters: write them only in '#params'
+- a '#str' parameter has a string literal as its default: '#str ... = "text";' (for a number, use '#params')
+- '#str' names no parameter: write 'NAME = "text"', e.g. '#str TITLE = "fool";'
 
 ## P0034: Bad part name
 
@@ -614,6 +616,7 @@ Messages:
 - '#params' takes no visibility: a module's parameters are set by its importers ('#import m<A = 1>;')
 - '#params' is written at the top level of a file, without '@if' or attributes
 - '#prefix' is written at the top level of a file, without visibility, '@if' or attributes
+- '#str' is written at the top level of a file, without visibility, '@if' or attributes (its constants are private to the file)
 
 ## P0043: Bad `use`
 
@@ -1127,6 +1130,10 @@ Messages:
 - '...' has no parameter '...'
 - too many arguments for '...'
 - '...' needs the argument '...'
+- option(...) takes the option's name as a string: option("log_level")
+- the package has no option '...' (options are declared in its fool.toml: [options....] default = ...)
+- a string is compared only with a text option ('option("mode") == "fast"')
+- a text option is compared with '==' or '!=' and a string ('option("mode") == "fast"')
 
 ## T0006: Object used before its fields are set
 
@@ -3456,6 +3463,7 @@ Messages:
 - module '...' has no template parameter '...'
 - template argument '...' is specified more than once
 - '...' of the package '...' belongs to its feature '...', which is off: turn it on in the dependency, '... = { ..., features = ["..."] }'
+- '...' of module '...' is a '#str' parameter, which an import cannot set: pass the text at run time (a constructor argument or a 'const'), or set it on the program's entry with 'foolc -D ...=...'
 
 ## L0094: Bad part import
 
@@ -3565,3 +3573,32 @@ Messages:
 - a profile is named with letters, digits, '_' and '-' (it names a folder), not '...'
 - profiles inherit from each other in a cycle: ...
 - profile '...' inherits '...', which is not a profile (debug, release, or one [profiles] declares)
+
+## L0103: Bad package option
+
+An `[options.<name>]` has a `default` (a bool, an integer or a string) and optional `values` of the same kind; every value
+set for it (a dependency's `options`, a profile, `-D pkg/name=value`) has that kind and is allowed, and dependents agree.
+
+```fool
+[dependencies]
+kit = { path = "../kit", options = { log_level = "2" } }   # log_level takes an integer
+```
+
+**Fix:** give a value of the option's kind, among its `values`.
+
+Messages:
+
+- 'options' must be a table of options ([options.<name>]), not ...
+- option '...' must be a table with a 'default', not ...
+- an option is named like a variable (letters, digits and '_'), not '...'
+- option '...' needs a 'default' (a bool, an integer or a string)
+- ... must be a bool, an integer or a string, not ...
+- ....options must be a table ({ log_level = 2 }), not ...
+- the option '...' takes ..., not ...
+- the option '...' is one of ..., not ...
+- the package '...' has no option '...' (...)
+- the option '...' of the package '...' is asked to be ... (...) and ... (...); a build has one copy of each package, so they must agree (or set it once with -D .../...=...)
+- ...: the build uses no package '...'
+- ...: '...' has no option '...' (...)
+- '@option' takes the option's name as a string: @option("log_level")
+- the package has no option '...' (options are declared in its fool.toml: [options....] default = ...)

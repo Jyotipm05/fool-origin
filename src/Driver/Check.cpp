@@ -380,6 +380,7 @@ std::unique_ptr<CheckedModule> check_module_group(const fool::ModuleGraphPass1& 
     const auto package = graph.module_packages().find(node.m_name);
     table->set_packages(&graph.module_packages(), package != graph.module_packages().end() ? package->second : std::string());
     table->define_parameters(node.m_parameters, overrides);
+    table->define_options(graph.option_constants(node));
     for (const fool::ModuleFile& file : node.m_files) {
         table->collect_declarations(file.m_ast, node.m_name);
     }

@@ -246,6 +246,7 @@ private:
     void warn_overrides();
     Resolution build_result() const;
     void enable_features(Resolution& result);   ///< each package's features that are on (ResolvedPackage::m_features)
+    void choose_options(Resolution& result);    ///< each package's option values (Resolution::m_options)
     void write_locks(const Resolution& result);
     void push(const std::string& name, const Candidate& candidate) {
         m_chosen[name] = m_stack.size();
@@ -655,6 +656,76 @@ void Resolver::enable_features(Resolution& result) {
     }
 }
 
+void Resolver::choose_options(Resolution& result) {
+    // Defaults first, then what dependents ask (they must agree: one copy of a package is built), then the profile and -D.
+    std::map<std::string, const Manifest*> owners;   // package or root name -> its manifest
+    for (const Manifest* root : m_roots) owners.emplace(root->m_name, root);
+    for (const auto& [name, package] : result.m_packages) owners.emplace(name, &m_manifest_of(package.m_root));
+    for (const auto& [name, manifest] : owners) {
+        for (const OptionDecl& option : manifest->m_options) result.m_options[name][option.m_name] = option.m_default;
+    }
+    std::map<std::pair<std::string, std::string>, std::pair<OptionValue, std::string>> asked;   // (package, option) -> value, who asked
+    const auto ask = [&](const Manifest& manifest) {
+        for (const Dependency& dep : manifest.m_dependencies) {
+            if (dep.m_options.empty()) continue;
+            const auto owner = owners.find(dep.m_name);
+            if (owner == owners.end()) continue;
+            for (const auto& [name, value] : dep.m_options) {
+                const OptionDecl* option = owner->second->find_option(name);
+                std::string problem;
+                if (option == nullptr) {
+                    const std::string known = owner->second->option_names();
+                    problem = "the package '" + dep.m_name + "' has no option '" + name + "' (" + (known.empty() ? std::string("it declares none") : "its options: " + known) + ")";
+                } else {
+                    problem = option->problem(value);
+                }
+                if (!problem.empty()) {
+                    report_at(m_diag, Severity::Error, dep.m_file, dep.m_line, dep.m_column, problem, "L0103");
+                    continue;
+                }
+                const std::string who = manifest.m_name.empty() ? dep.m_file : manifest.m_name;
+                const auto [it, fresh] = asked.try_emplace({dep.m_name, name}, value, who);
+                if (!fresh && !(it->second.first == value)) {
+                    report_at(m_diag, Severity::Error, dep.m_file, dep.m_line, dep.m_column,
+                              "the option '" + name + "' of the package '" + dep.m_name + "' is asked to be " + it->second.first.shown() + " (" +
+                                  it->second.second + ") and " + value.shown() + " (" + who + "); a build has one copy of each package, "
+                                  "so they must agree (or set it once with -D " + dep.m_name + "/" + name + "=...)", "L0103");
+                    continue;
+                }
+                result.m_options[dep.m_name][name] = value;
+            }
+        }
+    };
+    for (const Manifest* root : m_roots) ask(*root);
+    for (const auto& [name, package] : result.m_packages) ask(m_manifest_of(package.m_root));
+    for (const OptionOverride& over : m_options.m_option_overrides) {
+        const std::string package = over.m_package.empty() && !m_roots.empty() ? m_roots.front()->m_name : over.m_package;
+        const auto owner = owners.find(package);
+        if (owner == owners.end()) {
+            report_at(m_diag, Severity::Error, "", 0, 0, over.m_source + ": the build uses no package '" + package + "'", "L0103");
+            continue;
+        }
+        const OptionDecl* option = owner->second->find_option(over.m_name);
+        if (option == nullptr) {
+            const std::string known = owner->second->option_names();
+            report_at(m_diag, Severity::Error, "", 0, 0, over.m_source + ": '" + package + "' has no option '" + over.m_name + "' (" +
+                                                    (known.empty() ? std::string("it declares none") : "its options: " + known) + ")", "L0103");
+            continue;
+        }
+        std::optional<OptionValue> value = over.m_from_text ? option->from_text(over.m_text) : std::optional<OptionValue>(over.m_value);
+        if (!value) {
+            report_at(m_diag, Severity::Error, "", 0, 0, over.m_source + ": the option '" + over.m_name + "' takes " + OptionValue::kind_name(option->m_default.m_kind) +
+                                                    ", not '" + over.m_text + "'", "L0103");
+            continue;
+        }
+        if (const std::string problem = option->problem(*value); !problem.empty()) {
+            report_at(m_diag, Severity::Error, "", 0, 0, over.m_source + ": " + problem, "L0103");
+            continue;
+        }
+        result.m_options[package][over.m_name] = *value;
+    }
+}
+
 void Resolver::write_locks(const Resolution& result) {
     for (size_t i = 0; i < m_roots.size(); ++i) {
         const Manifest& root = *m_roots[i];
@@ -744,6 +815,7 @@ Resolution Resolver::run() {
     warn_overrides();
     Resolution result = build_result();
     enable_features(result);
+    choose_options(result);
     write_locks(result);
     return result;
 }

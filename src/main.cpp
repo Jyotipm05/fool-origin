@@ -12,6 +12,7 @@
  */
 
 #include <algorithm>
+#include <charconv>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -28,12 +29,14 @@
 #include <vector>
 
 import fool.common;
+import fool.ast;
 import fool.diagnostics;
 import fool.sema;
 import fool.modgraph;
 import fool.mir;
 import fool.bmi;
 import fool.manifest;
+import fool.resolve;
 import fool.platform;
 import fool.driver.options;
 import fool.driver.check;
@@ -213,6 +216,76 @@ int run_project_mode(const Options& options) {
 
 /// `--build entry.fl`: loads the entry's module with everything it imports (through `#import` and the `-I` roots), checks each
 /// module in dependency order, emits one IR file per module and links them. Only the entry file is read unless it imports.
+/// `-D NAME=value` for the program's entry: sets one of its `#params` (into `arguments`) or replaces the text of one of its
+/// `#str` constants. Package options (`-D pkg/NAME=value`) are applied with the packages' manifests. False after an error.
+bool apply_entry_defines(const Options& options, const fool::ModuleNode& entry, fool::ConstTable& arguments) {
+    auto& interner = fool::StringInterner::get();
+    bool ok = true;
+    for (const auto& [name, value] : options.m_defines) {
+        if (name.find('/') != std::string::npos) continue;
+        const fool::SymbolID id = interner.intern(name);
+        if (options.m_option_defines.contains(name)) {   // the project's option; the entry may not have a parameter of that name too
+            if (std::ranges::any_of(entry.m_parameters, [&](const fool::ModuleParam& p) { return p.m_name == id; })) {
+                std::cerr << "foolc: -D " << name << ": both an option of the project and a '#params' of the entry file; rename one\n";
+                ok = false;
+            }
+            continue;
+        }
+        if (std::ranges::any_of(entry.m_parameters, [&](const fool::ModuleParam& p) { return p.m_name == id; })) {
+            int64_t number = 0;
+            const char* end = value.data() + value.size();
+            if (value == "true" || value == "false") {
+                number = value == "true" ? 1 : 0;
+            } else if (const auto [at, error] = std::from_chars(value.data(), end, number); error != std::errc{} || at != end) {
+                std::cerr << "foolc: -D " << name << "=" << value << ": '#params " << name << "' takes a number (or true / false); "
+                          << "text goes in a '#str' parameter\n";
+                ok = false;
+                continue;
+            }
+            arguments[id] = fool::ConstValue::from_int(number);
+            continue;
+        }
+        fool::VarDeclNode* str = nullptr;
+        for (const fool::ModuleFile& file : entry.m_files) {
+            if (file.m_ast == nullptr) continue;
+            for (fool::DeclNode* decl : file.m_ast->m_declarations) {
+                auto* var = fool::fast_cast<fool::VarDeclNode*>(decl);
+                if (var != nullptr && var->m_str_param && var->m_name == id) str = var;
+            }
+        }
+        if (str == nullptr) {
+            std::string known;
+            for (const fool::ModuleParam& p : entry.m_parameters) known += (known.empty() ? "" : ", ") + std::string(interner.resolve(p.m_name));
+            for (const fool::ModuleFile& file : entry.m_files) {
+                if (file.m_ast == nullptr) continue;
+                for (const fool::DeclNode* decl : file.m_ast->m_declarations) {
+                    const auto* var = fool::fast_cast<const fool::VarDeclNode*>(decl);
+                    if (var != nullptr && var->m_str_param) known += (known.empty() ? "" : ", ") + std::string(interner.resolve(var->m_name));
+                }
+            }
+            std::cerr << "foolc: -D " << name << ": the entry file has no '#params' or '#str' named '" << name << "' ("
+                      << (known.empty() ? std::string("it declares none") : "its parameters: " + known) << ")\n";
+            ok = false;
+            continue;
+        }
+        // the value as a Fool string literal: quotes, backslashes and control characters escaped
+        std::string literal = "\"";
+        for (const char c : value) {
+            if (c == '"' || c == '\\') literal += '\\';
+            if (c == '\n') literal += "\\n";
+            else if (c == '\t') literal += "\\t";
+            else if (c == '\r') literal += "\\r";
+            else literal += c;
+        }
+        literal += '"';
+        const fool::SourceSpan span = str->m_initializer->m_span;
+        auto* replaced = static_cast<fool::StringLiteralExpr*>(str->m_initializer);
+        replaced->m_value = interner.resolve(interner.intern(literal));
+        replaced->m_span = span;
+    }
+    return ok;
+}
+
 int run_build_mode(Options& options) {
     const fs::path entry = options.m_files.front();
     fool::Arena arena;
@@ -274,6 +347,8 @@ int run_build_mode(Options& options) {
         std::cerr << "foolc: '" << entry.string() << "' declares no module\n";
         return 1;
     }
+    fool::ConstTable entry_arguments;   // -D NAME=value
+    if (!apply_entry_defines(options, *entry_module, entry_arguments)) return 1;
     std::set<fool::SymbolID> needed{entry_module->m_name};
     std::vector<fool::SymbolID> pending{entry_module->m_name};
     while (!pending.empty()) {
@@ -317,8 +392,14 @@ int run_build_mode(Options& options) {
         if (!needed.contains(id)) continue;
         const auto picked = chosen.find(std::string(module_owner(id)));
         const fool::ConstTable no_arguments;
-        const fool::ConstTable& arguments = picked != chosen.end() ? picked->second->m_overrides : no_arguments;
-        owned.push_back(check_module_group(graph, *graph.get_module(id), arguments, options.m_target, diag, options, built));
+        const fool::ConstTable* arguments = picked != chosen.end() ? &picked->second->m_overrides : &no_arguments;
+        fool::ConstTable with_defines;
+        if (!entry_arguments.empty() && module_owner(id) == module_owner(entry_module->m_name)) {   // the entry module and its parts
+            with_defines = *arguments;
+            for (const auto& [name, value] : entry_arguments) with_defines[name] = value;
+            arguments = &with_defines;
+        }
+        owned.push_back(check_module_group(graph, *graph.get_module(id), *arguments, options.m_target, diag, options, built));
         built[id] = owned.back().get();
     }
     if (diag.has_errors() || (options.m_werror && diag.warning_count() > 0)) return 1;
@@ -335,7 +416,21 @@ bool apply_profile(Options& options, const fs::path& entry) {
         else dir = dir.parent_path();
     }
     const std::string name = !options.m_profile.empty() ? options.m_profile : options.m_release ? "release" : "debug";
+    // `-D package/name=value`: an option of a package (checked by the resolver against its fool.toml)
+    const auto package_define = [&](const std::string& key, const std::string& value) {
+        fool::OptionOverride over;
+        const size_t slash = key.find('/');
+        over.m_package = key.substr(0, slash);
+        over.m_name = key.substr(slash + 1);
+        over.m_text = value;
+        over.m_from_text = true;
+        over.m_source = "-D " + key + "=" + value;
+        return over;
+    };
     if (dir.empty()) {
+        for (const auto& [key, value] : options.m_defines) {
+            if (key.find('/') != std::string::npos) options.m_resolve.m_option_overrides.push_back(package_define(key, value));
+        }
         if (!options.m_profile.empty()) {
             std::cerr << "foolc: --profile needs a project (a fool.toml beside the program or above it)\n";
             return false;
@@ -363,6 +458,25 @@ bool apply_profile(Options& options, const fs::path& entry) {
         }
         options.m_target_given = true;
     }
+    for (const auto& [key, value] : profile->m_options) {   // the profile's options, then -D (the strongest)
+        fool::OptionOverride over;
+        const size_t slash = key.find('/');
+        if (slash != std::string::npos) over.m_package = key.substr(0, slash);
+        over.m_name = slash == std::string::npos ? key : key.substr(slash + 1);
+        over.m_value = value;
+        over.m_source = "profile '" + name + "'";
+        options.m_resolve.m_option_overrides.push_back(std::move(over));
+    }
+    for (const auto& [key, value] : options.m_defines) {
+        if (key.find('/') != std::string::npos) {
+            options.m_resolve.m_option_overrides.push_back(package_define(key, value));
+        } else if (manifest.find_option(key) != nullptr) {   // a bare name: the project's option, else the entry's parameter
+            fool::OptionOverride over = package_define("/" + key, value);
+            over.m_package.clear();
+            options.m_resolve.m_option_overrides.push_back(std::move(over));
+            options.m_option_defines.insert(key);
+        }
+    }
     options.m_profile = name;
     options.m_build_dir = dir / ".fool_build" / (options.m_target.m_os + "-" + options.m_target.m_arch) / name;
     if (options.m_output.empty()) {
@@ -378,6 +492,10 @@ bool apply_profile(Options& options, const fs::path& entry) {
 
 /// Checks or builds what the options name: one of the three modes (--build, --project, files).
 int run_checks(Options& options) {
+    if (!options.m_build && !options.m_defines.empty()) {
+        std::cerr << "foolc: -D is for --build (it sets the program entry's '#params' / '#str')\n";
+        return 2;
+    }
     if (options.m_build) {
         if (options.m_project || options.m_files.size() != 1) {
             std::cerr << "foolc: --build takes exactly one source file, the program's entry: foolc --build main.fl [-I root] -o prog\n";

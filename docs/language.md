@@ -234,8 +234,25 @@ The project root is the nearest folder above the file that holds a `fool.toml`, 
   - `--build` compiles one copy of each module, with the arguments the program's imports give it (an import without arguments
     accepts them). Two imports in one program that give a module different arguments are an error: `module 'engine' is imported
     with different template arguments in one program: <FAST=1> (a.fl:1) and <FAST=2> (b.fl:1)`.
-- A module template parameter is a compile-time integer. Code can test it with `@if def(NAME) && (NAME == 1)`.
-  Every distinct set of arguments an importer uses is checked as its own instantiation.
+- A module template parameter is a compile-time integer. Code can test it with `@if def(NAME) && (NAME == 1)` and use it as a
+  value (`println("{}", LEVEL)`). Every distinct set of arguments an importer uses is checked as its own instantiation.
+- **String parameters.** `#str TITLE = "fool", GREETING = "hi";` declares text: each name is a private `const NAME: StringView`
+  of the file (the file imports `StringView` for it). Unlike `#params`, an import cannot set it (`#import m<TITLE = "x">` is an
+  error that says so): each value would compile another copy of the module, for text that a constructor argument or a `const`
+  passes as well. `#str` is written at the top level, without visibility or `@if`, and its defaults are string literals.
+- **Setting them for a build: `-D`.** `foolc --build main.fo -D LEVEL=3 -D "TITLE=Wave server"` sets the program entry's
+  `#params` (a number, or `true` / `false`) and `#str` (any text). A name the entry does not declare is an error that lists the
+  ones it has; `-D` is only for `--build`, since it changes the program being built.
+  ```fool
+  #params LEVEL = 1;
+  #str TITLE = "fool";
+
+  fn main() -> i32 {
+      println("{}", TITLE);
+      @if (LEVEL >= 2) { println("level {}", LEVEL); }
+      return 0;
+  }
+  ```
 - Imports must resolve, may not import the module itself, and may not form a cycle. The compiler orders modules
   topologically.
 - A name from another module is reached with a path: `sys_mem::os_alloc_pages(n)`, `Shape::Circle`.
@@ -552,6 +569,36 @@ libs = ["ws2_32", "crypt32"]
   are not used, and importing one of its files is an error that says how to turn it on:
   `'tls' of the package 'wave' belongs to its feature 'tls', which is off: ...`. Asking for a feature the package does not
   declare is an error that lists the ones it has.
+- **Options** are settings of a package that its code reads at compile time, as C++ code reads `-D` defines: a log level, a
+  mode, a buffer size. Features choose what is built and linked (and are set in a project or when a package is installed);
+  options only change how the code compiles.
+
+  ```toml
+  # the package (kit)
+  [options.log_level]
+  description = "0 = off, 3 = debug"
+  default     = 1                      # a bool, an integer or a string; the kind every value must have
+  values      = [0, 1, 2, 3]           # optional: the allowed values
+
+  # a project that uses it
+  [dependencies]
+  kit = { path = "../kit", options = { log_level = 2 } }
+
+  [profiles.release]
+  options = { "kit/log_level" = 0, verbose = false }   # `pkg/name` for a package's, a bare name for the project's own
+  ```
+
+  ```fool
+  pub fn level() -> i32 { return @option("log_level"); }          // the value, typed as its literal would be
+  @if (option("log_level") >= 2) { trace(); }                     // a condition: only the chosen branch is compiled
+  @if (option("mode") == "fast") { ... }                          // text is compared with == / != and a string
+  ```
+
+  The value is, strongest first: `-D kit/log_level=3` on the command line (a bare `-D log_level=3` is the project's own
+  option), the build's profile, the dependents' `options` (two that ask for different values are an error: one copy of the
+  package is built), else the default. Code reads the options of its own package only. A build step gets the value as
+  `{option:log_level}` (`1` / `0` for a bool), and its stamp records it, so changing the option runs the step again. Every
+  value is checked against the declaration: `-D kit/log_level=7` is `the option 'log_level' is one of 0, 1, 2, 3, not 7`.
 
 A `build.fl` written in Fool itself (a script in the language, run by the compiler) is planned for after the standard library
 builds; the steps above stay its fallback and need nothing but the system's tools.

@@ -197,6 +197,8 @@ private:
     /// `#params A = 0, B = 1;`: the module's template parameters, written once in its main unit.
     /// `record` false: an already reported misplaced `#params`, read only to skip it.
     void parse_params_directive(bool record = true);
+    /// `#str NAME = "text", ...;`: string parameters of the file (private constants the command line may replace).
+    void parse_str_directive();
     void parse_prefix_directive();
     /// `NAME [= default], ...` up to `close` (not consumed): `>` after a `module` line, `;` after `#params`.
     std::vector<ModuleParam> parse_param_list(TokenKind close);

@@ -780,6 +780,7 @@ public:
     ExprNode* m_initializer{nullptr};
     BindingKind m_kind{BindingKind::Mutable};
     bool m_read_only_view{false};   ///< the reference it holds is read-only whatever the initializer gives (`for (&const x in v)`)
+    bool m_str_param{false};        ///< written by `#str NAME = "text";`: a private string constant that `-D NAME=...` may replace
     // The hidden `<take N>` variable of a structured binding (checked by the checker):
     int m_take_arity{-1};                   ///< `var (a, _, c) = t;`: how many elements are named (-1: not a tuple binding)
     std::vector<SymbolID> m_take_fields;    ///< `var { x, y: b } = p;`: the fields taken (empty: not a struct binding)

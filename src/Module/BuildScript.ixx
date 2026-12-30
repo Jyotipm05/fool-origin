@@ -23,6 +23,7 @@
 
 module;
 
+#include <map>
 #include <set>
 #include <string>
 #include <string_view>
@@ -55,6 +56,7 @@ struct BuildProject {
     std::string m_name;             ///< what the project being built calls it (the `[dependencies]` key); the project: its package name
     bool m_root{false};             ///< the project being built: its manifest decides what may run
     std::set<std::string> m_features;   ///< its features that are on (what its dependents asked for, with what those require)
+    std::map<std::string, std::string> m_options;   ///< `{option:name}`: its options' values, as a step gets them (`1` / `0`, a number, text)
 };
 
 /// Runs the steps of `projects` (packages first, the project being built last, one project after the other) and adds each

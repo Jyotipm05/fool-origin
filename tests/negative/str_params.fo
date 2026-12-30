@@ -1,0 +1,2 @@
+// `#str` takes a string literal (a number is a `#params`).
+#str COUNT = 3;   // expect-error: a '#str' parameter has a string literal as its default

@@ -13,9 +13,11 @@ module;
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <ostream>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 export module fool.driver.options;
@@ -72,6 +74,8 @@ struct Options {
     bool m_system_linker{false};           ///< --system-linker: link with the platform's default linker instead of lld
     bool m_lto{false};                     ///< --lto: --release with ThinLTO (inlining across modules at link time; needs lld)
     bool m_release_given{false};           ///< --release or --lto was written (a profile does not change it then)
+    std::vector<std::pair<std::string, std::string>> m_defines;
+    std::set<std::string> m_option_defines;  ///< the bare `-D` names that are options of the project being built (not the entry's parameters)   ///< -D NAME=value (the entry file's `#params` / `#str`), -D pkg/NAME=value (a package's option)
     std::string m_profile;                 ///< --profile NAME: a `[profiles.NAME]` of fool.toml; empty: `release` with --release, else `debug`
     std::filesystem::path m_build_dir;     ///< --build of a project: `<project>/.fool_build/<target>/<profile>` (results, steps, program)
     bool m_keep_ll{false};                 ///< --keep-ll: keep `<output>.ll` after a build

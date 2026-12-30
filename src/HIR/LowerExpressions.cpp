@@ -235,6 +235,36 @@ ExprPtr Lowerer::lower_expr(const ExprNode* e, TypeId expected) {
             out->m_int = static_cast<int64_t>(count);
             return out;
         }
+        if (name_of(intrinsic->m_name) == "option") {
+            // `@option("name")`: the value of a package option, as a literal
+            const auto* text = intrinsic->m_args.size() == 1 ? fast_cast<const StringLiteralExpr*>(intrinsic->m_args[0]) : nullptr;
+            if (text == nullptr || text->m_value.size() < 2 || text->m_value.front() != '"') fail("L0103", "'@option' takes the option's name as a string: @option(\"log_level\")", e->m_span);
+            const std::string name(text->m_value.substr(1, text->m_value.size() - 2));
+            const auto found = m_pass0->definitions().find(StringInterner::get().intern("option:" + name));
+            if (found == m_pass0->definitions().end()) {
+                fail("L0103", "the package has no option '" + name + "' (options are declared in its fool.toml: [options." + name + "] default = ...)", e->m_span);
+            }
+            const ConstValue& value = found->second;
+            if (value.is_text()) {
+                std::string literal = "\"";
+                for (const char c : StringInterner::get().resolve(value.m_text)) {
+                    if (c == '"' || c == '\\') literal += '\\';
+                    if (c == '\n') literal += "\\n";
+                    else literal += c;
+                }
+                ExprPtr out = node(ExprKind::StrLit, named_in_scope(StringInterner::get().intern("StringView")), e->m_span);
+                out->m_text = literal + "\"";
+                return out;
+            }
+            if (value.m_kind == ConstValue::Kind::Bool) {
+                ExprPtr out = node(ExprKind::BoolLit, bool_type(), e->m_span);
+                out->m_int = value.m_bool ? 1 : 0;
+                return out;
+            }
+            ExprPtr out = node(ExprKind::IntLit, prim(value.fits(32, true) ? "i32" : "i64"), e->m_span);
+            out->m_int = value.m_int;
+            return out;
+        }
         if (name_of(intrinsic->m_name) == "unreachable") {
             Type never;
             never.m_kind = TypeKind::Never;
@@ -526,6 +556,20 @@ ExprPtr Lowerer::lower_identifier(const IdentifierExpr* id) {
         return lower_global(global, id->m_span);
     }
     if (const FunctionDeclNode* function = m_pass0->find_function_from(current_namespace(), id->m_identifier)) return lower_function_value(function, id->m_span);
+    // a module parameter (`#params LEVEL = 1;`, or set by an import or `-D`) used as a value: its number, as a literal is typed
+    if (const auto parameter = m_pass0->definitions().find(id->m_identifier); parameter != m_pass0->definitions().end()) {
+        const ConstValue& value = parameter->second;
+        if (value.m_kind == ConstValue::Kind::Bool) {
+            ExprPtr out = node(ExprKind::BoolLit, prim("bool"), id->m_span);
+            out->m_int = value.m_bool ? 1 : 0;
+            return out;
+        }
+        if (value.m_kind == ConstValue::Kind::Int && !value.m_wide) {
+            ExprPtr out = node(ExprKind::IntLit, prim(value.fits(32, true) ? "i32" : "i64"), id->m_span);
+            out->m_int = value.m_int;
+            return out;
+        }
+    }
     fail("L0018", "unresolved name '" + name_of(id->m_identifier) + "'", id->m_span);
 }
 

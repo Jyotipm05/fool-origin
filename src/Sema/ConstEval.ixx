@@ -57,6 +57,7 @@ struct ConstValue {
     uint8_t m_bits{0};            ///< Int: width of its type; 0: a literal, or arithmetic that left the range of its type
     double m_float{0.0};
     bool m_bool{false};
+    SymbolID m_text{INVALID_SYMBOL_ID};   ///< a text option (`option("mode")`): its interned text; `m_kind` stays Int (0)
 
     // 2. Constructors
     ConstValue() = default;
@@ -69,6 +70,9 @@ struct ConstValue {
     static ConstValue from_wide_bits(Wide128 bits, unsigned width, bool is_signed);
     static ConstValue from_float(double v) { ConstValue c; c.m_kind = Kind::Float; c.m_float = v; return c; }
     static ConstValue from_bool(bool v) { ConstValue c; c.m_kind = Kind::Bool; c.m_bool = v; return c; }
+    /// Text, as a package option has it: only compared with `==` / `!=` against a string literal, in `@if`.
+    static ConstValue from_text(SymbolID text) { ConstValue c; c.m_text = text; return c; }
+    [[nodiscard]] bool is_text() const { return m_text != INVALID_SYMBOL_ID; }
 
     // 3. Member functions
     [[nodiscard]] bool truthy() const {
