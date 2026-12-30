@@ -1,4 +1,4 @@
-Here is a comprehensive, production-grade prompt tailored specifically for **Antigravity-IDE** (or any agentic AI system) to orchestrate, plan, and architect both the **Fool programming language** and its **C++20 compiler codebase** based on all established specifications.
+Here is a comprehensive, production-grade prompt tailored specifically for **Antigravity-IDE** (or any agentic AI system) to orchestrate, plan, and architect both the **Fool programming language** and its **C++23 compiler codebase** based on all established specifications.
 
 Copy and paste the entire block below into your IDE.
 
@@ -7,10 +7,10 @@ Copy and paste the entire block below into your IDE.
 ```markdown
 # MISSION PROMPT: Full Architecture & Implementation Roadmap for the "Fool" Language & Compiler
 
-You are an expert compiler engineer, systems architect, and C++20 specialist. 
+You are an expert compiler engineer, systems architect, and C++23 specialist. 
 Your objective is to produce an exhaustive, step-by-step master plan and implementation blueprint for:
 1. **The Language Itself ("Fool")**: Design, grammar, type system, rulesets, and standard library.
-2. **The Compiler Codebase ("foolc")**: A high-performance, modular C++20 compiler frontend, autonomous build driver, and multi-backend lowering pipeline.
+2. **The Compiler Codebase ("foolc")**: A high-performance, modular C++23 compiler frontend, autonomous build driver, and multi-backend lowering pipeline.
 
 ---
 
@@ -125,7 +125,7 @@ Architect the compiler frontend and driver targeting Jai-class compilation speed
 
 ### DELIVERABLES EXPECTED
 
-1. **Directory Tree**: A comprehensive file structure for the repository (including CMake 4.0+, C++20 module interfaces `.ixx` in `src/`, stdlib layout, and test suite).
+1. **Directory Tree**: A comprehensive file structure for the repository (including CMake 3.28+, C++23 module interfaces `.ixx` in `src/`, stdlib layout, and test suite).
 2. **Phase-by-Phase Execution Plan**: A chronological roadmap detailing milestones from bootstrap lexer/parser up to self-hosting.
 3. **Core C++ Interfaces**: Skeleton C++ class definitions for `Arena`, `StringInterner`, `Lexer`, `Parser`, `SymbolTablePass0`, and `ModuleGraph` strictly adhering to the **member variables on top (`m_` prefix) -> constructor/destructor in middle -> member functions at bottom** invariant.
 4. **Sample Fool Source Files**: Demonstrations of `.fo`, `.fl`, and `.fex` files interoperating seamlessly.

@@ -572,10 +572,13 @@ follow later, since the self-hosted compiler is built on enums and `match`, not 
   target is still checked alone.
 
 ### Code health
-- **P2** Replace the ~380 `dynamic_cast`s on AST/HIR nodes with a kind tag and `switch` (faster, and the compiler sees missing
-  cases).
-- **P2** Split the largest files (`HIR/Lower.cpp` ~2250 lines, `Parser/ParserDecl.cpp` ~1900) by topic, as was done for
-  `TypeChecker*.cpp`.
+- **P2** Replace the remaining 9 `dynamic_cast`s in `src/` (`TypeCheckerCasts.cpp`, `Common.ixx`, `Parser.cpp`, `AST.ixx`) with a
+  kind tag and `switch` (most AST/HIR casts are already tag-based).
+- **Done (partial):** Split `Parser/ParserDecl.cpp` (now `ParserDecl.cpp`, `ParserMacro.cpp`, `ParserTypes.cpp`),
+  `Sema/TypeChecker.cpp` (match checking/exhaustiveness moved to `TypeCheckerMatch.cpp`), and `HIR/LowerExpressions.cpp`
+  (calls/literals/await moved to `LowerCalls.cpp`). `HIR/Lower.cpp` was already split into `LowerTypes.cpp`, `LowerGenerics.cpp`,
+  `LowerFunctions.cpp`, `LowerStatements.cpp`, `LowerExpressions.cpp` and `LowerCalls.cpp`. Remaining largest files:
+  `Sema/TypeCheckerExpr.cpp` (~2,120 lines), `Sema/TypeChecker.cpp` (~2,088 lines), `Sema/SymbolTable.cpp` (~1,885 lines).
 - **P2** Remove the global `StringInterner` singleton; pass it through a compilation context so several compilations can run
   in one process (needed for a language server and for parallel builds).
 - **P3** Keep the modules-only rule: `.ixx` interfaces, `.cpp` implementation units, no headers.
@@ -599,7 +602,7 @@ follow later, since the self-hosted compiler is built on enums and `match`, not 
 ### Repository
 - **P3** Remove the duplicated binaries in the root (`fool-vscode-0.1.0.vsix`, `Fool.tmbundle.zip`, already under
   `editors/`); publish them as release assets instead.
-- **P3** `instruction.md` still says C++20; the code is C++23.
+- **Done:** `instruction.md` updated from C++20 / CMake 4.0+ to C++23 / CMake 3.28+.
 
 ---
 

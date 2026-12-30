@@ -45,18 +45,25 @@ src/
 │   ├── Options.ixx / .cpp    module fool.driver.options: Options, parse_options, --help, host_target, parse_target
 │   ├── Check.ixx / .cpp      module fool.driver.check: check_module_group, check_single_file, the dumps, HIR/MIR/LLVM per module
 │   ├── Build.ixx / .cpp      module fool.driver.build: [build.steps], reachability from main, clang (one parallel run per module in every mode, the object cache per mode, --lto), link
-│   └── Expect.ixx / .cpp     module fool.driver.expect: `// expect-error:` / `// expect-warning:` test mode
+│   ├── IRMerge.ixx / .cpp    module fool.driver.irmerge: merging emitted module IRs
+│   ├── Expect.ixx / .cpp     module fool.driver.expect: `// expect-error:` / `// expect-warning:` test mode
+│   ├── Explain.cpp           `foolc --explain` (embedded docs/errors.md)
+│   └── Fix.cpp               `foolc --fix` (applying diagnostic fix edits)
 ├── Common/
 │   ├── Common.ixx            module fool.common: SourceLocation/Span, FileRole, Arena, StringInterner/SymbolID, Wide128
 │   ├── Diagnostics.ixx       module fool.diagnostics: Severity, Diagnostic, DiagnosticEngine
 │   ├── Platform.ixx / .cpp   module fool.platform: the compiler's large-stack thread; starting a program without a shell, with its own folder, environment and captured output (CreateProcessW / fork+execve)
+│   ├── Alloc.cpp             optional small-object allocator overriding global operator new/delete (`FOOL_ALLOCATOR`)
 │   └── StringInterner.cpp
 ├── Lexer/                    module fool.lexer: TokenKind, Token, Lexer (zero-copy)
 ├── AST/                      module fool.ast: every node type; arena-allocated, never mutated after parsing
 ├── Parser/
 │   ├── Parser.ixx            module fool.parser: the Parser class
 │   ├── Parser.cpp            token helpers, error recovery, expressions (Pratt loop)
-│   └── ParserDecl.cpp        declarations, directives, statements (if/while/for/...)
+│   ├── ParserDecl.cpp        module headers, imports, attributes, declarations, functions, contracts, impl
+│   ├── ParserMacro.cpp       macro attributes, macro calls, macro definitions and fragment parsing
+│   ├── ParserTypes.cpp       interfaces, rulesets, constraints, classes/structs, blueprints and enums
+│   └── ParserStmt.cpp        statements (if/while/for/match/...)
 ├── Macro/                    module fool.macros: declarative macros, expanded on tokens before the file is parsed for good
 ├── Sema/                     module fool.sema (+ fool.borrow); Sema.ixx re-exports its partitions
 │   ├── SemaBase.ixx          partition :base: TargetConfig, source file names and units, type/expression text
@@ -66,13 +73,17 @@ src/
 │   ├── TypeChecker.ixx       partition :checker: TypeCheckerPass2 and what it records (StaticType, ResolvedCall, ...)
 │   ├── SymbolTable.cpp       Pass 0: target pruning, @if, declaration collection, imports
 │   ├── ConstEval.cpp         `constx` evaluation with range/overflow checks
-│   ├── TypeChecker.cpp       Pass 2 core: declarations, statements, scopes, return paths
+│   ├── ConstMath.cpp         compile-time math builtins
+│   ├── TypeChecker.cpp       Pass 2 core: declaration consistency, scopes, function bodies and statements
+│   ├── TypeCheckerMatch.cpp  match checking and pattern exhaustiveness
 │   ├── TypeCheckerExpr.cpp   expression typing, implicit conversions, calls, struct literals
 │   ├── TypeCheckerCasts.cpp  `as` and the named casts, type sizes
 │   ├── TypeCheckerOptional.cpp  optional narrowing (and `kill_assigned_in`)
 │   ├── TypeCheckerLambda.cpp lambdas, function types, capture rules
+│   ├── TypeCheckerBounds.cpp generic body checking against bounds
+│   ├── CtorChecker.cpp       constructor and initialization checking
 │   ├── TypeCheckerSerialize.cpp  `$serialize`, `serialize(x)`, `&` reflection
-│   ├── BorrowChecker.ixx / .cpp  opt-in intra-procedural borrow checker
+│   └── BorrowChecker.ixx / .cpp  opt-in intra-procedural borrow checker
 ├── HIR/
 │   ├── HIR.ixx               module fool.hir: re-exports the partitions :core and :lowerer
 │   ├── HIRCore.ixx           partition :core: Type/TypeTable, Expr, Stmt, Function, Module, DropPass, lower_module, dump
@@ -83,7 +94,8 @@ src/
 │   ├── LowerGenerics.cpp     generic instantiation, bounds, rulesets, classes and layout
 │   ├── LowerFunctions.cpp    locals, node construction, conversions, functions, lambdas, global initializers
 │   ├── LowerStatements.cpp   statements
-│   ├── LowerExpressions.cpp  expressions
+│   ├── LowerExpressions.cpp  core expressions, lambdas, operators, places, members, indexing, pointer arithmetic
+│   ├── LowerCalls.cpp        calls, late overload binding, conversions, literals, tuples and await
 │   └── Drops.cpp             the drop pass: move checking (use after move) and the destructor calls at scope ends, `return`, `break`, assignment
 ├── MIR/
 │   ├── MIR.ixx               module fool.mir: Place, Operand, Rvalue, Statement, Terminator, Block, Function, Module

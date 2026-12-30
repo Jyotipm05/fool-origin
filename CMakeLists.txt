@@ -34,12 +34,15 @@ add_executable(foolc
         src/Lexer/Lexer.cpp
         src/Parser/Parser.cpp
         src/Parser/ParserDecl.cpp
+        src/Parser/ParserMacro.cpp
+        src/Parser/ParserTypes.cpp
         src/Parser/ParserStmt.cpp
         src/Macro/Macro.cpp
         src/Sema/ConstEval.cpp
         src/Sema/ConstMath.cpp
         src/Sema/SymbolTable.cpp
         src/Sema/TypeChecker.cpp
+        src/Sema/TypeCheckerMatch.cpp
         src/Sema/TypeCheckerExpr.cpp
         src/Sema/TypeCheckerCasts.cpp
         src/Sema/TypeCheckerOptional.cpp
@@ -55,6 +58,7 @@ add_executable(foolc
         src/HIR/LowerFunctions.cpp
         src/HIR/LowerStatements.cpp
         src/HIR/LowerExpressions.cpp
+        src/HIR/LowerCalls.cpp
         src/HIR/Drops.cpp
         src/MIR/MIR.cpp
         src/MIR/Build.cpp
@@ -153,7 +157,8 @@ endif()
 # an entry written by another one. Editing one of these files re-runs CMake and refreshes the hash.
 set(FOOL_FRONTEND_SOURCES
         src/Common/Common.ixx src/Lexer/Lexer.ixx src/Lexer/Lexer.cpp src/AST/AST.ixx
-        src/Parser/Parser.ixx src/Parser/Parser.cpp src/Parser/ParserDecl.cpp src/Parser/ParserStmt.cpp
+        src/Parser/Parser.ixx src/Parser/Parser.cpp src/Parser/ParserDecl.cpp src/Parser/ParserMacro.cpp
+        src/Parser/ParserTypes.cpp src/Parser/ParserStmt.cpp
         src/Module/BMICache.ixx src/Module/BMICodec.cpp)
 set(FOOL_FRONTEND_HASHES "")
 foreach(FRONTEND_SOURCE ${FOOL_FRONTEND_SOURCES})

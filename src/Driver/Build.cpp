@@ -155,7 +155,13 @@ InstanceHead instance_head(std::string_view line) {
 void share_instances(std::vector<ModuleIR>& modules) {
     constexpr std::string_view define = "define linkonce_odr ";
     constexpr size_t keep_lines = 12;
-    std::map<std::string, size_t, std::less<>> definers;   // symbol -> the number of modules that define it
+    struct InstanceState {
+        size_t m_definers{0};
+        bool m_seen{false};
+        bool m_owned{false};   // an earlier module defines it (else: every module keeps its copy)
+    };
+    // Keyed by string_view into each module's original IR; rewritten IRs are swapped in only after both passes finish.
+    std::unordered_map<std::string_view, InstanceState> states;
     const std::string line_start = "\n" + std::string(define);
     for (const ModuleIR& module : modules) {
         const std::string& ir = module.m_result.m_ir;
@@ -163,15 +169,23 @@ void share_instances(std::vector<ModuleIR>& modules) {
             const size_t start = ir[at] == '\n' ? at + 1 : at;
             const std::string_view line(ir.data() + start, std::min(ir.find('\n', start), ir.size()) - start);
             if (const InstanceHead head = instance_head(line); !head.m_symbol.empty()) {
-                const auto found = definers.find(head.m_symbol);
-                if (found == definers.end()) definers.emplace(std::string(head.m_symbol), 1);
-                else ++found->second;
+                ++states[head.m_symbol].m_definers;
             }
         }
     }
-    std::map<std::string, bool, std::less<>> owned;   // symbol shared by modules -> an earlier module defines it (else: every module keeps it)
-    for (ModuleIR& module : modules) {
-        const std::string& ir = module.m_result.m_ir;
+    constexpr std::string_view comdat_prefix = "$";
+    constexpr std::string_view comdat_suffix = " = comdat any\n";
+    auto ends_with_comdat = [&](std::string_view out, std::string_view symbol) {
+        const std::string_view bare = symbol.substr(1);
+        const size_t needed = comdat_prefix.size() + bare.size() + comdat_suffix.size();
+        if (out.size() < needed) return false;
+        const std::string_view tail = out.substr(out.size() - needed);
+        return tail.starts_with(comdat_prefix) && tail.ends_with(comdat_suffix) &&
+               tail.substr(comdat_prefix.size(), bare.size()) == bare;
+    };
+    std::vector<std::pair<size_t, std::string>> rewritten;
+    for (size_t i = 0; i < modules.size(); ++i) {
+        const std::string& ir = modules[i].m_result.m_ir;
         if (ir.find(define) == std::string::npos) continue;
         std::string out;
         out.reserve(ir.size());
@@ -180,8 +194,8 @@ void share_instances(std::vector<ModuleIR>& modules) {
             const std::string_view line(ir.data() + at, line_end - at);
             const InstanceHead head = instance_head(line);
             const size_t body_end = head.m_symbol.empty() ? std::string::npos : ir.find("\n}\n", line_end);
-            const auto count = head.m_symbol.empty() ? definers.end() : definers.find(head.m_symbol);
-            if (body_end == std::string::npos || count == definers.end() || count->second < 2) {
+            const auto found = head.m_symbol.empty() ? states.end() : states.find(head.m_symbol);
+            if (body_end == std::string::npos || found == states.end() || found->second.m_definers < 2) {
                 out.append(line);
                 out += '\n';
                 at = line_end + 1;
@@ -189,24 +203,30 @@ void share_instances(std::vector<ModuleIR>& modules) {
             }
             const auto lines = static_cast<size_t>(std::count(ir.begin() + static_cast<std::ptrdiff_t>(line_end), ir.begin() + static_cast<std::ptrdiff_t>(body_end), '\n'));
             const size_t next = body_end + 3;   // past the closing `}` line
-            if (const auto found = owned.find(head.m_symbol); found == owned.end() || !found->second) {
+            InstanceState& state = found->second;
+            if (!state.m_seen || !state.m_owned) {
                 // The first module to define it owns it (or, when small, every module keeps its copy).
-                const bool keep = found != owned.end() || lines <= keep_lines;
-                if (found == owned.end()) owned.emplace(std::string(head.m_symbol), !keep);
+                const bool keep = state.m_seen || lines <= keep_lines;
+                if (!state.m_seen) {
+                    state.m_seen = true;
+                    state.m_owned = !keep;
+                }
                 if (!keep) out += "define weak_odr ";
                 out.append(ir, at + (keep ? 0 : define.size()), next - at - (keep ? 0 : define.size()));
             } else {
                 // Owned by an earlier module: a declaration, without the COMDAT line before it.
-                const std::string comdat = "$" + std::string(head.m_symbol.substr(1)) + " = comdat any\n";
-                if (out.ends_with(comdat)) out.resize(out.size() - comdat.size());
+                if (ends_with_comdat(out, head.m_symbol)) {
+                    out.resize(out.size() - (comdat_prefix.size() + head.m_symbol.size() - 1 + comdat_suffix.size()));
+                }
                 out += "declare ";
                 out.append(line.substr(define.size(), head.m_params_end - define.size()));
                 out += '\n';
             }
             at = next;
         }
-        module.m_result.m_ir = std::move(out);
+        rewritten.emplace_back(i, std::move(out));
     }
+    for (auto& [i, text] : rewritten) modules[i].m_result.m_ir = std::move(text);
 }
 
 /// Moves every module's `@llvm.global_ctors` entry into one array, in the last module that has one, declaring the other modules'
@@ -577,7 +597,7 @@ bool run_project_build_steps(const fool::ModuleGraphPass1& graph, const Options&
             else if (resolution.failure(dependency.m_name) == nullptr) root = fool::locate_package(dependency.m_name, chain, manifest_of).m_root;
             if (!root.empty()) self(self, manifest_of(root), dependency.m_name, chain);
         }
-        fool::BuildProject built{&manifest, name, chain.size() == 1};
+        fool::BuildProject built{&manifest, name, chain.size() == 1, {}};
         if (const fool::ResolvedPackage* resolved = resolution.find(name); resolved != nullptr && !built.m_root) built.m_features = resolved->m_features;
         order.push_back(std::move(built));
     };
