@@ -20,6 +20,7 @@ module;
 #include <memory>
 #include <optional>
 #include <set>
+#include <tuple>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -132,6 +133,9 @@ class SymbolTablePass0 {
     mutable std::unordered_map<std::uint64_t, const void*> m_view_cache;
     bool m_macro_names_bound{false};
     std::set<SymbolID> m_macro_names;                       ///< the names bind_macro_names gave
+    /// file, start, module of what bind_macro_names found. A template's tokens all start where the call does (their span is the
+    /// call's) and an argument's never do, so a use that starts there with a declaration of that module is the macro's own.
+    std::set<std::tuple<std::string, uint32_t, SymbolID>> m_macro_uses;
     std::map<const SymbolTablePass0*, size_t> m_macro_views;   ///< declaring table -> its view in m_views
     mutable size_t m_view_cache_views{0};
     mutable std::uint64_t m_view_cache_generation{0};
@@ -224,6 +228,8 @@ public:
     void bind_macro_names();
     /// `name` (as a use writes it) is one bind_macro_names gave: the declaration is the macro's to use, private or not.
     [[nodiscard]] bool is_macro_name(std::string_view name) const { return m_macro_names.contains(StringInterner::get().intern(name)); }
+    /// `decl` is used at `span` of `file` by a type or path a macro template wrote, which bind_macro_names found in the macro's module.
+    [[nodiscard]] bool is_macro_use(const DeclNode* decl, SourceSpan span, std::string_view file) const;
     void resolve_array_length(TypeNode* type) const;
     /// `class Dog: Shape, Animal`: the one class of the header is the base (field `super`), the rest are interfaces.
     void sort_class_header(ClassDeclNode* cls) const;

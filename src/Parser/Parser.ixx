@@ -148,7 +148,8 @@ private:
     ExprNode* parse_unary();
     ExprNode* parse_postfix(ExprNode* base);
     ExprNode* parse_primary();
-    StructLiteralExpr* parse_braces(SourceLocation start, std::vector<SymbolID> segments, std::vector<GenericArg> generic_args, uint32_t generic_at);
+    StructLiteralExpr* parse_braces(SourceLocation start, std::vector<SymbolID> segments, std::vector<GenericArg> generic_args, uint32_t generic_at,
+                                    SymbolID home = INVALID_SYMBOL_ID);
     ExprNode* parse_path_expression();
     ExprNode* parse_intrinsic_call();
     ExprNode* parse_match_expression();                                ///< `match v { Enum::Variant(a) => expr, _ => expr }`

@@ -14,3 +14,21 @@ pub macro scaled(x: expr) -> expr {
 pub macro from_caller() -> expr {
     only_here()
 }
+
+// A private class and enum: the types a macro writes are this module's too.
+class Cell {
+    pub value: i32;
+}
+
+enum Tone {
+    Low,
+    High
+}
+
+pub macro make_cell(name: ident, x: expr) -> stmts {
+    var $name: Cell = Cell { .value = $x };
+}
+
+pub macro is_high() -> expr {
+    Tone::High != Tone::Low
+}

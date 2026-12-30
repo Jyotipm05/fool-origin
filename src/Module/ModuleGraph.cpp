@@ -1169,11 +1169,15 @@ bool ModuleGraphPass1::expand_macros() {
         Parser parser(expanded, m_arena, m_diag.error_count() != errors_before ? silent : m_diag);
         ModuleAST* final_ast = parser.parse_module();
         final_ast->m_macros = pending.m_first->m_macros;
-        std::erase_if(final_ast->m_home_names, [&](IdentifierExpr* id) {
-            const auto found = module_of_file.find(std::string(StringInterner::get().resolve(id->m_home)));
-            id->m_home = found == module_of_file.end() || found->second == pending.m_first->m_module_name ? INVALID_SYMBOL_ID : found->second;
-            return id->m_home == INVALID_SYMBOL_ID;   // a macro of the file's own module: its names are found as they are
-        });
+        const auto to_module = [&](SymbolID& home) {   // a macro of the file's own module: its names are found as they are
+            if (home == INVALID_SYMBOL_ID) return true;
+            const auto found = module_of_file.find(std::string(StringInterner::get().resolve(home)));
+            home = found == module_of_file.end() || found->second == pending.m_first->m_module_name ? INVALID_SYMBOL_ID : found->second;
+            return home == INVALID_SYMBOL_ID;
+        };
+        std::erase_if(final_ast->m_home_names, [&](IdentifierExpr* id) { return to_module(id->m_home); });
+        for (TypeNode* type : final_ast->m_type_paths) to_module(type->m_home);
+        for (PathExpr* path : final_ast->m_expr_paths) to_module(path->m_home);
         assign_source_file(final_ast, file.m_path.string());
         assign_source_module(final_ast, pending.m_first->m_module_name);
 

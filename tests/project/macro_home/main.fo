@@ -5,6 +5,11 @@ fn helper() -> bool {
     return false;
 }
 
+// Its own `Cell`, of another shape: `$make_cell` still makes the one of lib.fo.
+class Cell {
+    pub other: bool;
+}
+
 fn only_here() -> i32 {
     return 1;
 }
@@ -12,6 +17,10 @@ fn only_here() -> i32 {
 fn main() -> i32 {
     const a: i32 = $scaled(2);
     const b: i32 = $from_caller();
+    $make_cell(c, 4);
+    if (!$is_high()) {
+        return 2;
+    }
     if (helper()) {
         return 1;
     }

@@ -1,7 +1,8 @@
 # `foolc` Source Structure
 
 How the compiler's source tree is organised, what each module owns, and how a Fool file travels from text to HIR.
-For the language itself see [`language.md`](language.md); for usage and flags see the [README](../README.md).
+For the language itself see [`language.md`](language.md); for usage and flags see the [README](../README.md). New to the code?
+Read [`compiler-guide.md`](compiler-guide.md) first: a guided tour of the design, stage by stage.
 
 Contents: [1. Overview](#1-overview) · [2. Directory map](#2-directory-map) · [3. The pipeline](#3-the-pipeline) ·
 [4. Modules](#4-modules) · [5. Conventions](#5-conventions) · [6. Adding a language feature](#6-adding-a-language-feature) ·

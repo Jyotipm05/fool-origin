@@ -206,6 +206,7 @@ private:
         for (const TypeNode* param : t->m_param_types) type(param);
         expr(t->m_expr);
         boolean(t->m_keep_ref);
+        sym(t->m_home);
     }
 
     void exprs(const std::vector<ExprNode*>& v) {
@@ -259,7 +260,7 @@ private:
         } else if (auto* n = fast_cast<const IdentifierExpr*>(e)) {
             u8(ExprIdent); span(n->m_span); sym(n->m_identifier); sym(n->m_home);
         } else if (auto* n = fast_cast<const PathExpr*>(e)) {
-            u8(ExprPath); span(n->m_span); syms(n->m_segments); generic_args(n->m_generic_args); u32(n->m_generic_at); sym(n->m_decl_module);
+            u8(ExprPath); span(n->m_span); syms(n->m_segments); generic_args(n->m_generic_args); u32(n->m_generic_at); sym(n->m_decl_module); sym(n->m_home);
         } else if (auto* n = fast_cast<const UnaryExpr*>(e)) {
             u8(ExprUnary); span(n->m_span); u16(static_cast<uint16_t>(n->m_op)); expr(n->m_operand); boolean(n->m_postfix);
         } else if (auto* n = fast_cast<const BinaryExpr*>(e)) {
@@ -739,6 +740,7 @@ private:
         for (uint32_t i = 0; i < params && m_ok; ++i) t->m_param_types.push_back(type());
         t->m_expr = expr();
         t->m_keep_ref = boolean();
+        t->m_home = sym();
         if (t->m_kind == TypeNodeKind::Path || t->m_kind == TypeNodeKind::Array) m_type_paths.push_back(t);   // resolved again: names, an array's length
         return m_ok ? t : nullptr;
     }
@@ -792,6 +794,7 @@ private:
             n->m_generic_args = generic_args();
             n->m_generic_at = u32();
             n->m_decl_module = sym();
+            n->m_home = sym();
             if (n->m_segments.size() >= 2) m_expr_paths.push_back(n);
             result = n;
             break;

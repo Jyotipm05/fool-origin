@@ -958,7 +958,7 @@ ExprNode* Parser::parse_path_expression() {
         }
         segments.front() = unaliased(segments.front(), span_from(start));
 
-        return parse_braces(start, std::move(segments), std::move(generic_args), generic_at);
+        return parse_braces(start, std::move(segments), std::move(generic_args), generic_at, home);
     }
 
     if (segments.size() == 1 && generic_args.empty()) {
@@ -974,12 +974,14 @@ ExprNode* Parser::parse_path_expression() {
     path->m_generic_args = std::move(generic_args);
     path->m_generic_at = generic_at;
     path->m_span = span_from(start);
+    path->m_home = home;
     if (m_current_module != nullptr && path->m_segments.size() >= 2) m_current_module->m_expr_paths.push_back(path);
     return path;
 }
 
 /// `Type { .a = 1 }`, `Type { 1, 2 }`, or with no type (`segments` empty) `{ ... }`, whose type is the type of the place it goes to.
-StructLiteralExpr* Parser::parse_braces(SourceLocation start, std::vector<SymbolID> segments, std::vector<GenericArg> generic_args, uint32_t generic_at) {
+StructLiteralExpr* Parser::parse_braces(SourceLocation start, std::vector<SymbolID> segments, std::vector<GenericArg> generic_args, uint32_t generic_at,
+                                        SymbolID home) {
     // `Type { a, b }` is the call `Type::~From(a, b)` of the type's list constructor, or the type's fields in order when it has none
     // (the checker decides). The argument is an intrinsic no program can write (named '{}'), which gathers the values into an `InitList`.
     const bool names_fields = looks_like_struct_body() && peek().m_kind != TokenKind::CloseBrace;
@@ -994,6 +996,7 @@ StructLiteralExpr* Parser::parse_braces(SourceLocation start, std::vector<Symbol
         path->m_generic_args = generic_args;
         path->m_generic_at = generic_at;
         path->m_span = items->m_span;
+        path->m_home = home;
         if (m_current_module != nullptr) m_current_module->m_expr_paths.push_back(path);
         auto* call = m_arena.create<CallExpr>();
         call->m_callee = path;
@@ -1010,6 +1013,7 @@ StructLiteralExpr* Parser::parse_braces(SourceLocation start, std::vector<Symbol
         type->m_path = segments;
         type->m_generic_args = generic_args;
         type->m_span = span_from(start);
+        type->m_home = home;
         lit->m_type = type;
     }
     advance(); // '{'
@@ -1373,6 +1377,7 @@ TypeNode* Parser::parse_type_without_optional(bool allow_generic_args) {
     }
 
     auto* path = new_path_type();
+    path->m_home = current().m_home;   // a type a macro template wrote
     {
         const Token& name = advance();
         path->m_path.push_back(unaliased(name.m_symbol_id, name.m_span));

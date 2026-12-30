@@ -147,6 +147,7 @@ class TypeNode : public ASTNode {
 public:
     // 1. Member variables
     TypeNodeKind m_kind{TypeNodeKind::Path};
+    SymbolID m_home{INVALID_SYMBOL_ID};  ///< Path written by a macro template of another module: that module, where the type is looked up first
     bool m_is_const{false};              ///< '*const' / '&const'; on a Function: `@extern("C") fn(...)`, a C function pointer
     bool m_is_auto{false};               ///< '&auto T' (return type of a 'this &auto self' method): the constness of the receiver decides
     std::vector<SymbolID> m_path;        ///< Path segments (Path only)
@@ -243,6 +244,7 @@ public:
     std::vector<GenericArg> m_generic_args; ///< Generic arguments, written after the segment `m_generic_at`
     uint32_t m_generic_at{0};               ///< the segment the generic arguments follow (`kit::Stack<i32>::of`: 1, `Box<i32>::make`: 0)
     SymbolID m_decl_module{INVALID_SYMBOL_ID};  ///< set when an import prefix was removed (`kit::Stack::of` -> `Stack::of`): the module of the type
+    SymbolID m_home{INVALID_SYMBOL_ID};         ///< written by a macro template of another module: that module, where the first segment is looked up first
 
     // 2. Constructors
     PathExpr() = default;

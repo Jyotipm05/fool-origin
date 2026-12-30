@@ -156,7 +156,8 @@ namespace fool {
 
     void TypeCheckerPass2::check_access(const DeclNode *decl, const SourceSpan span, const std::string_view what,
                                         const std::string &name) const {
-        if (m_pass0.is_accessible(decl, m_diag.current_file()) || m_pass0.is_macro_name(name)) return;
+        if (m_pass0.is_accessible(decl, m_diag.current_file()) || m_pass0.is_macro_name(name) ||
+            m_pass0.is_macro_use(decl, span, m_diag.current_file())) return;
         const std::string file = std::filesystem::path(std::string(decl->m_file)).filename().string();
         const std::string module = name_of(decl->m_module).substr(0, name_of(decl->m_module).find('['));
         if (m_pass0.is_package_visible(decl)) {
@@ -203,7 +204,8 @@ namespace fool {
                                           (generics_of != nullptr && std::ranges::any_of(generics_of->m_type_params, [name](const GenericParam &param) {
                                               return param.m_name == name;
                                           }));
-                if (decl != nullptr && !is_parameter) check_access(decl, span, "type", name_of(name));
+                const bool from_macro = type->m_home != INVALID_SYMBOL_ID && m_pass0.is_macro_use(decl, type->m_span, m_diag.current_file());
+                if (decl != nullptr && !is_parameter && !from_macro) check_access(decl, span, "type", name_of(name));
                 // With every module loaded, a type that is nothing at all is an error (before, it surfaced as a failure to lower).
                 if (m_strict_types && decl == nullptr && !is_parameter && type->m_path.size() == 1 && text_of(name) == "f128") {
                     m_diag.error(span, "T0019", "'f128' is reserved for a 128-bit float, which Fool does not have yet: use 'f64'");
@@ -397,7 +399,7 @@ namespace fool {
 
     void TypeCheckerPass2::check_field_access(const ClassDeclNode *cls, const ParameterDecl &field,
                                               const SourceSpan span) const {
-        if (cls->m_file.empty() || is_own_code(cls)) return;
+        if (cls->m_file.empty() || is_own_code(cls) || m_pass0.is_macro_use(cls, span, m_diag.current_file())) return;   // or the macro's own
         const std::string head = "field '" + name_of(field.m_name) + "' of '" + name_of(cls->m_name) + "'";
         if (field.m_is_pub) {
             if (!is_limited_by_type(cls)) return;
@@ -428,6 +430,7 @@ namespace fool {
                                                const SourceSpan span) const {
         // Methods written in a class body are public only with `pub`; those of an interface or blueprint follow it.
         if (m_pass0.find_interface(owner) != nullptr || m_pass0.find_blueprint(owner) != nullptr) return;
+        if (m_pass0.is_macro_use(method, span, m_diag.current_file())) return;   // written by a macro of the method's module
         const std::string method_name = name_of(owner) + "::" + name_of(method->m_name);
         const ClassDeclNode *cls = m_pass0.find_class(owner, method->m_module);
         if (cls == nullptr) {

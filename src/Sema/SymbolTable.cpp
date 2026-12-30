@@ -1627,20 +1627,68 @@ void SymbolTablePass0::bind_macro_names() {
                table.m_classes.contains(name) || table.m_enums.contains(name) || table.m_interfaces.contains(name) ||
                table.m_type_aliases.contains(name) || table.m_blueprints.contains(name) || table.m_rulesets.contains(name);
     };
+    // The macro's module as this module sees it (an import), or nullptr (the own module, or not imported).
+    const auto view_of = [&](std::string_view home) -> const ImportedModule* {
+        if (base(home) == base(text_of(m_own_module))) return nullptr;
+        for (const ImportedModule& imp : m_views) {
+            if (imp.m_table != nullptr && !imp.m_macro_home && base(text_of(imp.m_name)) == base(home)) return &imp;
+        }
+        return nullptr;
+    };
+    // A class or enum named `name` as the macro's module finds it: its own, else one of its imports'.
+    const auto home_type = [&](const ImportedModule& view, SymbolID name) -> const DeclNode* {
+        const auto local = [](const SymbolTablePass0& table, SymbolID key) -> const DeclNode* {
+            if (const DeclNode* cls = table.find_local_class(key)) return cls;
+            return table.find_local_enum(key);
+        };
+        if (const DeclNode* own = local(*view.m_table, name)) return own;
+        for (const ImportedModule& imp : view.m_table->m_views) {
+            if (imp.m_table == nullptr || !imp.admits_name(name)) continue;
+            if (const DeclNode* found = local(*imp.m_table, name); found != nullptr && imp.admits_file(found->m_file)) return found;
+        }
+        return nullptr;
+    };
+    const auto use = [&](const SourceSpan span, const DeclNode* decl) {
+        m_macro_uses.emplace(std::string(m_diag.current_file()), span.m_start.m_offset, decl->m_module);
+    };
+    const auto not_at_home = [&](const SourceSpan span, std::string_view home, SymbolID name, bool found_here) {
+        if (!found_here) return;
+        m_diag.warning(span, "the macro's module '" + std::string(base(home)) + "' has no '" + std::string(text_of(name)) +
+                             "', so the name is looked up where the macro is used; pass it to the macro as an `ident` if that is meant");
+    };
     for (const ModuleAST* file : m_files) {
-        if (file->m_home_names.empty()) continue;
         if (!file->m_declarations.empty()) m_diag.set_current_file(std::string(file->m_declarations.front()->m_file));
+        // `Point`, `Point { ... }`: a type the macro's module has is that module's
+        for (TypeNode* type : file->m_type_paths) {
+            if (type->m_home == INVALID_SYMBOL_ID || type->m_kind != TypeNodeKind::Path || type->m_path.size() != 1) continue;
+            const SymbolID name = type->m_path.front();
+            const ImportedModule* view = view_of(text_of(type->m_home));
+            const DeclNode* decl = view != nullptr ? home_type(*view, name) : nullptr;
+            if (decl != nullptr) {
+                type->m_decl_module = decl->m_module;
+                use(type->m_span, decl);
+            } else if (view != nullptr && type->m_decl_module == INVALID_SYMBOL_ID) {
+                not_at_home(type->m_span, text_of(type->m_home), name, find_class(name) != nullptr || find_enum(name) != nullptr);
+            }
+        }
+        // `Point::make()`, `Color::Red`
+        for (PathExpr* path : file->m_expr_paths) {
+            if (path->m_home == INVALID_SYMBOL_ID || path->m_segments.size() != 2) continue;
+            const SymbolID name = path->m_segments.front();
+            const ImportedModule* view = view_of(text_of(path->m_home));
+            const DeclNode* decl = view != nullptr ? home_type(*view, name) : nullptr;
+            if (decl != nullptr) {
+                path->m_decl_module = decl->m_module;
+                use(path->m_span, decl);
+            }
+        }
         for (IdentifierExpr* id : file->m_home_names) {
             // another instance of this module may have bound it already: `lib::helper` is `helper`
             const std::string written(text_of(id->m_identifier));
             const size_t cut = written.rfind("::");
             const SymbolID name = cut == std::string::npos ? id->m_identifier : StringInterner::get().intern(written.substr(cut + 2));
             const std::string_view home = text_of(id->m_home);
-            if (base(home) == base(text_of(m_own_module))) continue;
-            const ImportedModule* view = nullptr;
-            for (const ImportedModule& imp : m_views) {
-                if (imp.m_table != nullptr && !imp.m_macro_home && base(text_of(imp.m_name)) == base(home)) { view = &imp; break; }
-            }
+            const ImportedModule* view = view_of(home);
             if (view == nullptr) continue;
             // where the macro's module finds the name: among its own declarations, else through one of its imports
             const SymbolTablePass0* owner = declares(*view->m_table, name) ? view->m_table : nullptr;
@@ -1654,10 +1702,7 @@ void SymbolTablePass0::bind_macro_names() {
                 }
             }
             if (owner == nullptr) {
-                if (find_function(name) != nullptr || find_global(name) != nullptr || find_class(name) != nullptr || find_enum(name) != nullptr) {
-                    m_diag.warning(id->m_span, "the macro's module '" + std::string(base(home)) + "' has no '" + std::string(text_of(name)) +
-                                               "', so the name is looked up where the macro is used; pass it to the macro as an `ident` if that is meant");
-                }
+                not_at_home(id->m_span, home, name, find_function(name) != nullptr || find_global(name) != nullptr);
                 continue;
             }
             const SymbolID given = StringInterner::get().intern(std::string(base(home)) + "::" + std::string(text_of(name)));
@@ -1677,6 +1722,11 @@ void SymbolTablePass0::bind_macro_names() {
         }
     }
     if (!m_macro_names.empty()) ++s_generation;   // the lookups through views may answer differently now
+}
+
+bool SymbolTablePass0::is_macro_use(const DeclNode* decl, const SourceSpan span, std::string_view file) const {
+    return decl != nullptr && !m_macro_uses.empty() &&
+           m_macro_uses.contains({std::string(file), span.m_start.m_offset, decl->m_module});
 }
 
 void SymbolTablePass0::resolve_type_paths() const {
