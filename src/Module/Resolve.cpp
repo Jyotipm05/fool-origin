@@ -30,6 +30,7 @@ import fool.common;
 import fool.diagnostics;
 import fool.manifest;
 import fool.toml;
+import fool.bmi;
 
 namespace fool {
 
@@ -79,6 +80,7 @@ struct LockEntry {
     std::string m_commit;
     std::vector<std::string> m_dependencies;
     std::set<std::string> m_kinds;   ///< how the project reaches it, when not only through `[dependencies]`: `dev`, `build`
+    std::string m_checksum;          ///< `sha256:...` of the installed copy's files (not for a `path` package)
 };
 
 /// A root's `fool.lock` as read.
@@ -116,6 +118,7 @@ std::string render_lock(const std::map<std::string, LockEntry>& entries) {
         if (!entry.m_path.empty()) out += "path = " + toml_string(entry.m_path) + "\n";
         if (!entry.m_git.empty()) out += "git = " + toml_string(entry.m_git) + "\n";
         if (!entry.m_commit.empty()) out += "commit = " + toml_string(entry.m_commit) + "\n";
+        if (!entry.m_checksum.empty()) out += "checksum = " + toml_string(entry.m_checksum) + "\n";
         out += "dependencies = [";
         for (size_t i = 0; i < entry.m_dependencies.size(); ++i) out += (i == 0 ? "" : ", ") + toml_string(entry.m_dependencies[i]);
         out += "]\n";
@@ -166,6 +169,7 @@ LockFile read_lock(const Manifest& root, DiagnosticEngine& diag) {
         text("path", entry.m_path);
         text("git", entry.m_git);
         text("commit", entry.m_commit);
+        text("checksum", entry.m_checksum);
         if (const toml::Value* deps = item.find("dependencies"); deps != nullptr && deps->is_array()) {
             for (const toml::Value& dep : deps->m_items) {
                 if (dep.is_string()) entry.m_dependencies.push_back(dep.m_string);
@@ -174,6 +178,85 @@ LockFile read_lock(const Manifest& root, DiagnosticEngine& diag) {
         lock.m_entries.emplace(packages->m_keys[i], std::move(entry));
     }
     return lock;
+}
+
+/// One file of a package as its checksum sees it (PK6).
+struct FileSum {
+    // 1. Member variables FIRST
+    long long m_time{0};
+    uintmax_t m_size{0};
+    std::string m_hash;   ///< sha256 of the content, CRLF read as LF
+};
+using FileSums = std::map<std::string, FileSum>;   ///< relative path ('/') -> its sum
+
+/// `<time> <size> <hash> <path>` per line: the files of a copy whose checksum matched the lock (`.fool_build/checksums/`).
+FileSums read_sums(const fs::path& file) {
+    FileSums sums;
+    std::string text;
+    if (!read_text(file, text)) return sums;
+    std::istringstream lines(text);
+    for (std::string line; std::getline(lines, line);) {
+        std::istringstream fields(line);
+        FileSum sum;
+        std::string path;
+        if (!(fields >> sum.m_time >> sum.m_size >> sum.m_hash)) continue;
+        std::getline(fields >> std::ws, path);
+        if (!path.empty()) sums.emplace(path, sum);
+    }
+    return sums;
+}
+
+void write_sums(const fs::path& file, const FileSums& sums) {
+    std::error_code ec;
+    fs::create_directories(file.parent_path(), ec);
+    std::ofstream out(file, std::ios::binary | std::ios::trunc);
+    for (const auto& [path, sum] : sums) out << sum.m_time << ' ' << sum.m_size << ' ' << sum.m_hash << ' ' << path << '\n';
+}
+
+/// The files of the package folder `root` (without `.git` and `.fool_build`) with their hashes; a file whose time and size match
+/// `known` is not read again, so an unchanged copy costs one directory walk.
+FileSums hash_files(const fs::path& root, const FileSums& known) {
+    FileSums sums;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().string();
+        if (it->is_directory(ec)) {
+            if (name == ".git" || name == ".fool_build") it.disable_recursion_pending();
+            continue;
+        }
+        if (!it->is_regular_file(ec) || name == ".git") continue;
+        const std::string path = it->path().lexically_relative(root).generic_string();
+        FileSum sum;
+        sum.m_size = it->file_size(ec);
+        sum.m_time = static_cast<long long>(it->last_write_time(ec).time_since_epoch().count());
+        if (const auto cached = known.find(path); cached != known.end() && cached->second.m_time == sum.m_time && cached->second.m_size == sum.m_size) {
+            sum.m_hash = cached->second.m_hash;
+        } else {
+            std::string content;
+            read_text(it->path(), content);
+            std::string text;   // a checkout may turn the line ends into CRLF: the same file on every system
+            text.reserve(content.size());
+            for (size_t i = 0; i < content.size(); ++i) {
+                if (content[i] == '\r' && i + 1 < content.size() && content[i + 1] == '\n') continue;
+                text += content[i];
+            }
+            sum.m_hash = to_hex(Sha256::hash(text));
+        }
+        sums.emplace(path, std::move(sum));
+    }
+    return sums;
+}
+
+/// `sha256:` of each file's path and hash, in path order.
+std::string checksum_of(const FileSums& sums) {
+    Sha256 hash;
+    for (const auto& [path, sum] : sums) {
+        hash.update(path);
+        hash.update(std::string_view("\0", 1));
+        hash.update(sum.m_hash);
+        hash.update("\n");
+    }
+    return "sha256:" + to_hex(hash.finish());
 }
 
 /// One installed folder that could be a package.
@@ -252,7 +335,14 @@ private:
     std::vector<fs::path> folders_for(const std::vector<Requirement>& requirements) const;
     std::vector<Candidate> candidates(const std::string& name, const std::vector<Requirement>& requirements);
     std::optional<Candidate> make_candidate(const std::string& name, const fs::path& root, std::string_view suffix, size_t order);
-    void order_by_preference(const std::string& name, std::vector<Candidate>& list) const;
+    void order_by_preference(const std::string& name, std::vector<Candidate>& list);
+    [[nodiscard]] bool unlocked(const std::string& name) const {   ///< `--update-lock` (all) or `--update-lock=name`
+        return m_options.m_update_lock || std::ranges::find(m_options.m_update, name) != m_options.m_update.end();
+    }
+    /// PK6: the package's checksum for the lock of `root`, checked against what that lock recorded.
+    void check_checksum(const Manifest& root, const LockFile& lock, const ResolvedPackage& package, LockEntry& entry);
+    void report_updates(const std::string& file, const std::map<std::string, LockEntry>& before,
+                        const std::map<std::string, LockEntry>& after, const Resolution& result);
     bool solve();
     void greedy();
     [[nodiscard]] std::string chain_of(const Owner& owner) const;
@@ -435,10 +525,21 @@ std::vector<Candidate> Resolver::candidates(const std::string& name, const std::
     return list;
 }
 
-void Resolver::order_by_preference(const std::string& name, std::vector<Candidate>& list) const {
+void Resolver::order_by_preference(const std::string& name, std::vector<Candidate>& list) {
     std::optional<Version> locked;
-    if (!m_options.m_update_lock) {
+    if (!unlocked(name)) {
         if (const auto it = m_locked.find(name); it != m_locked.end()) locked = parse_version(it->second);
+    }
+    if (!m_options.m_precise.empty() && m_options.m_update.size() == 1 && m_options.m_update.front() == name) {
+        // `--precise 1.4.2`: only that copy is a candidate
+        const std::optional<Version> wanted = parse_version(m_options.m_precise);
+        std::string installed;
+        for (const Candidate& candidate : list) installed += (installed.empty() ? "" : ", ") + (candidate.m_version ? candidate.m_version->to_string() : std::string("unversioned"));
+        std::erase_if(list, [&](const Candidate& candidate) { return !wanted || !candidate.m_version || *candidate.m_version != *wanted; });
+        if (list.empty() && m_reported.insert("precise").second) {
+            m_diag.error(SourceSpan{}, "L0097", "--precise " + m_options.m_precise + ": no installed copy of '" + name + "' has that version (installed: " +
+                                       (installed.empty() ? std::string("none") : installed) + ")");
+        }
     }
     std::ranges::stable_sort(list, [&](const Candidate& a, const Candidate& b) {
         const bool a_locked = locked && a.m_version && *a.m_version == *locked;
@@ -915,6 +1016,7 @@ void Resolver::write_locks(const Resolution& result) {
             entry.m_commit = package.m_commit;
             entry.m_dependencies = package.m_dependencies;
             if (!kinds.contains("normal")) entry.m_kinds = kinds;
+            if (package.m_source != "path") check_checksum(root, lock, package, entry);
             entries.emplace(name, std::move(entry));
         }
         const std::string text = render_lock(entries);
@@ -928,6 +1030,7 @@ void Resolver::write_locks(const Resolution& result) {
                                     : "fool.lock is missing (--locked); run foolc without --locked to write it", "L0097");
             continue;
         }
+        if (m_options.m_update_lock || !m_options.m_update.empty()) report_updates(file, lock.m_entries, entries, result);
         std::ofstream out(lock.m_file, std::ios::binary | std::ios::trunc);
         out << text;
         if (!out) report_at(m_diag, Severity::Warning, file, 1, 1, "cannot write fool.lock");
@@ -974,6 +1077,11 @@ Resolution Resolver::run() {
         m_gave_up = false;
     }
     warn_overrides();
+    for (const std::string& name : m_options.m_update) {
+        if (result.find(name) == nullptr && result.failure(name) == nullptr) {
+            m_diag.error(SourceSpan{}, "L0097", "--update-lock=" + name + ": '" + name + "' is not a package of this build");
+        }
+    }
     record_absent(result);
     choose_options(result);
     write_locks(result);
@@ -981,6 +1089,73 @@ Resolution Resolver::run() {
 }
 
 }  // namespace
+
+void Resolver::check_checksum(const Manifest& root, const LockFile& lock, const ResolvedPackage& package, LockEntry& entry) {
+    const fs::path cache = root.m_dir / ".fool_build" / "checksums" / (package.m_name + ".sums");
+    const FileSums accepted = read_sums(cache);
+    const FileSums now = hash_files(package.m_root, accepted);
+    entry.m_checksum = checksum_of(now);
+    const auto old = lock.m_entries.find(package.m_name);
+    const bool same_copy = old != lock.m_entries.end() && old->second.m_version == entry.m_version && old->second.m_source == entry.m_source;
+    if (same_copy && old->second.m_checksum.empty() && m_options.m_locked) {
+        entry.m_checksum.clear();   // a lock written before checksums is still valid; it gains them when it is written
+        return;
+    }
+    if (same_copy && !old->second.m_checksum.empty() && old->second.m_checksum != entry.m_checksum && !unlocked(package.m_name)) {
+        // the installed copy is not the one the lock recorded: someone edited it, or a different copy has the same version
+        std::string changed;
+        std::string added;
+        std::string removed;
+        const auto add = [](std::string& list, const std::string& path) { list += (list.empty() ? "" : ", ") + path; };
+        if (checksum_of(accepted) == old->second.m_checksum) {
+            for (const auto& [path, sum] : now) {
+                const auto before = accepted.find(path);
+                if (before == accepted.end()) add(added, path);
+                else if (before->second.m_hash != sum.m_hash) add(changed, path);
+            }
+            for (const auto& [path, sum] : accepted) {
+                if (!now.contains(path)) add(removed, path);
+            }
+        }
+        std::string what;
+        if (!changed.empty()) what += "; changed: " + changed;
+        if (!added.empty()) what += "; added: " + added;
+        if (!removed.empty()) what += "; removed: " + removed;
+        if (what.empty()) what = "; its files differ from the copy that was locked";
+        report_at(m_diag, Severity::Error, lock.m_file.string(), 1, 1,
+                  "package '" + package.m_name + "' " + (entry.m_version.empty() ? std::string() : entry.m_version + " ") + "in '" +
+                      package.m_root.generic_string() + "' does not match its checksum in fool.lock" + what +
+                      ". Undo the change, or accept it with `foolc --update-lock=" + package.m_name + "`", "L0107");
+        entry.m_checksum = old->second.m_checksum;   // the lock keeps what it recorded
+        return;
+    }
+    if (checksum_of(accepted) != entry.m_checksum) write_sums(cache, now);
+}
+
+void Resolver::report_updates(const std::string& file, const std::map<std::string, LockEntry>& before,
+                              const std::map<std::string, LockEntry>& after, const Resolution& result) {
+    // `kit 1.4.0 -> 1.5.1`, and for a package that moved only because an updated one needs it, `(required by kit)`
+    std::set<std::string> names;
+    for (const auto& [name, entry] : before) names.insert(name);
+    for (const auto& [name, entry] : after) names.insert(name);
+    const auto shown = [](const LockEntry& entry) { return entry.m_version.empty() ? std::string("unversioned") : entry.m_version; };
+    for (const std::string& name : names) {
+        const auto old = before.find(name);
+        const auto now = after.find(name);
+        if (old != before.end() && now != after.end() && old->second.m_version == now->second.m_version) continue;
+        std::string line = name + " " + (old == before.end() ? std::string("(new)") : shown(old->second)) + " -> " +
+                           (now == after.end() ? std::string("(removed)") : shown(now->second));
+        if (!m_options.m_update.empty() && !unlocked(name)) {
+            std::string by;
+            for (const auto& [owner, package] : result.m_packages) {
+                if (std::ranges::find(package.m_dependencies, name) == package.m_dependencies.end()) continue;
+                if (by.empty() || unlocked(owner)) by = owner;
+            }
+            if (!by.empty()) line += " (required by " + by + ")";
+        }
+        report_at(m_diag, Severity::Note, file, 1, 1, "updated " + line);
+    }
+}
 
 const std::string* Resolution::absent(const fs::path& owner_dir, const std::string& name) const {
     const auto owner = m_absent.find(folder_key(owner_dir));

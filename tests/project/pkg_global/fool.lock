@@ -3,9 +3,11 @@ lock-version = 1
 
 [package.localtool]
 source = "installed"
+checksum = "sha256:1752f8f77e1342aecb9922a8b510f07df3851389197eb3573a2c687c2050c4ef"
 dependencies = []
 
 [package.mathx]
 version = "2.0.1"
 source = "installed"
+checksum = "sha256:a0481f6768ca9005e98f393e33c8428a6145fc599cedb35d373e50ac43bf30e9"
 dependencies = []

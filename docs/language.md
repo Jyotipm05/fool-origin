@@ -446,6 +446,16 @@ dependencies = ["shapes"]
 - `--locked` never writes it: a resolution that differs from it (or a missing `fool.lock`) is an error, for CI.
 - `--update-lock` ignores the recorded versions, picks the highest compatible ones and writes the result. Together with
   `--locked` it writes nothing and checks that a fresh resolution gives exactly what `fool.lock` records.
+- `--update-lock=kit,shapes` updates only those packages: they get the highest compatible versions, a package moves with
+  them only when it must, and every other locked version is kept. `--precise 1.4.2` (with one package) picks the version.
+  Each change is printed: `note: updated kit 1.4.0 -> 1.5.1`, `note: updated shapes 2.0.0 -> 2.1.0 (required by kit)`.
+- **Checksums.** Every package that is not a `path` dependency gets `checksum = "sha256:..."`: a hash of its file paths and
+  contents, without `.git` and `.fool_build`, with line ends read as LF (a checkout that turns them into CRLF is not a
+  change). Each run compares the installed copy with it; a copy that differs (edited, or another copy with the same version)
+  stops the build with L0107, naming the changed, added and removed files when this machine saw the locked copy.
+  `--update-lock=<package>` accepts the change. The files' hashes are kept in `.fool_build/checksums/` and reused while a
+  file's time and size are unchanged, so an unchanged copy is not read again. A `fool.lock` written before checksums is still
+  valid under `--locked`, and gains them the next time it is written.
 - Only the roots' lock files count; a package's own `fool.lock` is ignored.
 
 **Overrides from `overwrite.toml`.** A `path` that comes from `overwrite.toml` (`[dependencies] shapes = { path = ".." }`

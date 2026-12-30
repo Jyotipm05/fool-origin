@@ -4,9 +4,11 @@ lock-version = 1
 [package.geokit]
 version = "1.0.0"
 source = "installed"
+checksum = "sha256:0dfcabe47b94fcf8892776c4e15c6bece30164cc8d03b8552b4bf43bfece3373"
 dependencies = []
 
 [package.shapes]
 version = "1.0.0"
 source = "installed"
+checksum = "sha256:a7e7d2ecb8c15aed5409376d9d873b26dc2ffc72dd8cacf286a1c25a9a6f2e50"
 dependencies = []

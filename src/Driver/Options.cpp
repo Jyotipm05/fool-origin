@@ -22,6 +22,7 @@ module;
 module fool.driver.options;
 
 import fool.sema;
+import fool.version;
 
 namespace fool::driver {
 
@@ -77,6 +78,8 @@ void print_usage() {
         "  --show-packages        print each project's fool.toml settings and where its packages resolve\n"
         "  --locked               never write fool.lock; a resolution that differs from it is an error\n"
         "  --update-lock          ignore the versions in fool.lock, pick the highest compatible ones and write them\n"
+        "  --update-lock=a,b      update only these packages (and what must move with them); keep every other locked version\n"
+        "  --precise <version>    with --update-lock=<one package>: the version it gets\n"
         "  --check-borrow         also run the opt-in borrow checker (aliasing XOR mutability)\n"
         "  --prelude              every file imports the everyday names of @std:prelude (a project: [package] prelude = true)\n"
         "  --warn-shadow          warn when a declaration shadows one from an enclosing scope or a global\n"
@@ -233,6 +236,19 @@ std::optional<int> parse_options(const int argc, char** argv, Options& options) 
             options.m_resolve.m_locked = true;
         } else if (arg == "--update-lock") {
             options.m_resolve.m_update_lock = true;
+        } else if (arg.starts_with("--update-lock=")) {
+            std::string_view names = std::string_view(arg).substr(std::string_view("--update-lock=").size());
+            while (!names.empty()) {
+                const size_t comma = names.find(',');
+                if (const std::string_view name = names.substr(0, comma); !name.empty()) options.m_resolve.m_update.emplace_back(name);
+                names = comma == std::string_view::npos ? std::string_view() : names.substr(comma + 1);
+            }
+            if (options.m_resolve.m_update.empty()) {
+                std::cerr << "foolc: --update-lock= needs package names (--update-lock=kit,shapes), or no '=' for all\n";
+                return 2;
+            }
+        } else if (arg == "--precise" && i + 1 < argc) {
+            options.m_resolve.m_precise = argv[++i];
         } else if (arg == "--show-packages") {
             options.m_show_packages = true;
         } else if (arg == "--graph") {
@@ -294,6 +310,18 @@ std::optional<int> parse_options(const int argc, char** argv, Options& options) 
         } else {
             options.m_files.emplace_back(arg);
         }
+    }
+    if (!options.m_resolve.m_precise.empty() && options.m_resolve.m_update.size() != 1) {
+        std::cerr << "foolc: --precise " << options.m_resolve.m_precise << " needs --update-lock=<one package>\n";
+        return 2;
+    }
+    if (!options.m_resolve.m_precise.empty() && !fool::parse_version(options.m_resolve.m_precise)) {
+        std::cerr << "foolc: --precise " << options.m_resolve.m_precise << ": not a version (such as 1.4.2)\n";
+        return 2;
+    }
+    if (options.m_resolve.m_locked && !options.m_resolve.m_update.empty()) {
+        std::cerr << "foolc: --update-lock=... writes fool.lock, which --locked forbids\n";
+        return 2;
     }
     return std::nullopt;
 }

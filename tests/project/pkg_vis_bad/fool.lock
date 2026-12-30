@@ -4,4 +4,5 @@ lock-version = 1
 [package.shapes]
 version = "1.0.0"
 source = "installed"
+checksum = "sha256:ee8401f8f2e81e3db9e25bbf2041f2695ec748e1afd413a9ee635898ffb44f7b"
 dependencies = []

@@ -4,9 +4,11 @@ lock-version = 1
 [package.inner]
 version = "3.1.4"
 source = "installed"
+checksum = "sha256:22ed60fd004839e9851517d0e3478ae0bd3470fb17f07badd60f909999523095"
 dependencies = []
 
 [package.outer]
 version = "1.0.0"
 source = "installed"
+checksum = "sha256:356fdf308feebd01c57338bfc27318821f5534657cc24f019de6d4cb177cb52d"
 dependencies = ["inner"]

@@ -3684,3 +3684,20 @@ Messages:
 - '...' must be a web address (https://...), not '...'
 - 'package.keywords' holds at most 5 words, not ...
 - the keyword '...' must be one word of at most 20 letters, digits, '-' or '_', starting with a letter
+
+## L0107: An installed package does not match its checksum in fool.lock
+
+`fool.lock` records a `checksum` (SHA-256 of the file paths and contents, line ends read as LF, without `.git` and
+`.fool_build`) for every package that is not a `path` dependency. A copy whose files differ from the locked one, because
+someone edited it or a different copy carries the same version, stops the build; the message names the changed, added and
+removed files when this machine saw the locked copy.
+
+```fool
+error[L0107]: package 'shapes' 1.1.0 in 'packages/shapes@1.1.0' does not match its checksum in fool.lock; changed: lib/area.fo
+```
+
+**Fix:** undo the change, or accept it with `foolc --update-lock=shapes`.
+
+Messages:
+
+- package '...' ...in '...' does not match its checksum in fool.lock.... Undo the change, or accept it with `foolc --update-lock=...`

@@ -45,6 +45,8 @@ struct ResolveOptions {
     // 1. Member variables FIRST
     bool m_update_lock{false};   ///< `--update-lock`: ignore the recorded versions (pick the highest) and write the result
     bool m_locked{false};        ///< `--locked`: never write; a result that differs from the file is an error
+    std::vector<std::string> m_update;   ///< `--update-lock=kit,shapes`: unlock these (and what must move with them), keep the rest
+    std::string m_precise;               ///< `--precise 1.4.2`: the version the one package of m_update gets
     std::vector<OptionOverride> m_option_overrides;   ///< applied in order, after what the manifests ask (a later one wins)
     std::string m_os;                ///< the system being built for: a dependency with `os = [...]` that leaves it out is absent
     std::string m_arch;              ///< the processor, for `arch = [...]`

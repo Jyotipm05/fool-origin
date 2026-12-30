@@ -350,7 +350,8 @@ immutable: one tree, several symbol tables.
 - **Version resolution** (`Resolve.cpp`) picks one version per package for the whole dependency graph so that every requirement
   (`^1.2`, `>=2.0, <3`) holds. It is a **backtracking search**: try the highest candidate, recurse, undo on conflict. A conflict is
   reported with the chain of requirements that caused it.
-- **`fool.lock`** records the choice so the next build is reproducible; `--locked` refuses to change it, `--update-lock` ignores it.
+- **`fool.lock`** records the choice so the next build is reproducible, with a checksum of each installed package's files;
+  `--locked` refuses to change it, `--update-lock` ignores it, `--update-lock=kit` moves one package and only what must follow.
 - **Package facts** (`PackageFacts`, `DepFacts`) expose versions, features, options and `[info]` values to `@if` and to code.
 - **Build steps** (`BuildScript.cpp`): `[build.steps]` run programs before a build (generators, native libraries), in `after`
   order, `jobs` at a time, with up-to-date stamps. They run arbitrary programs, so a package's steps run only when allowed

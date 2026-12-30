@@ -4,9 +4,11 @@ lock-version = 1
 [package.maps]
 version = "1.0.0"
 source = "installed"
+checksum = "sha256:08317df2c013c08cdf39f1861a12deb12c6e4998d5b14831d8edbe0a444e392a"
 dependencies = []
 
 [package.shapes]
 version = "1.0.0"
 source = "installed"
+checksum = "sha256:3cf0e1204bff9f2562af709c877cabd87f1d46cd7c023ab34be1fbf07ae9cc0a"
 dependencies = []

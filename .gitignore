@@ -120,3 +120,6 @@ build-*/
 # personal package settings (see docs/language.md, "Projects and packages")
 overwrite.toml
 !tests/project/**/overwrite.toml
+
+# fool build folders (step outputs, stamps, package checksums)
+.fool_build/

@@ -450,6 +450,9 @@ if (BUILD_TESTING)
     add_package_test(foolc_pkg_conflict_import pkg_conflict "api.fo:1:1: error[^:]*: unresolved import '@pack:shapes:area': no version of package 'shapes' satisfies every dependant" "project;packages;negative" --locked)
     # fool.lock pins shapes 1.2.0 although 1.5.0 is installed; a pin that is no longer installed is stale.
     add_package_test(foolc_pkg_lock_reuse pkg_lock "shapes 1.2.0 -> tests/project/pkg_lock/packages/shapes@1.2.0 .installed, locked.*, 0 error" "project;packages;positive" --locked)
+    # PK6 and PK7: checksums in fool.lock, --update-lock=<package> and --precise (a diamond built in a scratch folder)
+    fool_case(packages ok "lock checksums and updates" @CMAKE@ -DFOOLC=@FOOLC@ -DWORK=@BINARY@/tests_lock_update
+              -P @SOURCE@/tests/project/lock_update/lock_update.cmake EXTRA "lock update: all checks passed")
     add_package_test(foolc_pkg_lock_stale pkg_lock_stale "fool.lock:1:1: error[^:]*: fool.lock is out of date" "project;packages;negative" --locked)
     # An overwrite.toml path replaces shapes for the whole graph; left's requirement becomes a warning; fool.lock leaves it out.
     add_package_test(foolc_pkg_override_graph pkg_override_graph "overwrite.toml:3:10: warning: override of 'shapes' .2.0.0. does not satisfy '\\^1' required by override-app -> left 1.0.0; using it anyway" "project;packages;positive" --locked)
