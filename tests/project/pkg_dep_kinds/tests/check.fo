@@ -1,0 +1,6 @@
+// a test file: outside src/ and lib/, so it may import the dev-dependency
+#import @pack:testkit:api;
+
+pub fn check() -> i32 {
+    return testkit::testkit_value();
+}

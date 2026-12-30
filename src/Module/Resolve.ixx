@@ -46,6 +46,10 @@ struct ResolveOptions {
     bool m_update_lock{false};   ///< `--update-lock`: ignore the recorded versions (pick the highest) and write the result
     bool m_locked{false};        ///< `--locked`: never write; a result that differs from the file is an error
     std::vector<OptionOverride> m_option_overrides;   ///< applied in order, after what the manifests ask (a later one wins)
+    std::string m_os;                ///< the system being built for: a dependency with `os = [...]` that leaves it out is absent
+    std::string m_arch;              ///< the processor, for `arch = [...]`
+    std::vector<std::string> m_features;   ///< a profile's `features`: `tls` (the projects') or `kit/tls` (a package's)
+    std::string m_features_source;         ///< who asked (`profile 'ci'`), for messages
 };
 
 /// The version chosen for one package.
@@ -60,7 +64,8 @@ struct ResolvedPackage {
     std::string m_commit;                    ///< the installed checkout's commit, when it is a git checkout
     bool m_override{false};                  ///< chosen by a `path` in a root's `overwrite.toml`
     bool m_locked{false};                    ///< the version recorded in `fool.lock`
-    std::vector<std::string> m_dependencies; ///< the names of its own dependencies
+    std::vector<std::string> m_dependencies; ///< the names of its own dependencies (those in the build)
+    std::set<std::string> m_build_dependencies;   ///< which of them are `[build-dependencies]`
     std::set<std::string> m_features;        ///< its features that are on: those its dependents ask for, with what they require
 };
 
@@ -70,12 +75,18 @@ struct Resolution {
     std::map<std::string, ResolvedPackage> m_packages;
     std::map<std::string, std::string> m_failures;   ///< name -> why it could not be resolved (already reported)
     std::map<std::string, std::map<std::string, OptionValue>> m_options;   ///< package (or root project) name -> its options' values
+    std::map<std::string, std::set<std::string>> m_root_features;          ///< root project name -> its features that are on
+    /// The folder of a project or package (folder_key) -> its dependencies that are not in the build, and why (optional and off,
+    /// not for this system, or a package's dev-dependency).
+    std::map<std::string, std::map<std::string, std::string>> m_absent;
 
     // 2. Member functions
     [[nodiscard]] const ResolvedPackage* find(const std::string& name) const {
         const auto it = m_packages.find(name);
         return it == m_packages.end() ? nullptr : &it->second;
     }
+    /// Why the dependency `name` of the project or package in `owner_dir` is not in the build; nullptr when it is.
+    [[nodiscard]] const std::string* absent(const std::filesystem::path& owner_dir, const std::string& name) const;
     [[nodiscard]] const std::string* failure(const std::string& name) const {
         const auto it = m_failures.find(name);
         return it == m_failures.end() ? nullptr : &it->second;

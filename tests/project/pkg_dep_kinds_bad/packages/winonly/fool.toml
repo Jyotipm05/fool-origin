@@ -1,0 +1,4 @@
+[package]
+name = "winonly"
+version = "1.0.0"
+export = ["api"]

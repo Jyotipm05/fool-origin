@@ -459,6 +459,8 @@ bool apply_profile(Options& options, const fs::path& entry) {
         }
         options.m_target_given = true;
     }
+    options.m_resolve.m_features = profile->m_features;   // features are chosen by projects and profiles, never on the command line
+    options.m_resolve.m_features_source = "the profile '" + name + "'";
     for (const auto& [key, value] : profile->m_options) {   // the profile's options, then -D (the strongest)
         fool::OptionOverride over;
         const size_t slash = key.find('/');

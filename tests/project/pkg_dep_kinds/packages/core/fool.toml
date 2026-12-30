@@ -1,0 +1,11 @@
+[package]
+name = "core"
+version = "1.0.0"
+export = ["api"]
+
+[features]
+default = ["base"]
+
+[features.base]
+
+[features.speed]

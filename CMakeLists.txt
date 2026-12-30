@@ -171,6 +171,9 @@ endforeach()
 string(SHA256 FOOL_FRONTEND_FINGERPRINT "${FOOL_FRONTEND_HASHES}")
 set_source_files_properties(src/Module/BMICache.cpp PROPERTIES
         COMPILE_DEFINITIONS "FOOL_FRONTEND_FINGERPRINT=\"${FOOL_FRONTEND_FINGERPRINT}\"")
+# `[package] fool = ">=0.3"` is compared with this (compiler_version in Manifest.cpp)
+set_source_files_properties(src/Module/Manifest.cpp PROPERTIES
+        COMPILE_DEFINITIONS "FOOL_COMPILER_VERSION=\"${PROJECT_VERSION}\"")
 
 # ==============================================================================
 # CTest Integration
@@ -356,7 +359,7 @@ if (BUILD_TESTING)
     add_project_test(foolc_project_vis_private_namespace vis_private "function 'closed_ns::g' is private to 'lib.fo'" "project;negative")
     add_project_test(foolc_project_vis_note vis_private "note: 'internal_helper' is declared here without `pub`" "project;negative")
     # The names a macro template writes are looked up in the macro's module (its private ones too), before the caller's.
-    add_project_test(foolc_project_macro_home macro_home "0 error.s., 1 warning.*main.fo:19:20: warning: the macro's module 'lib' has no 'only_here', so the name is looked up where the macro is used" "project;positive")
+    add_project_test(foolc_project_macro_home macro_home "0 error.s., 1 warning.*main.fo:26:20: warning: the macro's module 'lib' has no 'only_here', so the name is looked up where the macro is used" "project;positive")
 
 
     # Path imports: roots (@src, @lib, @sup, @std, relative), `{a, b} from`, `pub #import`, files loaded on demand.
@@ -410,6 +413,15 @@ if (BUILD_TESTING)
     add_package_test(foolc_pkg_override pkg_override "tools 1.9.0 -> tests/project/pkg_override/checkout/tools.*checked 2 module.s. from 2 file.s.*, 0 error" "project;packages;positive")
     add_package_test(foolc_pkg_chain pkg_chain "outer 1 -> tests/project/pkg_chain/packages/outer.*checked 3 module.s. from 3 file.s.*, 0 error" "project;packages;positive")
     add_package_test(foolc_pkg_renamed_folders pkg_folders "project renamed-folders .*src: source, lib: vendor.*checked 3 module.s. from 3 file.s.*, 0 error" "project;packages;positive")
+    # PK8: pre-releases, build metadata; PK12: a copy that needs a newer foolc is skipped, a project that does stops
+    add_package_test(foolc_pkg_prerelease pkg_prerelease "needs foolc: >=0.1 .this is [0-9.]+.*kit 1.0.0-beta.3[+]build.7 -> [^ ]*kit@1.0.0-beta.3 .*0 error.*skipped '[^']*kit@1.2.0': package 'kit' needs foolc >=99 .this is [0-9.]+." "project;packages;positive" --locked)
+    add_package_test(foolc_pkg_fool_version pkg_fool_version "fool.toml:3:8: error.L0105.: 'future-app' needs foolc >=99 .this is [0-9.]+.; install a newer foolc" "project;packages;negative" --locked)
+    # PK13/PK14: dependency kinds (dev, build, optional, per system), default features and feature links
+    add_package_test(foolc_pkg_dep_kinds pkg_dep_kinds "features on: fast more.*core 1 .no default features. -> .*linuxonly 1 -> [^ ]*linuxonly.*winonly 1 -> absent: only for windows .this build is for linux.*extra 1 .optional. -> [^ ]*extra.*spare 1 .optional. -> absent: optional and off.*testkit 1 .dev. -> .*gen 1 .build. -> .*core 1.0.0 -> [^ ]* .installed, locked. features: speed.*checked [0-9]+ module.s. from [0-9]+ file.s.*, 0 error" "project;packages;positive" --locked --target linux-x86_64)
+    add_package_test(foolc_pkg_dep_kinds_bad pkg_dep_kinds_bad "feature 'more' requires 'dep:nothing', but 'nothing' is not a dependency of this package.*feature 'more' requires 'plain/none', but the package 'plain' has no feature 'none'.*'testkit' is a dev-dependency: only the project's tests, examples and benchmarks import it, not its src/ files.*'winonly' of 'kinds-bad' is not in this build: it is only for windows .this build is for linux.*'extra' of 'kinds-bad' is not in this build: it is optional and off" "project;packages;negative" --locked --target linux-x86_64)
+    # PK21: package metadata, shown and checked
+    add_package_test(foolc_pkg_metadata pkg_metadata "license: MIT OR Apache-2.0.*keywords: net, tls.*categories: network.*0 error" "project;packages;positive" --locked)
+    add_package_test(foolc_pkg_metadata_bad pkg_metadata_bad "error.L0106.: 'package.license' must be an SPDX expression such as .MIT. or .MIT OR Apache-2.0., not 'MIT or Apache'.*'package.homepage' must be a web address .https://....*warning: 'package.readme' names 'MISSING.md'.*'package.keywords' holds at most 5 words, not 6" "project;packages;negative" --locked)
     add_package_test(foolc_pkg_version pkg_version "main.fo:1:1: error[^:]*: unresolved import '@pack:shapes:area': package 'shapes' 1.2.0 in '[^']*packages/shapes' does not satisfy the required version '2'" "project;packages;negative")
     add_package_test(foolc_pkg_facts pkg_facts "checked [0-9]+ module.s. from [0-9]+ file.s.*, 0 error.*warning: 'option[(][.][.][.][)]' is written '@option[(][.][.][.][)]' now" "project;packages;positive")
     add_package_test(foolc_pkg_facts_bad pkg_facts_bad "error\\[L0104\\]: \\[info\\]\\.bad_list must be a bool, an integer or a string, not an array" "project;packages;negative")

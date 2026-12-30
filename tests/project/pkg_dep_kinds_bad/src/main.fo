@@ -1,0 +1,7 @@
+#import @pack:testkit:api;
+#import @pack:winonly:api;
+#import @pack:extra:api;
+
+pub fn run() -> i32 {
+    return 0;
+}

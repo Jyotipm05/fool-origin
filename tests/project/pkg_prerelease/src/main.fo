@@ -1,0 +1,6 @@
+// `^1.0.0-beta` takes 1.0.0-beta.3 over 1.0.0-alpha; 2.0.0-rc.1 is another major version, and 1.2.0 needs a newer foolc.
+#import @pack:kit:api;
+
+fn run() -> i32 {
+    return kit::which();
+}

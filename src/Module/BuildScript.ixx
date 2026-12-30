@@ -47,6 +47,8 @@ struct BuildEnvironment {
     std::vector<std::string> m_allowed;   ///< `--allow-build-steps=a,b`: these packages (or the project, by its name) may run steps
     unsigned m_jobs{0};             ///< `-j N`: steps run at the same time at most; 0: `[build] jobs`, else the processor count
     std::string m_profile{"debug"};   ///< results and stamps go to `<project>/.fool_build/<os>-<arch>/<profile>/`
+    std::string m_host_os;          ///< the machine that builds, where build dependencies' steps run (empty: m_os)
+    std::string m_host_arch;        ///< (empty: m_arch)
 };
 
 /// One project whose steps a build runs.
@@ -58,6 +60,8 @@ struct BuildProject {
     std::set<std::string> m_features;   ///< its features that are on (what its dependents asked for, with what those require)
     std::map<std::string, std::string> m_options;   ///< `{option:name}`: its options' values, as a step gets them (`1` / `0`, a number, text)
     std::string m_deps_key;                         ///< direct dependencies' versions, info, features and options, included in the step stamp key
+    bool m_tool{false};             ///< a build dependency (or what one needs): its steps run for the host, and its [link] is not the program's
+    std::map<std::string, const Manifest*> m_tools;   ///< `{tool:name}`: its `[build-dependencies]` in the build
 };
 
 /// Runs the steps of `projects` (packages first, the project being built last, one project after the other) and adds each

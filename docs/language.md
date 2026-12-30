@@ -275,6 +275,16 @@ prelude = true            # every file imports the everyday names of @std:prelud
 main_file = "main.fo"     # the program's entry in src/ (`foolc --build <project folder>`)
 lib_file  = "lib.fo"      # the library's entry in lib/ (`#import @pack:name;`)
 export  = ["solid", "geo/*"]   # the other lib/ files dependents may import (default: none)
+fool    = ">=0.1"         # the foolc versions that can build it (default: any)
+# Facts for people and registries, all optional and checked for type:
+description   = "Shapes and their areas"
+authors       = ["A. Writer <writer@example.com>"]
+license       = "MIT OR Apache-2.0"     # an SPDX expression: identifiers joined by AND, OR, WITH, with parentheses
+repository    = "https://example.com/geometry"   # repository, homepage, documentation: web addresses
+readme        = "README.md"             # a file of the package (a warning when it is missing)
+keywords      = ["geometry", "math"]    # at most 5 words of at most 20 letters, digits, '-' or '_'
+categories    = ["science"]
+include       = ["src/**", "lib/**"]    # what a published copy holds; exclude = [...] leaves files out
 
 [packages]
 dir = "packages"          # where this project installs packages (default "packages")
@@ -284,6 +294,15 @@ shapes = "1"                                      # any 1.x, found in packages/ 
 tools  = { version = "1", prefix = "tl" }         # this project writes `tl::name` for the package `tools`
 mathx  = { version = "2", path = "../mathx" }     # use this folder (relative to fool.toml)
 remote = { git = "https://example.com/r.git" }    # recorded for the package manager; not fetched yet
+winapi = { version = "1", os = ["windows"] }      # only when building for Windows (also arch = ["x86_64", "aarch64"])
+zlib   = { version = "1", optional = true }       # only when a feature turns it on: requires = ["dep:zlib"]
+wave   = { version = "0.2", default_features = false, features = ["http"] }   # its [features] default stay off
+
+[dev-dependencies]          # only for this project's own tests, examples and benchmarks; never for its dependents
+testkit = "1"
+
+[build-dependencies]        # programs for build steps, run on the machine that builds: a step writes {tool:gen}
+gen = "1"
 ```
 
 ```toml
@@ -337,10 +356,34 @@ A dependency's `version` is a requirement:
 | `^1.4.2`           | compatible: same first non-zero part     | `^1.4.2` = `>=1.4.2, <2.0.0`; `^0.3.1` = `>=0.3.1, <0.4.0`; `^0.0.3` = `=0.0.3` |
 | `~1.4.2`           | same major and minor (or major, for `~1`)| `~1.4.2` = `>=1.4.2, <1.5.0`         |
 | `>=1.2, <2`        | comparators (`>`, `>=`, `<`, `<=`, `=`), all of which must hold | `>=1.2.0, <1.9`  |
+| `^1.4 \|\| ^2.0`     | either requirement (alternatives)        | `1 \|\| 3` accepts `1.2.0` and `3.0.1`, not `2.0.0` |
+| `^1.0.0-beta`      | a pre-release and what follows it        | accepts `1.0.0-beta.3`, `1.0.0`, `1.4.0`; not `1.0.0-alpha`, not `1.0.1-beta` |
 
 A plain number is a prefix, as before: `1` accepts `1.9.0` but not `10.0.0`, and `1.4` does not accept `1.5.0`. A package
 with no version at all accepts any requirement, but a versioned candidate is always preferred to it. A requirement that
 cannot be read is an error at its line in `fool.toml`.
+
+**Pre-releases and build metadata** follow SemVer 2.0. A version may end in a pre-release (`1.0.0-beta.2`) and build
+metadata (`1.0.0+git.9fceb02`); both need all three numbers. A pre-release comes before its release, and its parts compare
+as numbers when both are numbers, numbers before words, words by their letters: `1.0.0-alpha < 1.0.0-alpha.1 <
+1.0.0-beta < 1.0.0-beta.2 < 1.0.0-beta.11 < 1.0.0-rc.1 < 1.0.0`. A requirement accepts a pre-release only when one of its
+comparisons names a pre-release of the same `MAJOR.MINOR.PATCH`, so `^1.0` and `*` never pick one by surprise. Build
+metadata is kept and shown (`--show-packages`, `fool.lock`) and never compared: `1.0.0+a` and `1.0.0+b` are the same version.
+
+**Minimum foolc.** `[package] fool = ">=0.3"` is a requirement on the compiler. A project whose requirement this foolc does
+not meet stops at once with the version it needs (L0105), before anything else it could not read; an installed package
+copy that needs a newer foolc is skipped while resolving, with a warning, so an older compatible copy is chosen instead.
+
+**Kinds of dependencies.** `[dependencies]` are what the package's code imports. `[dev-dependencies]` are resolved only
+for the projects being compiled, never for their dependents, and only files outside `src/` and `lib/` (tests, examples,
+benchmarks) may import them: a `src/` file that does is told to move the dependency to `[dependencies]`. `[build-dependencies]`
+are programs for build steps: their steps run first, for the machine that builds, their `[link]` stays out of the program,
+and `{tool:name}` in a step is the folder where their steps put what they made (the package folder when it has no steps).
+A dependency with `os` or `arch` is absent when building for another system, and an `optional` one until a feature turns it
+on. A dependency for another system is still chosen and locked (so `fool.lock` is the same on every machine); an optional
+one that is off is not. An absent dependency is not built or linked, `@has("name")` is false, and importing it is an error
+that says why (`it is only for windows (this build is for linux)`). `--show-packages` marks each kind, and `fool.lock` records how the
+project reaches a package when it is not through `[dependencies]` (`kinds = ["dev"]`).
 
 **One version per package.** The packages of a program form one graph: every project being compiled (the project of each
 `-I` root, or of the entry file) is a root, and each package's own `[dependencies]` are its edges. Every package gets
@@ -567,6 +610,12 @@ libs = ["ws2_32", "crypt32"]
   [dependencies]
   wave = { path = "../wave", features = ["tls"] }
   ```
+
+  `[features] default = ["tls"]` lists the features that are on unless a dependent writes `default_features = false`; a
+  project's own defaults are on when it is built. A feature's `requires` names other features of the package (`"fast"`), an
+  optional dependency it turns on (`"dep:zlib"`), or a feature of a dependency (`"wave/tls"`, which also turns `wave` on
+  when it is optional). A profile may turn features on as well (`[profiles.ci] features = ["tls", "wave/http"]`); features are
+  never chosen on the command line.
 
   A package's features are on for the whole build when any project or package that depends on it asks for them (one set
   per package, so it is built once). While a feature is off, its steps do not run (and need no permission), its link tables
@@ -2883,12 +2932,13 @@ The rows must have the same shape (`the rows are not the same shape: element 1 i
 
 Every error names the call: an unknown macro, a missing, extra or ill-formed argument (with the macro's signature), a macro called
 where its result does not fit (`produces statements, but it is called where an expression is expected`), and anything the template
-reports. A function, variable, constant or type a template names (also `Type::member`, `Type { ... }`) is looked up in the
-macro's module first, private ones included, so a `pub` macro may use a private helper and a caller's own `helper` or `Cell`
-does not change it; a name that module does not have is looked up where the macro is called, with a warning (pass it as an
-`ident` if that is meant). Code the caller writes still cannot use the macro module's private names, even on a value the macro
-made. What is not there yet: procedural macros, macros that rewrite the declaration an attribute is attached to (attribute
-macros only add), and longer paths (`ns::f`, `ns::Type::f`), which resolve where the macro is called. See [macros.md](macros.md).
+reports. A function, variable, constant, type or path a template names (`helper()`, `Cell { ... }`, `Tone::High`,
+`inner::secret()`, `u::triple(1)` through the macro file's own `#import util as u;`) is looked up in the macro's module first,
+as that module sees it, private ones included: a `pub` macro may use a private helper, and a caller's own `helper`, `Cell` or
+`inner` does not change it. A name that module does not have is looked up where the macro is called, with a warning (pass it
+as an `ident` if that is meant). Code the caller writes still cannot use the macro module's private names, even on a value
+the macro made. What is not there yet: procedural macros, and macros that rewrite the declaration an attribute is attached
+to (attribute macros only add). See [macros.md](macros.md).
 
 ---
 
@@ -3178,8 +3228,7 @@ A literal argument takes the element type the container gives: `find(&a, &4)` wi
 
 - **A package manager.** Packages are found where they were put (`packages/`, a shared collection, a `path`); nothing
   downloads them yet. A `git = "..."` dependency is recorded (and its installed commit locked) and reported as needing the
-  package manager when it is not installed. Versions are resolved and locked (see "Versions and resolution"), but
-  pre-release versions and `||` alternatives in requirements are not supported.
+  package manager when it is not installed. Versions are resolved and locked (see "Versions and resolution").
 - **Types inside namespaces.**
 - **Code generation beyond the first step.** `foolc --build` already compiles programs made of integers, floats, bools, pointers, classes,
   structs, enums with `match`, optionals, string literals, control flow and calls through LLVM IR and clang (README, "LLVM backend").

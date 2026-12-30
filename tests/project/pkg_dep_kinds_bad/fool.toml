@@ -1,0 +1,16 @@
+[package]
+name = "kinds-bad"
+
+[dependencies]
+winonly = { version = "1", os = ["windows"] }
+extra = { version = "1", optional = true }
+plain = "1"
+
+[dev-dependencies]
+testkit = "1"
+
+[features]
+default = ["more"]
+
+[features.more]
+requires = ["dep:nothing", "plain/none"]

@@ -52,9 +52,21 @@ struct OptionValue {
 };
 
 /// One `[dependencies]` entry.
+/// Which table a dependency is written in.
+enum class DependencyKind : uint8_t {
+    Normal,   ///< `[dependencies]`: the package's code imports it
+    Dev,      ///< `[dev-dependencies]`: only the project's own tests, examples and benchmarks (files outside src/ and lib/); never its dependents'
+    Build,    ///< `[build-dependencies]`: a program for build steps (`{tool:name}`), run on the machine that builds
+};
+
 struct Dependency {
     // 1. Member variables FIRST
     std::string m_name;
+    DependencyKind m_kind{DependencyKind::Normal};
+    bool m_optional{false};              ///< `optional = true`: only when one of the package's features turns it on (`requires = ["dep:kit"]`)
+    bool m_default_features{true};       ///< `default_features = false`: the package's `[features] default` stay off (unless another dependant wants them)
+    std::vector<std::string> m_os;       ///< `os = ["linux"]`: only when building for these systems; empty: all
+    std::vector<std::string> m_arch;     ///< `arch = ["x86_64"]`: only for these processors; empty: all
     std::string m_version;               ///< the requirement as written (`1`, `^1.2`, `>=1, <2`); empty accepts any
     VersionReq m_requirement;            ///< `m_version` read; any version when it could not be read (already reported)
     std::filesystem::path m_path;        ///< `path = ".."`: use this folder (resolved against the project folder)
@@ -129,7 +141,7 @@ struct Feature {
     // 1. Member variables FIRST
     std::string m_name;
     std::string m_description;
-    std::vector<std::string> m_requires;                            ///< other features of the package this one turns on
+    std::vector<std::string> m_requires;                            ///< what this one turns on: a feature (`fast`), an optional dependency (`dep:kit`), a dependency's feature (`kit/tls`)
     std::vector<std::string> m_export;                              ///< lib files (`tls`, `tls/*`) only this feature opens
     LinkConfig m_link;                                              ///< `[features.<name>.link]`
     std::vector<std::pair<std::string, LinkConfig>> m_link_by_os;   ///< `[features.<name>.link.windows]`, ...
@@ -146,8 +158,28 @@ struct Profile {
     std::optional<bool> m_debug_info;        ///< unset: from `inherits`, else on exactly when not `release`
     std::optional<bool> m_lto;               ///< ThinLTO (implies `release`)
     std::string m_target;                    ///< `linux-x86_64`; empty: from `inherits`, else the host
+    std::vector<std::string> m_features;     ///< `features = ["tls", "kit/tls"]`: the project's features, and its dependencies', it turns on (with what it inherits)
     std::vector<std::pair<std::string, OptionValue>> m_options;   ///< `options = { log_level = 0, "wave/log_level" = 1 }` (own first, then inherited)
 };
+
+/// `[package]` facts for people and registries (PK21): all optional, checked for type, shown by `--show-packages`.
+struct PackageMetadata {
+    // 1. Member variables FIRST
+    std::string m_description;
+    std::vector<std::string> m_authors;
+    std::string m_license;                 ///< an SPDX expression: `MIT`, `MIT OR Apache-2.0`, `GPL-2.0-only WITH Classpath-exception-2.0`
+    std::string m_repository;
+    std::string m_homepage;
+    std::string m_documentation;
+    std::string m_readme;                  ///< a file of the package, relative to its folder
+    std::vector<std::string> m_keywords;   ///< at most 5, each a word of at most 20 letters, digits, '-' or '_'
+    std::vector<std::string> m_categories;
+    std::vector<std::string> m_include;    ///< what a published copy holds (paths and globs); empty: everything not excluded
+    std::vector<std::string> m_exclude;
+};
+
+/// The version of this foolc (`0.1.0`), what `[package] fool = ">=0.3"` is compared with.
+std::string_view compiler_version();
 
 /**
  * @struct Manifest
@@ -160,6 +192,11 @@ struct Manifest {
     bool m_has_overwrite{false};
     std::string m_name;
     std::string m_version;
+    std::string m_fool;                  ///< `[package] fool = ">=0.3"`: the foolc versions the package needs (empty: any)
+    uint32_t m_fool_line{1};             ///< where that is written (in fool.toml or overwrite.toml, m_fool_origin)
+    uint32_t m_fool_column{1};
+    uint8_t m_fool_origin{0};
+    PackageMetadata m_metadata;
     std::string m_prefix;                ///< `[package] prefix`: what other packages call this one in code (empty: its name)
     bool m_prelude{false};               ///< `[package] prelude = true`: every file of the package imports `* from @std:prelude`
     std::string m_src{"src"};            ///< what `@src:` means inside this project
@@ -182,12 +219,15 @@ struct Manifest {
     CheckLevels m_checks;                                ///< `[checks]`: levels for this package's own code (design-async.md 6.3)
     std::vector<std::pair<std::string, LinkConfig>> m_link_by_os;   ///< `[link.linux]`, `[link.windows]`, ...
     std::vector<Feature> m_features;                     ///< `[features.*]` in file order
+    std::vector<std::string> m_default_features;         ///< `[features] default = ["tls"]`: on unless a dependant writes `default_features = false`
     std::vector<Profile> m_profiles;
     std::vector<OptionDecl> m_options;                   ///< `[options.*]` in file order
     std::vector<std::pair<std::string, OptionValue>> m_info;   ///< `[info]` facts published to dependents (bool, int, text)
 
     // 2. Member functions
     [[nodiscard]] const Dependency* find_dependency(std::string_view name) const;
+    /// `normal`, `dev` or `build`, as the lock and `--show-packages` write it.
+    static std::string_view kind_name(DependencyKind kind);
     [[nodiscard]] std::filesystem::path packages_dir() const { return m_dir / m_packages; }
     /// `[link]` with the table of `os` laid after it, then the link tables of the features in `features` (each with its `os` table).
     [[nodiscard]] LinkConfig link_for(std::string_view os, const std::set<std::string>& features = {}) const;

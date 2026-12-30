@@ -72,6 +72,27 @@ bool active(const BuildStep& step, std::string_view os, const std::set<std::stri
     return runs_on(step, os) && (step.m_feature.empty() || features.contains(step.m_feature));
 }
 
+/// The environment of a build dependency's steps: the machine that builds (a tool runs there), with everything else the same.
+BuildEnvironment host_of(const BuildEnvironment& environment) {
+    BuildEnvironment host = environment;
+    if (!environment.m_host_os.empty()) host.m_os = environment.m_host_os;
+    if (!environment.m_host_arch.empty()) host.m_arch = environment.m_host_arch;
+    return host;
+}
+
+/// `{tool:name}`: where the build dependency's steps put what they make (its `{out}` for the host), or its folder when it has no
+/// steps for the host (a package that ships the program).
+fs::path tool_folder(const Manifest& tool, const BuildEnvironment& environment) {
+    const BuildEnvironment host = host_of(environment);
+    std::error_code ec;
+    fs::path dir = fs::absolute(tool.m_dir, ec).lexically_normal();
+    if (!dir.empty() && dir.filename().empty()) dir = dir.parent_path();
+    const bool has_steps = std::ranges::any_of(tool.m_steps, [&](const BuildStep& step) { return runs_on(step, host.m_os); });
+    if (!has_steps) return dir;
+    if (!tool.m_build_out.empty()) return (dir / tool.m_build_out).lexically_normal();
+    return dir / ".fool_build" / (host.m_os + "-" + host.m_arch) / host.m_profile / "out";
+}
+
 std::string join(const std::vector<std::string>& parts, std::string_view separator) {
     std::string text;
     for (const std::string& part : parts) {
@@ -201,7 +222,7 @@ public:
             schedule();
         }
         if (!m_ok) return false;
-        add_project_link();
+        if (!m_project.m_tool) add_project_link();   // a tool's libraries are its own, not the program's
         return m_ok;
     }
 
@@ -417,13 +438,21 @@ private:
                 else if (name == "target") out += m_environment.m_os + "-" + m_environment.m_arch;
                 else if (name == "jobs") out += for_key ? std::string("{jobs}") : std::to_string(m_jobs);
                 else if (name.starts_with("option:") && m_project.m_options.contains(name.substr(7))) out += m_project.m_options.at(name.substr(7));
+                else if (name.starts_with("tool:") && m_project.m_tools.contains(name.substr(5))) out += tool_folder(*m_project.m_tools.at(name.substr(5)), m_environment).string();
+                else if (name.starts_with("tool:")) {
+                    std::string known;
+                    for (const auto& [tool, manifest] : m_project.m_tools) known += (known.empty() ? "" : ", ") + tool;
+                    fail(where + ": '{" + name + "}' names no build dependency of " + describe_project() + " (" +
+                         (known.empty() ? std::string("it has no [build-dependencies]") : "its build dependencies: " + known) + ")");
+                    return std::nullopt;
+                }
                 else if (name.starts_with("option:")) {
                     std::string known;
                     for (const auto& [option, value] : m_project.m_options) known += (known.empty() ? "" : ", ") + option;
                     fail(where + ": '{" + name + "}' names no option of " + describe_project() + " (" + (known.empty() ? std::string("it declares none") : "its options: " + known) + ")");
                     return std::nullopt;
                 } else {
-                    fail(where + ": unknown placeholder '{" + name + "}' (known: {out} {project} {clang} {os} {arch} {target} {jobs} {option:name})");
+                    fail(where + ": unknown placeholder '{" + name + "}' (known: {out} {project} {clang} {os} {arch} {target} {jobs} {option:name} {tool:name})");
                     return std::nullopt;
                 }
                 i = close;
@@ -639,14 +668,16 @@ std::string refusal(const BuildProject& project, const std::vector<std::string>&
 
 }  // namespace
 
-bool run_build_steps(const std::vector<BuildProject>& projects, const BuildEnvironment& environment, DiagnosticEngine& diag, LinkConfig& link) {
+bool run_build_steps(const std::vector<BuildProject>& projects, const BuildEnvironment& target_environment, DiagnosticEngine& diag, LinkConfig& link) {
     if (projects.empty()) return true;
+    const BuildEnvironment host_environment = host_of(target_environment);
     const auto root_it = std::ranges::find_if(projects, &BuildProject::m_root);
     const Manifest& root = *(root_it != projects.end() ? *root_it : projects.back()).m_manifest;
 
     // Nothing runs until every project with steps for this system is allowed: a refused package must not leave half a build.
     bool refused = false;
     for (const BuildProject& project : projects) {
+        const BuildEnvironment& environment = project.m_tool ? host_environment : target_environment;
         std::vector<std::string> names;
         for (const BuildStep& step : project.m_manifest->m_steps) {
             if (active(step, environment.m_os, project.m_features)) names.push_back(step.m_name);
@@ -660,7 +691,7 @@ bool run_build_steps(const std::vector<BuildProject>& projects, const BuildEnvir
     }
     if (refused) return false;
 
-    unsigned jobs = environment.m_jobs != 0 ? environment.m_jobs : root.m_jobs;
+    unsigned jobs = target_environment.m_jobs != 0 ? target_environment.m_jobs : root.m_jobs;
     if (jobs == 0) jobs = std::max(1u, std::thread::hardware_concurrency());
     std::vector<std::string> build_path;   // `[build] path` of the project being built (its overwrite.toml: this machine's tools)
     for (const std::string& folder : root.m_path) {
@@ -669,7 +700,7 @@ bool run_build_steps(const std::vector<BuildProject>& projects, const BuildEnvir
         build_path.push_back((given.is_absolute() ? given : fs::absolute(root.m_dir, ec) / given).lexically_normal().make_preferred().string());
     }
     for (const BuildProject& project : projects) {   // a package's steps finish before those of the projects that use it
-        if (!Runner(project, environment, diag, link, jobs, build_path).run()) return false;
+        if (!Runner(project, project.m_tool ? host_environment : target_environment, diag, link, jobs, build_path).run()) return false;
     }
     return true;
 }

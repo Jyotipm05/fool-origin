@@ -1,0 +1,3 @@
+[package]
+name = "future-app"
+fool = ">=99"

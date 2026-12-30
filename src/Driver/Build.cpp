@@ -588,22 +588,34 @@ bool run_project_build_steps(const fool::ModuleGraphPass1& graph, const Options&
 
     std::vector<fool::BuildProject> order;   // dependencies first, the project last
     std::set<const fool::Manifest*> visited;
-    auto visit = [&](auto&& self, const fool::Manifest& manifest, const std::string& name, std::vector<const fool::Manifest*> chain) -> void {
+    // the dependencies in this build: not those absent (optional and off, another system), nor dev-dependencies (the program
+    // does not use them)
+    const auto in_build = [&](const fool::Manifest& manifest, const fool::Dependency& dependency) {
+        return dependency.m_kind != fool::DependencyKind::Dev && resolution.absent(manifest.m_dir, dependency.m_name) == nullptr;
+    };
+    auto visit = [&](auto&& self, const fool::Manifest& manifest, const std::string& name, std::vector<const fool::Manifest*> chain,
+                     bool tool) -> void {
         if (!visited.insert(&manifest).second) return;
         chain.insert(chain.begin(), &manifest);
+        fool::BuildProject built{&manifest, name, chain.size() == 1, {}, {}, {}};
+        built.m_tool = tool;
         for (const fool::Dependency& dependency : manifest.m_dependencies) {
+            if (!in_build(manifest, dependency)) continue;
             fs::path root;
             if (const fool::ResolvedPackage* resolved = resolution.find(dependency.m_name)) root = resolved->m_root;
             else if (resolution.failure(dependency.m_name) == nullptr) root = fool::locate_package(dependency.m_name, chain, manifest_of).m_root;
-            if (!root.empty()) self(self, manifest_of(root), dependency.m_name, chain);
+            if (root.empty()) continue;
+            const bool build_tool = dependency.m_kind == fool::DependencyKind::Build;
+            if (build_tool) built.m_tools[dependency.m_name] = &manifest_of(root);
+            self(self, manifest_of(root), dependency.m_name, chain, tool || build_tool);
         }
-        fool::BuildProject built{&manifest, name, chain.size() == 1, {}, {}, {}};
         if (const fool::ResolvedPackage* resolved = resolution.find(name); resolved != nullptr && !built.m_root) built.m_features = resolved->m_features;
+        if (const auto on = resolution.m_root_features.find(manifest.m_name); built.m_root && on != resolution.m_root_features.end()) built.m_features = on->second;
         if (const auto values = resolution.m_options.find(built.m_root ? manifest.m_name : name); values != resolution.m_options.end()) {
             for (const auto& [option, value] : values->second) built.m_options[option] = value.plain();
         }
         for (const fool::Dependency& dependency : manifest.m_dependencies) {
-            const fool::ResolvedPackage* resolved = resolution.find(dependency.m_name);
+            const fool::ResolvedPackage* resolved = in_build(manifest, dependency) ? resolution.find(dependency.m_name) : nullptr;
             if (resolved == nullptr) continue;
             const fool::Manifest& dep_manifest = manifest_of(resolved->m_root);
             built.m_deps_key += dependency.m_name + "@" + (resolved->m_version.empty() ? dep_manifest.m_version : resolved->m_version) + ";";
@@ -616,13 +628,15 @@ bool run_project_build_steps(const fool::ModuleGraphPass1& graph, const Options&
         order.push_back(std::move(built));
     };
     const fool::Manifest& project = manifest_of(project_dir);
-    visit(visit, project, project.m_name, {});
+    visit(visit, project, project.m_name, {}, false);
     if (diag.has_errors()) return false;
 
     fool::BuildEnvironment environment;
     environment.m_clang = resolve_clang(options);
     environment.m_os = options.m_target.m_os;
     environment.m_arch = options.m_target.m_arch;
+    environment.m_host_os = host_target().m_os;
+    environment.m_host_arch = host_target().m_arch;
     environment.m_quiet = options.m_quiet;
     environment.m_allow_all = options.m_allow_all_steps;
     environment.m_allowed = options.m_allowed_steps;

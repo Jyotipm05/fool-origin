@@ -1,0 +1,3 @@
+pub fn testkit_value() -> i32 {
+    return 1;
+}

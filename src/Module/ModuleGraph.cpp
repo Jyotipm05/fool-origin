@@ -503,6 +503,8 @@ const PackageFacts& ModuleGraphPass1::package_facts(const std::filesystem::path&
             if (const auto* pkg = resolved.find(pkg_name)) {
                 if (!pkg->m_version.empty()) facts.m_version = pkg->m_version;
                 facts.m_features = pkg->m_features;
+            } else if (const auto root = resolved.m_root_features.find(manifest.m_name); root != resolved.m_root_features.end()) {
+                facts.m_features = root->second;   // a project's own features: its defaults and its profile's
             }
             for (const Feature& feat : manifest.m_features) facts.m_declared_features.insert(feat.m_name);
             for (const auto& [name, value] : manifest.m_info) facts.m_info[name] = option_to_const(value);
@@ -512,6 +514,7 @@ const PackageFacts& ModuleGraphPass1::package_facts(const std::filesystem::path&
             }
             for (const Dependency& dep : manifest.m_dependencies) {
                 facts.m_declared_deps.insert(dep.m_name);
+                if (resolved.absent(dir, dep.m_name) != nullptr) continue;   // optional and off, or not for this target: @has is false
                 const ResolvedPackage* target = resolved.find(dep.m_name);
                 if (target == nullptr) continue;
                 const Manifest& dep_manifest = manifest_for(target->m_root);
@@ -653,8 +656,11 @@ const Resolution& ModuleGraphPass1::resolution() const {
     if (!m_resolution) {
         std::vector<const Manifest*> roots;
         for (const std::filesystem::path& dir : workspace_projects()) roots.push_back(&manifest_for(dir));
+        ResolveOptions options = m_resolve_options;   // `os = [...]` and `arch = [...]` on a dependency are about the target
+        options.m_os = m_target.m_os;
+        options.m_arch = m_target.m_arch;
         m_resolution = resolve_packages(roots, [this](const std::filesystem::path& dir) -> const Manifest& { return manifest_for(dir); },
-                                        m_resolve_options, m_diag);
+                                        options, m_diag);
     }
     return *m_resolution;
 }
@@ -670,6 +676,32 @@ std::string ModuleGraphPass1::package_key(std::string_view written) const {
 
 PackageLocation ModuleGraphPass1::find_package(std::string_view name, const std::filesystem::path& from) const {
     const std::string package = package_key(name);
+    // what the importing project says of the package: absent from this build, or a dev-dependency (for its tests, not its code)
+    if (const std::filesystem::path owner = project_root(from); !owner.empty()) {
+        const Manifest& manifest = manifest_for(owner);
+        if (const std::string* why = resolution().absent(owner, package)) {
+            return PackageLocation{{}, "the dependency '" + package + "' of " + (manifest.m_name.empty() ? std::string("this project") : "'" + manifest.m_name + "'") +
+                                           " is not in this build: it is " + *why};
+        }
+        bool only_dev = false;
+        for (const Dependency& dep : manifest.m_dependencies) {
+            if (dep.m_name != package) continue;
+            if (dep.m_kind != DependencyKind::Dev) {
+                only_dev = false;
+                break;
+            }
+            only_dev = true;
+        }
+        if (only_dev) {
+            const std::string file = folder_key(from.parent_path()) + "/";
+            for (const std::string& code : {manifest.m_src, manifest.m_lib}) {
+                if (file.starts_with(folder_key(owner / code) + "/")) {
+                    return PackageLocation{{}, "'" + package + "' is a dev-dependency: only the project's tests, examples and benchmarks import it, not its " +
+                                                   code + "/ files (move it to [dependencies] if the code needs it)"};
+                }
+            }
+        }
+    }
     if (const ResolvedPackage* resolved = resolution().find(package)) return PackageLocation{resolved->m_root, {}};
     if (const std::string* failure = resolution().failure(package)) return PackageLocation{{}, *failure};
     // A package nothing declares: the first installed copy, without a version check.
@@ -693,16 +725,50 @@ std::string ModuleGraphPass1::describe_projects() const {
         out << "  fool.toml:      " << (manifest.m_has_manifest ? "found" : "none") << "\n";
         out << "  overwrite.toml: " << (manifest.m_has_overwrite ? "found" : "none") << "\n";
         out << "  src: " << manifest.m_src << ", lib: " << manifest.m_lib << "\n";
+        if (!manifest.m_fool.empty()) out << "  needs foolc: " << manifest.m_fool << " (this is " << compiler_version() << ")\n";
+        const PackageMetadata& meta = manifest.m_metadata;
+        const auto line = [&](const char* label, const std::string& text) { if (!text.empty()) out << "  " << label << ": " << text << "\n"; };
+        const auto list = [&](const char* label, const std::vector<std::string>& items) {
+            if (items.empty()) return;
+            out << "  " << label << ":";
+            for (size_t i = 0; i < items.size(); ++i) out << (i == 0 ? " " : ", ") << items[i];
+            out << "\n";
+        };
+        line("description", meta.m_description);
+        list("authors", meta.m_authors);
+        line("license", meta.m_license);
+        line("repository", meta.m_repository);
+        line("homepage", meta.m_homepage);
+        line("documentation", meta.m_documentation);
+        line("readme", meta.m_readme);
+        list("keywords", meta.m_keywords);
+        list("categories", meta.m_categories);
+        list("include", meta.m_include);
+        list("exclude", meta.m_exclude);
         out << "  packages: " << manifest.packages_dir().lexically_normal().generic_string() << "\n";
         if (!manifest.m_collections.empty()) {
             out << "  collections:\n";
             for (const std::filesystem::path& collection : manifest.m_collections) out << "    " << collection.generic_string() << "\n";
+        }
+        if (const auto on = resolution().m_root_features.find(manifest.m_name); on != resolution().m_root_features.end() && !on->second.empty()) {
+            out << "  features on:";
+            for (const std::string& feature : on->second) out << " " << feature;
+            out << "\n";
         }
         if (manifest.m_dependencies.empty()) continue;
         out << "  dependencies:\n";
         for (const Dependency& dependency : manifest.m_dependencies) {
             out << "    " << dependency.m_name;
             if (!dependency.m_version.empty()) out << " " << dependency.m_version;
+            std::string notes;
+            if (dependency.m_kind != DependencyKind::Normal) notes += std::string(Manifest::kind_name(dependency.m_kind));
+            if (dependency.m_optional) notes += std::string(notes.empty() ? "" : ", ") + "optional";
+            if (!dependency.m_default_features) notes += std::string(notes.empty() ? "" : ", ") + "no default features";
+            if (!notes.empty()) out << " (" << notes << ")";
+            if (const std::string* why = resolution().absent(dir, dependency.m_name)) {
+                out << " -> absent: " << *why << "\n";
+                continue;
+            }
             const PackageLocation found = find_package(dependency.m_name, dir / "fool.toml");
             if (found.m_root.empty()) out << " -> not found: " << found.m_error << "\n";
             else out << " -> " << found.m_root.generic_string() << "\n";
@@ -717,7 +783,12 @@ std::string ModuleGraphPass1::describe_projects() const {
             if (package.m_override) out << ", override";
             if (package.m_locked) out << ", locked";
             if (!package.m_commit.empty()) out << ", commit " << package.m_commit.substr(0, 12);
-            out << ")\n";
+            out << ")";
+            if (!package.m_features.empty()) {
+                out << " features:";
+                for (const std::string& feature : package.m_features) out << " " << feature;
+            }
+            out << "\n";
         }
     }
     return out.str();

@@ -1,4 +1,5 @@
 // The names a macro writes are looked up here, where the macro is written: private ones included.
+#import util as u;
 
 fn helper() -> i32 {
     return 10;
@@ -31,4 +32,17 @@ pub macro make_cell(name: ident, x: expr) -> stmts {
 
 pub macro is_high() -> expr {
     Tone::High != Tone::Low
+}
+
+// Longer paths: a private namespace of this module, and a function reached through this file's import prefix `u`.
+namespace inner {
+    constx LIMIT: i32 = 5;
+
+    fn secret() -> i32 {
+        return 7;
+    }
+}
+
+pub macro paths() -> expr {
+    inner::secret() + inner::LIMIT + u::triple(1)
 }

@@ -45,6 +45,15 @@ const Dependency* Manifest::find_dependency(std::string_view name) const {
     return nullptr;
 }
 
+std::string_view Manifest::kind_name(DependencyKind kind) {
+    switch (kind) {
+        case DependencyKind::Dev: return "dev";
+        case DependencyKind::Build: return "build";
+        case DependencyKind::Normal: break;
+    }
+    return "normal";
+}
+
 void LinkConfig::append(const LinkConfig& other) {
     m_libs.insert(m_libs.end(), other.m_libs.begin(), other.m_libs.end());
     m_search.insert(m_search.end(), other.m_search.begin(), other.m_search.end());
@@ -154,6 +163,9 @@ std::optional<Profile> Manifest::profile(std::string_view name) const {
         if (!result.m_debug_info && it->m_debug_info) result.m_debug_info = it->m_debug_info;
         if (!result.m_lto && it->m_lto) result.m_lto = it->m_lto;
         if (result.m_target.empty()) result.m_target = it->m_target;
+        for (const std::string& feature : it->m_features) {
+            if (std::ranges::find(result.m_features, feature) == result.m_features.end()) result.m_features.push_back(feature);
+        }
         for (const auto& [key, value] : it->m_options) {   // a profile's own value wins over the one it inherits
             if (std::ranges::find(result.m_options, key, &std::pair<std::string, OptionValue>::first) == result.m_options.end()) result.m_options.emplace_back(key, value);
         }
@@ -178,7 +190,9 @@ std::set<std::string> Manifest::with_required(const std::set<std::string>& reque
         work.pop_back();
         const Feature* feature = find_feature(name);
         if (feature == nullptr || !on.insert(name).second) continue;
-        work.insert(work.end(), feature->m_requires.begin(), feature->m_requires.end());
+        for (const std::string& required : feature->m_requires) {   // `dep:kit` and `kit/tls` name dependencies: the resolver turns those on
+            if (required.find(':') == std::string::npos && required.find('/') == std::string::npos) work.push_back(required);
+        }
     }
     return on;
 }
@@ -359,6 +373,78 @@ void check_exports(Reporter& reporter, const toml::Value& table, Manifest& manif
     manifest.m_export = std::move(kept);
 }
 
+/// `MIT`, `Apache-2.0 OR MIT`, `(MIT OR Apache-2.0) AND BSD-3-Clause`, `GPL-2.0-or-later WITH Classpath-exception-2.0`,
+/// `LicenseRef-company`: SPDX identifiers joined by AND / OR / WITH, with parentheses. The shape is checked, not the list of names.
+bool is_spdx_expression(std::string_view text) {
+    int depth = 0;
+    bool want_id = true;   // an identifier (or '(') comes next, else an operator (or ')')
+    size_t at = 0;
+    while (at < text.size()) {
+        if (text[at] == ' ') { ++at; continue; }
+        if (text[at] == '(') {
+            if (!want_id) return false;
+            ++depth;
+            ++at;
+            continue;
+        }
+        if (text[at] == ')') {
+            if (want_id || depth == 0) return false;
+            --depth;
+            ++at;
+            continue;
+        }
+        size_t end = at;
+        while (end < text.size() && (std::isalnum(static_cast<unsigned char>(text[end])) || text[end] == '-' || text[end] == '.' || text[end] == '+')) ++end;
+        if (end == at) return false;
+        const std::string_view word = text.substr(at, end - at);
+        const bool op = word == "AND" || word == "OR" || word == "WITH";
+        if (op == want_id) return false;
+        want_id = op;
+        at = end;
+    }
+    return !want_id && depth == 0;
+}
+
+void read_metadata(Reporter& reporter, const toml::Value& package, Manifest& manifest) {
+    PackageMetadata& meta = manifest.m_metadata;
+    string_field(reporter, package, "description", "package.description", meta.m_description);
+    string_list(reporter, package, "authors", "package", meta.m_authors);
+    if (string_field(reporter, package, "license", "package.license", meta.m_license) && !meta.m_license.empty() &&
+        !is_spdx_expression(meta.m_license)) {
+        reporter.error(*package.find("license"), "L0106", "'package.license' must be an SPDX expression such as \"MIT\" or \"MIT OR Apache-2.0\", not '" +
+                                                          meta.m_license + "'");
+    }
+    for (const auto& [key, out] : {std::pair<const char*, std::string*>{"repository", &meta.m_repository}, {"homepage", &meta.m_homepage},
+                                   {"documentation", &meta.m_documentation}}) {
+        const std::string where = std::string("package.") + key;
+        if (string_field(reporter, package, key, where.c_str(), *out) && !out->empty() && !out->starts_with("https://") && !out->starts_with("http://")) {
+            reporter.error(*package.find(key), "L0106", "'" + where + "' must be a web address (https://...), not '" + *out + "'");
+        }
+    }
+    if (string_field(reporter, package, "readme", "package.readme", meta.m_readme) && !meta.m_readme.empty()) {
+        std::error_code ignored;
+        if (!std::filesystem::is_regular_file(manifest.m_dir / meta.m_readme, ignored)) {
+            reporter.warning(*package.find("readme"), "'package.readme' names '" + meta.m_readme + "', which is not a file of the package");
+        }
+    }
+    if (string_list(reporter, package, "keywords", "package", meta.m_keywords)) {
+        if (meta.m_keywords.size() > 5) {
+            reporter.error(*package.find("keywords"), "L0106", "'package.keywords' holds at most 5 words, not " + std::to_string(meta.m_keywords.size()));
+        }
+        for (const std::string& word : meta.m_keywords) {
+            const bool ok = !word.empty() && word.size() <= 20 && std::isalpha(static_cast<unsigned char>(word.front())) &&
+                            std::ranges::all_of(word, [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_'; });
+            if (!ok) {
+                reporter.error(*package.find("keywords"), "L0106", "the keyword '" + word +
+                                                                   "' must be one word of at most 20 letters, digits, '-' or '_', starting with a letter");
+            }
+        }
+    }
+    string_list(reporter, package, "categories", "package", meta.m_categories);
+    string_list(reporter, package, "include", "package", meta.m_include);
+    string_list(reporter, package, "exclude", "package", meta.m_exclude);
+}
+
 void read_package(Reporter& reporter, const toml::Value& root, Manifest& manifest) {
     const toml::Value* package = root.find("package");
     if (package == nullptr) return;
@@ -368,6 +454,20 @@ void read_package(Reporter& reporter, const toml::Value& root, Manifest& manifes
     }
     string_field(reporter, *package, "name", "package.name", manifest.m_name);
     string_field(reporter, *package, "version", "package.version", manifest.m_version);
+    // `fool = ">=0.3"`: read first, checked by the resolver (Resolver::run for the projects, make_candidate for packages)
+    if (const toml::Value* fool = package->find("fool"); fool != nullptr &&
+        string_field(reporter, *package, "fool", "package.fool", manifest.m_fool)) {
+        VersionReq requirement;
+        std::string error;
+        if (!parse_requirement(manifest.m_fool, requirement, error)) {
+            reporter.error(*fool, "L0105", "'package.fool' is the foolc versions the package needs, such as \">=0.3\": " + error);
+            manifest.m_fool.clear();
+        }
+        manifest.m_fool_line = fool->m_line;
+        manifest.m_fool_column = fool->m_column;
+        manifest.m_fool_origin = fool->m_origin;
+    }
+    read_metadata(reporter, *package, manifest);
     string_field(reporter, *package, "src", "package.src", manifest.m_src);
     string_field(reporter, *package, "lib", "package.lib", manifest.m_lib);
     string_field(reporter, *package, "prefix", "package.prefix", manifest.m_prefix);
@@ -390,7 +490,9 @@ void read_package(Reporter& reporter, const toml::Value& root, Manifest& manifes
             manifest.m_export.clear();
         }
     }
-    warn_unknown_keys(reporter, *package, {"name", "version", "src", "lib", "prefix", "prelude", "main_file", "lib_file", "export"}, "[package]");
+    warn_unknown_keys(reporter, *package, {"name", "version", "fool", "src", "lib", "prefix", "prelude", "main_file", "lib_file", "export",
+                                           "description", "authors", "license", "repository", "homepage", "documentation", "readme",
+                                           "keywords", "categories", "include", "exclude"}, "[package]");
 }
 
 void read_packages(Reporter& reporter, const toml::Value& root, Manifest& manifest) {
@@ -422,17 +524,18 @@ void read_packages(Reporter& reporter, const toml::Value& root, Manifest& manife
     warn_unknown_keys(reporter, *packages, {"dir", "collection", "collections"}, "[packages]");
 }
 
-void read_dependencies(Reporter& reporter, const toml::Value& root, Manifest& manifest) {
-    const toml::Value* dependencies = root.find("dependencies");
+void read_dependencies(Reporter& reporter, const toml::Value& root, Manifest& manifest, const char* table, DependencyKind kind) {
+    const toml::Value* dependencies = root.find(table);
     if (dependencies == nullptr) return;
     if (!dependencies->is_table()) {
-        reporter.error(*dependencies, "L0084", std::string("'dependencies' must be a table, not ") + toml::Value::describe(dependencies->m_kind));
+        reporter.error(*dependencies, "L0084", std::string("'") + table + "' must be a table, not " + toml::Value::describe(dependencies->m_kind));
         return;
     }
     for (size_t i = 0; i < dependencies->m_keys.size(); ++i) {
         const toml::Value& entry = dependencies->m_items[i];
         Dependency dependency;
         dependency.m_name = dependencies->m_keys[i];
+        dependency.m_kind = kind;
         dependency.m_file = reporter.file(entry.m_origin);
         dependency.m_line = entry.m_line;
         dependency.m_column = entry.m_column;
@@ -451,6 +554,20 @@ void read_dependencies(Reporter& reporter, const toml::Value& root, Manifest& ma
             check_prefix(reporter, entry, "prefix", dependency.m_prefix);
             string_list(reporter, entry, "features", where, dependency.m_features);
             read_option_values(reporter, entry, where, "L0103", dependency.m_options);
+            bool_field(reporter, entry, "optional", "optional", dependency.m_optional);
+            bool_field(reporter, entry, "default_features", "default_features", dependency.m_default_features);
+            string_list(reporter, entry, "os", where, dependency.m_os);
+            string_list(reporter, entry, "arch", where, dependency.m_arch);
+            for (const std::string& os : dependency.m_os) {
+                if (os != "linux" && os != "macos" && os != "windows") {
+                    reporter.error(*entry.find("os"), "L0084", where + ": unknown system '" + os + "' in 'os' (the systems are linux, macos and windows)");
+                }
+            }
+            for (const std::string& arch : dependency.m_arch) {
+                if (arch != "x86_64" && arch != "aarch64") {
+                    reporter.error(*entry.find("arch"), "L0084", where + ": unknown processor '" + arch + "' in 'arch' (the processors are x86_64 and aarch64)");
+                }
+            }
             if (const toml::Value* path = entry.find("path")) {
                 if (!path->is_string()) {
                     reporter.error(*path, "L0084", std::string("'path' must be a string, not ") + toml::Value::describe(path->m_kind));
@@ -459,7 +576,8 @@ void read_dependencies(Reporter& reporter, const toml::Value& root, Manifest& ma
                     dependency.m_path_from_overwrite = path->m_origin == 1;
                 }
             }
-            warn_unknown_keys(reporter, entry, {"version", "path", "git", "branch", "tag", "rev", "prefix", "features", "options"}, where);
+            warn_unknown_keys(reporter, entry, {"version", "path", "git", "branch", "tag", "rev", "prefix", "features", "options", "optional",
+                                                "default_features", "os", "arch"}, where);
         } else {
             reporter.error(entry, "L0084", "dependency '" + dependency.m_name + "' must be a version string or a table, not " +
                                   toml::Value::describe(entry.m_kind));
@@ -745,7 +863,8 @@ void read_profiles(Reporter& reporter, const toml::Value& root, Manifest& manife
         if (item.find("lto") != nullptr && bool_field(reporter, item, "lto", (where + ".lto").c_str(), flag)) profile.m_lto = flag;
         string_field(reporter, item, "target", (where + ".target").c_str(), profile.m_target);
         read_option_values(reporter, item, where, "L0102", profile.m_options);
-        warn_unknown_keys(reporter, item, {"inherits", "release", "debug_info", "lto", "target", "options"}, where);
+        string_list(reporter, item, "features", where, profile.m_features);
+        warn_unknown_keys(reporter, item, {"inherits", "release", "debug_info", "lto", "target", "options", "features"}, where);
         manifest.m_profiles.push_back(std::move(profile));
     }
     for (const Profile& profile : manifest.m_profiles) {   // `inherits` names a profile, and never comes back to where it started
@@ -784,6 +903,11 @@ void read_features(Reporter& reporter, const toml::Value& root, Manifest& manife
     const auto identifier_char = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_' || c == '-'; };
     for (const auto& [name, item] : std::views::zip(features->m_keys, features->m_items)) {
         const std::string where = "[features." + name + "]";
+        if (name == "default") {   // `[features] default = ["tls"]`: the features on unless a dependant says `default_features = false`
+            if (item.is_table()) reporter.error(item, "L0082", "'features.default' is the list of features on by default (default = [\"tls\"]), not a feature");
+            else string_list(reporter, *features, "default", "features", manifest.m_default_features);
+            continue;
+        }
         if (!item.is_table()) {
             reporter.error(item, "L0082", "feature '" + name + "' must be a table, not " + toml::Value::describe(item.m_kind));
             continue;
@@ -801,10 +925,28 @@ void read_features(Reporter& reporter, const toml::Value& root, Manifest& manife
         warn_unknown_keys(reporter, item, {"description", "requires", "export", "link"}, where);
         manifest.m_features.push_back(std::move(feature));
     }
+    for (const std::string& name : manifest.m_default_features) {
+        if (manifest.find_feature(name) == nullptr) {
+            reporter.error(*features->find("default"), "L0082", "'features.default' names '" + name + "', which is not a feature of this package");
+        }
+    }
     for (const Feature& feature : manifest.m_features) {
         for (const std::string& required : feature.m_requires) {
-            if (manifest.find_feature(required) == nullptr) {
-                reporter.error(*features->find(feature.m_name), "L0082", "feature '" + feature.m_name + "' requires '" + required + "', which is not a feature of this package");
+            const toml::Value& at = *features->find(feature.m_name);
+            const size_t slash = required.find('/');
+            if (required.starts_with("dep:")) {   // turns on an optional dependency
+                const Dependency* dep = manifest.find_dependency(required.substr(4));
+                if (dep == nullptr || !dep->m_optional) {
+                    reporter.error(at, "L0082", "feature '" + feature.m_name + "' requires '" + required + "', but '" + required.substr(4) +
+                                                (dep == nullptr ? "' is not a dependency of this package" : "' is not optional (write optional = true on it)"));
+                }
+            } else if (slash != std::string::npos) {   // a dependency's feature (and the dependency, when it is optional)
+                if (manifest.find_dependency(required.substr(0, slash)) == nullptr) {
+                    reporter.error(at, "L0082", "feature '" + feature.m_name + "' requires '" + required + "', but '" + required.substr(0, slash) +
+                                                "' is not a dependency of this package");
+                }
+            } else if (manifest.find_feature(required) == nullptr) {
+                reporter.error(at, "L0082", "feature '" + feature.m_name + "' requires '" + required + "', which is not a feature of this package");
             }
         }
     }
@@ -928,15 +1070,17 @@ void align_dependency_forms(toml::Value& base, toml::Value& overlay) {
         const auto found = std::ranges::find(table.m_keys, key);
         return found == table.m_keys.end() ? nullptr : &table.m_items[static_cast<size_t>(found - table.m_keys.begin())];
     };
-    toml::Value* const ours = entry(base, "dependencies");
-    toml::Value* const theirs = entry(overlay, "dependencies");
-    if (ours == nullptr || theirs == nullptr || !ours->is_table() || !theirs->is_table()) return;
-    for (size_t i = 0; i < theirs->m_keys.size(); ++i) {
-        toml::Value* const mine = entry(*ours, theirs->m_keys[i]);
-        if (mine == nullptr) continue;
-        toml::Value& over = theirs->m_items[i];
-        if (mine->is_string() && over.is_table()) dependency_as_table(*mine, over);
-        else if (mine->is_table() && over.is_string()) dependency_as_table(over, *mine);
+    for (const char* table : {"dependencies", "dev-dependencies", "build-dependencies"}) {
+        toml::Value* const ours = entry(base, table);
+        toml::Value* const theirs = entry(overlay, table);
+        if (ours == nullptr || theirs == nullptr || !ours->is_table() || !theirs->is_table()) continue;
+        for (size_t i = 0; i < theirs->m_keys.size(); ++i) {
+            toml::Value* const mine = entry(*ours, theirs->m_keys[i]);
+            if (mine == nullptr) continue;
+            toml::Value& over = theirs->m_items[i];
+            if (mine->is_string() && over.is_table()) dependency_as_table(*mine, over);
+            else if (mine->is_table() && over.is_string()) dependency_as_table(over, *mine);
+        }
     }
 }
 
@@ -965,7 +1109,9 @@ Manifest load_manifest(const fs::path& dir, DiagnosticEngine& diag) {
 
     read_package(reporter, merged, manifest);
     read_packages(reporter, merged, manifest);
-    read_dependencies(reporter, merged, manifest);
+    read_dependencies(reporter, merged, manifest, "dependencies", DependencyKind::Normal);
+    read_dependencies(reporter, merged, manifest, "dev-dependencies", DependencyKind::Dev);
+    read_dependencies(reporter, merged, manifest, "build-dependencies", DependencyKind::Build);
     read_build(reporter, merged, manifest);
     read_link(reporter, merged, manifest);
     read_features(reporter, merged, manifest);
@@ -983,7 +1129,7 @@ Manifest load_manifest(const fs::path& dir, DiagnosticEngine& diag) {
         }
     }
     for (const auto& [key, item] : std::views::zip(merged.m_keys, merged.m_items)) {
-        if (key != "package" && key != "packages" && key != "dependencies" && key != "build" && key != "link" && key != "checks" && key != "features" && key != "profiles" && key != "options" && key != "info") {
+        if (key != "package" && key != "packages" && key != "dependencies" && key != "dev-dependencies" && key != "build-dependencies" && key != "build" && key != "link" && key != "checks" && key != "features" && key != "profiles" && key != "options" && key != "info") {
             reporter.warning(item, "unknown table '" + key + "' (ignored)");
         }
     }
@@ -1061,6 +1207,10 @@ PackageLocation locate_package(std::string_view name, const std::vector<const Ma
     return result;
 }
 
+std::string_view compiler_version() {
+    return FOOL_COMPILER_VERSION;
+}
+
 bool run_manifest_selftest(std::ostream& out) {
     struct Case { const char* requirement; const char* actual; bool expected; };
     const Case cases[] = {
@@ -1071,9 +1221,30 @@ bool run_manifest_selftest(std::ostream& out) {
         {"^0.3.1", "0.4.0", false}, {"^0.0.3", "0.0.3", true}, {"^0.0.3", "0.0.4", false}, {"~1.4.2", "1.4.9", true},
         {"~1.4.2", "1.5.0", false}, {"~1", "1.9.0", true},     {">=1.2, <2", "1.9.9", true}, {">=1.2, <2", "2.0.0", false},
         {">1.2", "1.2.0", false},  {"<=1.4", "1.4.0", true},  {"1.*", "1.7.1", true},  {"1.4.*", "1.5.0", false},
-        {"=1.4", "1.4.1", false},  {"1.2", "1.2", true},      {"1 || 2", "1.0.0", false}, {"^x", "1.0.0", false},
-        {"1", "1.0.0-beta", false},
+        {"=1.4", "1.4.1", false},  {"1.2", "1.2", true},      {"^x", "1.0.0", false},
+        // pre-releases, build metadata and alternatives (PK8)
+        {"1", "1.0.0-beta", false}, {"^1.0", "1.0.0-beta.3", false}, {"*", "1.0.0-rc.1", false},
+        {"^1.0.0-beta", "1.0.0-beta.3", true}, {"^1.0.0-beta", "1.0.0-alpha", false}, {"^1.0.0-beta", "1.0.0", true},
+        {"^1.0.0-beta", "1.0.1-beta", false}, {"^1.0.0-beta", "1.2.0", true}, {">=1.0.0-rc.1, <2", "1.0.0-rc.2", true},
+        {"=1.0.0-rc.1", "1.0.0-rc.1", true}, {"1.0.0+git.1", "1.0.0+git.2", true}, {"^1.2", "1.4.0+build.7", true},
+        {"^1.4 || ^2.0", "2.3.0", true}, {"^1.4 || ^2.0", "1.3.0", false}, {"1 || 2", "1.0.0", true}, {"1 ||", "1.0.0", false},
+        {"^1.0.0-01", "1.0.0", false}, {"^1.0-beta", "1.0.0", false},
     };
+    // SemVer's own example of precedence, lowest first; build metadata never counts
+    const char* const ordered[] = {"1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11",
+                                   "1.0.0-rc.1", "1.0.0", "1.0.1-0", "1.0.1"};
+    size_t order_failures = 0;
+    for (size_t i = 0; i + 1 < sizeof(ordered) / sizeof(ordered[0]); ++i) {
+        const std::optional<Version> lower = parse_version(ordered[i]);
+        const std::optional<Version> higher = parse_version(ordered[i + 1]);
+        if (lower && higher && *lower < *higher) continue;
+        ++order_failures;
+        out << "manifest selftest: '" << ordered[i] << "' should come before '" << ordered[i + 1] << "'\n";
+    }
+    if (parse_version("1.0.0+a") != parse_version("1.0.0+b") || parse_version("1.0.0+a")->to_string() != "1.0.0+a") {
+        ++order_failures;
+        out << "manifest selftest: build metadata should be kept and ignored when comparing\n";
+    }
     size_t failures = 0;
     for (const Case& c : cases) {
         if (version_matches(c.requirement, c.actual) == c.expected) continue;
@@ -1083,7 +1254,7 @@ bool run_manifest_selftest(std::ostream& out) {
     }
     const bool toml_ok = toml::run_selftest(out);
     if (failures == 0) out << "manifest selftest: ok (" << (sizeof(cases) / sizeof(cases[0])) << " version checks)\n";
-    return failures == 0 && toml_ok;
+    return failures == 0 && order_failures == 0 && toml_ok;
 }
 
 }  // namespace fool

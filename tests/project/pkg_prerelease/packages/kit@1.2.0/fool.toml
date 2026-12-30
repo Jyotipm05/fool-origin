@@ -1,0 +1,5 @@
+[package]
+name = "kit"
+version = "1.2.0"
+export = ["api"]
+fool = ">=99"

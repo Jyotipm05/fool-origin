@@ -1,0 +1,18 @@
+#import @pack:core:api;
+#import @pack:linuxonly:api;
+#import @pack:extra:api;
+
+@if (@has("winonly")) {
+    #import @pack:winonly:api;
+}
+
+pub fn run() -> i32 {
+    const fast: bool = @feature("fast");
+    const speed: bool = @feature("core", "speed");
+    const base: bool = @feature("core", "base");
+    const spare: bool = @has("spare");
+    if (fast && speed && !base && !spare && !@has("winonly") && @has("extra")) {
+        return core::core_value() + linuxonly::linuxonly_value() + extra::extra_value();
+    }
+    return 0;
+}

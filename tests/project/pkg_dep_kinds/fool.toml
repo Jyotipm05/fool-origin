@@ -1,0 +1,28 @@
+[package]
+name = "kinds-app"
+version = "1.0.0"
+
+[dependencies]
+core = { version = "1", default_features = false }   # core's default "base" stays off; "fast" asks for "speed"
+linuxonly = { version = "1", os = ["linux"] }
+winonly = { version = "1", os = ["windows"] }        # a check is for linux-x86_64: absent
+extra = { version = "1", optional = true }           # turned on by the default feature "more"
+spare = { version = "1", optional = true }           # no feature turns it on
+
+[dev-dependencies]
+testkit = "1"
+
+[build-dependencies]
+gen = "1"
+
+[features]
+default = ["fast", "more"]
+
+[features.fast]
+requires = ["core/speed"]
+
+[features.more]
+requires = ["dep:extra"]
+
+[features.unused]
+requires = ["dep:spare"]

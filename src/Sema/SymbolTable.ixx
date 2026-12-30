@@ -137,6 +137,7 @@ class SymbolTablePass0 {
     /// call's) and an argument's never do, so a use that starts there with a declaration of that module is the macro's own.
     std::set<std::tuple<std::string, uint32_t, SymbolID>> m_macro_uses;
     std::map<const SymbolTablePass0*, size_t> m_macro_views;   ///< declaring table -> its view in m_views
+    std::map<const SymbolTablePass0*, SymbolID> m_macro_prefixes;   ///< table -> the prefix (`(lib)`) of its qualified-only view, for template paths
     mutable size_t m_view_cache_views{0};
     mutable std::uint64_t m_view_cache_generation{0};
     static inline std::uint64_t s_generation = 1;   ///< moves whenever any table registers a declaration or an import (one thread checks)

@@ -413,4 +413,36 @@ expect_failure("option kind" "the option 'level' takes an integer, not \"2\"")
 file(REMOVE_RECURSE "${KIT}")
 file(REMOVE "${PROJECT}/src/uses_kit.fo" "${PROJECT}/fool.lock")
 
+# 19. Build dependencies and default features. A [build-dependencies] package's steps run first (for the machine that builds) and
+#     its [link] stays out of the program; the project's step finds what it made through {tool:gen}. A package's default
+#     features are on unless the dependent writes default_features = false.
+set(GEN "${PROJECT}/packages/gen")
+set(LOUD "${PROJECT}/packages/loud")
+file(MAKE_DIRECTORY "${GEN}/lib" "${LOUD}/lib")
+file(WRITE "${GEN}/fool.toml" "[package]\nname = \"gen\"\n\n[build.steps.make]\nrun = [\"cmake\", \"-E\", \"touch\", \"{out}/gen-tool\"]\noutputs = [\"{out}/gen-tool\"]\n\n[link]\nlibs = [\"no_such_library_of_gen\"]\n")
+file(WRITE "${GEN}/lib/lib.fo" "pub fn unused() -> i32 { return 0; }\n")
+file(WRITE "${LOUD}/fool.toml" "[package]\nname = \"loud\"\n\n[features]\ndefault = [\"noise\"]\n\n[features.noise]\n\n[build.steps.say]\nfeature = \"noise\"\nrun = [\"cmake\", \"-E\", \"echo\", \"loud default step ran\"]\n")
+file(WRITE "${LOUD}/lib/lib.fo" "pub fn unused() -> i32 { return 0; }\n")
+set(USE_TOOL "[build.steps.use_tool]\nrun = [\"cmake\", \"-E\", \"copy\", \"{tool:gen}/gen-tool\", \"{out}/copied-tool\"]\n")
+write_manifest("allow_steps = true\nallow_package_steps = [\"gen\", \"loud\"]"
+               "${USE_TOOL}\n[build-dependencies]\ngen = { path = \"packages/gen\" }\n\n[dependencies]\nloud = { path = \"packages/loud\" }\n")
+file(REMOVE "${PROJECT}/fool.lock")
+build()
+expect_success("build dependency")
+file(GLOB COPIED "${PROJECT}/.fool_build/*/debug/out/copied-tool")
+if(NOT COPIED)
+    message(FATAL_ERROR "{tool:gen}: the project's step did not find what the build dependency made\n${BUILD_LOG}")
+endif()
+expect_log("default feature on" "loud default step ran")
+write_manifest("allow_steps = true\nallow_package_steps = [\"gen\", \"loud\"]"
+               "${USE_TOOL}\n[build-dependencies]\ngen = { path = \"packages/gen\" }\n\n[dependencies]\nloud = { path = \"packages/loud\", default_features = false }\n")
+build()
+expect_success("default features off")
+expect_no_log("default_features = false" "loud default step ran")
+write_manifest("allow_steps = true" "[build.steps.use_tool]\nrun = [\"cmake\", \"-E\", \"echo\", \"{tool:nope}\"]\n")
+build()
+expect_failure("unknown tool" "'[{]tool:nope[}]' names no build dependency of .* \\(it has no \\[build-dependencies\\]\\)")
+file(REMOVE_RECURSE "${GEN}" "${LOUD}")
+file(REMOVE "${PROJECT}/fool.lock")
+
 message(STATUS "build steps: all checks passed")

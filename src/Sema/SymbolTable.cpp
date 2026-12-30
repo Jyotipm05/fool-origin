@@ -1656,8 +1656,83 @@ void SymbolTablePass0::bind_macro_names() {
         m_diag.warning(span, "the macro's module '" + std::string(base(home)) + "' has no '" + std::string(text_of(name)) +
                              "', so the name is looked up where the macro is used; pass it to the macro as an `ident` if that is meant");
     };
+    // `ns::f`, `io::print`, `geo::Shape::make`: what the leading segments name in the macro's module (one of its namespaces or
+    // types, or the prefix of one of its imports) decides the table the rest is read in. The path is rewritten to start with a
+    // prefix of its own (`(lib)::ns::f`) that a qualified-only view of that table answers, so every lookup of a qualified path
+    // finds it as it finds `kit::ns::f`. Returns that table's module, or INVALID when the macro's module does not have the path.
+    const auto prefix_of = [&](const SymbolTablePass0* owner) {
+        auto [slot, added] = m_macro_prefixes.try_emplace(owner, INVALID_SYMBOL_ID);
+        if (added) {
+            slot->second = StringInterner::get().intern("(" + std::string(text_of(owner->m_own_module)) + ")");
+            ImportedModule prefixed;
+            prefixed.m_name = owner->m_own_module;
+            prefixed.m_table = owner;
+            prefixed.m_alias = slot->second;
+            prefixed.m_strict_alias = true;
+            prefixed.m_qualified_only = true;   // reached only through the prefix: nothing of it is visible unqualified
+            prefixed.m_direct = false;
+            m_views.push_back(std::move(prefixed));
+        }
+        return slot->second;
+    };
+    // A path another instance of this module rewrote already (`(lib)::ns::f`): this table needs the view too.
+    const auto rebased = [&](const std::vector<SymbolID>& path, const SourceSpan span) {
+        const std::string_view first = text_of(path.front());
+        if (!first.starts_with('(') || !first.ends_with(')')) return false;
+        const SymbolID module = StringInterner::get().intern(first.substr(1, first.size() - 2));
+        if (const SymbolTablePass0* owner = table_of(module); owner != nullptr && owner != this) {
+            prefix_of(owner);
+            m_macro_uses.emplace(std::string(m_diag.current_file()), span.m_start.m_offset, module);
+        }
+        return true;
+    };
+    const auto rebase = [&](std::vector<SymbolID>& path, std::string_view home) -> SymbolID {
+        const ImportedModule* view = view_of(home);
+        if (view == nullptr || path.size() < 2) return INVALID_SYMBOL_ID;
+        const SymbolTablePass0& macro_table = *view->m_table;
+        const SymbolTablePass0* owner = nullptr;
+        size_t skip = 0;
+        if (macro_table.m_namespaces.contains(path.front()) || macro_table.find_local_class(path.front()) != nullptr ||
+            macro_table.find_local_enum(path.front()) != nullptr) {
+            owner = &macro_table;
+        } else {
+            for (const ImportedModule& imp : macro_table.m_views) {
+                if (imp.m_table == nullptr) continue;
+                if (const size_t length = prefix_length(imp, path); length > 0) {
+                    owner = imp.m_table;
+                    skip = length;
+                    break;
+                }
+            }
+        }
+        if (owner == nullptr) return INVALID_SYMBOL_ID;
+        const SymbolID prefix = prefix_of(owner);
+        path.erase(path.begin(), path.begin() + static_cast<std::ptrdiff_t>(skip));
+        path.insert(path.begin(), prefix);
+        return owner->m_own_module;
+    };
     for (const ModuleAST* file : m_files) {
         if (!file->m_declarations.empty()) m_diag.set_current_file(std::string(file->m_declarations.front()->m_file));
+        // `ns::Point`, `io::Writer`
+        for (TypeNode* type : file->m_type_paths) {
+            if (type->m_home == INVALID_SYMBOL_ID || type->m_kind != TypeNodeKind::Path || type->m_path.size() < 2 || rebased(type->m_path, type->m_span)) continue;
+            if (const SymbolID module = rebase(type->m_path, text_of(type->m_home)); module != INVALID_SYMBOL_ID) {
+                m_macro_uses.emplace(std::string(m_diag.current_file()), type->m_span.m_start.m_offset, module);
+            }
+        }
+        // `ns::f`, `io::print`, `ns::Shape::make` (`Shape::make` of the macro's own type is below)
+        for (PathExpr* path : file->m_expr_paths) {
+            if (path->m_home == INVALID_SYMBOL_ID || path->m_segments.size() < 2 || rebased(path->m_segments, path->m_span)) continue;
+            if (const ImportedModule* view = view_of(text_of(path->m_home));
+                view != nullptr && path->m_segments.size() == 2 && home_type(*view, path->m_segments.front()) != nullptr) continue;
+            const size_t before = path->m_segments.size();
+            if (const SymbolID module = rebase(path->m_segments, text_of(path->m_home)); module != INVALID_SYMBOL_ID) {
+                const size_t after = path->m_segments.size();
+                path->m_generic_at = static_cast<uint32_t>(std::max<std::ptrdiff_t>(0, static_cast<std::ptrdiff_t>(path->m_generic_at) +
+                                                                                         static_cast<std::ptrdiff_t>(after) - static_cast<std::ptrdiff_t>(before)));
+                m_macro_uses.emplace(std::string(m_diag.current_file()), path->m_span.m_start.m_offset, module);
+            }
+        }
         // `Point`, `Point { ... }`: a type the macro's module has is that module's
         for (TypeNode* type : file->m_type_paths) {
             if (type->m_home == INVALID_SYMBOL_ID || type->m_kind != TypeNodeKind::Path || type->m_path.size() != 1) continue;
@@ -1721,7 +1796,7 @@ void SymbolTablePass0::bind_macro_names() {
             m_views[slot->second].m_aliases[given] = original;
         }
     }
-    if (!m_macro_names.empty()) ++s_generation;   // the lookups through views may answer differently now
+    if (!m_macro_names.empty() || !m_macro_prefixes.empty()) ++s_generation;   // the lookups through views may answer differently now
 }
 
 bool SymbolTablePass0::is_macro_use(const DeclNode* decl, const SourceSpan span, std::string_view file) const {

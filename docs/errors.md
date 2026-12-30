@@ -3617,8 +3617,8 @@ Messages:
 
 ## L0104: Bad `[info]` or dependency info query
 
-`[info]` in `fool.toml` maps identifier-like keys to bool, integer or string values promised to dependents. Queries (`version`,
-`info`, `has`, `feature`, `option`) read only this package or its direct dependencies, and name only what they declare.
+`[info]` in `fool.toml` maps identifier-like keys to bool, integer or string values promised to dependents. Queries (`@version`,
+`@info`, `@has`, `@feature`, `@option`) read only this package or its direct dependencies, and name only what they declare.
 
 ```fool
 [info]
@@ -3647,3 +3647,40 @@ Messages:
 - @feature(...) takes 1 or 2 string arguments: @feature("tls") or @feature("kit", "tls")
 - @info(...) takes 1 or 2 string arguments: @info("key") or @info("kit", "async_io")
 - @option(...) takes 1 or 2 string arguments: @option("log_level") or @option("kit", "log_level")
+
+## L0105: The package needs a newer foolc
+
+`[package] fool` in `fool.toml` says which foolc versions can build the package, as a version requirement. A project whose
+requirement this foolc does not meet stops before anything else is read; a package copy that needs a newer foolc is skipped
+while dependencies are resolved, with a warning.
+
+```fool
+[package]
+fool = ">=0.3"      # this foolc is 0.1.0
+```
+
+**Fix:** install a foolc that meets the requirement, or correct the requirement (`>=0.1`).
+
+Messages:
+
+- 'package.fool' is the foolc versions the package needs, such as ">=0.3": ...
+- ... needs foolc ... (this is ...); install a newer foolc
+
+## L0106: Bad package metadata
+
+The `[package]` facts for people and registries are checked: `license` is an SPDX expression (`MIT`, `MIT OR Apache-2.0`),
+`repository`, `homepage` and `documentation` are web addresses, and `keywords` holds at most five single words.
+
+```fool
+[package]
+license = "MIT or Apache"   # SPDX operators are AND, OR, WITH in capitals
+```
+
+**Fix:** write the license as an SPDX expression, the addresses with `https://`, and at most five short keywords.
+
+Messages:
+
+- 'package.license' must be an SPDX expression such as "MIT" or "MIT OR Apache-2.0", not '...'
+- '...' must be a web address (https://...), not '...'
+- 'package.keywords' holds at most 5 words, not ...
+- the keyword '...' must be one word of at most 20 letters, digits, '-' or '_', starting with a letter

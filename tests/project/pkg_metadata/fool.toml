@@ -1,0 +1,11 @@
+[package]
+name = "meta-app"
+version = "1.0.0"
+description = "Checks the package facts"
+authors = ["A. Writer"]
+license = "MIT OR Apache-2.0"
+repository = "https://example.com/meta"
+readme = "README.md"
+keywords = ["net", "tls"]
+categories = ["network"]
+include = ["src/**", "fool.toml"]

@@ -1,4 +1,5 @@
 // The caller has its own `helper` (of another type): `$scaled` still calls the one of lib.fo.
+// It has its own namespace `inner` too, which `$paths` does not see.
 #import lib;
 
 fn helper() -> bool {
@@ -8,6 +9,12 @@ fn helper() -> bool {
 // Its own `Cell`, of another shape: `$make_cell` still makes the one of lib.fo.
 class Cell {
     pub other: bool;
+}
+
+namespace inner {
+    fn secret() -> bool {
+        return true;
+    }
 }
 
 fn only_here() -> i32 {
@@ -20,6 +27,9 @@ fn main() -> i32 {
     $make_cell(c, 4);
     if (!$is_high()) {
         return 2;
+    }
+    if ($paths() != 15) {
+        return 3;
     }
     if (helper()) {
         return 1;

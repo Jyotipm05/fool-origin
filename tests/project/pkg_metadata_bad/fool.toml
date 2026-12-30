@@ -1,0 +1,6 @@
+[package]
+name = "meta-bad"
+license = "MIT or Apache"
+homepage = "example.com"
+keywords = ["a", "b", "c", "d", "e", "f"]
+readme = "MISSING.md"

@@ -78,6 +78,7 @@ struct LockEntry {
     std::string m_git;
     std::string m_commit;
     std::vector<std::string> m_dependencies;
+    std::set<std::string> m_kinds;   ///< how the project reaches it, when not only through `[dependencies]`: `dev`, `build`
 };
 
 /// A root's `fool.lock` as read.
@@ -118,6 +119,15 @@ std::string render_lock(const std::map<std::string, LockEntry>& entries) {
         out += "dependencies = [";
         for (size_t i = 0; i < entry.m_dependencies.size(); ++i) out += (i == 0 ? "" : ", ") + toml_string(entry.m_dependencies[i]);
         out += "]\n";
+        if (!entry.m_kinds.empty()) {
+            out += "kinds = [";
+            bool first = true;
+            for (const std::string& kind : entry.m_kinds) {
+                out += (first ? "" : ", ") + toml_string(kind);
+                first = false;
+            }
+            out += "]\n";
+        }
     }
     return out;
 }
@@ -215,6 +225,7 @@ class Resolver {
     std::map<std::string, std::string> m_failures;
     size_t m_steps{0};
     bool m_gave_up{false};
+    std::set<std::pair<std::string, std::string>> m_enabled;   ///< (owner folder key, name): optional dependencies a feature turned on
 
 public:
     // 2. Constructors and Destructors in the MIDDLE
@@ -229,6 +240,10 @@ private:
     [[nodiscard]] const Manifest& owner_manifest(const Owner& owner) const {
         return owner.m_root ? *m_roots[owner.m_index] : *m_stack[owner.m_index].m_candidate.m_manifest;
     }
+    /// Whether `dep` of `owner` (a root project or a chosen package) is in the build: a package's dev-dependencies never are, nor an
+    /// optional one no feature turned on, nor (`for_build`) a dependency for another system. Packages are chosen and locked for
+    /// every system, so that fool.lock is the same on each machine. `why` gets the reason when it is not.
+    [[nodiscard]] bool active(const Manifest& owner, bool is_root, const Dependency& dep, std::string* why = nullptr, bool for_build = false) const;
     [[nodiscard]] std::vector<Requirement> requirements(const std::string& name) const;
     [[nodiscard]] bool next_name(std::string& name) const;
     [[nodiscard]] bool satisfies(const Candidate& candidate, const Dependency& dep) const;
@@ -245,7 +260,10 @@ private:
     void fail(const std::string& name, const std::vector<Requirement>& requirements);
     void warn_overrides();
     Resolution build_result() const;
-    void enable_features(Resolution& result);   ///< each package's features that are on (ResolvedPackage::m_features)
+    /// Each package's features that are on (ResolvedPackage::m_features) and the projects' (Resolution::m_root_features); true when
+    /// they turned on an optional dependency that was off, so the packages are chosen again.
+    bool enable_features(Resolution& result);
+    void record_absent(Resolution& result) const;
     void choose_options(Resolution& result);    ///< each package's option values (Resolution::m_options)
     void write_locks(const Resolution& result);
     void push(const std::string& name, const Candidate& candidate) {
@@ -262,7 +280,7 @@ std::vector<Requirement> Resolver::requirements(const std::string& name) const {
     std::vector<Requirement> out;
     auto collect = [&](const Manifest& manifest, Owner owner) {
         for (const Dependency& dep : manifest.m_dependencies) {
-            if (dep.m_name == name) out.push_back({&dep, owner});
+            if (dep.m_name == name && active(manifest, owner.m_root, dep)) out.push_back({&dep, owner});
         }
     };
     for (size_t i = 0; i < m_roots.size(); ++i) collect(*m_roots[i], Owner{true, i});
@@ -271,9 +289,9 @@ std::vector<Requirement> Resolver::requirements(const std::string& name) const {
 }
 
 bool Resolver::next_name(std::string& name) const {
-    auto pick = [&](const Manifest& manifest) {
+    auto pick = [&](const Manifest& manifest, bool is_root) {
         for (const Dependency& dep : manifest.m_dependencies) {
-            if (!m_chosen.contains(dep.m_name) && !m_failed.contains(dep.m_name)) {
+            if (!m_chosen.contains(dep.m_name) && !m_failed.contains(dep.m_name) && active(manifest, is_root, dep)) {
                 name = dep.m_name;
                 return true;
             }
@@ -281,10 +299,10 @@ bool Resolver::next_name(std::string& name) const {
         return false;
     };
     for (const Manifest* root : m_roots) {
-        if (pick(*root)) return true;
+        if (pick(*root, true)) return true;
     }
     for (const Choice& choice : m_stack) {
-        if (pick(*choice.m_candidate.m_manifest)) return true;
+        if (pick(*choice.m_candidate.m_manifest, false)) return true;
     }
     return false;
 }
@@ -298,6 +316,7 @@ bool Resolver::satisfies(const Candidate& candidate, const Dependency& dep) cons
 
 bool Resolver::compatible_with_chosen(const Candidate& candidate) const {
     for (const Dependency& dep : candidate.m_manifest->m_dependencies) {
+        if (!active(*candidate.m_manifest, false, dep)) continue;
         const auto chosen = m_chosen.find(dep.m_name);
         if (chosen != m_chosen.end() && !satisfies(m_stack[chosen->second].m_candidate, dep)) return false;
     }
@@ -343,6 +362,15 @@ std::optional<Candidate> Resolver::make_candidate(const std::string& name, const
     candidate.m_key = folder_key(candidate.m_root);
     candidate.m_manifest = &m_manifest_of(candidate.m_root);
     candidate.m_order = order;
+    // `[package] fool = ">=0.3"`: a copy this foolc cannot build is not a candidate
+    if (!candidate.m_manifest->m_fool.empty() && !version_matches(candidate.m_manifest->m_fool, compiler_version())) {
+        if (m_reported.insert(candidate.m_key + "#fool").second) {
+            report_at(m_diag, Severity::Warning, (candidate.m_root / "fool.toml").string(), candidate.m_manifest->m_fool_line,
+                      candidate.m_manifest->m_fool_column, "skipped '" + candidate.m_root.generic_string() + "': package '" + name +
+                      "' needs foolc " + candidate.m_manifest->m_fool + " (this is " + std::string(compiler_version()) + ")");
+        }
+        return std::nullopt;
+    }
     const std::string& stated = candidate.m_manifest->m_version;
     const std::string where = candidate.m_root.generic_string();
     if (!stated.empty() && !suffix.empty()) {
@@ -536,6 +564,7 @@ void Resolver::fail(const std::string& name, const std::vector<Requirement>& req
     m_failed.insert(name);
     m_failures[name] = message;
     const Dependency* at = reqs.empty() ? nullptr : root_dependency(reqs.front(), name);
+    if (!m_reported.insert("fail:" + name + "\n" + message).second) return;   // the packages may be chosen again (enable_features)
     if (at != nullptr) report_at(m_diag, Severity::Error, at->m_file, at->m_line, at->m_column, message, "L0096");
     else m_diag.error(SourceSpan{}, "L0096", message);
 }
@@ -619,7 +648,11 @@ Resolution Resolver::build_result() const {
             const std::optional<Version> version = parse_version(locked->second);
             package.m_locked = version && version->to_string() == package.m_version;
         }
-        for (const Dependency& dep : candidate.m_manifest->m_dependencies) package.m_dependencies.push_back(dep.m_name);
+        for (const Dependency& dep : candidate.m_manifest->m_dependencies) {
+            if (!active(*candidate.m_manifest, false, dep)) continue;
+            package.m_dependencies.push_back(dep.m_name);
+            if (dep.m_kind == DependencyKind::Build) package.m_build_dependencies.insert(dep.m_name);
+        }
         std::ranges::sort(package.m_dependencies);
         package.m_dependencies.erase(std::ranges::unique(package.m_dependencies).begin(), package.m_dependencies.end());
         result.m_packages.emplace(choice.m_name, std::move(package));
@@ -627,20 +660,72 @@ Resolution Resolver::build_result() const {
     return result;
 }
 
-void Resolver::enable_features(Resolution& result) {
+bool Resolver::active(const Manifest& owner, bool is_root, const Dependency& dep, std::string* why, bool for_build) const {
+    const auto refuse = [&](std::string reason) {
+        if (why != nullptr) *why = std::move(reason);
+        return false;
+    };
+    if (dep.m_kind == DependencyKind::Dev && !is_root) return refuse("a dev-dependency of '" + owner.m_name + "', for its own tests only");
+    const auto listed = [](const std::vector<std::string>& list, const std::string& value) {
+        return list.empty() || value.empty() || std::ranges::find(list, value) != list.end();
+    };
+    const auto joined = [](const std::vector<std::string>& list) {
+        std::string out;
+        for (const std::string& item : list) out += (out.empty() ? "" : ", ") + item;
+        return out;
+    };
+    if (for_build && !listed(dep.m_os, m_options.m_os)) return refuse("only for " + joined(dep.m_os) + " (this build is for " + m_options.m_os + ")");
+    if (for_build && !listed(dep.m_arch, m_options.m_arch)) return refuse("only for " + joined(dep.m_arch) + " (this build is for " + m_options.m_arch + ")");
+    if (dep.m_optional && !m_enabled.contains({folder_key(owner.m_dir), dep.m_name})) {
+        return refuse("optional and off (a feature of '" + (owner.m_name.empty() ? std::string("the project") : owner.m_name) +
+                      "' turns it on with requires = [\"dep:" + dep.m_name + "\"])");
+    }
+    return true;
+}
+
+bool Resolver::enable_features(Resolution& result) {
     // What every manifest of the build asks of each package (the roots and the chosen packages): one set per package, as Cargo
-    // unifies features, so a package is built once with all of them.
-    std::map<std::string, std::set<std::string>> requested;
-    const auto ask = [&](const Manifest& manifest) {
-        for (const Dependency& dep : manifest.m_dependencies) {
+    // unifies features, so a package is built once with all of them. A dependency asks for the package's defaults unless it
+    // says `default_features = false`; a feature that is on asks for what its `dep:x` and `x/f` name. Repeated until nothing
+    // more is asked, since a package's features can ask for others.
+    std::map<std::string, std::set<std::string>> asked;   // package -> features asked of it
+    std::vector<std::set<std::string>> root_asked(m_roots.size());
+    bool enabled_more = false;
+    for (size_t i = 0; i < m_roots.size(); ++i) root_asked[i].insert(m_roots[i]->m_default_features.begin(), m_roots[i]->m_default_features.end());
+    for (const std::string& request : m_options.m_features) {   // a profile's `features`
+        const size_t slash = request.find('/');
+        bool known = false;
+        if (slash == std::string::npos) {
+            for (size_t i = 0; i < m_roots.size(); ++i) {
+                if (m_roots[i]->find_feature(request) != nullptr && root_asked[i].insert(request).second) known = true;
+                else if (m_roots[i]->find_feature(request) != nullptr) known = true;
+            }
+        } else if (const ResolvedPackage* package = result.find(request.substr(0, slash))) {
+            known = m_manifest_of(package->m_root).find_feature(request.substr(slash + 1)) != nullptr;
+            if (known) asked[package->m_name].insert(request.substr(slash + 1));
+        }
+        if (!known && m_reported.insert("profile-feature:" + request).second) {
+            m_diag.error(SourceSpan{}, "L0102", m_options.m_features_source + " turns on the feature '" + request +
+                                       "', which " + (slash == std::string::npos ? std::string("the project does not declare")
+                                                                                 : "is not a feature of a package in the build"));
+        }
+    }
+    const auto ask_dependencies = [&](const Manifest& owner, bool is_root, const std::set<std::string>& owner_on, bool& changed) {
+        for (const Dependency& dep : owner.m_dependencies) {
+            if (!active(owner, is_root, dep, nullptr, true)) continue;
             const ResolvedPackage* package = result.find(dep.m_name);
             if (package == nullptr) continue;
             const Manifest& target = m_manifest_of(package->m_root);
+            std::set<std::string>& on = asked[dep.m_name];
+            if (dep.m_default_features) {
+                for (const std::string& feature : target.m_default_features) changed |= on.insert(feature).second;
+            }
             for (const std::string& feature : dep.m_features) {
                 if (target.find_feature(feature) != nullptr) {
-                    requested[dep.m_name].insert(feature);
+                    changed |= on.insert(feature).second;
                     continue;
                 }
+                if (!m_reported.insert("feature:" + dep.m_file + ":" + std::to_string(dep.m_line) + ":" + feature).second) continue;
                 std::string known;
                 for (const Feature& declared : target.m_features) known += (known.empty() ? "" : ", ") + declared.m_name;
                 report_at(m_diag, Severity::Error, dep.m_file, dep.m_line, dep.m_column,
@@ -648,12 +733,60 @@ void Resolver::enable_features(Resolution& result) {
                               (known.empty() ? std::string("it declares none") : "its features: " + known) + ")", "L0084");
             }
         }
+        // the links of its features that are on: `dep:kit` turns on an optional dependency, `kit/tls` a dependency's feature
+        for (const std::string& name : owner.with_required(owner_on)) {
+            for (const std::string& required : owner.find_feature(name)->m_requires) {
+                const size_t slash = required.find('/');
+                const bool dep_link = required.starts_with("dep:");
+                if (!dep_link && slash == std::string::npos) continue;
+                const std::string dep_name = dep_link ? required.substr(4) : required.substr(0, slash);
+                const Dependency* dep = owner.find_dependency(dep_name);
+                if (dep == nullptr) continue;   // reported when the manifest was read
+                if (dep->m_optional && m_enabled.insert({folder_key(owner.m_dir), dep_name}).second) enabled_more = true;
+                if (dep_link || !active(owner, is_root, *dep, nullptr, true)) continue;
+                const ResolvedPackage* package = result.find(dep_name);
+                if (package == nullptr) continue;
+                const std::string feature = required.substr(slash + 1);
+                if (m_manifest_of(package->m_root).find_feature(feature) == nullptr) {
+                    if (m_reported.insert("link:" + folder_key(owner.m_dir) + ":" + required).second) {
+                        report_at(m_diag, Severity::Error, (owner.m_dir / "fool.toml").string(), 1, 1,
+                                  "feature '" + name + "' requires '" + required + "', but the package '" + dep_name + "' has no feature '" +
+                                      feature + "'", "L0084");
+                    }
+                    continue;
+                }
+                changed |= asked[dep_name].insert(feature).second;
+            }
+        }
     };
-    for (const Manifest* root : m_roots) ask(*root);
-    for (const auto& [name, package] : result.m_packages) ask(m_manifest_of(package.m_root));
-    for (auto& [name, package] : result.m_packages) {
-        if (const auto it = requested.find(name); it != requested.end()) package.m_features = m_manifest_of(package.m_root).with_required(it->second);
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (size_t i = 0; i < m_roots.size(); ++i) ask_dependencies(*m_roots[i], true, root_asked[i], changed);
+        for (const auto& [name, package] : result.m_packages) {
+            const std::set<std::string> on = asked[name];   // a copy: asking may add to the map
+            ask_dependencies(m_manifest_of(package.m_root), false, on, changed);
+        }
     }
+    for (auto& [name, package] : result.m_packages) {
+        if (const auto it = asked.find(name); it != asked.end()) package.m_features = m_manifest_of(package.m_root).with_required(it->second);
+    }
+    for (size_t i = 0; i < m_roots.size(); ++i) result.m_root_features[m_roots[i]->m_name] = m_roots[i]->with_required(root_asked[i]);
+    return enabled_more;
+}
+
+void Resolver::record_absent(Resolution& result) const {
+    const auto record = [&](const Manifest& owner, bool is_root) {
+        std::set<std::string> present;   // a name written twice (in [dependencies] and, optional, in [dev-dependencies]) is in when one is
+        for (const Dependency& dep : owner.m_dependencies) {
+            if (active(owner, is_root, dep, nullptr, true)) present.insert(dep.m_name);
+        }
+        for (const Dependency& dep : owner.m_dependencies) {
+            std::string why;
+            if (!present.contains(dep.m_name) && !active(owner, is_root, dep, &why, true)) result.m_absent[folder_key(owner.m_dir)].emplace(dep.m_name, why);
+        }
+    };
+    for (const Manifest* root : m_roots) record(*root, true);
+    for (const auto& [name, package] : result.m_packages) record(m_manifest_of(package.m_root), false);
 }
 
 void Resolver::choose_options(Resolution& result) {
@@ -665,9 +798,9 @@ void Resolver::choose_options(Resolution& result) {
         for (const OptionDecl& option : manifest->m_options) result.m_options[name][option.m_name] = option.m_default;
     }
     std::map<std::pair<std::string, std::string>, std::pair<OptionValue, std::string>> asked;   // (package, option) -> value, who asked
-    const auto ask = [&](const Manifest& manifest) {
+    const auto ask = [&](const Manifest& manifest, bool is_root) {
         for (const Dependency& dep : manifest.m_dependencies) {
-            if (dep.m_options.empty()) continue;
+            if (dep.m_options.empty() || !active(manifest, is_root, dep, nullptr, true)) continue;
             const auto owner = owners.find(dep.m_name);
             if (owner == owners.end()) continue;
             for (const auto& [name, value] : dep.m_options) {
@@ -696,8 +829,8 @@ void Resolver::choose_options(Resolution& result) {
             }
         }
     };
-    for (const Manifest* root : m_roots) ask(*root);
-    for (const auto& [name, package] : result.m_packages) ask(m_manifest_of(package.m_root));
+    for (const Manifest* root : m_roots) ask(*root, true);
+    for (const auto& [name, package] : result.m_packages) ask(m_manifest_of(package.m_root), false);
     for (const OptionOverride& over : m_options.m_option_overrides) {
         const std::string package = over.m_package.empty() && !m_roots.empty() ? m_roots.front()->m_name : over.m_package;
         const auto owner = owners.find(package);
@@ -743,18 +876,25 @@ void Resolver::write_locks(const Resolution& result) {
         if (!root.m_has_manifest || (root.m_dependencies.empty() && !lock.m_exists)) continue;
         if (!result.m_failures.empty() || m_gave_up) continue;
 
-        std::set<std::string> reached;
-        std::vector<std::string> queue;
-        for (const Dependency& dep : root.m_dependencies) queue.push_back(dep.m_name);
+        // what the project reaches, and how: through `[dependencies]`, a dev-dependency or a build dependency (what those need
+        // is reached the same way; a package's own build dependencies are reached as `build`)
+        std::map<std::string, std::set<std::string>> reached;
+        std::vector<std::pair<std::string, std::string>> queue;
+        for (const Dependency& dep : root.m_dependencies) {
+            if (active(root, true, dep)) queue.emplace_back(dep.m_name, std::string(Manifest::kind_name(dep.m_kind)));
+        }
         while (!queue.empty()) {
-            const std::string name = queue.back();
+            const auto [name, kind] = queue.back();
             queue.pop_back();
             const ResolvedPackage* package = result.find(name);
-            if (package == nullptr || !reached.insert(name).second) continue;
-            queue.insert(queue.end(), package->m_dependencies.begin(), package->m_dependencies.end());
+            if (package == nullptr || !reached[name].insert(kind).second) continue;
+            for (const std::string& dep : package->m_dependencies) {
+                queue.emplace_back(dep, package->m_build_dependencies.contains(dep) ? std::string("build") : kind);
+            }
         }
+        std::erase_if(reached, [&](const auto& item) { return result.find(item.first) == nullptr; });
         std::map<std::string, LockEntry> entries;
-        for (const std::string& name : reached) {
+        for (const auto& [name, kinds] : reached) {
             const ResolvedPackage& package = *result.find(name);
             if (package.m_override) {
                 // Overrides are personal: the shared lock keeps what it had for the package.
@@ -774,6 +914,7 @@ void Resolver::write_locks(const Resolution& result) {
             entry.m_git = package.m_git;
             entry.m_commit = package.m_commit;
             entry.m_dependencies = package.m_dependencies;
+            if (!kinds.contains("normal")) entry.m_kinds = kinds;
             entries.emplace(name, std::move(entry));
         }
         const std::string text = render_lock(entries);
@@ -795,6 +936,13 @@ void Resolver::write_locks(const Resolution& result) {
 
 Resolution Resolver::run() {
     for (const Manifest* root : m_roots) {
+        // checked before anything else, so an old foolc names the version it lacks instead of reporting what it cannot read
+        if (!root->m_fool.empty() && !version_matches(root->m_fool, compiler_version())) {
+            report_at(m_diag, Severity::Error, (root->m_dir / (root->m_fool_origin == 1 ? "overwrite.toml" : "fool.toml")).string(),
+                      root->m_fool_line, root->m_fool_column,
+                      std::string(root->m_name.empty() ? "this project" : "'" + root->m_name + "'") + " needs foolc " + root->m_fool +
+                          " (this is " + std::string(compiler_version()) + "); install a newer foolc", "L0105");
+        }
         m_global_folders.push_back(root->packages_dir());
         m_global_folders.insert(m_global_folders.end(), root->m_collections.begin(), root->m_collections.end());
         for (const Dependency& dep : root->m_dependencies) {
@@ -805,22 +953,41 @@ Resolution Resolver::run() {
             if (!entry.m_version.empty()) m_locked.emplace(name, entry.m_version);
         }
     }
-    if (!solve()) {
-        if (m_gave_up) {
-            m_diag.error(SourceSpan{}, "L0097", "package resolution gave up after " + std::to_string(kMaxSteps) +
-                                       " steps; the conflicts below come from a simpler pass");
+    Resolution result;
+    // Features can turn on optional dependencies, whose packages bring features of their own: choose, turn the features on, and
+    // choose again while that adds a dependency (each round only adds, so this ends; the bound only stops a bad graph).
+    for (int round = 0;; ++round) {
+        if (!solve()) {
+            if (m_gave_up && m_reported.insert("gave-up").second) {
+                m_diag.error(SourceSpan{}, "L0097", "package resolution gave up after " + std::to_string(kMaxSteps) +
+                                           " steps; the conflicts below come from a simpler pass");
+            }
+            greedy();
         }
-        greedy();
+        result = build_result();
+        if (!enable_features(result) || round == 16) break;
+        m_stack.clear();
+        m_chosen.clear();
+        m_failed.clear();
+        m_failures.clear();
+        m_steps = 0;
+        m_gave_up = false;
     }
     warn_overrides();
-    Resolution result = build_result();
-    enable_features(result);
+    record_absent(result);
     choose_options(result);
     write_locks(result);
     return result;
 }
 
 }  // namespace
+
+const std::string* Resolution::absent(const fs::path& owner_dir, const std::string& name) const {
+    const auto owner = m_absent.find(folder_key(owner_dir));
+    if (owner == m_absent.end()) return nullptr;
+    const auto it = owner->second.find(name);
+    return it == owner->second.end() ? nullptr : &it->second;
+}
 
 std::string git_commit_of(const fs::path& folder) {
     std::error_code ec;
