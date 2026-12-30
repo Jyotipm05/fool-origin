@@ -957,6 +957,28 @@ void TypeCheckerPass2::check_assignable(const StaticType& to, const ExprNode* va
         check_pattern_value(to, value, what, nullptr, nullptr);   // `var p: FormatPattern = "{} of {}";`: the literal alone is checked
         return;
     }
+    // the checker leaves a string literal untyped (a `StringView`, a `*const u8` for C, or one conversion away), so the general
+    // check below lets it through; a number, a bool or a character it never becomes
+    // (text facts, `@version("kit")` or a text `@option`, are left untyped the same way)
+    const auto untyped_text = [&]() -> const char* {
+        if (fast_cast<const StringLiteralExpr*>(value) != nullptr) return "a string literal";
+        const auto* fact = fast_cast<const IntrinsicCallExpr*>(value);
+        if (fact == nullptr || fact->m_type != nullptr) return nullptr;
+        const std::string_view intr = text_of(fact->m_name);
+        if (intr != "option" && intr != "info" && intr != "version") return nullptr;
+        ConstValue text;
+        std::string ignored;
+        const bool known = resolve_package_fact(intr, std::span<const ExprNode* const>(fact->m_args.data(), fact->m_args.size()), &m_pass0.facts(),
+                                                m_pass0.definitions(), text, ignored);
+        return known && text.is_text() ? "text" : nullptr;
+    };
+    if (to.m_kind == StaticType::Kind::Int || to.m_kind == StaticType::Kind::Float || to.m_kind == StaticType::Kind::Bool) {
+        if (const char* text = untyped_text()) {
+            m_diag.error(value->m_span, "T0045", std::string("cannot convert ") + text + " to '" + describe(to) + "' in " + std::string(what) +
+                                            (to.m_char ? "; a character is written in single quotes ('a')" : ""));
+            return;
+        }
+    }
     const StaticType from = infer_type(value);
     const std::string reason = conversion_error(to, from);
     if (reason.empty()) {

@@ -18,7 +18,7 @@ function(install NAME VERSION REQUIRES)
 endfunction()
 
 function(run)
-    execute_process(COMMAND "${FOOLC}" --project -I "${PROJECT}" ${ARGN}
+    execute_process(COMMAND "${FOOLC}" --project -I "${PROJECT}" ${ARGN} WORKING_DIRECTORY "${WORK}"
                     OUTPUT_VARIABLE OUT ERROR_VARIABLE ERR RESULT_VARIABLE RC ENCODING UTF-8)
     set(LOG "${OUT}${ERR}" PARENT_SCOPE)
     set(RC "${RC}" PARENT_SCOPE)
@@ -124,5 +124,38 @@ file(WRITE "${PROJECT}/fool.lock" "${OLD}")
 run(--locked)
 expect("lock without checksums" OK NOLOG "out of date")
 
-file(REMOVE_RECURSE "${PROJECT}")
+run()   # writes the checksums again
+
+# 9. PK15: package facts are not part of the parse-tree cache key, because `@if` on them is decided after a tree is loaded
+#    (and compiled objects are keyed by their IR). A cached run follows the facts: here a newer left turns on a broken function.
+file(REMOVE_RECURSE "${WORK}/.fool_cache")
+file(WRITE "${PROJECT}/src/main.fo" "@if (@version(\"left\") >= \"1.1\") {\n    fn broken() -> i32 {\n        return no_such_name;\n    }\n}\n\npub fn run() -> i32 {\n    return 0;\n}\n")
+run(--cache)
+expect("cache, left 1.0.0" OK)
+file(GLOB_RECURSE ENTRIES "${WORK}/.fool_cache/*")
+if(NOT ENTRIES)
+    message(FATAL_ERROR "cache: --cache stored nothing in ${WORK}/.fool_cache")
+endif()
+run(--cache --update-lock=left)
+expect("cache, left 1.1.0" FAIL LOG "updated left 1.0.0 -> 1.1.0" "main.fo:3:[0-9]+: error.T0051.: use of undeclared identifier .no_such_name.")
+run(--cache --update-lock=left --precise 1.0.0)
+expect("cache, back to left 1.0.0" OK)
+file(WRITE "${PROJECT}/src/main.fo" "pub fn run() -> i32 {\n    return 0;\n}\n")
+
+# 10. PK10: a lock that is no longer satisfiable. fool.toml now asks for left 2; --locked refuses and says why, a plain run
+#     moves left and says why.
+install(left 2.0.0 "1")
+file(WRITE "${PROJECT}/fool.toml" "[package]\nname = \"app\"\n\n[dependencies]\nleft = \"2\"\nright = \"1\"\n")
+set(WHY_LEFT "note: fool.lock had left 1.0.0, which does not satisfy '2' required by app: it is now 2.0.0")
+run(--locked)
+expect("unsatisfiable lock, --locked" FAIL LOG "${WHY_LEFT}" "fool.lock is out of date")
+run()
+expect("unsatisfiable lock" OK LOG "${WHY_LEFT}" LOCK "\\[package.left\\]\nversion = \"2.0.0\"")
+
+# 11. PK10: a locked version that is no longer installed.
+file(REMOVE_RECURSE "${PROJECT}/packages/right@1.1.0")
+run()
+expect("locked copy removed" OK LOG "note: fool.lock had right 1.1.0, which is not installed: it is now 1.0.0" LOCK "${RIGHT_10}")
+
+file(REMOVE_RECURSE "${PROJECT}" "${WORK}/.fool_cache")
 message(STATUS "lock update: all checks passed")

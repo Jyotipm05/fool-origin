@@ -1,0 +1,23 @@
+/*
+   A string literal is a `StringView`, a `*const u8` for C, or a class one conversion away; it is never a number, a bool or a
+   character. Text constants (`@version()`, a text option) are not numbers either.
+*/
+
+fn number() -> i32 {
+    return "text";                              // expect-error: cannot convert a string literal to 'i32' in return value of 'number'
+}
+
+fn flag() -> bool {
+    return "true";                              // expect-error: cannot convert a string literal to 'bool' in return value of 'flag'
+}
+
+fn takes(n: i64) -> i64 { return n; }
+
+fn main() -> i32 {
+    const a: i32 = "text";                      // expect-error: cannot convert a string literal to 'i32' in initialization of 'a'
+    var b: f64 = "1.5";                         // expect-error: cannot convert a string literal to 'f64' in initialization of 'b'
+    var c: char = "c";                          // expect-error: a character is written in single quotes
+    var d = takes("7");                         // expect-error: string literal
+    var ok: StringView = "fine";
+    return 0;
+}

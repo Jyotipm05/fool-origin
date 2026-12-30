@@ -15,5 +15,6 @@ constx SECRET: i32 = 1;
 
 fn main() -> i32 {
     const x: bool = 1 ~ 2;
+    const v: i32 = @version("kit");   // a version is text, not a number
     return kit::ok();
 }

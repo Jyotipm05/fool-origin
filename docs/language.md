@@ -363,6 +363,10 @@ A plain number is a prefix, as before: `1` accepts `1.9.0` but not `10.0.0`, and
 with no version at all accepts any requirement, but a versioned candidate is always preferred to it. A requirement that
 cannot be read is an error at its line in `fool.toml`.
 
+Package facts (`@version`, `@info`, `@feature`, `@option`, `@has`) are not part of the `--cache` key of a file: a cached
+file holds its parse tree with every `@if` branch, the facts choose a branch after it is loaded, and compiled objects are
+cached under the hash of their IR. A changed dependency version or feature therefore never reuses a stale result.
+
 **Pre-releases and build metadata** follow SemVer 2.0. A version may end in a pre-release (`1.0.0-beta.2`) and build
 metadata (`1.0.0+git.9fceb02`); both need all three numbers. A pre-release comes before its release, and its parts compare
 as numbers when both are numbers, numbers before words, words by their letters: `1.0.0-alpha < 1.0.0-alpha.1 <
@@ -444,6 +448,9 @@ dependencies = ["shapes"]
   declares dependencies or already has a `fool.lock`. Folder paths of collections are never recorded, so the file does
   not depend on the machine.
 - `--locked` never writes it: a resolution that differs from it (or a missing `fool.lock`) is an error, for CI.
+- When a locked version cannot be kept, a note says why before the lock changes (or before `--locked` refuses):
+  `note: fool.lock had shapes 1.2.0, which does not satisfy '2' required by app: it is now 2.0.0`, or `..., which is not
+  installed: ...`.
 - `--update-lock` ignores the recorded versions, picks the highest compatible ones and writes the result. Together with
   `--locked` it writes nothing and checks that a fresh resolution gives exactly what `fool.lock` records.
 - `--update-lock=kit,shapes` updates only those packages: they get the highest compatible versions, a package moves with

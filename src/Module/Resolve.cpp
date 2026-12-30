@@ -343,6 +343,8 @@ private:
     void check_checksum(const Manifest& root, const LockFile& lock, const ResolvedPackage& package, LockEntry& entry);
     void report_updates(const std::string& file, const std::map<std::string, LockEntry>& before,
                         const std::map<std::string, LockEntry>& after, const Resolution& result);
+    /// Without an update: why a locked version was not kept (it no longer satisfies a requirement, or it is not installed).
+    void explain_relock(const std::string& file, const std::map<std::string, LockEntry>& before, const std::map<std::string, LockEntry>& after);
     bool solve();
     void greedy();
     [[nodiscard]] std::string chain_of(const Owner& owner) const;
@@ -1024,13 +1026,15 @@ void Resolver::write_locks(const Resolution& result) {
         std::string old_text = lock.m_text;
         std::erase(old_text, '\r');
         if (lock.m_exists && text == old_text) continue;
+        const bool updating = m_options.m_update_lock || !m_options.m_update.empty();
+        if (lock.m_exists && !updating) explain_relock(file, lock.m_entries, entries);
         if (m_options.m_locked) {
             report_at(m_diag, Severity::Error, file, 1, 1,
                       lock.m_exists ? "fool.lock is out of date with fool.toml and the installed packages (--locked); run foolc without --locked to update it"
                                     : "fool.lock is missing (--locked); run foolc without --locked to write it", "L0097");
             continue;
         }
-        if (m_options.m_update_lock || !m_options.m_update.empty()) report_updates(file, lock.m_entries, entries, result);
+        if (updating) report_updates(file, lock.m_entries, entries, result);
         std::ofstream out(lock.m_file, std::ios::binary | std::ios::trunc);
         out << text;
         if (!out) report_at(m_diag, Severity::Warning, file, 1, 1, "cannot write fool.lock");
@@ -1154,6 +1158,32 @@ void Resolver::report_updates(const std::string& file, const std::map<std::strin
             if (!by.empty()) line += " (required by " + by + ")";
         }
         report_at(m_diag, Severity::Note, file, 1, 1, "updated " + line);
+    }
+}
+
+void Resolver::explain_relock(const std::string& file, const std::map<std::string, LockEntry>& before,
+                              const std::map<std::string, LockEntry>& after) {
+    for (const auto& [name, now] : after) {
+        const auto old = before.find(name);
+        if (old == before.end() || old->second.m_version == now.m_version || old->second.m_version.empty()) continue;
+        const std::optional<Version> locked = parse_version(old->second.m_version);
+        if (!locked) continue;
+        const std::vector<Requirement> reqs = requirements(name);
+        std::string why;
+        for (const Requirement& requirement : reqs) {
+            const Dependency& dep = *requirement.m_dep;
+            if (dep.m_path.empty() && !dep.m_requirement.matches(*locked)) {
+                why = "which does not satisfy '" + dep.m_version + "' required by " + chain_of(requirement.m_owner);
+                break;
+            }
+        }
+        if (why.empty()) {
+            const std::vector<Candidate> list = candidates(name, reqs);
+            const bool installed = std::ranges::any_of(list, [&](const Candidate& c) { return c.m_version && *c.m_version == *locked; });
+            why = installed ? "which the other requirements ruled out" : "which is not installed";
+        }
+        report_at(m_diag, Severity::Note, file, 1, 1, "fool.lock had " + name + " " + old->second.m_version + ", " + why + ": it is now " +
+                                                      (now.m_version.empty() ? std::string("unversioned") : now.m_version));
     }
 }
 
