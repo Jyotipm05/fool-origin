@@ -237,6 +237,8 @@ class Substituter {
     Env& m_env;
     std::string m_suffix;        ///< makes the names the template declares unique: this expansion, and this `$for` iteration
     std::set<SymbolID> m_locals; ///< names the template declares (`var tmp`): hygienic
+    std::set<SymbolID> m_bound;  ///< names the template binds otherwise (parameters, fields, lambda and loop variables): never looked up at home
+    SymbolID m_home{INVALID_SYMBOL_ID};   ///< the macro's file: where the other names it writes are looked up (Token::m_home)
     std::vector<Token>& m_out;
     size_t& m_budget;
     Arena& m_arena;
@@ -251,6 +253,8 @@ public:
         : m_def(def), m_scope(scope), m_diag(diag), m_call(call), m_env(env), m_suffix(std::to_string(id)), m_out(out), m_budget(budget),
           m_arena(arena), m_evaluator(evaluator) {
         find_locals();
+        find_bound();
+        if (!def.m_file.empty()) m_home = StringInterner::get().intern(def.m_file);
     }
 
     // 3. Member functions
@@ -277,6 +281,43 @@ private:
         }
     }
 
+    /// The names a template binds without `var` / `const`: `x: T` (a parameter or a field), the parameters of `(a, b) => ...` and
+    /// `(a: T) -> R { ... }`, `for (x in ...)`, and the items it declares (`fn name`, `class Name`). They mean what the template
+    /// makes them mean, so they are not looked up at home.
+    void find_bound() {
+        const std::vector<Token>& t = m_def.m_template;
+        for (size_t i = 0; i < t.size(); ++i) {
+            if (t[i].m_kind != TokenKind::Identifier) continue;
+            if (i + 1 < t.size() && t[i + 1].m_kind == TokenKind::Colon) m_bound.insert(t[i].m_symbol_id);
+            if (i > 0) {
+                switch (t[i - 1].m_kind) {
+                    case TokenKind::KwFn: case TokenKind::KwClass: case TokenKind::KwStruct: case TokenKind::KwEnum:
+                    case TokenKind::KwInterface: case TokenKind::KwNamespace: case TokenKind::KwConstx:
+                        m_bound.insert(t[i].m_symbol_id);
+                        break;
+                    default: break;
+                }
+            }
+            if (i >= 2 && t[i - 1].m_kind == TokenKind::OpenParen && t[i - 2].m_kind == TokenKind::KwFor) {
+                for (size_t k = i; k < t.size() && t[k].m_kind != TokenKind::KwIn; ++k) {
+                    if (t[k].m_kind == TokenKind::Identifier) m_bound.insert(t[k].m_symbol_id);
+                }
+            }
+        }
+        for (size_t i = 1; i < t.size(); ++i) {
+            if ((t[i].m_kind != TokenKind::FatArrow && t[i].m_kind != TokenKind::Arrow) || t[i - 1].m_kind != TokenKind::CloseParen) continue;
+            int depth = 0;
+            for (size_t k = i - 1; k-- > 0;) {
+                if (t[k].m_kind == TokenKind::CloseParen) ++depth;
+                else if (t[k].m_kind == TokenKind::OpenParen && depth-- == 0) break;
+                else if (depth == 0 && t[k].m_kind == TokenKind::Identifier &&
+                         (t[k - 1].m_kind == TokenKind::OpenParen || t[k - 1].m_kind == TokenKind::Comma)) {
+                    m_bound.insert(t[k].m_symbol_id);
+                }
+            }
+        }
+    }
+
     void push(Token token) {
         if (m_budget == 0) {
             if (m_errors == 0) error("the expansion is larger than " + std::to_string(MAX_TOKENS) + " tokens");
@@ -293,6 +334,8 @@ private:
         const bool field = index > 0 && t[index - 1].m_kind == TokenKind::Dot;
         if (copy.m_kind == TokenKind::Identifier && !field && m_locals.contains(copy.m_symbol_id)) {
             copy = make_synthetic(TokenKind::Identifier, std::string(text_of_symbol(copy.m_symbol_id)) + "$" + m_suffix, m_call);
+        } else if (copy.m_kind == TokenKind::Identifier && !field && !m_bound.contains(copy.m_symbol_id)) {
+            copy.m_home = m_home;   // looked up where the macro is written (SymbolTablePass0::bind_macro_names)
         }
         push(std::move(copy));
     }

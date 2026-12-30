@@ -24,6 +24,7 @@ module;
 
 module fool.sema;
 
+import fool.platform;
 import fool.version;
 
 namespace fool {
@@ -128,9 +129,10 @@ struct ConstRun {
     const std::vector<std::pair<SymbolID, ScalarType>>* m_type_args{nullptr};
     static constexpr size_t MAX_DEPTH = 200;
     /// How much native stack the interpreter may use: a backstop against crashing, not the language's limit. MAX_DEPTH is the limit a program
-    /// sees; an interpreted call takes about 8 KiB of native stack in a Debug build, so MAX_DEPTH calls fit in this budget with room to spare,
-    /// and the budget fits in the 8 MiB stack foolc is linked with (CMakeLists.txt). Running out is reported with its own message.
-    static constexpr size_t MAX_STACK_BYTES = 4 * 1024 * 1024;
+    /// sees, and every build of foolc must reach it: an interpreted call takes about 8 KiB of native stack in a Debug build and more than
+    /// 20 KiB in a sanitizer build, so the budget is an eighth of the compiler thread's stack (fool::platform::COMPILER_STACK_BYTES: 64 MiB
+    /// on a 64-bit host), far more than MAX_DEPTH calls need and far less than the thread has. Running out is reported with its own message.
+    static constexpr size_t MAX_STACK_BYTES = platform::COMPILER_STACK_BYTES / 8;
     size_t m_steps{0};
     uintptr_t m_stack_base{0};                          ///< address of a local in the frame that started the evaluation
     size_t m_depth{0};
@@ -446,6 +448,25 @@ bool resolve_package_fact(std::string_view name, std::span<const ExprNode* const
     return false;
 }
 
+// The package queries and their messages live apart from evaluate, which is on the path of every interpreted call: their locals
+// would otherwise widen each of its stack frames.
+
+/// `@version(...)`, `@info`, `@has`, `@feature`, `@option` (see resolve_package_fact). `bad_count` reports a call of `option(...)`
+/// with too many arguments (their number) or a named one (SIZE_MAX), before any is read.
+std::optional<ConstValue> ConstEvaluator::eval_package_fact(const ExprNode* expr, std::string_view name, std::span<const ExprNode* const> args,
+                                                            bool report, size_t bad_count) const {
+    if (bad_count == SIZE_MAX) return fail(expr, report, "@option(...) does not take named arguments");
+    if (bad_count != 0) return fail(expr, report, "@option(...) takes 1 or 2 string arguments: @option(\"log_level\") or @option(\"kit\", \"log_level\")");
+    ConstValue out;
+    std::string error;
+    if (!resolve_package_fact(name, args, m_facts, m_table, out, error)) return fail(expr, report, std::move(error));
+    return out;
+}
+
+void ConstEvaluator::warn_bare_option(const ExprNode* expr) const {
+    m_diag.warning(expr->m_span, "'option(...)' is written '@option(...)' now; the form without '@' will be removed");
+}
+
 std::optional<ConstValue> ConstEvaluator::evaluate(const ExprNode* expr, bool report) const {
     if (expr == nullptr) return std::nullopt;
 
@@ -518,13 +539,8 @@ std::optional<ConstValue> ConstEvaluator::evaluate(const ExprNode* expr, bool re
     // keeps them apart from the program's own functions, so a `constx fn version(...)` stays callable.
     if (const auto* fact = fast_cast<const IntrinsicCallExpr*>(expr); fact != nullptr && fact->m_type == nullptr &&
                                                                        is_package_fact_name(StringInterner::get().resolve(fact->m_name))) {
-        const std::string_view name = StringInterner::get().resolve(fact->m_name);
-        ConstValue out;
-        std::string error;
-        if (!resolve_package_fact(name, std::span<const ExprNode* const>(fact->m_args.data(), fact->m_args.size()), m_facts, m_table, out, error)) {
-            return fail(expr, report, std::move(error));
-        }
-        return out;
+        return eval_package_fact(expr, StringInterner::get().resolve(fact->m_name),
+                                 std::span<const ExprNode* const>(fact->m_args.data(), fact->m_args.size()), report);
     }
 
     if (const auto* call = fast_cast<const CallExpr*>(expr)) {
@@ -542,18 +558,13 @@ std::optional<ConstValue> ConstEvaluator::evaluate(const ExprNode* expr, bool re
         if (callee != nullptr && fn_name == "option") {
             // The older spelling of `@option(...)`, kept for one release: it warns, then works the same.
             const ExprNode* args[2]{nullptr, nullptr};
-            if (call->m_args.size() > 2) return fail(expr, report, "@option(...) takes 1 or 2 string arguments: @option(\"log_level\") or @option(\"kit\", \"log_level\")");
+            if (call->m_args.size() > 2) return eval_package_fact(expr, "option", {}, report, call->m_args.size());
             for (size_t i = 0; i < call->m_args.size(); ++i) {
-                if (call->m_args[i].m_label != INVALID_SYMBOL_ID) return fail(expr, report, "@option(...) does not take named arguments");
+                if (call->m_args[i].m_label != INVALID_SYMBOL_ID) return eval_package_fact(expr, "option", {}, report, SIZE_MAX);
                 args[i] = call->m_args[i].m_expr;
             }
-            ConstValue out;
-            std::string error;
-            if (!resolve_package_fact("option", std::span<const ExprNode* const>(args, call->m_args.size()), m_facts, m_table, out, error)) {
-                return fail(expr, report, std::move(error));
-            }
-            if (report && !m_facts_only) m_diag.warning(expr->m_span, "'option(...)' is written '@option(...)' now; the form without '@' will be removed");
-            return out;
+            if (report && !m_facts_only) warn_bare_option(expr);
+            return eval_package_fact(expr, "option", std::span<const ExprNode* const>(args, call->m_args.size()), report);
         }
         if (m_import_condition) {
             return fail(expr, report, "only @version, @info, @has, @feature, @option, def, #params, os and arch are allowed in a top-level @if that controls imports");
@@ -769,6 +780,90 @@ std::optional<ConstValue> ConstEvaluator::eval_unary(const UnaryExpr* expr, bool
     return negated;
 }
 
+namespace {
+
+/// `a op b` for two versions; nullopt for an operator that does not compare.
+std::optional<bool> compare_versions(TokenKind op, const Version& a, const Version& b) {
+    switch (op) {
+        case TokenKind::EqualEqual:   return a == b;
+        case TokenKind::ExclaimEqual: return a != b;
+        case TokenKind::Less:         return a < b;
+        case TokenKind::LessEqual:    return a <= b;
+        case TokenKind::Greater:      return a > b;
+        case TokenKind::GreaterEqual: return a >= b;
+        default:                      return std::nullopt;
+    }
+}
+
+}  // namespace
+
+// The text and version cases of eval_binary live apart from it: eval_binary is on the path of every interpreted call, and their
+// locals would otherwise widen each of its stack frames.
+
+/// `@version("kit") ~ "^2.1"`: whether the version meets the requirement.
+std::optional<ConstValue> ConstEvaluator::eval_requirement(const BinaryExpr* expr, bool report) const {
+    const auto lhs = evaluate(expr->m_lhs, report);
+    if (!lhs) return std::nullopt;
+    if (!lhs->is_version()) {
+        return fail(expr, report, "'~' matches a package version against a requirement: @version(\"kit\") ~ \"^2.1\"");
+    }
+    const auto req_text = unquote_literal(expr->m_rhs);
+    if (!req_text) {
+        return fail(expr, report, "'~' takes a version requirement string on the right: @version(\"kit\") ~ \"^2.1\"");
+    }
+    VersionReq req;
+    std::string req_error;
+    if (!parse_requirement(*req_text, req, req_error)) {
+        return fail(expr->m_rhs, report, "invalid version requirement '" + std::string(*req_text) + "': " + req_error);
+    }
+    const std::string_view ver_text = StringInterner::get().resolve(lhs->m_text);
+    const std::optional<Version> version = parse_version(ver_text);
+    if (!version) return fail(expr->m_lhs, report, "'" + std::string(ver_text) + "' is not a valid version");
+    return ConstValue::from_bool(req.matches(*version));
+}
+
+/// A string literal on one side: `@option("mode") == "fast"`, or `@version("kit") >= "2.1"` (either way round).
+std::optional<ConstValue> ConstEvaluator::eval_literal_compare(const BinaryExpr* expr, bool report) const {
+    const bool equality = expr->m_op == TokenKind::EqualEqual || expr->m_op == TokenKind::ExclaimEqual;
+    const auto* lhs_text = fast_cast<const StringLiteralExpr*>(expr->m_lhs);
+    const ExprNode* literal_node = lhs_text != nullptr ? expr->m_lhs : expr->m_rhs;
+    const auto wanted = unquote_literal(literal_node);
+    auto other = evaluate(lhs_text != nullptr ? expr->m_rhs : expr->m_lhs, report);
+    if (!other) return std::nullopt;
+    if (!other->is_text() || !wanted) {
+        return fail(expr, report, "a string is compared only with a text option, an [info] string or a version");
+    }
+    if (other->is_version()) {
+        const std::optional<Version> other_ver = parse_version(StringInterner::get().resolve(other->m_text));
+        const std::optional<Version> lit_ver = parse_version(*wanted);
+        if (!other_ver) return fail(expr, report, "'" + std::string(StringInterner::get().resolve(other->m_text)) + "' is not a valid version");
+        if (!lit_ver) return fail(literal_node, report, "'" + std::string(*wanted) + "' is not a valid version (expected MAJOR.MINOR.PATCH)");
+        const std::optional<bool> result = lhs_text != nullptr ? compare_versions(expr->m_op, *lit_ver, *other_ver)
+                                                               : compare_versions(expr->m_op, *other_ver, *lit_ver);
+        if (result) return ConstValue::from_bool(*result);
+    }
+    if (!equality) {
+        return fail(expr, report, "a text option or [info] string is compared with '==' or '!=' ('@option(\"mode\") == \"fast\"')");
+    }
+    const bool same = StringInterner::get().resolve(other->m_text) == *wanted;
+    return ConstValue::from_bool(expr->m_op == TokenKind::EqualEqual ? same : !same);
+}
+
+/// Two evaluated values, at least one of them text: equal texts, or two versions compared.
+std::optional<ConstValue> ConstEvaluator::eval_text_values(const BinaryExpr* expr, const ConstValue& lhs, const ConstValue& rhs, bool report) const {
+    const bool equality = expr->m_op == TokenKind::EqualEqual || expr->m_op == TokenKind::ExclaimEqual;
+    if (lhs.is_version() && rhs.is_version()) {
+        const std::optional<Version> v_lhs = parse_version(StringInterner::get().resolve(lhs.m_text));
+        const std::optional<Version> v_rhs = parse_version(StringInterner::get().resolve(rhs.m_text));
+        if (!v_lhs || !v_rhs) return fail(expr, report, "invalid version in comparison");
+        if (const std::optional<bool> result = compare_versions(expr->m_op, *v_lhs, *v_rhs)) return ConstValue::from_bool(*result);
+    }
+    if (equality && lhs.is_text() && rhs.is_text()) {
+        return ConstValue::from_bool((lhs.m_text == rhs.m_text) == (expr->m_op == TokenKind::EqualEqual));
+    }
+    return fail(expr, report, "a text option or [info] string is compared with '==' or '!=' and a string ('@option(\"mode\") == \"fast\"')");
+}
+
 std::optional<ConstValue> ConstEvaluator::eval_binary(const BinaryExpr* expr, bool report) const {
     // Short-circuit operators evaluate lazily so `def(X) && X == 1` is valid when X is undefined.
     if (expr->m_op == TokenKind::AmpAmp || expr->m_op == TokenKind::PipePipe) {
@@ -782,89 +877,20 @@ std::optional<ConstValue> ConstEvaluator::eval_binary(const BinaryExpr* expr, bo
         return ConstValue::from_bool(rhs->truthy());
     }
 
-    // Version requirement matching: `version("kit") ~ "^2.1"`
-    if (expr->m_op == TokenKind::Tilde) {
-        const auto lhs = evaluate(expr->m_lhs, report);
-        if (!lhs) return std::nullopt;
-        if (!lhs->is_version()) {
-            return fail(expr, report, "'~' matches a package version against a requirement: @version(\"kit\") ~ \"^2.1\"");
-        }
-        const auto req_text = unquote_literal(expr->m_rhs);
-        if (!req_text) {
-            return fail(expr, report, "'~' takes a version requirement string on the right: @version(\"kit\") ~ \"^2.1\"");
-        }
-        VersionReq req;
-        std::string req_error;
-        if (!parse_requirement(*req_text, req, req_error)) {
-            return fail(expr->m_rhs, report, "invalid version requirement '" + std::string(*req_text) + "': " + req_error);
-        }
-        const std::string_view ver_text = StringInterner::get().resolve(lhs->m_text);
-        const std::optional<Version> version = parse_version(ver_text);
-        if (!version) return fail(expr->m_lhs, report, "'" + std::string(ver_text) + "' is not a valid version");
-        return ConstValue::from_bool(req.matches(*version));
-    }
+    if (expr->m_op == TokenKind::Tilde) return eval_requirement(expr, report);
 
-    // Version comparison against a string literal: `@version("kit") >= "2.1"` (or reversed `"2.1" <= @version("kit")`)
+    // A string literal on one side: `@version("kit") >= "2.1"`, `@option("mode") == "fast"`
     const bool equality = expr->m_op == TokenKind::EqualEqual || expr->m_op == TokenKind::ExclaimEqual;
     const bool ordering = expr->m_op == TokenKind::Less || expr->m_op == TokenKind::LessEqual ||
                           expr->m_op == TokenKind::Greater || expr->m_op == TokenKind::GreaterEqual;
     const auto* lhs_text = fast_cast<const StringLiteralExpr*>(expr->m_lhs);
     const auto* rhs_text = fast_cast<const StringLiteralExpr*>(expr->m_rhs);
-    if ((equality || ordering) && (lhs_text != nullptr) != (rhs_text != nullptr)) {
-        const ExprNode* literal_node = lhs_text != nullptr ? expr->m_lhs : expr->m_rhs;
-        const auto wanted = unquote_literal(literal_node);
-        auto other = evaluate(lhs_text != nullptr ? expr->m_rhs : expr->m_lhs, report);
-        if (!other) return std::nullopt;
-        if (!other->is_text() || !wanted) {
-            return fail(expr, report, "a string is compared only with a text option, an [info] string or a version");
-        }
-        if (other->is_version()) {
-            const std::optional<Version> other_ver = parse_version(StringInterner::get().resolve(other->m_text));
-            const std::optional<Version> lit_ver = parse_version(*wanted);
-            if (!other_ver) return fail(expr, report, "'" + std::string(StringInterner::get().resolve(other->m_text)) + "' is not a valid version");
-            if (!lit_ver) return fail(literal_node, report, "'" + std::string(*wanted) + "' is not a valid version (expected MAJOR.MINOR.PATCH)");
-            const Version& v_lhs = lhs_text != nullptr ? *lit_ver : *other_ver;
-            const Version& v_rhs = lhs_text != nullptr ? *other_ver : *lit_ver;
-            switch (expr->m_op) {
-                case TokenKind::EqualEqual:   return ConstValue::from_bool(v_lhs == v_rhs);
-                case TokenKind::ExclaimEqual: return ConstValue::from_bool(v_lhs != v_rhs);
-                case TokenKind::Less:         return ConstValue::from_bool(v_lhs < v_rhs);
-                case TokenKind::LessEqual:    return ConstValue::from_bool(v_lhs <= v_rhs);
-                case TokenKind::Greater:      return ConstValue::from_bool(v_lhs > v_rhs);
-                case TokenKind::GreaterEqual: return ConstValue::from_bool(v_lhs >= v_rhs);
-                default: break;
-            }
-        }
-        if (!equality) {
-            return fail(expr, report, "a text option or [info] string is compared with '==' or '!=' ('@option(\"mode\") == \"fast\"')");
-        }
-        const bool same = StringInterner::get().resolve(other->m_text) == *wanted;
-        return ConstValue::from_bool(expr->m_op == TokenKind::EqualEqual ? same : !same);
-    }
+    if ((equality || ordering) && (lhs_text != nullptr) != (rhs_text != nullptr)) return eval_literal_compare(expr, report);
 
     auto lhs = evaluate(expr->m_lhs, report);
     auto rhs = evaluate(expr->m_rhs, report);
     if (!lhs || !rhs) return std::nullopt;
-    if (lhs->is_text() || rhs->is_text()) {
-        if ((equality || ordering) && lhs->is_version() && rhs->is_version()) {
-            const std::optional<Version> v_lhs = parse_version(StringInterner::get().resolve(lhs->m_text));
-            const std::optional<Version> v_rhs = parse_version(StringInterner::get().resolve(rhs->m_text));
-            if (!v_lhs || !v_rhs) return fail(expr, report, "invalid version in comparison");
-            switch (expr->m_op) {
-                case TokenKind::EqualEqual:   return ConstValue::from_bool(*v_lhs == *v_rhs);
-                case TokenKind::ExclaimEqual: return ConstValue::from_bool(*v_lhs != *v_rhs);
-                case TokenKind::Less:         return ConstValue::from_bool(*v_lhs < *v_rhs);
-                case TokenKind::LessEqual:    return ConstValue::from_bool(*v_lhs <= *v_rhs);
-                case TokenKind::Greater:      return ConstValue::from_bool(*v_lhs > *v_rhs);
-                case TokenKind::GreaterEqual: return ConstValue::from_bool(*v_lhs >= *v_rhs);
-                default: break;
-            }
-        }
-        if (equality && lhs->is_text() && rhs->is_text()) {
-            return ConstValue::from_bool((lhs->m_text == rhs->m_text) == (expr->m_op == TokenKind::EqualEqual));
-        }
-        return fail(expr, report, "a text option or [info] string is compared with '==' or '!=' and a string ('@option(\"mode\") == \"fast\"')");
-    }
+    if (lhs->is_text() || rhs->is_text()) return eval_text_values(expr, *lhs, *rhs, report);
 
     bool use_float = lhs->m_kind == ConstValue::Kind::Float || rhs->m_kind == ConstValue::Kind::Float;
     const Exact left = Exact::of(*lhs);   // integers and bools; not read for floats

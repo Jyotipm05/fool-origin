@@ -2883,9 +2883,11 @@ The rows must have the same shape (`the rows are not the same shape: element 1 i
 
 Every error names the call: an unknown macro, a missing, extra or ill-formed argument (with the macro's signature), a macro called
 where its result does not fit (`produces statements, but it is called where an expression is expected`), and anything the template
-reports. What is not there yet: `$( ... )` (macro-level computation needs the compile-time interpreter), procedural macros,
-macros that rewrite the declaration an attribute is attached to (attribute macros only add), and names written in a
-template that are not locals resolve where the macro is called, not where it is written. See [macros.md](macros.md).
+reports. A function, variable or constant a template names is looked up in the macro's module first, private ones included,
+so a `pub` macro may call a private helper and a caller's own `helper` does not change it; a name that module does not have is
+looked up where the macro is called, with a warning (pass it as an `ident` if that is meant). What is not there yet: procedural
+macros, macros that rewrite the declaration an attribute is attached to (attribute macros only add), and types and `::` paths
+written in a template, which still resolve where the macro is called. See [macros.md](macros.md).
 
 ---
 

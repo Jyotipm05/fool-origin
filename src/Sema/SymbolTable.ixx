@@ -67,6 +67,7 @@ struct ImportedModule {
     std::set<SymbolID> m_hidden;                         ///< `#import {a} as {x}`: `a` is reached only as `x` (`use a as x` hides nothing)
     bool m_is_pub{false};                                ///< `pub #import`: importers of this module see it too
     bool m_direct{true};
+    bool m_macro_home{false};                            ///< added for the names a macro template wrote: only `m_aliases` reach it
     mutable std::unordered_map<std::string_view, bool> m_file_cache;
 
     // 2. Member functions
@@ -74,7 +75,9 @@ struct ImportedModule {
     /// qualified-only import is admitted only `through_prefix` (written `prefix::name`).
     [[nodiscard]] bool admits_name(SymbolID key, bool through_prefix = false) const;
     /// What `name` is called in the imported module: the original of an alias, else `name`.
-    [[nodiscard]] bool hides(SymbolID name) const { return m_hidden.contains(name) && !m_aliases.contains(name); }
+    [[nodiscard]] bool hides(SymbolID name) const {
+        return m_macro_home ? !m_aliases.contains(name) : m_hidden.contains(name) && !m_aliases.contains(name);
+    }
     /// (Types and `::` paths are renamed by the parser, which reports a hidden name; functions and globals are hidden here.)
     [[nodiscard]] SymbolID original_of(SymbolID name) const {
         if (m_aliases.empty()) return name;   // nearly every import renames nothing
@@ -127,6 +130,9 @@ class SymbolTablePass0 {
     /// only run clang) and that a view is not changed after it is pushed: add_import, compose and apply_uses fill in m_only,
     /// m_aliases and m_hidden on a local copy before the push_back.
     mutable std::unordered_map<std::uint64_t, const void*> m_view_cache;
+    bool m_macro_names_bound{false};
+    std::set<SymbolID> m_macro_names;                       ///< the names bind_macro_names gave
+    std::map<const SymbolTablePass0*, size_t> m_macro_views;   ///< declaring table -> its view in m_views
     mutable size_t m_view_cache_views{0};
     mutable std::uint64_t m_view_cache_generation{0};
     static inline std::uint64_t s_generation = 1;   ///< moves whenever any table registers a declaration or an import (one thread checks)
@@ -212,6 +218,12 @@ public:
     /// Records in each `Path` type of this module's files the module that declares the class, struct or enum it names, looked
     /// up here. Call it once the imports are added; importers then read the type's module instead of resolving its name again.
     void resolve_type_paths() const;
+    /// The names macro templates of other modules wrote (ModuleAST::m_home_names): each found in the macro's module, as that
+    /// module sees it, gets a name of its own (`lib::helper`) that a hidden view of the declaring module answers. One not found
+    /// there is looked up here, with a warning.
+    void bind_macro_names();
+    /// `name` (as a use writes it) is one bind_macro_names gave: the declaration is the macro's to use, private or not.
+    [[nodiscard]] bool is_macro_name(std::string_view name) const { return m_macro_names.contains(StringInterner::get().intern(name)); }
     void resolve_array_length(TypeNode* type) const;
     /// `class Dog: Shape, Animal`: the one class of the header is the base (field `super`), the rest are interfaces.
     void sort_class_header(ClassDeclNode* cls) const;

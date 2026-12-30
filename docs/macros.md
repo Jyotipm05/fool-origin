@@ -30,7 +30,7 @@ Differences from the proposal below:
 | :--- | :--- |
 | `$(expr)` macro-level code | **done (step C)**: a constant expression run while the macro expands; its value is written into the expansion as a literal. See "Step C" below |
 | attribute macros before a declaration | **done, spelled `$[name(args)]`**: the declaration is the macro's first parameter (`target: item`); the macro only adds items or members beside it. `$serialize` stays a built-in directive (`$[serialize(...)]` is accepted too) |
-| free names in a template resolve where the macro is written | only the locals a template declares are renamed; other names resolve where the macro is called, so a `pub` macro should name its helpers through `$`-macros or qualified paths |
+| free names in a template resolve where the macro is written | **done for functions, variables and constants**: looked up in the macro's module first (private ones too), else where the macro is called, with a warning. Types and `::` paths still resolve where the macro is called |
 | origin tracking of every token | tokens that came from a template carry the span of the call; tokens of an argument keep their own |
 | `--expand-at`, `--emit-expanded`, `--list-macros`, `// expect-expansion:` | not yet; `foolc --expand file.fl` prints each file that uses macros after expansion (project and build mode print every such file) |
 | expansion cache | files that use macros are parsed again on each run and do not use the `.flbmi` cache |

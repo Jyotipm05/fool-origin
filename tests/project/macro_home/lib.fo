@@ -1,0 +1,16 @@
+// The names a macro writes are looked up here, where the macro is written: private ones included.
+
+fn helper() -> i32 {
+    return 10;
+}
+
+constx SCALE: i32 = 3;
+
+pub macro scaled(x: expr) -> expr {
+    helper() * SCALE + $x
+}
+
+// `only_here` is not a name of this module: it is looked up where the macro is used, with a warning.
+pub macro from_caller() -> expr {
+    only_here()
+}

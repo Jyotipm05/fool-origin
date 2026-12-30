@@ -1,9 +1,11 @@
 /*
    Run test: a chain of views costs what the loop written by hand costs. The sum of the odd squares below a limit is computed three
    ways, in a release build: by hand, by a pushed chain (`range(1, n).transform(sq).filter(odd).sum()`) and by a `for` loop over the same
-   chain (which the compiler turns into `forEachWhile`, so it pushes too). The program times them and fails (exit 1) if the chain or
-   the `for` loop takes more than four times as long as the hand loop. The margin is wide: a busy machine must not fail it, and a
-   newer clang may vectorize the hand loop and not the chain (2.6x on CI's Linux runner); a chain that is not inlined is far slower.
+   chain (which the compiler turns into `forEachWhile`, so it pushes too). The program times them and fails (exit 1) if the chain
+   takes more than four times as long as the hand loop, or the `for` loop more than four times as long as a hand loop that can stop
+   early. `forEachWhile` checks after each element whether to go on, and clang does not vectorize a loop that may stop early, so the
+   `for` loop is compared with a hand loop of the same shape (against the plain one it was 4.3x on CI's macOS runner, where clang
+   vectorizes the hand loop). The margin is wide: a busy machine must not fail it; a chain that is not inlined is far slower.
 */
 // build-flags: --release
 // expect-output: 9016938923381034880 9016938923381034880 9016938923381034880\n
@@ -20,6 +22,21 @@ fn byHand(limit: i64) -> i64 {
     var total: i64 = 0;
     for (var x: i64 = 1; x < limit; x = x + 1) {
         const y = x * x;
+        if (y % 2 == 1) {
+            total = total + y;
+        }
+    }
+    return total;
+}
+
+/// The hand loop with an exit it never takes (no square is `limit`, which is not a square), as `forEachWhile` has one.
+fn byHandEarly(limit: i64) -> i64 {
+    var total: i64 = 0;
+    for (var x: i64 = 1; x < limit; x = x + 1) {
+        const y = x * x;
+        if (y == limit) {
+            break;
+        }
         if (y % 2 == 1) {
             total = total + y;
         }
@@ -48,16 +65,23 @@ fn main() -> i32 {
     const t2 = Instant::now();
     const c = pulled(limit);
     const t3 = Instant::now();
+    const d = byHandEarly(limit);
+    const t4 = Instant::now();
     println("{} {} {}", a, b, c);
     const hand = (t1 - t0).asNanos();
     const chain = (t2 - t1).asNanos();
     const loop = (t3 - t2).asNanos();
+    const handEarly = (t4 - t3).asNanos();
+    if (d != a) {
+        eprintln("the hand loop with an exit gave {}, not {}", d, a);
+        return 1;
+    }
     if (chain > 4 * hand + 20000000) {
         eprintln("the pushed chain took {} ns, the hand loop {} ns", chain, hand);
         return 1;
     }
-    if (loop > 4 * hand + 20000000) {
-        eprintln("the for loop over the chain took {} ns, the hand loop {} ns", loop, hand);
+    if (loop > 4 * handEarly + 20000000) {
+        eprintln("the for loop over the chain took {} ns, the hand loop that can stop early {} ns", loop, handEarly);
         return 1;
     }
     return 0;

@@ -226,6 +226,7 @@ class IdentifierExpr : public ExprNode {
 public:
     // 1. Member variables
     SymbolID m_identifier{INVALID_SYMBOL_ID};
+    SymbolID m_home{INVALID_SYMBOL_ID};   ///< written by a macro template of another module: that module, where the name is looked up first
 
     // 2. Constructors
     explicit IdentifierExpr(SymbolID id) : m_identifier(id) {}
@@ -1124,6 +1125,7 @@ public:
     std::vector<DeclNode*> m_declarations;
     std::vector<TypeNode*> m_type_paths;         ///< every `Path` type node of the file, for resolve_type_paths
     std::vector<PathExpr*> m_expr_paths;         ///< every qualified expression path of the file, for resolve_type_paths
+    std::vector<IdentifierExpr*> m_home_names;   ///< every name a macro template wrote (IdentifierExpr::m_home), for bind_macro_names
     std::vector<MacroDef> m_macros;              ///< the `macro` items of the file (they are not declarations: expansion removes them)
     std::vector<MacroCallSite> m_macro_calls;    ///< the calls the parser skipped; present only before the expansion
     std::vector<std::tuple<SourceSpan, std::string, std::string_view>> m_macro_problems;   ///< errors in the definitions (the first parse is silent: the expansion reports them)

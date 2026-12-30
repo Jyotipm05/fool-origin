@@ -355,6 +355,8 @@ if (BUILD_TESTING)
     add_project_test(foolc_project_vis_private_type vis_private "type 'Hidden' is private to 'lib.fo'" "project;negative")
     add_project_test(foolc_project_vis_private_namespace vis_private "function 'closed_ns::g' is private to 'lib.fo'" "project;negative")
     add_project_test(foolc_project_vis_note vis_private "note: 'internal_helper' is declared here without `pub`" "project;negative")
+    # The names a macro template writes are looked up in the macro's module (its private ones too), before the caller's.
+    add_project_test(foolc_project_macro_home macro_home "0 error.s., 1 warning.*main.fo:14:20: warning: the macro's module 'lib' has no 'only_here', so the name is looked up where the macro is used" "project;positive")
 
 
     # Path imports: roots (@src, @lib, @sup, @std, relative), `{a, b} from`, `pub #import`, files loaded on demand.

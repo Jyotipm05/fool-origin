@@ -1151,6 +1151,12 @@ bool ModuleGraphPass1::expand_macros() {
         const auto found = m_macro_scopes.find(path);
         return found == m_macro_scopes.end() ? nullptr : &found->second;
     }, evaluate);
+    // A name a template writes is looked up in the module of the macro (SymbolTablePass0::bind_macro_names): the tokens carry
+    // the macro's file, the parse tree its module.
+    std::unordered_map<std::string, SymbolID> module_of_file;
+    for (const auto& [name, node] : m_modules) {
+        for (const ModuleFile& other : node.m_files) module_of_file.emplace(other.m_path.string(), StringInterner::get().intern(name));
+    }
     for (PendingMacroFile& pending : m_pending_macros) {
         ModuleFile& file = m_files[pending.m_file];
         m_diag.set_current_file(file.m_path.string());
@@ -1163,6 +1169,11 @@ bool ModuleGraphPass1::expand_macros() {
         Parser parser(expanded, m_arena, m_diag.error_count() != errors_before ? silent : m_diag);
         ModuleAST* final_ast = parser.parse_module();
         final_ast->m_macros = pending.m_first->m_macros;
+        std::erase_if(final_ast->m_home_names, [&](IdentifierExpr* id) {
+            const auto found = module_of_file.find(std::string(StringInterner::get().resolve(id->m_home)));
+            id->m_home = found == module_of_file.end() || found->second == pending.m_first->m_module_name ? INVALID_SYMBOL_ID : found->second;
+            return id->m_home == INVALID_SYMBOL_ID;   // a macro of the file's own module: its names are found as they are
+        });
         assign_source_file(final_ast, file.m_path.string());
         assign_source_module(final_ast, pending.m_first->m_module_name);
 

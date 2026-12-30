@@ -1,0 +1,19 @@
+// The caller has its own `helper` (of another type): `$scaled` still calls the one of lib.fo.
+#import lib;
+
+fn helper() -> bool {
+    return false;
+}
+
+fn only_here() -> i32 {
+    return 1;
+}
+
+fn main() -> i32 {
+    const a: i32 = $scaled(2);
+    const b: i32 = $from_caller();
+    if (helper()) {
+        return 1;
+    }
+    return a + b - 33;
+}

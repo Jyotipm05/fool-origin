@@ -226,6 +226,12 @@ public:
 private:
     [[nodiscard]] std::optional<ConstValue> eval_unary(const UnaryExpr* expr, bool report) const;
     [[nodiscard]] std::optional<ConstValue> eval_binary(const BinaryExpr* expr, bool report) const;
+    [[nodiscard]] std::optional<ConstValue> eval_requirement(const BinaryExpr* expr, bool report) const;
+    [[nodiscard]] std::optional<ConstValue> eval_literal_compare(const BinaryExpr* expr, bool report) const;
+    [[nodiscard]] std::optional<ConstValue> eval_text_values(const BinaryExpr* expr, const ConstValue& lhs, const ConstValue& rhs, bool report) const;
+    [[nodiscard]] std::optional<ConstValue> eval_package_fact(const ExprNode* expr, std::string_view name, std::span<const ExprNode* const> args,
+                                                              bool report, size_t bad_count = 0) const;
+    void warn_bare_option(const ExprNode* expr) const;
     [[nodiscard]] std::optional<ConstValue> eval_cast(const CastExpr* expr, bool report) const;
     [[nodiscard]] std::optional<ConstValue> eval_call(const CallExpr* expr, bool report) const;
     [[nodiscard]] std::optional<ConstValue> fail(const ExprNode* expr, bool report, std::string message) const;

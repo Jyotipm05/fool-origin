@@ -156,7 +156,7 @@ namespace fool {
 
     void TypeCheckerPass2::check_access(const DeclNode *decl, const SourceSpan span, const std::string_view what,
                                         const std::string &name) const {
-        if (m_pass0.is_accessible(decl, m_diag.current_file())) return;
+        if (m_pass0.is_accessible(decl, m_diag.current_file()) || m_pass0.is_macro_name(name)) return;
         const std::string file = std::filesystem::path(std::string(decl->m_file)).filename().string();
         const std::string module = name_of(decl->m_module).substr(0, name_of(decl->m_module).find('['));
         if (m_pass0.is_package_visible(decl)) {
@@ -781,6 +781,7 @@ namespace fool {
     bool TypeCheckerPass2::check_module() {
         const size_t errors_before = m_diag.error_count();
 
+        m_pass0.bind_macro_names();     // before any name is looked up
         m_pass0.resolve_type_paths();   // before any type of this module is read, here or by a later importer
         check_type_declarations();
         check_declaration_consistency();

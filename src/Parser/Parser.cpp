@@ -920,6 +920,7 @@ ExprNode* Parser::parse_named_cast(SourceLocation start, std::string_view name, 
 
 ExprNode* Parser::parse_path_expression() {
     SourceLocation start = current().m_span.m_start;
+    const SymbolID home = current().m_home;   // a name a macro template wrote
     std::vector<SymbolID> segments;
     std::vector<GenericArg> generic_args;
     segments.push_back(advance().m_symbol_id);
@@ -963,6 +964,8 @@ ExprNode* Parser::parse_path_expression() {
     if (segments.size() == 1 && generic_args.empty()) {
         auto* id = m_arena.create<IdentifierExpr>(segments.front());
         id->m_span = span_from(start);
+        id->m_home = home;
+        if (home != INVALID_SYMBOL_ID && m_current_module != nullptr) m_current_module->m_home_names.push_back(id);
         return id;
     }
     auto* path = m_arena.create<PathExpr>();

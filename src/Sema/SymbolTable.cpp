@@ -1413,6 +1413,7 @@ typename Map::mapped_type SymbolTablePass0::find_in_views(Map SymbolTablePass0::
     Decl answer = nullptr;
     for (const ImportedModule& imp : m_views) {
         if (imp.m_table == nullptr) continue;
+        if (imp.m_macro_home && !imp.m_aliases.contains(name)) continue;
         const SymbolID original = imp.original_of(name);
         const Map& found_in = imp.m_table->*map;
         const auto imp_it = found_in.find(original);
@@ -1615,6 +1616,67 @@ void SymbolTablePass0::resolve_array_length(TypeNode* type) const {
         return;
     }
     type->m_array_length = static_cast<uint64_t>(value->m_int);
+}
+
+void SymbolTablePass0::bind_macro_names() {
+    if (m_macro_names_bound) return;
+    m_macro_names_bound = true;
+    const auto base = [](std::string_view module) { return module.substr(0, module.find('[')); };
+    const auto declares = [](const SymbolTablePass0& table, SymbolID name) {
+        return table.m_overloads.contains(name) || table.m_functions.contains(name) || table.m_globals.contains(name) ||
+               table.m_classes.contains(name) || table.m_enums.contains(name) || table.m_interfaces.contains(name) ||
+               table.m_type_aliases.contains(name) || table.m_blueprints.contains(name) || table.m_rulesets.contains(name);
+    };
+    for (const ModuleAST* file : m_files) {
+        if (file->m_home_names.empty()) continue;
+        if (!file->m_declarations.empty()) m_diag.set_current_file(std::string(file->m_declarations.front()->m_file));
+        for (IdentifierExpr* id : file->m_home_names) {
+            // another instance of this module may have bound it already: `lib::helper` is `helper`
+            const std::string written(text_of(id->m_identifier));
+            const size_t cut = written.rfind("::");
+            const SymbolID name = cut == std::string::npos ? id->m_identifier : StringInterner::get().intern(written.substr(cut + 2));
+            const std::string_view home = text_of(id->m_home);
+            if (base(home) == base(text_of(m_own_module))) continue;
+            const ImportedModule* view = nullptr;
+            for (const ImportedModule& imp : m_views) {
+                if (imp.m_table != nullptr && !imp.m_macro_home && base(text_of(imp.m_name)) == base(home)) { view = &imp; break; }
+            }
+            if (view == nullptr) continue;
+            // where the macro's module finds the name: among its own declarations, else through one of its imports
+            const SymbolTablePass0* owner = declares(*view->m_table, name) ? view->m_table : nullptr;
+            SymbolID original = name;
+            for (const ImportedModule& imp : view->m_table->m_views) {
+                if (owner != nullptr) break;
+                if (imp.m_table == nullptr || imp.hides(name)) continue;
+                if (const SymbolID inner = imp.original_of(name); imp.admits_name(inner) && declares(*imp.m_table, inner)) {
+                    owner = imp.m_table;
+                    original = inner;
+                }
+            }
+            if (owner == nullptr) {
+                if (find_function(name) != nullptr || find_global(name) != nullptr || find_class(name) != nullptr || find_enum(name) != nullptr) {
+                    m_diag.warning(id->m_span, "the macro's module '" + std::string(base(home)) + "' has no '" + std::string(text_of(name)) +
+                                               "', so the name is looked up where the macro is used; pass it to the macro as an `ident` if that is meant");
+                }
+                continue;
+            }
+            const SymbolID given = StringInterner::get().intern(std::string(base(home)) + "::" + std::string(text_of(name)));
+            id->m_identifier = given;
+            m_macro_names.insert(given);
+            auto [slot, added] = m_macro_views.try_emplace(owner, m_views.size());
+            if (added) {
+                ImportedModule hidden;
+                hidden.m_name = owner->m_own_module;
+                hidden.m_table = owner;
+                hidden.m_strict_alias = true;
+                hidden.m_direct = false;
+                hidden.m_macro_home = true;
+                m_views.push_back(std::move(hidden));
+            }
+            m_views[slot->second].m_aliases[given] = original;
+        }
+    }
+    if (!m_macro_names.empty()) ++s_generation;   // the lookups through views may answer differently now
 }
 
 void SymbolTablePass0::resolve_type_paths() const {

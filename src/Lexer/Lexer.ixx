@@ -201,6 +201,7 @@ struct Token {
     SymbolID m_symbol_id{INVALID_SYMBOL_ID};
     std::string_view m_raw_lexeme;
     SourceSpan m_span;
+    SymbolID m_home{INVALID_SYMBOL_ID};   ///< a name a macro template wrote: the file of the macro, whose module the name is looked up in
 
     // 2. Constructors in the MIDDLE
     Token() = default;

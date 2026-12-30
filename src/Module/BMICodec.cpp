@@ -257,7 +257,7 @@ private:
         } else if (auto* n = fast_cast<const NullLiteralExpr*>(e)) {
             u8(ExprNullLiteral); span(n->m_span);
         } else if (auto* n = fast_cast<const IdentifierExpr*>(e)) {
-            u8(ExprIdent); span(n->m_span); sym(n->m_identifier);
+            u8(ExprIdent); span(n->m_span); sym(n->m_identifier); sym(n->m_home);
         } else if (auto* n = fast_cast<const PathExpr*>(e)) {
             u8(ExprPath); span(n->m_span); syms(n->m_segments); generic_args(n->m_generic_args); u32(n->m_generic_at); sym(n->m_decl_module);
         } else if (auto* n = fast_cast<const UnaryExpr*>(e)) {
@@ -525,6 +525,7 @@ class Reader {
     std::vector<std::string_view> m_views;  ///< string table entry -> interned text
     std::vector<TypeNode*> m_type_paths;    ///< every `Path` type decoded, for ModuleAST::m_type_paths
     std::vector<PathExpr*> m_expr_paths;    ///< every qualified expression path decoded, for ModuleAST::m_expr_paths
+    std::vector<IdentifierExpr*> m_home_names;   ///< every name a macro template wrote, for ModuleAST::m_home_names
     bool m_ok{true};
     int m_depth{0};
 
@@ -553,6 +554,7 @@ public:
         m->m_declarations = decls();
         m->m_type_paths = std::move(m_type_paths);
         m->m_expr_paths = std::move(m_expr_paths);
+        m->m_home_names = std::move(m_home_names);
         if (!m_ok || m_pos != m_end) return nullptr; // trailing garbage is as bad as truncation
         return m;
     }
@@ -775,7 +777,14 @@ private:
         case ExprString: { sp = span(); result = m_arena.create<StringLiteralExpr>(raw()); break; }
         case ExprBool: { sp = span(); result = m_arena.create<BooleanLiteralExpr>(boolean()); break; }
         case ExprNullLiteral: { sp = span(); result = m_arena.create<NullLiteralExpr>(); break; }
-        case ExprIdent: { sp = span(); result = m_arena.create<IdentifierExpr>(sym()); break; }
+        case ExprIdent: {
+            sp = span();
+            auto* id = m_arena.create<IdentifierExpr>(sym());
+            id->m_home = sym();
+            if (id->m_home != INVALID_SYMBOL_ID) m_home_names.push_back(id);
+            result = id;
+            break;
+        }
         case ExprPath: {
             sp = span();
             auto* n = m_arena.create<PathExpr>();
