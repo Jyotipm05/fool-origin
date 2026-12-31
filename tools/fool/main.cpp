@@ -117,11 +117,6 @@ int scaffold_project(const fs::path& dir, bool is_lib, std::string_view explicit
             }
         }
     }
-    fs::create_directories(dir, ec);
-    if (ec) {
-        std::cerr << "fool: cannot create '" << dir.string() << "': " << ec.message() << "\n";
-        return 1;
-    }
 
     const fs::path abs_dir = fs::absolute(dir, ec).lexically_normal();
     const fs::path base = abs_dir.filename().empty() ? abs_dir.parent_path() : abs_dir;
@@ -131,11 +126,19 @@ int scaffold_project(const fs::path& dir, bool is_lib, std::string_view explicit
         return 2;
     }
 
+    fs::create_directories(dir, ec);
+    if (ec) {
+        std::cerr << "fool: cannot create '" << dir.string() << "': " << ec.message() << "\n";
+        return 1;
+    }
+
     std::string manifest = "[package]\nname = \"" + name + "\"\nversion = \"0.1.0\"\nfool = \">=" + std::string(fool::compiler_version()) + "\"\n";
     manifest += "\n[dependencies]\n";
 
+    bool wrote_manifest = false;
     bool wrote_any = false;
-    if (!write_file_if_missing(dir / "fool.toml", manifest, wrote_any)) return 1;
+    if (!write_file_if_missing(dir / "fool.toml", manifest, wrote_manifest)) return 1;
+    wrote_any |= wrote_manifest;
     if (!write_file_if_missing(dir / ".gitignore", ".fool_build/\noverwrite.toml\n", wrote_any)) return 1;
     if (is_lib) {
         if (!write_file_if_missing(dir / "lib" / "lib.fo", "pub fn answer() -> i32 {\n    return 42;\n}\n", wrote_any)) return 1;
@@ -143,8 +146,10 @@ int scaffold_project(const fs::path& dir, bool is_lib, std::string_view explicit
         if (!write_file_if_missing(dir / "src" / "main.fo", "fn main() -> i32 {\n    return 0;\n}\n", wrote_any)) return 1;
     }
 
-    if (wrote_any) {
+    if (wrote_manifest) {
         std::cout << "fool: created " << (is_lib ? "library" : "application") << " package '" << name << "' in '" << dir.generic_string() << "'\n";
+    } else if (wrote_any) {
+        std::cout << "fool: kept existing 'fool.toml' in '" << dir.generic_string() << "' (added missing project files)\n";
     } else {
         std::cout << "fool: project files already exist in '" << dir.generic_string() << "'\n";
     }
@@ -257,7 +262,33 @@ fs::path project_program(const std::string& target, const Arguments& args) {
     return fool::program_path(manifest, dir, triple, profile, entry.stem().string());
 }
 
+/// What to call `target` when it is a project folder with a library entry and no program entry ("'kit' is a library package
+/// (no 'src/main.fo')"); empty for anything else.
+std::string library_package(const std::string& target) {
+    std::error_code ec;
+    const fs::path dir(target);
+    if (!fs::is_regular_file(dir / "fool.toml", ec)) return {};
+    fool::DiagnosticEngine quiet;
+    quiet.set_echo(false);
+    const fool::Manifest manifest = fool::load_manifest(dir, quiet);
+    const fs::path src = fs::is_directory(dir / manifest.m_src, ec) ? dir / manifest.m_src : dir;
+    const fs::path lib = fs::is_directory(dir / manifest.m_lib, ec) ? dir / manifest.m_lib : dir;
+    if (fs::is_regular_file(src / manifest.m_main_file, ec) || !fs::is_regular_file(lib / manifest.m_lib_file, ec)) return {};
+    return "'" + (manifest.m_name.empty() ? target : manifest.m_name) + "' is a library package (no '" + manifest.m_src + "/" +
+           manifest.m_main_file + "')";
+}
+
 int cmd_build(const std::string& foolc, const Arguments& args) {
+    std::error_code ec;
+    const std::string target = args.words.empty() ? std::string(".") : args.words.front();
+    if (const std::string library = args.words.size() <= 1 ? library_package(target) : std::string(); !library.empty()) {
+        if (args.has("-o")) {
+            std::cerr << "fool: " << library << "; nothing to link with -o\n";
+            return 2;
+        }
+        std::cout << "fool: " << library << "; checking library\n";
+        return run_external(command({foolc, "--project", "-I", target}, args.flags));
+    }
     std::vector<std::string> argv = command({foolc, "--build"}, args.words);
     if (args.words.empty()) argv.push_back(".");
     return run_external(command(std::move(argv), args.flags));
@@ -269,6 +300,10 @@ int cmd_run(const std::string& foolc, const Arguments& args) {
         return 2;
     }
     const std::string target = args.words.empty() ? std::string(".") : args.words.front();
+    if (const std::string library = library_package(target); !library.empty()) {
+        std::cerr << "fool: " << library << "; there is no program to run\n";
+        return 2;
+    }
     std::error_code ec;
     fs::path program;
     fs::path scratch;   // a single file without -o: built in a fresh folder, removed after the run

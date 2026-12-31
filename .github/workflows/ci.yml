@@ -71,9 +71,11 @@ jobs:
           git checkout --detach FETCH_HEAD
       - name: Install LLVM, Ninja and CMake
         run: |
-          brew install llvm@"$LLVM_VERSION" ninja cmake
+          brew install llvm@"$LLVM_VERSION" lld@"$LLVM_VERSION" ninja cmake
           LLVM_PREFIX="$(brew --prefix llvm@"$LLVM_VERSION")"
+          LLD_PREFIX="$(brew --prefix lld@"$LLVM_VERSION")"
           echo "$LLVM_PREFIX/bin" >> "$GITHUB_PATH"
+          echo "$LLD_PREFIX/bin" >> "$GITHUB_PATH"
           echo "LLVM_PREFIX=$LLVM_PREFIX" >> "$GITHUB_ENV"
           # Homebrew's clang (and clang-scan-deps, which CMake runs for C++ modules) does not find the macOS SDK by itself:
           # without it libc++ fails on 'xlocale.h'. CMAKE_OSX_SYSROOT adds -isysroot to every command; SDKROOT covers the rest.

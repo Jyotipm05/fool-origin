@@ -190,6 +190,9 @@ struct Retraction {
 
 struct Manifest;
 
+/// The system name `fool.toml` uses: the compiler calls macOS `darwin`, while manifests write `macos`.
+[[nodiscard]] std::string_view manifest_os(std::string_view target_os);
+
 /// Where a project build puts its program: `<dir>/.fool_build/<target>/<profile>/bin/<package name, else the entry's stem>`.
 /// Shared by `foolc --build` and `fool run`, which starts it.
 std::filesystem::path program_path(const Manifest& manifest, const std::filesystem::path& dir, std::string_view target,

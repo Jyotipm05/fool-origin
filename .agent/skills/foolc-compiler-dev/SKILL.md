@@ -77,9 +77,9 @@ public:
 ## 7. Before Finishing a Change
 - Grep your diff for `= *<same var>.m_` (self-owned assignment), `snprintf`/`printf`, and pointers to `this`'s members stored
   in a returned result (`.agent/rules/foolc-compiler-rules.md` §7).
-- **Error codes:** never edit `docs/errors.md` by hand alone — update `tools/error-codes/{bycode.json,entries_p/t/l.txt}`,
-  regenerate with `python mkdoc.py` (preserving LF line endings in `docs/errors.md`), and verify with `mkdoc.py --check`
-  and `cmake -DROOT=. -P tests/error_codes.cmake`.
+- **Error codes:** never edit `docs/errors.md` by hand alone — update `plan/tools/error-codes/{bycode.json,entries_p/t/l.txt}`
+  (in the separate `plan` folder, outside this repo), regenerate with `python mkdoc.py` (preserving LF line endings in
+  `docs/errors.md`), and verify with `mkdoc.py --check` and `cmake -DROOT=. -P tests/error_codes.cmake`.
 - **Removed or moved files:** grep the entire repository (`README.md`, `docs/`, `editors/`, and packaging scripts such as
   `editors/clion/package_clion.py` and `editors/vscode/build_vsix.py`) so nothing still references or regenerates the old path.
 - **Initialization order:** when adding data read by compile-time queries (`define_options`, `define_facts`, etc.), load it

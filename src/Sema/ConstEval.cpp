@@ -885,6 +885,15 @@ std::optional<ConstValue> ConstEvaluator::eval_binary(const BinaryExpr* expr, bo
                           expr->m_op == TokenKind::Greater || expr->m_op == TokenKind::GreaterEqual;
     const auto* lhs_text = fast_cast<const StringLiteralExpr*>(expr->m_lhs);
     const auto* rhs_text = fast_cast<const StringLiteralExpr*>(expr->m_rhs);
+    // `os == "macos"`: `os` reads "darwin" there, and "macos" names the same system
+    if (equality && m_facts != nullptr && m_facts->m_os == "darwin" && (lhs_text != nullptr) != (rhs_text != nullptr)) {
+        const auto* id = fast_cast<const IdentifierExpr*>(lhs_text != nullptr ? expr->m_rhs : expr->m_lhs);
+        const auto text = unquote_literal(lhs_text != nullptr ? expr->m_lhs : expr->m_rhs);
+        if (id != nullptr && text && *text == "macos" && StringInterner::get().resolve(id->m_identifier) == "os" &&
+            !m_table.contains(id->m_identifier) && (m_frame == nullptr || m_frame->find(id->m_identifier) == nullptr)) {
+            return ConstValue::from_bool(expr->m_op == TokenKind::EqualEqual);
+        }
+    }
     if ((equality || ordering) && (lhs_text != nullptr) != (rhs_text != nullptr)) return eval_literal_compare(expr, report);
 
     auto lhs = evaluate(expr->m_lhs, report);

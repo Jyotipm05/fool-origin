@@ -877,7 +877,7 @@ bool Resolver::active(const Manifest& owner, bool is_root, const Dependency& dep
         return false;
     };
     if (dep.m_kind == DependencyKind::Dev && !is_root) return refuse("a dev-dependency of '" + owner.m_name + "', for its own tests only");
-    const auto listed = [](const std::vector<std::string>& list, const std::string& value) {
+    const auto listed = [](const std::vector<std::string>& list, std::string_view value) {
         return list.empty() || value.empty() || std::ranges::find(list, value) != list.end();
     };
     const auto joined = [](const std::vector<std::string>& list) {
@@ -885,7 +885,8 @@ bool Resolver::active(const Manifest& owner, bool is_root, const Dependency& dep
         for (const std::string& item : list) out += (out.empty() ? "" : ", ") + item;
         return out;
     };
-    if (for_build && !listed(dep.m_os, m_options.m_os)) return refuse("only for " + joined(dep.m_os) + " (this build is for " + m_options.m_os + ")");
+    const std::string_view target_os = manifest_os(m_options.m_os);
+    if (for_build && !listed(dep.m_os, target_os)) return refuse("only for " + joined(dep.m_os) + " (this build is for " + std::string(target_os) + ")");
     if (for_build && !listed(dep.m_arch, m_options.m_arch)) return refuse("only for " + joined(dep.m_arch) + " (this build is for " + m_options.m_arch + ")");
     if (dep.m_optional && !m_enabled.contains({folder_key(owner.m_dir), dep.m_name})) {
         return refuse("optional and off (a feature of '" + (owner.m_name.empty() ? std::string("the project") : owner.m_name) +

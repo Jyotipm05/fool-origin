@@ -46,7 +46,7 @@ File names follow one grammar, `stem [.part] [@target]...` plus `.fo`, `.fl` or 
 has at most one part. A file with `@target`s is a platform file: it belongs to the unit of its stem (it sees the unit's private
 names and can define what the unit's `.fo` declares) and is compiled only when all its targets match (their order does not matter).
 The targets are the systems `linux`, `darwin`, `windows`, `wasi`, `freebsd`, `openbsd`, `netbsd`, `android`, the family `posix`
-(also `unix`), the backends `epoll` (Linux), `kqueue` (macOS, BSDs), `iocp` (Windows), `wasm`, and the architectures `x86_64`,
+(also `unix`; `macos` is another name for `darwin`), the backends `epoll` (Linux), `kqueue` (macOS, BSDs), `iocp` (Windows), `wasm`, and the architectures `x86_64`,
 `aarch64`, `arm`, `i686`, `riscv64`, `wasm32`. An unknown target, the same target twice, an empty piece or two parts is an error;
 `foolc -v` lists the platform files left out for the target, and an import whose files are all for other targets says so. The
 old style `file_posix.fl` is a warning that names the new name: such a file is now compiled for every target.
@@ -550,7 +550,8 @@ libs = ["ws2_32", "crypt32"]
   would interpret its arguments, so an argument of one may not contain `%`, `!`, `"` or a line break.
 - **Placeholders** in `run`, `cwd`, `env` values, `inputs`, `outputs` and the `[link]` lists: `{out}` (the output folder, made
   if missing), `{project}` (the folder of this `fool.toml`), `{clang}` (the clang that links the program), `{os}`, `{arch}`
-  and `{target}` (for example `linux`, `x86_64`, `linux-x86_64`), and `{jobs}` (how many steps may run at once: hand it to
+  and `{target}` (for example `linux`, `x86_64`, `linux-x86_64`; on macOS `{os}` is `macos`, as `os = [...]` writes it, and
+  `{target}` starts with `darwin`, as `--target` does), and `{jobs}` (how many steps may run at once: hand it to
   `make -j{jobs}` or `jom /J {jobs}`; the stamp keeps `{jobs}` as written, so another `-j` runs nothing again). `{{` and `}}`
   are literal braces; any other name is an error.
   Relative paths in `inputs`, `outputs`, `objects`, `c_sources`, `include` and `search` are relative to the `fool.toml`.

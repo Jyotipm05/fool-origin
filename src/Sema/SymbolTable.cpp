@@ -57,7 +57,7 @@ std::string_view last_segment(std::string_view module_path) {
 // ---------------------------------------------------------------------------------------------
 
 bool TargetConfig::os_matches(std::string_view value) const {
-    if (value == m_os) return true;
+    if (value == m_os || (value == "macos" && m_os == "darwin")) return true;   // fool.toml's name for it
     if (value == "posix" || value == "unix") {
         return m_os == "linux" || m_os == "darwin" || m_os == "freebsd" || m_os == "openbsd" ||
                m_os == "netbsd" || m_os == "android";
@@ -73,7 +73,7 @@ namespace {
 /// match every POSIX-like system; a backend matches the systems that have it.
 constexpr std::string_view FILE_OS_TARGETS[] = {"linux", "darwin", "windows", "wasi", "freebsd", "openbsd", "netbsd", "android"};
 constexpr std::string_view FILE_ARCH_TARGETS[] = {"x86_64", "aarch64", "arm", "i686", "riscv64", "wasm32"};
-constexpr std::string_view FILE_OTHER_TARGETS[] = {"posix", "unix", "epoll", "kqueue", "iocp", "wasm"};
+constexpr std::string_view FILE_OTHER_TARGETS[] = {"posix", "unix", "macos", "epoll", "kqueue", "iocp", "wasm"};
 
 bool is_name_piece(std::string_view text) {
     return !text.empty() && std::ranges::all_of(text, [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; });
@@ -100,6 +100,7 @@ std::string TargetConfig::file_target_list() {
 
 bool TargetConfig::file_target_matches(std::string_view key) const {
     if (key == "posix" || key == "unix") return os_matches("posix");
+    if (key == "macos") return os_matches(key);
     if (key == "epoll") return m_os == "linux" || m_os == "android";
     if (key == "kqueue") return m_os == "darwin" || m_os == "freebsd" || m_os == "openbsd" || m_os == "netbsd";
     if (key == "iocp") return m_os == "windows";

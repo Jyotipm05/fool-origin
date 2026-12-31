@@ -61,9 +61,12 @@ endforeach()
 run_fool("${WORK}" new myapp)
 expect("new existing non-empty" FAIL LOG "already exists and is not empty")
 
-# Rejects invalid explicit name
+# Rejects invalid explicit name without creating an empty folder
 run_fool("${WORK}" new badpkg --name 123bad)
 expect("invalid package name" FAIL LOG "invalid package name '123bad'")
+if(EXISTS "${WORK}/badpkg")
+    message(FATAL_ERROR "new badpkg --name 123bad left behind an empty directory")
+endif()
 
 # 3. `fool new --lib` creates library project
 run_fool("${WORK}" new mylib --lib)
@@ -71,6 +74,13 @@ expect("new mylib --lib" OK LOG "created library package 'mylib'")
 if(NOT EXISTS "${WORK}/mylib/lib/lib.fo")
     message(FATAL_ERROR "new mylib --lib: missing lib/lib.fo")
 endif()
+# `fool build` on a library checks it instead of failing with "no entry file"
+run_fool("${WORK}" build mylib)
+expect("build library checks it" OK LOG "is a library package" LOG "checking library" LOG "0 error")
+run_fool("${WORK}" build mylib -o libexe)
+expect("build library rejects -o" FAIL LOG "nothing to link with -o")
+run_fool("${WORK}" run mylib)
+expect("run library says why not" FAIL LOG "is a library package" LOG "there is no program to run")
 
 # 4. `fool init` keeps existing files
 file(MAKE_DIRECTORY "${WORK}/inited/src")
@@ -81,6 +91,16 @@ file(READ "${WORK}/inited/src/main.fo" MAIN_TEXT)
 if(NOT MAIN_TEXT MATCHES "return 7;")
     message(FATAL_ERROR "init overwrote existing src/main.fo:\n${MAIN_TEXT}")
 endif()
+# Re-running `fool init --name other` with an existing fool.toml must not claim it created 'other'
+file(REMOVE "${WORK}/inited/.gitignore")
+run_fool("${WORK}/inited" init --name other)
+expect("init keeps existing fool.toml" OK LOG "kept existing 'fool.toml'" NOLOG "created .* 'other'")
+file(READ "${WORK}/inited/fool.toml" TOML_TEXT)
+if(NOT TOML_TEXT MATCHES "name = \"custom_app\"")
+    message(FATAL_ERROR "init overwrote existing fool.toml:\n${TOML_TEXT}")
+endif()
+run_fool("${WORK}/inited" init --name other)
+expect("init all files exist" OK LOG "project files already exist" NOLOG "created .* 'other'")
 
 # 5. `fool check` and `fool packages` forward cleanly to sibling foolc
 run_fool("${WORK}/myapp" check)
@@ -139,7 +159,11 @@ if(NOT DEFINED SKIP_LINK_CHECK OR NOT SKIP_LINK_CHECK)
     # --lto builds the release profile: that program runs, not the debug one left from before
     file(WRITE "${WORK}/args/src/main.fo" "fn main() -> i32 {\n    return 2;\n}\n")
     run_fool("${WORK}/args" run --lto --no-debug-info)
-    expect_status("run --lto starts what it built" 2)
+    if(LOG MATCHES "--lto needs the lld linker")
+        message(STATUS "fool_cli: lld not found, run --lto skipped")
+    else()
+        expect_status("run --lto starts what it built" 2)
+    endif()
     run_fool("${WORK}/args" run -o here --no-debug-info)
     expect_status("run -o with a bare name" 2)
     # a project without [package] name: the program is named after the entry file

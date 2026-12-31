@@ -495,6 +495,9 @@ if (BUILD_TESTING)
     # TL1: `fool` CLI shares fool_pkg with foolc (`new`, `init`, `check`, `packages`, `update`, `build`, `run`)
     fool_case(packages ok "fool cli" @CMAKE@ -DFOOLC=@FOOLC@ -DWORK=@BINARY@/tests_fool_cli
               -P @SOURCE@/tests/project/fool_cli/fool_cli.cmake EXTRA "fool_cli: all checks passed")
+    # `macos` in fool.toml matches the compiler's `darwin` target OS (dependencies, build steps; links in manifest selftest)
+    fool_case(packages ok "macos target matching" @CMAKE@ -DFOOLC=@FOOLC@ -DWORK=@BINARY@/tests_pkg_macos
+              -P @SOURCE@/tests/project/pkg_macos/pkg_macos.cmake EXTRA "pkg_macos: all checks passed")
     add_package_test(foolc_pkg_lock_stale pkg_lock_stale "fool.lock:1:1: error[^:]*: fool.lock is out of date" "project;packages;negative" --locked)
     # An overwrite.toml path replaces shapes for the whole graph; left's requirement becomes a warning; fool.lock leaves it out.
     add_package_test(foolc_pkg_override_graph pkg_override_graph "overwrite.toml:3:10: warning: override of 'shapes' .2.0.0. does not satisfy '\\^1' required by override-app -> left 1.0.0; using it anyway" "project;packages;positive" --locked)

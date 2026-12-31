@@ -81,11 +81,16 @@ void LinkConfig::append(const LinkConfig& other) {
     if (other.m_linker == "system" || m_linker.empty()) m_linker = other.m_linker;   // across projects: one that needs the system linker gets it
 }
 
+std::string_view manifest_os(std::string_view target_os) {
+    return target_os == "darwin" ? std::string_view("macos") : target_os;
+}
+
 LinkConfig Manifest::link_for(std::string_view os, const std::set<std::string>& features) const {
+    const std::string_view system = manifest_os(os);
     LinkConfig config = m_link;
     const auto add_system = [&](const std::vector<std::pair<std::string, LinkConfig>>& tables) {
         for (const auto& [name, extra] : tables) {
-            if (name == os) {
+            if (name == system) {
                 config.append(extra);
                 if (!extra.m_linker.empty()) config.m_linker = extra.m_linker;   // [link.<os>] overrides [link]
             }
@@ -570,6 +575,9 @@ void read_packages(Reporter& reporter, const toml::Value& root, Manifest& manife
     warn_unknown_keys(reporter, *packages, {"dir", "collection", "collections"}, "[packages]");
 }
 
+/// The systems an `os = [...]` list or a `[link.<os>]` table may name.
+constexpr std::initializer_list<const char*> kOperatingSystems = {"linux", "macos", "windows", "freebsd"};
+
 void read_dependencies(Reporter& reporter, const toml::Value& root, Manifest& manifest, const char* table, DependencyKind kind) {
     const toml::Value* dependencies = root.find(table);
     if (dependencies == nullptr) return;
@@ -605,8 +613,8 @@ void read_dependencies(Reporter& reporter, const toml::Value& root, Manifest& ma
             string_list(reporter, entry, "os", where, dependency.m_os);
             string_list(reporter, entry, "arch", where, dependency.m_arch);
             for (const std::string& os : dependency.m_os) {
-                if (os != "linux" && os != "macos" && os != "windows") {
-                    reporter.error(*entry.find("os"), "L0084", where + ": unknown system '" + os + "' in 'os' (the systems are linux, macos and windows)");
+                if (!std::ranges::any_of(kOperatingSystems, [&](const char* system) { return os == system; })) {
+                    reporter.error(*entry.find("os"), "L0084", where + ": unknown system '" + os + "' in 'os' (the systems are linux, macos, windows and freebsd)");
                 }
             }
             for (const std::string& arch : dependency.m_arch) {
@@ -662,7 +670,6 @@ bool string_list(Reporter& reporter, const toml::Value& table, const char* key, 
     return ok;
 }
 
-constexpr std::initializer_list<const char*> kOperatingSystems = {"linux", "macos", "windows", "freebsd"};
 
 /// `table[key]` as a boolean; a missing key leaves `out` alone, another kind is an error.
 bool bool_field(Reporter& reporter, const toml::Value& table, const char* key, const char* where, bool& out) {
@@ -1299,8 +1306,26 @@ bool run_manifest_selftest(std::ostream& out) {
             << (c.expected ? "true" : "false") << "\n";
     }
     const bool toml_ok = toml::run_selftest(out);
+    bool os_ok = manifest_os("darwin") == "macos" && manifest_os("linux") == "linux" && manifest_os("windows") == "windows";
+    if (os_ok) {
+        Manifest probe;
+        LinkConfig mac_link;
+        mac_link.m_libs.push_back("Cocoa");
+        probe.m_link_by_os.emplace_back("macos", mac_link);
+        Feature tls;
+        tls.m_name = "tls";
+        LinkConfig tls_mac;
+        tls_mac.m_libs.push_back("Security");
+        tls.m_link_by_os.emplace_back("macos", tls_mac);
+        probe.m_features.push_back(std::move(tls));
+        const LinkConfig resolved = probe.link_for("darwin", {"tls"});
+        os_ok = resolved.m_libs.size() == 2 && resolved.m_libs[0] == "Cocoa" && resolved.m_libs[1] == "Security";
+        const LinkConfig linux_resolved = probe.link_for("linux", {"tls"});
+        os_ok = os_ok && linux_resolved.m_libs.empty();
+    }
+    if (!os_ok) out << "manifest selftest: manifest_os / link_for('darwin') failed\n";
     if (failures == 0) out << "manifest selftest: ok (" << (sizeof(cases) / sizeof(cases[0])) << " version checks)\n";
-    return failures == 0 && order_failures == 0 && toml_ok;
+    return failures == 0 && order_failures == 0 && os_ok && toml_ok;
 }
 
 }  // namespace fool

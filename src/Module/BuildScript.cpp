@@ -64,7 +64,7 @@ std::string read_all(const fs::path& path) {
 }
 
 bool runs_on(const BuildStep& step, std::string_view os) {
-    return step.m_os.empty() || std::ranges::contains(step.m_os, os);
+    return step.m_os.empty() || std::ranges::contains(step.m_os, manifest_os(os));
 }
 
 /// A step of this build: of this system, and of no feature or of one that is on.
@@ -433,7 +433,7 @@ private:
                 if (name == "out") out += m_out.string();
                 else if (name == "project") out += m_dir.string();
                 else if (name == "clang") out += m_environment.m_clang;
-                else if (name == "os") out += m_environment.m_os;
+                else if (name == "os") out += manifest_os(m_environment.m_os);   // as `os = [...]` writes it
                 else if (name == "arch") out += m_environment.m_arch;
                 else if (name == "target") out += m_environment.m_os + "-" + m_environment.m_arch;
                 else if (name == "jobs") out += for_key ? std::string("{jobs}") : std::to_string(m_jobs);
