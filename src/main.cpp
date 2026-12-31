@@ -483,11 +483,8 @@ bool apply_profile(Options& options, const fs::path& entry) {
     options.m_profile = name;
     options.m_build_dir = dir / ".fool_build" / (options.m_target.m_os + "-" + options.m_target.m_arch) / name;
     if (options.m_output.empty()) {
-        fs::path program = options.m_build_dir / "bin" / (manifest.m_name.empty() ? entry.stem().string() : manifest.m_name);
-#ifdef _WIN32
-        program += ".exe";
-#endif
-        options.m_output = program.string();
+        options.m_output = fool::program_path(manifest, dir, options.m_target.m_os + "-" + options.m_target.m_arch, name,
+                                              entry.stem().string()).string();
     }
     fs::create_directories(fs::path(options.m_output).parent_path(), ec);
     return true;

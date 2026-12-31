@@ -597,7 +597,10 @@ bool run_project_build_steps(const fool::ModuleGraphPass1& graph, const Options&
                      bool tool) -> void {
         if (!visited.insert(&manifest).second) return;
         chain.insert(chain.begin(), &manifest);
-        fool::BuildProject built{&manifest, name, chain.size() == 1, {}, {}, {}};
+        fool::BuildProject built;
+        built.m_manifest = &manifest;
+        built.m_name = name;
+        built.m_root = chain.size() == 1;
         built.m_tool = tool;
         for (const fool::Dependency& dependency : manifest.m_dependencies) {
             if (!in_build(manifest, dependency)) continue;

@@ -24,7 +24,8 @@
       "binaryDir": "${sourceDir}/build-asan",
       "cacheVariables": {
         "CMAKE_CXX_FLAGS": "-fsanitize=address -fno-omit-frame-pointer -g",
-        "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address"
+        "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address",
+        "FOOL_ALLOCATOR": "OFF"
       }
     },
     {

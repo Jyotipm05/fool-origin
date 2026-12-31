@@ -782,6 +782,8 @@ std::string ModuleGraphPass1::describe_projects() const {
                 << package.m_root.generic_string() << " (" << package.m_source;
             if (package.m_override) out << ", override";
             if (package.m_locked) out << ", locked";
+            if (package.m_retracted) out << ", retracted by " << package.m_retracted_by;
+            if (package.m_yanked) out << ", yanked";
             if (!package.m_commit.empty()) out << ", commit " << package.m_commit.substr(0, 12);
             out << ")";
             if (!package.m_features.empty()) {

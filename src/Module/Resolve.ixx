@@ -66,6 +66,10 @@ struct ResolvedPackage {
     std::string m_commit;                    ///< the installed checkout's commit, when it is a git checkout
     bool m_override{false};                  ///< chosen by a `path` in a root's `overwrite.toml`
     bool m_locked{false};                    ///< the version recorded in `fool.lock`
+    bool m_retracted{false};                 ///< kept from `fool.lock` (or `--precise`) despite `[package] retract` (PK9)
+    bool m_yanked{false};                    ///< kept from `fool.lock` despite a registry `yanked` flag (PK9 / PK20)
+    std::string m_retracted_by;              ///< version whose `retract` matched this copy
+    std::string m_retract_spec;              ///< the matching requirement from `[package] retract`
     std::vector<std::string> m_dependencies; ///< the names of its own dependencies (those in the build)
     std::set<std::string> m_build_dependencies;   ///< which of them are `[build-dependencies]`
     std::set<std::string> m_features;        ///< its features that are on: those its dependents ask for, with what they require

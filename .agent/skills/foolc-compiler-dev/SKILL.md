@@ -77,6 +77,27 @@ public:
 ## 7. Before Finishing a Change
 - Grep your diff for `= *<same var>.m_` (self-owned assignment), `snprintf`/`printf`, and pointers to `this`'s members stored
   in a returned result (`.agent/rules/foolc-compiler-rules.md` §7).
+- **Error codes:** never edit `docs/errors.md` by hand alone — update `tools/error-codes/{bycode.json,entries_p/t/l.txt}`,
+  regenerate with `python mkdoc.py` (preserving LF line endings in `docs/errors.md`), and verify with `mkdoc.py --check`
+  and `cmake -DROOT=. -P tests/error_codes.cmake`.
+- **Removed or moved files:** grep the entire repository (`README.md`, `docs/`, `editors/`, and packaging scripts such as
+  `editors/clion/package_clion.py` and `editors/vscode/build_vsix.py`) so nothing still references or regenerates the old path.
+- **Initialization order:** when adding data read by compile-time queries (`define_options`, `define_facts`, etc.), load it
+  **before** `define_parameters` in `src/Driver/Check.cpp` so `#params` defaults can evaluate those queries too.
+- **Compile-time queries & typos:** never silently return `false` for misspelled or undeclared names (e.g. `has("typo")`).
+  Distinguish declared-but-absent entries from unknown names, and report an error listing what is declared.
+- **Cleaning up duplicate / unreachable branches:** check whether the unreachable branch carries a diagnostic that was meant
+  to fire, and fold it into the reachable branch instead of dropping it (when an earlier `continue;` already handles it, remove the dead branch).
+- **Package-fact intrinsics use `@` everywhere:** write `@version`, `@info`, `@has`, `@feature`, `@option` both in `@if`
+  conditions and as values so they never collide with user `constx fn` names (unprefixed `option(...)` stays one release with a warning).
+- **Graph-vs-sema split for import-controlling `@if`:** in `ModuleGraphPass1::collect_active_imports`, use
+  `ConstEvaluator::set_import_condition(nullptr, /*facts_only=*/true)`. Conditions touching `def` or `#params` fail there so the
+  graph follows every branch, and `SymbolTablePass0` decides (and reports errors) per instantiation with `&m_param_names`.
+- **Pre-joined paths and TOML merge shapes:** `load_manifest` already joins `m_collections` to the project folder (do not join
+  again in `ModuleGraph.cpp`), and `align_dependency_forms` promotes short-form `kit = "1"` entries to `{ version = "1" }`
+  before merging `overwrite.toml` so requirements survive table overrides.
+- **Driver mode and stamp parity:** wire inspection flags like `--show-packages` in all driver paths (`--project`, single-file
+  check in `src/Driver/Check.cpp`, `--build` in `src/main.cpp`), and include direct-dependency metadata in `BuildProject::m_deps_key`.
 - For changes to lowering, Sema data structures or the backend, ask to run (or let CI run) the `asan` / `ubsan` presets: an
   ordinary build often reads freed memory without failing.
 - For changes to the generated code or the runtime, remember the targets the local machine does not run (macOS arm64, Linux):

@@ -12,12 +12,22 @@ module;
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 export module fool.platform;
 
 export namespace fool::platform {
+
+/// Host operating system name as Fool targets name it (`windows`, `darwin`, `freebsd`, `linux`).
+[[nodiscard]] std::string_view host_os();
+
+/// Host processor name as Fool targets name it (`aarch64`, `x86_64`).
+[[nodiscard]] std::string_view host_arch();
+
+/// Absolute path of the currently running executable (empty if unavailable).
+[[nodiscard]] std::filesystem::path executable_path();
 
 /// Stack reserved for the thread that runs the compiler. Every pass is recursive over the tree, so the stack decides how deep a
 /// program may nest; the parser's limit (Parser::MAX_NESTING) is chosen to fit in it. Reserving costs only address space: memory is

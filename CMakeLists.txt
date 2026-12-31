@@ -19,6 +19,63 @@ endif()
 # Put the compiler where the README says it is.
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
+# Shared package, manifest, resolver, lockfile and platform library linked by both `foolc` and `fool` (TL1).
+add_library(fool_pkg STATIC
+        src/Common/Platform.cpp
+        src/Common/StringInterner.cpp
+        src/Common/Version.cpp
+        src/Module/Sha256.cpp
+        src/Module/Toml.cpp
+        src/Module/TomlSelfTest.cpp
+        src/Module/Manifest.cpp
+        src/Module/Resolve.cpp
+)
+target_sources(fool_pkg
+        PUBLIC
+        FILE_SET CXX_MODULES
+        BASE_DIRS src
+        FILES
+        src/Common/Common.ixx
+        src/Common/Diagnostics.ixx
+        src/Common/Platform.ixx
+        src/Common/Version.ixx
+        src/Module/Sha256.ixx
+        src/Module/Toml.ixx
+        src/Module/Manifest.ixx
+        src/Module/Resolve.ixx
+)
+# `[package] fool = ">=0.3"` is compared with this (compiler_version in Manifest.cpp)
+set_source_files_properties(src/Module/Manifest.cpp PROPERTIES
+        COMPILE_DEFINITIONS "FOOL_COMPILER_VERSION=\"${PROJECT_VERSION}\"")
+if (MSVC)
+    target_compile_options(fool_pkg PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(fool_pkg PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+if (NOT WIN32)
+    find_package(Threads REQUIRED)
+    target_link_libraries(fool_pkg PUBLIC Threads::Threads)
+endif()
+
+# User-facing CLI (`fool`, TL1): shares `fool_pkg` with `foolc`; downloads will live only here.
+add_executable(fool
+        tools/fool/main.cpp
+)
+target_link_libraries(fool PRIVATE fool_pkg)
+if (MSVC)
+    target_compile_options(fool PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(fool PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+if (WIN32)
+    if (MSVC)
+        target_sources(fool PRIVATE src/foolc.manifest)
+    else()
+        target_link_options(fool PRIVATE "LINKER:/MANIFEST:EMBED" "LINKER:/MANIFESTINPUT:${CMAKE_SOURCE_DIR}/src/foolc.manifest")
+    endif()
+    set_property(TARGET fool APPEND PROPERTY LINK_DEPENDS "${CMAKE_SOURCE_DIR}/src/foolc.manifest")
+endif()
+
 # Compiler Binary
 add_executable(foolc
         src/main.cpp
@@ -29,9 +86,6 @@ add_executable(foolc
         src/Driver/Expect.cpp
         src/Driver/Explain.cpp
         src/Driver/Fix.cpp
-        src/Common/Platform.cpp
-        src/Common/StringInterner.cpp
-        src/Common/Version.cpp
         src/Lexer/Lexer.cpp
         src/Parser/Parser.cpp
         src/Parser/ParserDecl.cpp
@@ -64,18 +118,14 @@ add_executable(foolc
         src/MIR/MIR.cpp
         src/MIR/Build.cpp
         src/Codegen/LLVM/LLVMCodeGen.cpp
-        src/Module/Sha256.cpp
         src/Module/Hash128.cpp
-        src/Module/Toml.cpp
-        src/Module/TomlSelfTest.cpp
-        src/Module/Manifest.cpp
-        src/Module/Resolve.cpp
         src/Module/BuildScript.cpp
         src/Module/BMICodec.cpp
         src/Module/BMICache.cpp
         src/Module/BMISelfTest.cpp
         src/Module/ModuleGraph.cpp
 )
+target_link_libraries(foolc PRIVATE fool_pkg)
 
 # C++23 Module Interfaces directly inside src/
 target_sources(foolc
@@ -83,10 +133,6 @@ target_sources(foolc
         FILE_SET CXX_MODULES
         BASE_DIRS src
         FILES
-        src/Common/Common.ixx
-        src/Common/Diagnostics.ixx
-        src/Common/Platform.ixx
-        src/Common/Version.ixx
         src/Lexer/Lexer.ixx
         src/AST/AST.ixx
         src/Parser/Parser.ixx
@@ -104,9 +150,6 @@ target_sources(foolc
         src/MIR/MIR.ixx
         src/Codegen/LLVM/LLVMCodeGen.ixx
         src/Module/BMICache.ixx
-        src/Module/Toml.ixx
-        src/Module/Manifest.ixx
-        src/Module/Resolve.ixx
         src/Module/BuildScript.ixx
         src/Module/ModuleGraph.ixx
         src/Driver/Options.ixx
@@ -149,10 +192,6 @@ if (WIN32)
     endif()
     set_property(TARGET foolc APPEND PROPERTY LINK_DEPENDS "${CMAKE_SOURCE_DIR}/src/foolc.manifest")
 endif()
-if (NOT WIN32)
-    find_package(Threads REQUIRED)
-    target_link_libraries(foolc PRIVATE Threads::Threads)
-endif()
 
 # .flbmi cache entries are keyed on a fingerprint of everything that decides what the parser produces
 # (lexer, parser, AST, arena, codec), so a compiler built from different frontend sources never reuses
@@ -161,7 +200,7 @@ set(FOOL_FRONTEND_SOURCES
         src/Common/Common.ixx src/Lexer/Lexer.ixx src/Lexer/Lexer.cpp src/AST/AST.ixx
         src/Parser/Parser.ixx src/Parser/Parser.cpp src/Parser/ParserDecl.cpp src/Parser/ParserMacro.cpp
         src/Parser/ParserTypes.cpp src/Parser/ParserStmt.cpp
-        src/Module/BMICache.ixx src/Module/BMICodec.cpp)
+        src/Module/BMICache.ixx src/Module/BMICodec.cpp src/Module/Sha256.ixx src/Module/Sha256.cpp)
 set(FOOL_FRONTEND_HASHES "")
 foreach(FRONTEND_SOURCE ${FOOL_FRONTEND_SOURCES})
     file(SHA256 "${CMAKE_SOURCE_DIR}/${FRONTEND_SOURCE}" FRONTEND_SOURCE_HASH)
@@ -171,9 +210,6 @@ endforeach()
 string(SHA256 FOOL_FRONTEND_FINGERPRINT "${FOOL_FRONTEND_HASHES}")
 set_source_files_properties(src/Module/BMICache.cpp PROPERTIES
         COMPILE_DEFINITIONS "FOOL_FRONTEND_FINGERPRINT=\"${FOOL_FRONTEND_FINGERPRINT}\"")
-# `[package] fool = ">=0.3"` is compared with this (compiler_version in Manifest.cpp)
-set_source_files_properties(src/Module/Manifest.cpp PROPERTIES
-        COMPILE_DEFINITIONS "FOOL_COMPILER_VERSION=\"${PROJECT_VERSION}\"")
 
 # ==============================================================================
 # CTest Integration
@@ -426,7 +462,7 @@ if (BUILD_TESTING)
     add_package_test(foolc_pkg_facts pkg_facts "checked [0-9]+ module.s. from [0-9]+ file.s.*, 0 error.*warning: 'option[(][.][.][.][)]' is written '@option[(][.][.][.][)]' now" "project;packages;positive")
     add_package_test(foolc_pkg_facts_bad pkg_facts_bad "error\\[L0104\\]: \\[info\\]\\.bad_list must be a bool, an integer or a string, not an array" "project;packages;negative")
     add_package_test(foolc_pkg_facts_errors pkg_facts_errors "10 error.*error\\[T0005\\]: 'SECRET' is not allowed in a top-level @if that controls imports.*'nope' is not a direct dependency.*has no \\[info\\] key 'missing_key'.*has no feature 'missing_feat'.*invalid version requirement 'not-a-req!!'.*'not-a-ver' is not a valid version.*has no option 'no_opt'.*'kti' is not a direct dependency of this package .direct dependencies: kit.*binary '~' is only for compile-time version requirement checks.*cannot convert text to 'i32' in initialization of 'v'" "project;packages;negative")
-    add_package_test(foolc_pkg_git_source pkg_missing "package 'remote' is not installed .expected in '[^']*packages/remote'; also looked in '[^']*shared-one/remote', '[^']*shared-two/remote'.; its git source 'https://example.com/remote.git' needs the package manager" "project;packages;negative")
+    add_package_test(foolc_pkg_git_source pkg_missing "package 'remote' is not installed .expected in '[^']*packages/remote'; also looked in '[^']*shared-one/remote', '[^']*shared-two/remote'.; install it with 'fool install' .source: 'https://example.com/remote.git'" "project;packages;negative")
     add_package_test(foolc_pkg_bad_path pkg_missing "dependency 'nopath' points to '[^']*does/not/exist', which is not a folder" "project;packages;negative")
     add_package_test(foolc_pkg_undeclared pkg_missing "package 'undeclared' is not installed" "project;packages;negative")
     add_package_test(foolc_pkg_manifest_types pkg_badtoml "fool.toml:3:11: error[^:]*: 'package.version' must be a string, not an integer" "project;packages;negative")
@@ -453,6 +489,12 @@ if (BUILD_TESTING)
     # PK6 and PK7: checksums in fool.lock, --update-lock=<package> and --precise (a diamond built in a scratch folder)
     fool_case(packages ok "lock checksums and updates" @CMAKE@ -DFOOLC=@FOOLC@ -DWORK=@BINARY@/tests_lock_update
               -P @SOURCE@/tests/project/lock_update/lock_update.cmake EXTRA "lock update: all checks passed")
+    # PK9: `[package] retract` (newest version decides; new resolutions skip, locks warn and keep working)
+    fool_case(packages ok "package retraction" @CMAKE@ -DFOOLC=@FOOLC@ -DWORK=@BINARY@/tests_pkg_retract
+              -P @SOURCE@/tests/project/pkg_retract/pkg_retract.cmake EXTRA "pkg_retract: all checks passed")
+    # TL1: `fool` CLI shares fool_pkg with foolc (`new`, `init`, `check`, `packages`, `update`, `build`, `run`)
+    fool_case(packages ok "fool cli" @CMAKE@ -DFOOLC=@FOOLC@ -DWORK=@BINARY@/tests_fool_cli
+              -P @SOURCE@/tests/project/fool_cli/fool_cli.cmake EXTRA "fool_cli: all checks passed")
     add_package_test(foolc_pkg_lock_stale pkg_lock_stale "fool.lock:1:1: error[^:]*: fool.lock is out of date" "project;packages;negative" --locked)
     # An overwrite.toml path replaces shapes for the whole graph; left's requirement becomes a warning; fool.lock leaves it out.
     add_package_test(foolc_pkg_override_graph pkg_override_graph "overwrite.toml:3:10: warning: override of 'shapes' .2.0.0. does not satisfy '\\^1' required by override-app -> left 1.0.0; using it anyway" "project;packages;positive" --locked)

@@ -378,6 +378,12 @@ metadata is kept and shown (`--show-packages`, `fool.lock`) and never compared: 
 not meet stops at once with the version it needs (L0105), before anything else it could not read; an installed package
 copy that needs a newer foolc is skipped while resolving, with a warning, so an older compatible copy is chosen instead.
 
+**Retracted versions.** `[package] retract = ["1.4.0", ">=1.5.0, <1.5.3"]` marks bad releases (checked as `L0108`). The newest
+version of a package decides (a release takes precedence over a pre-release above it; when only pre-releases exist, the newest
+pre-release decides). New resolutions skip retracted versions; an existing `fool.lock` (or an explicit `--precise` pin) keeps
+working with a warning saying which version retracted it and how to move off it (`foolc --update-lock=<name>`). A registry
+`yanked` flag will follow the same rule.
+
 **Kinds of dependencies.** `[dependencies]` are what the package's code imports. `[dev-dependencies]` are resolved only
 for the projects being compiled, never for their dependents, and only files outside `src/` and `lib/` (tests, examples,
 benchmarks) may import them: a `src/` file that does is told to move the dependency to `[dependencies]`. `[build-dependencies]`

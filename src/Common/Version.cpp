@@ -114,7 +114,7 @@ bool read_full_version(std::string_view text, Version& out, size_t& count, std::
 /// `>=` the version and `<` the version with number `bump` raised by one (numbers after it zero, no pre-release).
 void add_bounded(std::vector<VersionComparator>& out, const Version& low, size_t bump) {
     Version high{bump == 0 ? low.m_major + 1 : low.m_major, bump == 1 ? low.m_minor + 1 : (bump > 1 ? low.m_minor : 0),
-                 bump == 2 ? low.m_patch + 1 : 0};
+                 bump == 2 ? low.m_patch + 1 : 0, {}, {}};
     out.push_back({VersionComparator::Op::Ge, low});
     out.push_back({VersionComparator::Op::Lt, std::move(high)});
 }
@@ -157,7 +157,7 @@ bool parse_requirement_part(std::string_view text, std::vector<VersionComparator
             return true;
         }
         if (count != 0 && count < 3) {   // `1` = 1.x, `1.4` = 1.4.x
-            add_bounded(out, Version{parts[0], parts[1], parts[2]}, count - 1);
+            add_bounded(out, Version{parts[0], parts[1], parts[2], {}, {}}, count - 1);
             return true;
         }
     }

@@ -21,6 +21,7 @@ module;
 
 module fool.driver.options;
 
+import fool.platform;
 import fool.sema;
 import fool.version;
 
@@ -36,20 +37,8 @@ std::uint8_t pointer_width_for(std::string_view arch) {
 } // namespace
 
 fool::TargetConfig host_target() {
-#if defined(_WIN32)
-    const char* os = "windows";
-#elif defined(__APPLE__)
-    const char* os = "darwin";
-#elif defined(__FreeBSD__)
-    const char* os = "freebsd";
-#else
-    const char* os = "linux";
-#endif
-#if defined(__aarch64__) || defined(_M_ARM64)
-    const char* arch = "aarch64";
-#else
-    const char* arch = "x86_64";
-#endif
+    const std::string os(fool::platform::host_os());
+    const std::string arch(fool::platform::host_arch());
     return fool::TargetConfig(os, arch, pointer_width_for(arch));
 }
 

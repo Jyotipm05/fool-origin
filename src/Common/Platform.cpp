@@ -43,6 +43,11 @@ module;
 extern char** environ;
 #endif
 
+#if defined(__APPLE__)
+#include <cstdint>
+#include <mach-o/dyld.h>
+#endif
+
 module fool.platform;
 
 namespace fool::platform {
@@ -561,5 +566,52 @@ ReadStatus read_file(const std::filesystem::path& path, std::string& out, std::s
 }
 
 #endif
+
+std::string_view host_os() {
+#if defined(_WIN32)
+    return "windows";
+#elif defined(__APPLE__)
+    return "darwin";
+#elif defined(__FreeBSD__)
+    return "freebsd";
+#else
+    return "linux";
+#endif
+}
+
+std::string_view host_arch() {
+#if defined(__aarch64__) || defined(_M_ARM64)
+    return "aarch64";
+#else
+    return "x86_64";
+#endif
+}
+
+std::filesystem::path executable_path() {
+#if defined(_WIN32)
+    std::wstring buf(MAX_PATH, L'\0');
+    for (;;) {
+        const DWORD len = GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+        if (len == 0) return {};
+        if (len < buf.size()) {
+            buf.resize(len);
+            return std::filesystem::path(buf);
+        }
+        buf.resize(buf.size() * 2);
+    }
+#elif defined(__linux__)
+    std::error_code ec;
+    std::filesystem::path exe = std::filesystem::read_symlink("/proc/self/exe", ec);
+    return ec ? std::filesystem::path{} : exe;
+#elif defined(__APPLE__)
+    std::uint32_t size = 0;
+    _NSGetExecutablePath(nullptr, &size);
+    std::string buf(size, '\0');
+    if (_NSGetExecutablePath(buf.data(), &size) != 0) return {};
+    return std::filesystem::path(buf.c_str());
+#else
+    return {};
+#endif
+}
 
 } // namespace fool::platform

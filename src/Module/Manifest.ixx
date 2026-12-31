@@ -178,6 +178,23 @@ struct PackageMetadata {
     std::vector<std::string> m_exclude;
 };
 
+/// One entry of `[package] retract = ["1.4.0", ">=1.5.0, <1.5.3"]` (PK9).
+struct Retraction {
+    // 1. Member variables FIRST
+    std::string m_spec;          ///< as written in `[package] retract`
+    VersionReq m_req;            ///< parsed version requirement
+    std::string m_file;          ///< manifest file where it was declared
+    uint32_t m_line{1};
+    uint32_t m_column{1};
+};
+
+struct Manifest;
+
+/// Where a project build puts its program: `<dir>/.fool_build/<target>/<profile>/bin/<package name, else the entry's stem>`.
+/// Shared by `foolc --build` and `fool run`, which starts it.
+std::filesystem::path program_path(const Manifest& manifest, const std::filesystem::path& dir, std::string_view target,
+                                   std::string_view profile, std::string_view entry_stem);
+
 /// The version of this foolc (`0.1.0`), what `[package] fool = ">=0.3"` is compared with.
 std::string_view compiler_version();
 
@@ -196,6 +213,7 @@ struct Manifest {
     uint32_t m_fool_line{1};             ///< where that is written (in fool.toml or overwrite.toml, m_fool_origin)
     uint32_t m_fool_column{1};
     uint8_t m_fool_origin{0};
+    std::vector<Retraction> m_retractions;   ///< `[package] retract = [...]`: versions the newest release takes back (PK9)
     PackageMetadata m_metadata;
     std::string m_prefix;                ///< `[package] prefix`: what other packages call this one in code (empty: its name)
     bool m_prelude{false};               ///< `[package] prelude = true`: every file of the package imports `* from @std:prelude`
@@ -226,6 +244,7 @@ struct Manifest {
 
     // 2. Member functions
     [[nodiscard]] const Dependency* find_dependency(std::string_view name) const;
+    [[nodiscard]] const Retraction* retracted(const Version& version) const;
     /// `normal`, `dev` or `build`, as the lock and `--show-packages` write it.
     static std::string_view kind_name(DependencyKind kind);
     [[nodiscard]] std::filesystem::path packages_dir() const { return m_dir / m_packages; }

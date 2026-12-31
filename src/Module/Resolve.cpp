@@ -30,7 +30,8 @@ import fool.common;
 import fool.diagnostics;
 import fool.manifest;
 import fool.toml;
-import fool.bmi;
+import fool.sha256;
+import fool.platform;
 
 namespace fool {
 
@@ -50,14 +51,7 @@ std::string folder_key(const fs::path& dir) {
 }
 
 bool read_text(const fs::path& path, std::string& out) {
-    std::error_code ec;
-    if (!fs::is_regular_file(path, ec)) return false;
-    std::ifstream in(path, std::ios::binary);
-    if (!in) return false;
-    std::ostringstream buffer;
-    buffer << in.rdbuf();
-    out = buffer.str();
-    return true;
+    return platform::read_file(path, out) == platform::ReadStatus::Ok;
 }
 
 std::string trim_line(std::string text) {
@@ -234,13 +228,17 @@ FileSums hash_files(const fs::path& root, const FileSums& known) {
         } else {
             std::string content;
             read_text(it->path(), content);
-            std::string text;   // a checkout may turn the line ends into CRLF: the same file on every system
-            text.reserve(content.size());
-            for (size_t i = 0; i < content.size(); ++i) {
-                if (content[i] == '\r' && i + 1 < content.size() && content[i + 1] == '\n') continue;
-                text += content[i];
+            if (content.find("\r\n") == std::string::npos) {
+                sum.m_hash = to_hex(Sha256::hash(content));
+            } else {
+                std::string text;   // a checkout may turn the line ends into CRLF: the same file on every system
+                text.reserve(content.size());
+                for (size_t i = 0; i < content.size(); ++i) {
+                    if (content[i] == '\r' && i + 1 < content.size() && content[i + 1] == '\n') continue;
+                    text += content[i];
+                }
+                sum.m_hash = to_hex(Sha256::hash(text));
             }
-            sum.m_hash = to_hex(Sha256::hash(text));
         }
         sums.emplace(path, std::move(sum));
     }
@@ -268,6 +266,10 @@ struct Candidate {
     const Manifest* m_manifest{nullptr};
     size_t m_order{0};                       ///< search order (ties between equal versions)
     bool m_override{false};
+    bool m_retracted{false};                 ///< matched `[package] retract` of the newest version (PK9)
+    bool m_yanked{false};                    ///< flagged `yanked` in a registry index (PK9 / PK20)
+    std::string m_retracted_by;              ///< newest version whose `retract` matched this candidate
+    std::string m_retract_spec;              ///< the matching requirement string
     const Dependency* m_path_dep{nullptr};   ///< the `path` dependency that names this folder, if any
 };
 
@@ -298,7 +300,8 @@ class Resolver {
     DiagnosticEngine& m_diag;
     std::vector<fs::path> m_global_folders;                  ///< the roots' `packages` folders and collections, in order
     std::map<std::string, const Dependency*> m_overrides;    ///< name -> the root `overwrite.toml` path that replaces it
-    std::map<std::string, std::string> m_locked;             ///< name -> version recorded in a root's fool.lock
+    std::map<std::string, Version> m_locked_versions;        ///< name -> parsed version recorded in a root's fool.lock
+    std::optional<Version> m_precise_version;                ///< parsed `--precise` version, if given
     std::vector<LockFile> m_locks;                           ///< one per root
     std::map<std::string, std::vector<std::string>> m_listings;   ///< folder key -> its sub-folder names
     std::set<std::string> m_reported;                        ///< candidate problems already reported
@@ -335,6 +338,8 @@ private:
     std::vector<fs::path> folders_for(const std::vector<Requirement>& requirements) const;
     std::vector<Candidate> candidates(const std::string& name, const std::vector<Requirement>& requirements);
     std::optional<Candidate> make_candidate(const std::string& name, const fs::path& root, std::string_view suffix, size_t order);
+    void apply_retractions(std::vector<Candidate>& list) const;
+    [[nodiscard]] bool allowed_if_retracted(const std::string& name, const Candidate& candidate) const;
     void order_by_preference(const std::string& name, std::vector<Candidate>& list);
     [[nodiscard]] bool unlocked(const std::string& name) const {   ///< `--update-lock` (all) or `--update-lock=name`
         return m_options.m_update_lock || std::ranges::find(m_options.m_update, name) != m_options.m_update.end();
@@ -351,6 +356,7 @@ private:
     [[nodiscard]] const Dependency* root_dependency(const Requirement& requirement, const std::string& name) const;
     void fail(const std::string& name, const std::vector<Requirement>& requirements);
     void warn_overrides();
+    void warn_retracted(const Resolution& result);
     Resolution build_result() const;
     /// Each package's features that are on (ResolvedPackage::m_features) and the projects' (Resolution::m_root_features); true when
     /// they turned on an optional dependency that was off, so the packages are chosen again.
@@ -491,7 +497,6 @@ std::optional<Candidate> Resolver::make_candidate(const std::string& name, const
 
 std::vector<Candidate> Resolver::candidates(const std::string& name, const std::vector<Requirement>& requirements) {
     std::vector<Candidate> list;
-    std::set<std::string> seen;
     size_t order = 0;
     auto add = [&](std::optional<Candidate> candidate, const Dependency* path_dep, bool is_override) {
         if (!candidate) return;
@@ -518,34 +523,78 @@ std::vector<Candidate> Resolver::candidates(const std::string& name, const std::
         const std::vector<std::string>& names = listing(folder);
         if (std::ranges::binary_search(names, name)) add(make_candidate(name, folder / name, {}, order++), nullptr, false);
         const std::string prefix = name + "@";
-        for (const std::string& entry : names) {
-            if (entry.size() > prefix.size() && entry.starts_with(prefix)) {
-                add(make_candidate(name, folder / entry, std::string_view(entry).substr(prefix.size()), order++), nullptr, false);
+        for (auto it = std::ranges::lower_bound(names, prefix); it != names.end() && it->starts_with(prefix); ++it) {
+            if (it->size() > prefix.size()) {
+                add(make_candidate(name, folder / *it, std::string_view(*it).substr(prefix.size()), order++), nullptr, false);
             }
         }
     }
+    apply_retractions(list);
     return list;
 }
 
+void Resolver::apply_retractions(std::vector<Candidate>& list) const {
+    // Go's `retract` rule: the newest version of the package decides which versions are retracted.
+    // Prefer a release over a pre-release when any release exists, then highest SemVer precedence.
+    const Candidate* newest = nullptr;
+    for (const Candidate& candidate : list) {
+        if (candidate.m_override || !candidate.m_version) continue;
+        if (newest == nullptr) {
+            newest = &candidate;
+            continue;
+        }
+        const bool cand_pre = candidate.m_version->is_prerelease();
+        const bool best_pre = newest->m_version->is_prerelease();
+        if (cand_pre != best_pre) {
+            if (!cand_pre) newest = &candidate;
+            continue;
+        }
+        if (*candidate.m_version > *newest->m_version ||
+            (*candidate.m_version == *newest->m_version && candidate.m_order < newest->m_order)) {
+            newest = &candidate;
+        }
+    }
+    if (newest == nullptr || newest->m_manifest->m_retractions.empty()) return;
+    const std::string newest_ver = newest->m_version->to_string();
+    for (Candidate& candidate : list) {
+        // a `path` dependency names this very folder (often the version being written): it is never refused
+        if (candidate.m_override || candidate.m_path_dep != nullptr || !candidate.m_version) continue;
+        if (const Retraction* match = newest->m_manifest->retracted(*candidate.m_version)) {
+            candidate.m_retracted = true;
+            candidate.m_retracted_by = newest_ver;
+            candidate.m_retract_spec = match->m_spec;
+        }
+    }
+}
+
+bool Resolver::allowed_if_retracted(const std::string& name, const Candidate& candidate) const {
+    if (!candidate.m_retracted && !candidate.m_yanked) return true;
+    if (candidate.m_override) return true;
+    if (!m_options.m_precise.empty() && m_options.m_update.size() == 1 && m_options.m_update.front() == name) return true;
+    if (!unlocked(name) && candidate.m_version) {
+        if (const auto it = m_locked_versions.find(name); it != m_locked_versions.end() && *candidate.m_version == it->second) return true;
+    }
+    return false;
+}
+
 void Resolver::order_by_preference(const std::string& name, std::vector<Candidate>& list) {
-    std::optional<Version> locked;
+    const Version* locked = nullptr;
     if (!unlocked(name)) {
-        if (const auto it = m_locked.find(name); it != m_locked.end()) locked = parse_version(it->second);
+        if (const auto it = m_locked_versions.find(name); it != m_locked_versions.end()) locked = &it->second;
     }
     if (!m_options.m_precise.empty() && m_options.m_update.size() == 1 && m_options.m_update.front() == name) {
         // `--precise 1.4.2`: only that copy is a candidate
-        const std::optional<Version> wanted = parse_version(m_options.m_precise);
         std::string installed;
         for (const Candidate& candidate : list) installed += (installed.empty() ? "" : ", ") + (candidate.m_version ? candidate.m_version->to_string() : std::string("unversioned"));
-        std::erase_if(list, [&](const Candidate& candidate) { return !wanted || !candidate.m_version || *candidate.m_version != *wanted; });
+        std::erase_if(list, [&](const Candidate& candidate) { return !m_precise_version || !candidate.m_version || *candidate.m_version != *m_precise_version; });
         if (list.empty() && m_reported.insert("precise").second) {
             m_diag.error(SourceSpan{}, "L0097", "--precise " + m_options.m_precise + ": no installed copy of '" + name + "' has that version (installed: " +
                                        (installed.empty() ? std::string("none") : installed) + ")");
         }
     }
     std::ranges::stable_sort(list, [&](const Candidate& a, const Candidate& b) {
-        const bool a_locked = locked && a.m_version && *a.m_version == *locked;
-        const bool b_locked = locked && b.m_version && *b.m_version == *locked;
+        const bool a_locked = locked != nullptr && a.m_version && *a.m_version == *locked;
+        const bool b_locked = locked != nullptr && b.m_version && *b.m_version == *locked;
         if (a_locked != b_locked) return a_locked;
         if (a.m_version.has_value() != b.m_version.has_value()) return a.m_version.has_value();
         if (a.m_version && b.m_version && *a.m_version != *b.m_version) return *a.m_version > *b.m_version;
@@ -564,6 +613,7 @@ bool Resolver::solve() {
     std::vector<Candidate> list = candidates(name, reqs);
     order_by_preference(name, list);
     for (const Candidate& candidate : list) {
+        if (!allowed_if_retracted(name, candidate)) continue;
         if (!std::ranges::all_of(reqs, [&](const Requirement& r) { return satisfies(candidate, *r.m_dep); })) continue;
         if (!compatible_with_chosen(candidate)) continue;
         push(name, candidate);
@@ -640,8 +690,37 @@ void Resolver::fail(const std::string& name, const std::vector<Requirement>& req
         }
         for (const Requirement& requirement : reqs) {
             if (requirement.m_dep->m_git.empty()) continue;
-            message += "; its git source '" + requirement.m_dep->m_git + "' needs the package manager, which does not exist yet";
+            message += "; install it with 'fool install' (source: '" + requirement.m_dep->m_git + "'; foolc never downloads)";
             break;
+        }
+    }
+    // Check if every candidate that satisfies the requirements is retracted or yanked (PK9).
+    if (message.empty()) {
+        std::vector<const Candidate*> retracted_matches;
+        bool has_allowed_match = false;
+        for (const Candidate& candidate : list) {
+            if (!std::ranges::all_of(reqs, [&](const Requirement& r) { return satisfies(candidate, *r.m_dep); })) continue;
+            if (allowed_if_retracted(name, candidate)) {
+                has_allowed_match = true;
+                break;
+            }
+            retracted_matches.push_back(&candidate);
+        }
+        if (!has_allowed_match && !retracted_matches.empty()) {
+            message = "no non-retracted version of package '" + name + "' satisfies every dependant";
+            for (const Requirement& requirement : reqs) {
+                const Dependency& dep = *requirement.m_dep;
+                message += "\n    " + chain_of(requirement.m_owner) + " requires " + name + " ";
+                if (!dep.m_path.empty()) message += "from path '" + dep.m_path.generic_string() + "'";
+                else message += "'" + (dep.m_version.empty() ? std::string("*") : dep.m_version) + "'";
+            }
+            message += "\n  retracted/yanked:";
+            for (size_t i = 0; i < retracted_matches.size(); ++i) {
+                const Candidate& c = *retracted_matches[i];
+                message += std::string(i == 0 ? " " : ", ") + (c.m_version ? c.m_version->to_string() : std::string("unversioned"));
+                if (c.m_retracted) message += " (retracted by " + name + " " + c.m_retracted_by + " for '" + c.m_retract_spec + "')";
+                else if (c.m_yanked) message += " (yanked)";
+            }
         }
     }
     if (message.empty() && reqs.size() == 1 && list.size() == 1 && list.front().m_version && reqs.front().m_dep->m_path.empty()) {
@@ -662,6 +741,8 @@ void Resolver::fail(const std::string& name, const std::vector<Requirement>& req
         for (size_t i = 0; i < list.size(); ++i) {
             message += std::string(i == 0 ? " " : ", ") + (list[i].m_version ? list[i].m_version->to_string() : std::string("unversioned")) +
                        " in '" + list[i].m_root.generic_string() + "'";
+            if (list[i].m_retracted) message += " [retracted by " + list[i].m_retracted_by + "]";
+            else if (list[i].m_yanked) message += " [yanked]";
         }
     }
     m_failed.insert(name);
@@ -681,7 +762,8 @@ void Resolver::greedy() {
         std::vector<Candidate> list = candidates(name, reqs);
         order_by_preference(name, list);
         const auto found = std::ranges::find_if(list, [&](const Candidate& candidate) {
-            return std::ranges::all_of(reqs, [&](const Requirement& r) { return satisfies(candidate, *r.m_dep); });
+            return allowed_if_retracted(name, candidate) &&
+                   std::ranges::all_of(reqs, [&](const Requirement& r) { return satisfies(candidate, *r.m_dep); });
         });
         if (found == list.end()) {
             fail(name, reqs);
@@ -723,6 +805,29 @@ void Resolver::warn_overrides() {
     }
 }
 
+void Resolver::warn_retracted(const Resolution& result) {
+    for (const auto& [name, package] : result.m_packages) {
+        if (!package.m_retracted && !package.m_yanked) continue;
+        if (!m_reported.insert("retract:" + name + "@" + package.m_version).second) continue;
+        std::string file;
+        for (const LockFile& lock : m_locks) {
+            if (lock.m_entries.contains(name)) {
+                file = lock.m_file.string();
+                break;
+            }
+        }
+        if (file.empty() && !m_locks.empty()) file = m_locks.front().m_file.string();
+        if (package.m_retracted) {
+            report_at(m_diag, Severity::Warning, file, 1, 1,
+                      "package '" + name + "' " + package.m_version + " is retracted by " + name + " " + package.m_retracted_by +
+                          " (matches '" + package.m_retract_spec + "'); run `foolc --update-lock=" + name + "` to move off it");
+        } else {
+            report_at(m_diag, Severity::Warning, file, 1, 1,
+                      "package '" + name + "' " + package.m_version + " is yanked; run `foolc --update-lock=" + name + "` to move off it");
+        }
+    }
+}
+
 Resolution Resolver::build_result() const {
     Resolution result;
     result.m_failures = m_failures;
@@ -734,6 +839,10 @@ Resolution Resolver::build_result() const {
         package.m_root = candidate.m_root;
         if (candidate.m_version) package.m_version = candidate.m_version->to_string();
         package.m_override = candidate.m_override;
+        package.m_retracted = candidate.m_retracted;
+        package.m_yanked = candidate.m_yanked;
+        package.m_retracted_by = candidate.m_retracted_by;
+        package.m_retract_spec = candidate.m_retract_spec;
         if (candidate.m_path_dep != nullptr) {
             package.m_source = "path";
             package.m_path = candidate.m_path_dep->m_path;
@@ -747,9 +856,8 @@ Resolution Resolver::build_result() const {
                 break;
             }
         }
-        if (const auto locked = m_locked.find(choice.m_name); locked != m_locked.end() && !package.m_version.empty()) {
-            const std::optional<Version> version = parse_version(locked->second);
-            package.m_locked = version && version->to_string() == package.m_version;
+        if (const auto locked = m_locked_versions.find(choice.m_name); locked != m_locked_versions.end() && !package.m_version.empty()) {
+            package.m_locked = locked->second.to_string() == package.m_version;
         }
         for (const Dependency& dep : candidate.m_manifest->m_dependencies) {
             if (!active(*candidate.m_manifest, false, dep)) continue;
@@ -1057,9 +1165,11 @@ Resolution Resolver::run() {
         }
         m_locks.push_back(read_lock(*root, m_diag));
         for (const auto& [name, entry] : m_locks.back().m_entries) {
-            if (!entry.m_version.empty()) m_locked.emplace(name, entry.m_version);
+            if (entry.m_version.empty()) continue;
+            if (std::optional<Version> parsed = parse_version(entry.m_version)) m_locked_versions.emplace(name, std::move(*parsed));
         }
     }
+    if (!m_options.m_precise.empty()) m_precise_version = parse_version(m_options.m_precise);
     Resolution result;
     // Features can turn on optional dependencies, whose packages bring features of their own: choose, turn the features on, and
     // choose again while that adds a dependency (each round only adds, so this ends; the bound only stops a bad graph).
@@ -1081,6 +1191,7 @@ Resolution Resolver::run() {
         m_gave_up = false;
     }
     warn_overrides();
+    warn_retracted(result);
     for (const std::string& name : m_options.m_update) {
         if (result.find(name) == nullptr && result.failure(name) == nullptr) {
             m_diag.error(SourceSpan{}, "L0097", "--update-lock=" + name + ": '" + name + "' is not a package of this build");

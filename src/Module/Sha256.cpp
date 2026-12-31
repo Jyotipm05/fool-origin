@@ -18,7 +18,7 @@ module;
 #include <string>
 #include <string_view>
 
-module fool.bmi;
+module fool.sha256;
 
 namespace fool {
 

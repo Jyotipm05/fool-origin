@@ -3701,3 +3701,23 @@ error[L0107]: package 'shapes' 1.1.0 in 'packages/shapes@1.1.0' does not match i
 Messages:
 
 - package '...' ...in '...' does not match its checksum in fool.lock.... Undo the change, or accept it with `foolc --update-lock=...`
+
+## L0108: Bad `[package] retract`
+
+`[package] retract` in `fool.toml` is an array of non-empty version requirement strings (for example `["1.4.0", ">=1.5.0, <1.5.3"]`)
+listing releases the package author takes back. The newest version of the package decides which versions are retracted. New
+resolutions skip retracted versions; an existing `fool.lock` that pins one keeps working with a warning.
+
+```fool
+[package]
+retract = ["", "not-a-version"]   # must be non-empty version requirements
+```
+
+**Fix:** write an array of valid, non-empty version requirement strings such as `["1.4.0", ">=1.5.0, <1.5.3"]`.
+
+Messages:
+
+- 'package.retract' must be an array of version requirements, such as ["1.4.0", ">=1.5.0, <1.5.3"], not ...
+- an entry of 'package.retract' must be a version requirement string, not ...
+- an entry of 'package.retract' cannot be empty (write a version or range such as "1.4.0" or ">=1.5.0, <1.5.3")
+- invalid requirement '...' in 'package.retract': ...

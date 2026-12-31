@@ -45,6 +45,23 @@ const Dependency* Manifest::find_dependency(std::string_view name) const {
     return nullptr;
 }
 
+std::filesystem::path program_path(const Manifest& manifest, const std::filesystem::path& dir, std::string_view target,
+                                   std::string_view profile, std::string_view entry_stem) {
+    std::filesystem::path program = dir / ".fool_build" / target / profile / "bin" /
+                                    (manifest.m_name.empty() ? std::string(entry_stem) : manifest.m_name);
+#ifdef _WIN32
+    program += ".exe";
+#endif
+    return program;
+}
+
+const Retraction* Manifest::retracted(const Version& version) const {
+    for (const Retraction& entry : m_retractions) {
+        if (entry.m_req.matches(version)) return &entry;
+    }
+    return nullptr;
+}
+
 std::string_view Manifest::kind_name(DependencyKind kind) {
     switch (kind) {
         case DependencyKind::Dev: return "dev";
@@ -490,7 +507,36 @@ void read_package(Reporter& reporter, const toml::Value& root, Manifest& manifes
             manifest.m_export.clear();
         }
     }
-    warn_unknown_keys(reporter, *package, {"name", "version", "fool", "src", "lib", "prefix", "prelude", "main_file", "lib_file", "export",
+    // `retract = ["1.4.0", ">=1.5.0, <1.5.3"]`: versions this package takes back (PK9; newest version decides)
+    if (const toml::Value* retract = package->find("retract"); retract != nullptr) {
+        manifest.m_retractions.clear();   // overwrite.toml replaces the list, it does not add to it
+        if (!retract->is_array()) {
+            reporter.error(*retract, "L0108", std::string("'package.retract' must be an array of version requirements, such as [\"1.4.0\", \">=1.5.0, <1.5.3\"], not ") + toml::Value::describe(retract->m_kind));
+        } else {
+            for (const toml::Value& item : retract->m_items) {
+                if (!item.is_string()) {
+                    reporter.error(item, "L0108", std::string("an entry of 'package.retract' must be a version requirement string, not ") + toml::Value::describe(item.m_kind));
+                    continue;
+                }
+                if (item.m_string.empty()) {
+                    reporter.error(item, "L0108", "an entry of 'package.retract' cannot be empty (write a version or range such as \"1.4.0\" or \">=1.5.0, <1.5.3\")");
+                    continue;
+                }
+                Retraction entry;
+                entry.m_spec = item.m_string;
+                std::string error;
+                if (!parse_requirement(entry.m_spec, entry.m_req, error)) {
+                    reporter.error(item, "L0108", "invalid requirement '" + entry.m_spec + "' in 'package.retract': " + error);
+                    continue;
+                }
+                entry.m_file = reporter.file(item.m_origin);
+                entry.m_line = item.m_line;
+                entry.m_column = item.m_column;
+                manifest.m_retractions.push_back(std::move(entry));
+            }
+        }
+    }
+    warn_unknown_keys(reporter, *package, {"name", "version", "fool", "retract", "src", "lib", "prefix", "prelude", "main_file", "lib_file", "export",
                                            "description", "authors", "license", "repository", "homepage", "documentation", "readme",
                                            "keywords", "categories", "include", "exclude"}, "[package]");
 }
@@ -1202,7 +1248,7 @@ PackageLocation locate_package(std::string_view name, const std::vector<const Ma
         result.m_error += ")";
     }
     if (!git_source.empty()) {
-        result.m_error += "; its git source '" + git_source + "' needs the package manager, which does not exist yet";
+        result.m_error += "; install it with 'fool install' (source: '" + git_source + "'; foolc never downloads)";
     }
     return result;
 }
