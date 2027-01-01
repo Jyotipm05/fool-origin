@@ -781,7 +781,7 @@ is a `clang` (`--clang <path>`, else `$FOOL_CLANG`, else `clang` on the PATH; `-
 | HIR v1 (`--dump-hir`): typed, resolved, desugared bodies, generics monomorphized | Implemented (see above; unsupported functions are reported, not skipped) |
 | MIR v1 (`--dump-mir`): control-flow graph of basic blocks built from the HIR, verified | Implemented (see above) |
 | LLVM backend (`--emit-llvm`, `--build`): integers, floats, bools, pointers, classes, structs, enums and `match`, optionals, string literals, globals with literal values or folded `constx` values, methods, control flow, calls, `@extern("C")`, `main`, programs of several modules | Implemented (see above) |
-| Package version resolution: `^`/`~`/range requirements, one version per package across the graph (backtracking), conflicts with the chain of dependants, `fool.lock` (`--locked`, `--update-lock`), `overwrite.toml` overrides | Implemented (no downloads: packages are found where they are installed) |
+| Package version resolution: `^`/`~`/range requirements, one version per package across the graph (backtracking), conflicts with the chain of dependants, `fool.lock` (`--locked`, `--update-lock`), `overwrite.toml` overrides | Implemented; `fool install` fetches git dependencies, archives and registries are planned |
 | Build steps and `[link]` in `fool.toml` (external build scripts such as `perl Configure` + `make`, directives, up-to-date stamps, opt-in per project and package, `after` ordering, parallel `jobs`) | Implemented; dynamic linking and hot reloading planned |
 | Native emitter (`FastEmitter`) | **Planned** |
 

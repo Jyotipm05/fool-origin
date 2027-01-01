@@ -364,31 +364,13 @@ int cmd_check(const std::string& foolc, const Arguments& args) {
     return run_external(command({foolc, "--project", "-I", dir}, args.flags));
 }
 
-fool::cli::FetchOptions make_fetch_options(const fs::path& project_dir, const Arguments& args) {
-    fool::cli::FetchOptions fetch;
-    fool::DiagnosticEngine quiet;
-    quiet.set_echo(false);
-    const fool::Manifest manifest = fool::load_manifest(project_dir, quiet);
-    const std::string triple = selected_target(manifest, args);
-    const size_t dash = triple.find('-');
-    fetch.m_target_os = std::string(std::string_view(triple).substr(0, dash));
-    if (dash != std::string::npos) fetch.m_target_arch = triple.substr(dash + 1);
-    std::string profile = args.value("--profile");
-    if (profile.empty()) profile = args.has("--release") || args.has("--lto") ? "release" : "debug";
-    if (const std::optional<fool::Profile> found = manifest.profile(profile); found) {
-        fetch.m_profile_features = found->m_features;
-    }
-    return fetch;
-}
-
 int cmd_install(const std::string& foolc, const Arguments& args) {
-    if (args.words.size() > 1) {
+    if (args.words.size() > 1 || (!args.words.empty() && args.has("-I"))) {
         std::cerr << "fool: 'install' takes at most one project folder\n";
         return 2;
     }
-    const std::string dir = args.words.empty() ? std::string(".") : args.words.front();
-    const fool::cli::FetchOptions fetch = make_fetch_options(dir, args);
-    if (const int status = fool::cli::fetch_git_dependencies(dir, fetch); status != 0) return status;
+    const std::string dir = args.has("-I") ? args.value("-I") : args.words.empty() ? std::string(".") : args.words.front();
+    if (const int status = fool::cli::fetch_git_dependencies(dir, {}); status != 0) return status;
     std::vector<std::string> argv{foolc, "--project"};
     if (!args.has("-I")) argv.insert(argv.end(), {"-I", dir});
     return run_external(command(std::move(argv), args.flags));
@@ -396,7 +378,7 @@ int cmd_install(const std::string& foolc, const Arguments& args) {
 
 int cmd_update(const std::string& foolc, const Arguments& args) {
     const std::string dir = args.has("-I") ? args.value("-I") : std::string(".");
-    fool::cli::FetchOptions fetch = make_fetch_options(dir, args);
+    fool::cli::FetchOptions fetch;
     if (args.words.empty()) {
         fetch.m_update_all = true;
     } else {

@@ -9,7 +9,6 @@ module;
 #include <filesystem>
 #include <set>
 #include <string>
-#include <vector>
 
 export module fool.git_fetch;
 
@@ -17,9 +16,6 @@ export namespace fool::cli {
 
 struct FetchOptions {
     // 1. Member variables FIRST
-    std::string m_target_os;
-    std::string m_target_arch;
-    std::vector<std::string> m_profile_features;
     bool m_update_all{false};              ///< `fool update`: ignore locked commits for all git deps
     std::set<std::string> m_update_names;  ///< `fool update <pkg>`: ignore locked commits for these packages only
 };

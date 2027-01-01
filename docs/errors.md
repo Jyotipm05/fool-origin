@@ -3507,7 +3507,7 @@ A dependency could not be found or no version satisfies every requirement.
 
 ## L0097: Package problem
 
-A package's folder name and its version disagree, fool.lock is out of date with `--locked`, or resolution gave up.
+A package's folder name and its version disagree, a `path` dependency leads to a package with another name, fool.lock is out of date with `--locked`, or resolution gave up.
 
 **Fix:** follow the message.
 

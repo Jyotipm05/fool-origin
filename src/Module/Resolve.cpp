@@ -354,7 +354,7 @@ private:
     const std::vector<std::string>& listing(const fs::path& folder);
     std::vector<fs::path> folders_for(const std::vector<Requirement>& requirements) const;
     std::vector<Candidate> candidates(const std::string& name, const std::vector<Requirement>& requirements);
-    std::optional<Candidate> make_candidate(const std::string& name, const fs::path& root, std::string_view suffix, size_t order);
+    std::optional<Candidate> make_candidate(const std::string& name, const fs::path& root, std::string_view suffix, size_t order, bool by_path = false);
     void apply_retractions(std::vector<Candidate>& list) const;
     [[nodiscard]] bool allowed_if_retracted(const std::string& name, const Candidate& candidate) const;
     void order_by_preference(const std::string& name, std::vector<Candidate>& list);
@@ -490,13 +490,32 @@ std::vector<fs::path> Resolver::folders_for(const std::vector<Requirement>& requ
     return unique;
 }
 
-std::optional<Candidate> Resolver::make_candidate(const std::string& name, const fs::path& root, std::string_view suffix, size_t order) {
+std::optional<Candidate> Resolver::make_candidate(const std::string& name, const fs::path& root, std::string_view suffix, size_t order, bool by_path) {
     Candidate candidate;
     candidate.m_root = root.lexically_normal();
     if (candidate.m_root.filename().empty()) candidate.m_root = candidate.m_root.parent_path();
     candidate.m_key = folder_key(candidate.m_root);
     candidate.m_manifest = &m_manifest_of(candidate.m_root);
     candidate.m_order = order;
+    // A dependency key is the package's name; a folder whose own fool.toml (or folder name) says otherwise would be
+    // resolved under one name and imported under another, so reject it with the two names.
+    std::string effective_name = candidate.m_manifest->m_name;
+    const bool unnamed = effective_name.empty();
+    if (unnamed) {
+        effective_name = candidate.m_root.filename().string();
+        if (const size_t at = effective_name.find('@'); at != std::string::npos) effective_name.resize(at);
+    }
+    if (!effective_name.empty() && effective_name != name) {
+        if (m_reported.insert(candidate.m_key + "#name:" + name).second) {
+            // A folder found by its name in a shared collection is only passed over: another copy may do.
+            report_at(m_diag, by_path ? Severity::Error : Severity::Warning, (candidate.m_root / "fool.toml").string(), 1, 1,
+                      (by_path ? "dependency '" + name + "' resolves to '" : "skipped a copy of '" + name + "' in '") +
+                          candidate.m_root.generic_string() + "', whose package is named '" + effective_name +
+                          (unnamed ? "' after its folder; give it [package] name = \"" + name + "\"" : "'; the names must match"),
+                      by_path ? "L0097" : "");
+        }
+        return std::nullopt;
+    }
     // `[package] fool = ">=0.3"`: a copy this foolc cannot build is not a candidate
     if (!candidate.m_manifest->m_fool.empty() && !version_matches(candidate.m_manifest->m_fool, compiler_version())) {
         if (m_reported.insert(candidate.m_key + "#fool").second) {
@@ -550,12 +569,12 @@ std::vector<Candidate> Resolver::candidates(const std::string& name, const std::
     std::error_code ec;
     if (const auto override_it = m_overrides.find(name); override_it != m_overrides.end()) {
         const Dependency& dep = *override_it->second;
-        if (fs::is_directory(dep.m_path, ec)) add(make_candidate(name, dep.m_path, {}, order++), &dep, true);
+        if (fs::is_directory(dep.m_path, ec)) add(make_candidate(name, dep.m_path, {}, order++, true), &dep, true);
         return list;
     }
     for (const Requirement& requirement : requirements) {
         const Dependency& dep = *requirement.m_dep;
-        if (!dep.m_path.empty() && fs::is_directory(dep.m_path, ec)) add(make_candidate(name, dep.m_path, {}, order++), &dep, false);
+        if (!dep.m_path.empty() && fs::is_directory(dep.m_path, ec)) add(make_candidate(name, dep.m_path, {}, order++, true), &dep, false);
     }
     for (const fs::path& folder : folders_for(requirements)) {
         const std::vector<std::string>& names = listing(folder);
@@ -713,6 +732,14 @@ void Resolver::fail(const std::string& name, const std::vector<Requirement>& req
         const Dependency& dep = *requirement.m_dep;
         if (!dep.m_path.empty() && !fs::is_directory(dep.m_path, ec)) {
             message = "dependency '" + name + "' points to '" + dep.m_path.generic_string() + "', which is not a folder";
+            break;
+        }
+    }
+    if (message.empty() && list.empty()) {
+        for (const Requirement& requirement : reqs) {
+            const Dependency& dep = *requirement.m_dep;
+            if (dep.m_path.empty() || !fs::is_directory(dep.m_path, ec)) continue;
+            message = "package '" + name + "' in '" + dep.m_path.generic_string() + "' cannot be used";
             break;
         }
     }

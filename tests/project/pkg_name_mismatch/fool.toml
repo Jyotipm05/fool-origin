@@ -1,0 +1,5 @@
+[package]
+name = "name-mismatch-app"
+
+[dependencies]
+kit = { path = "libs/other" }

@@ -526,6 +526,7 @@ if (BUILD_TESTING)
     # relative to the project.
     add_package_test(foolc_pkg_path_nested pkg_path_nested "kit 1.4.0 -> tests/project/pkg_path_nested/packages/kit@1.4.0 .installed, locked.*liba 1.0.0 -> tests/project/pkg_path_nested/libs/liba .path, locked.*libb 1.0.0 -> tests/project/pkg_path_nested/libs/libb .path, locked.*checked 4 module.s. from 4 file.s.*, 0 error" "project;packages;positive" --locked)
     add_package_test(foolc_pkg_path_conflict pkg_path_conflict "fool.toml:7:8: error[^:]*: no version of package 'libb' satisfies every dependant.    path-conflict-app requires libb from path '[^']*libs/libb-fork'.    path-conflict-app -> liba 1.0.0 requires libb from path '[^']*libs/libb'" "project;packages;negative")
+    add_package_test(foolc_pkg_name_mismatch pkg_name_mismatch "dependency 'kit' resolves to '[^']*pkg_name_mismatch/libs/other', whose package is named 'other'; the names must match" "project;packages;negative")
     # Collections in order, the first through `~` (HOME points into the test), and packages/ too: kit = "1" takes the highest
     # 1.x anywhere, the unversioned tool the first folder in search order. Collections inside the project are not indexed as
     # its own code, with -I relative or absolute.

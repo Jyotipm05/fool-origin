@@ -293,7 +293,7 @@ dir = "packages"          # where this project installs packages (default "packa
 shapes = "1"                                      # any 1.x, found in packages/ or a shared collection
 tools  = { version = "1", prefix = "tl" }         # this project writes `tl::name` for the package `tools`
 mathx  = { version = "2", path = "../mathx" }     # use this folder (relative to fool.toml)
-remote = { git = "https://example.com/r.git" }    # recorded for the package manager; not fetched yet
+remote = { git = "https://example.com/r.git" }    # fetched by `fool install` (see "Git dependencies")
 winapi = { version = "1", os = ["windows"] }      # only when building for Windows (also arch = ["x86_64", "aarch64"])
 zlib   = { version = "1", optional = true }       # only when a feature turns it on: requires = ["dep:zlib"]
 wave   = { version = "0.2", default_features = false, features = ["http"] }   # its [features] default stay off
@@ -332,6 +332,9 @@ A package is a folder `name` containing its source (and optionally its own `fool
 `lib` folder when it has one, else the folder itself. A project can use local and shared packages side by side, so one
 shared copy serves every project that depends on it. Several versions of one package can sit side by side in a folder of
 packages as `name@version` (`~/.fool/packages/shapes@1.4.2`, `shapes@2.0.0`); a plain `name` folder is one more candidate.
+The key in `[dependencies]` is the package's name: the folder's own `[package] name` (or, without one, its folder name)
+must match it, else resolution reports both names (`L0097`); a misnamed copy in `packages/` or a collection is passed over
+with a warning.
 
 Installed packages are not scanned up front: a package's sources are read only when something imports it (its
 `fool.toml` is read during resolution, below). That holds for a `packages` folder or a collection inside the project
@@ -429,8 +432,15 @@ as the reason of that `unresolved import`). With one dependant and one candidate
 one of the three) is fetched by `fool install` (`fool i`) with the system `git`; `foolc` never downloads. The package goes
 into the first of the `[packages]` collections as `name@version`, or into `packages/` with `[packages] install = "local"` or
 when no collection is set. `fool.lock` records the commit and what it was fetched for (`ref`): later installs keep that
-commit until `fool update` or until fool.toml asks for another tag, branch or rev. `fool` replaces only an unchanged
-checkout that it made from the same URL. The name of a git dependency holds letters, digits, `_` and `-`.
+commit until `fool update` or until fool.toml asks for another tag, branch or rev. `fool` replaces an unchanged checkout
+that it made (from any URL), and never deletes a folder installed by hand or a checkout with changes or commits of your own.
+Dependencies of other systems are fetched too, since `fool.lock` covers every system; an optional one only when a feature can
+turn it on (of the project: its default features and those of its profiles). A relative `git = "../kit"` starts at the folder
+of `fool.toml`. When two packages ask for different commits of one dependency, `fool install` names both, and the project's own
+`[dependencies]` entry decides. The name of a git dependency holds letters,
+digits, `_` and `-`, and the fetched package's own name must match it. If the system `git` is missing, `fool install` names
+it and tells you to install Git; an unknown tag, branch or commit and an unreachable repository each say which ref or URL
+failed.
 
 **`fool.lock`.** Next to a root project's `fool.toml`, `foolc` keeps `fool.lock`, a TOML file recording what was resolved
 for that project: every package it reaches, with its version, where it came from, the git URL and commit of a git
@@ -3257,9 +3267,11 @@ A literal argument takes the element type the container gives: `find(&a, &4)` wi
 
 ## 10. What does not exist yet
 
-- **A package manager.** Packages are found where they were put (`packages/`, a shared collection, a `path`); nothing
-  downloads them yet. A `git = "..."` dependency is recorded (and its installed commit locked) and reported as needing the
-  package manager when it is not installed. Versions are resolved and locked (see "Versions and resolution").
+- **Most of a package manager.** Packages are found where they were put (`packages/`, a shared collection, a `path`), and
+  `fool install` (`fool i`) fetches `git = "..."` dependencies (`tag`, `branch` or `rev`) into the collection or `packages/`,
+  and `fool update` moves a branch or tag to its newest commit. Versions are resolved and locked (see "Versions and
+  resolution"). Archive dependencies (`url`/`sha256`), private registries, `fool add`, `fool remove` and `fool vendor` do not
+  exist yet.
 - **Types inside namespaces.**
 - **Code generation beyond the first step.** `foolc --build` already compiles programs made of integers, floats, bools, pointers, classes,
   structs, enums with `match`, optionals, string literals, control flow and calls through LLVM IR and clang (README, "LLVM backend").
