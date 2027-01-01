@@ -193,10 +193,21 @@ struct Manifest;
 /// The system name `fool.toml` uses: the compiler calls macOS `darwin`, while manifests write `macos`.
 [[nodiscard]] std::string_view manifest_os(std::string_view target_os);
 
+/// What a git dependency asks for (`tag:v1`, `branch:main`, `rev:<hash>` or `default`), as `fool.lock` records it.
+[[nodiscard]] std::string git_ref(const Dependency& dependency);
+
 /// Where a project build puts its program: `<dir>/.fool_build/<target>/<profile>/bin/<package name, else the entry's stem>`.
 /// Shared by `foolc --build` and `fool run`, which starts it.
 std::filesystem::path program_path(const Manifest& manifest, const std::filesystem::path& dir, std::string_view target,
                                    std::string_view profile, std::string_view entry_stem);
+
+/// If a build step of `manifest` declares the project's program entry (`<src>/<main_file>`, or `<main_file>` when `<src>` does
+/// not exist yet) among its `outputs`, return that entry path; otherwise `std::nullopt`. Only steps that run count: of
+/// `target_os`, and of no feature or of one that is on (the default features and `profile_features`, with what they require).
+[[nodiscard]] std::optional<std::filesystem::path> generated_entry_path(const Manifest& manifest,
+                                                                        const std::filesystem::path& dir,
+                                                                        std::string_view target_os,
+                                                                        const std::vector<std::string>& profile_features);
 
 /// The version of this foolc (`0.1.0`), what `[package] fool = ">=0.3"` is compared with.
 std::string_view compiler_version();
@@ -228,6 +239,7 @@ struct Manifest {
     std::string m_packages{"packages"};  ///< the project's own install folder, relative to `m_dir`
     std::vector<Dependency> m_dependencies;
     std::vector<std::filesystem::path> m_collections;   ///< shared package collections searched after the install folder
+    bool m_install_local{false};                         ///< `[packages] install = "local"`: install into `packages/` instead of a collection (PK3)
     std::string m_build_out;                             ///< `[build] out`: where the steps put what they make (`{out}`), relative to `m_dir`;
                                                          ///< empty: `build/<target>/out` (one folder per target, as a native library is built per target)
     std::vector<BuildStep> m_steps;                      ///< `[build.steps.*]` in file order; `after` names known, acyclic, same systems

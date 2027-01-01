@@ -12,12 +12,14 @@
 #include <iostream>
 #include <optional>
 #include <random>
+#include <set>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <vector>
 
 import fool.diagnostics;
+import fool.git_fetch;
 import fool.manifest;
 import fool.platform;
 import fool.resolve;
@@ -33,16 +35,17 @@ constexpr std::string_view kUsage =
     "Usage:\n"
     "  fool new <dir> [--lib] [--name <pkg>]                 create a new project folder\n"
     "  fool init [dir] [--lib] [--name <pkg>]                initialize a project in an existing folder\n"
+    "  fool install (i) [dir] [flags...]                     fetch dependencies (git) and update fool.lock\n"
     "  fool build [dir-or-entry] [foolc flags...]            build with foolc --build\n"
     "  fool run [dir-or-entry] [flags...] [-- args...]       build and run the resulting program\n"
     "  fool check [dir-or-files] [foolc flags...]            check a project or files with foolc\n"
-    "  fool update [pkg...] [--precise <ver>] [flags...]     update fool.lock (all or named packages)\n"
+    "  fool update [pkg...] [--precise <ver>] [flags...]     update git deps and fool.lock\n"
     "  fool packages [dir] [foolc flags...]                  show resolved packages and settings\n"
     "  fool --version | -v                                   print version\n"
     "  fool --help | -h                                      show this help\n"
     "\n"
     "Planned commands (not implemented yet):\n"
-    "  fool install (i), add, remove, vendor, tree, test, fmt, doc, publish\n";
+    "  fool add, remove, vendor, tree, test, fmt, doc, publish\n";
 
 bool is_valid_package_name(std::string_view name) {
     if (name.empty() || !std::isalpha(static_cast<unsigned char>(name.front()))) return false;
@@ -234,6 +237,18 @@ std::vector<std::string> command(std::vector<std::string> head, const std::vecto
     return head;
 }
 
+/// Target triple selected by command-line flags, else the profile's target, else the host.
+std::string selected_target(const fool::Manifest& manifest, const Arguments& args) {
+    std::string profile = args.value("--profile");
+    if (profile.empty()) profile = args.has("--release") || args.has("--lto") ? "release" : "debug";
+    std::string triple = args.value("--target");
+    if (triple.empty()) {
+        if (const std::optional<fool::Profile> found = manifest.profile(profile); found) triple = found->m_target;
+    }
+    if (triple.empty()) triple = std::string(fool::platform::host_os()) + "-" + std::string(fool::platform::host_arch());
+    return triple;
+}
+
 /// Where `foolc --build <target>` puts the program when no `-o` names it; empty when `target` is not inside a project.
 fs::path project_program(const std::string& target, const Arguments& args) {
     std::error_code ec;
@@ -254,26 +269,28 @@ fs::path project_program(const std::string& target, const Arguments& args) {
     const fool::Manifest manifest = fool::load_manifest(dir, quiet);
     std::string profile = args.value("--profile");
     if (profile.empty()) profile = args.has("--release") || args.has("--lto") ? "release" : "debug";
-    std::string triple = args.value("--target");
-    if (triple.empty()) {
-        if (const std::optional<fool::Profile> found = manifest.profile(profile); found) triple = found->m_target;
-    }
-    if (triple.empty()) triple = std::string(fool::platform::host_os()) + "-" + std::string(fool::platform::host_arch());
-    return fool::program_path(manifest, dir, triple, profile, entry.stem().string());
+    return fool::program_path(manifest, dir, selected_target(manifest, args), profile, entry.stem().string());
 }
 
 /// What to call `target` when it is a project folder with a library entry and no program entry ("'kit' is a library package
-/// (no 'src/main.fo')"); empty for anything else.
-std::string library_package(const std::string& target) {
+/// (no 'src/main.fo')"); empty for anything else (including broken manifests and projects whose build steps generate the entry).
+std::string library_package(const std::string& target, const Arguments& args) {
     std::error_code ec;
     const fs::path dir(target);
     if (!fs::is_regular_file(dir / "fool.toml", ec)) return {};
     fool::DiagnosticEngine quiet;
     quiet.set_echo(false);
     const fool::Manifest manifest = fool::load_manifest(dir, quiet);
+    if (quiet.has_errors()) return {};   // let foolc report the real manifest error
     const fs::path src = fs::is_directory(dir / manifest.m_src, ec) ? dir / manifest.m_src : dir;
     const fs::path lib = fs::is_directory(dir / manifest.m_lib, ec) ? dir / manifest.m_lib : dir;
     if (fs::is_regular_file(src / manifest.m_main_file, ec) || !fs::is_regular_file(lib / manifest.m_lib_file, ec)) return {};
+    const std::string triple = selected_target(manifest, args);
+    const std::string_view target_os = std::string_view(triple).substr(0, triple.find('-'));
+    std::string profile = args.value("--profile");
+    if (profile.empty()) profile = args.has("--release") || args.has("--lto") ? "release" : "debug";
+    const std::optional<fool::Profile> found = manifest.profile(profile);
+    if (fool::generated_entry_path(manifest, dir, target_os, found ? found->m_features : std::vector<std::string>{})) return {};
     return "'" + (manifest.m_name.empty() ? target : manifest.m_name) + "' is a library package (no '" + manifest.m_src + "/" +
            manifest.m_main_file + "')";
 }
@@ -281,7 +298,7 @@ std::string library_package(const std::string& target) {
 int cmd_build(const std::string& foolc, const Arguments& args) {
     std::error_code ec;
     const std::string target = args.words.empty() ? std::string(".") : args.words.front();
-    if (const std::string library = args.words.size() <= 1 ? library_package(target) : std::string(); !library.empty()) {
+    if (const std::string library = args.words.size() <= 1 ? library_package(target, args) : std::string(); !library.empty()) {
         if (args.has("-o")) {
             std::cerr << "fool: " << library << "; nothing to link with -o\n";
             return 2;
@@ -300,7 +317,7 @@ int cmd_run(const std::string& foolc, const Arguments& args) {
         return 2;
     }
     const std::string target = args.words.empty() ? std::string(".") : args.words.front();
-    if (const std::string library = library_package(target); !library.empty()) {
+    if (const std::string library = library_package(target, args); !library.empty()) {
         std::cerr << "fool: " << library << "; there is no program to run\n";
         return 2;
     }
@@ -347,7 +364,45 @@ int cmd_check(const std::string& foolc, const Arguments& args) {
     return run_external(command({foolc, "--project", "-I", dir}, args.flags));
 }
 
+fool::cli::FetchOptions make_fetch_options(const fs::path& project_dir, const Arguments& args) {
+    fool::cli::FetchOptions fetch;
+    fool::DiagnosticEngine quiet;
+    quiet.set_echo(false);
+    const fool::Manifest manifest = fool::load_manifest(project_dir, quiet);
+    const std::string triple = selected_target(manifest, args);
+    const size_t dash = triple.find('-');
+    fetch.m_target_os = std::string(std::string_view(triple).substr(0, dash));
+    if (dash != std::string::npos) fetch.m_target_arch = triple.substr(dash + 1);
+    std::string profile = args.value("--profile");
+    if (profile.empty()) profile = args.has("--release") || args.has("--lto") ? "release" : "debug";
+    if (const std::optional<fool::Profile> found = manifest.profile(profile); found) {
+        fetch.m_profile_features = found->m_features;
+    }
+    return fetch;
+}
+
+int cmd_install(const std::string& foolc, const Arguments& args) {
+    if (args.words.size() > 1) {
+        std::cerr << "fool: 'install' takes at most one project folder\n";
+        return 2;
+    }
+    const std::string dir = args.words.empty() ? std::string(".") : args.words.front();
+    const fool::cli::FetchOptions fetch = make_fetch_options(dir, args);
+    if (const int status = fool::cli::fetch_git_dependencies(dir, fetch); status != 0) return status;
+    std::vector<std::string> argv{foolc, "--project"};
+    if (!args.has("-I")) argv.insert(argv.end(), {"-I", dir});
+    return run_external(command(std::move(argv), args.flags));
+}
+
 int cmd_update(const std::string& foolc, const Arguments& args) {
+    const std::string dir = args.has("-I") ? args.value("-I") : std::string(".");
+    fool::cli::FetchOptions fetch = make_fetch_options(dir, args);
+    if (args.words.empty()) {
+        fetch.m_update_all = true;
+    } else {
+        fetch.m_update_names.insert(args.words.begin(), args.words.end());
+    }
+    if (const int status = fool::cli::fetch_git_dependencies(dir, fetch); status != 0) return status;
     std::string list;
     for (const std::string& name : args.words) list += (list.empty() ? "" : ",") + name;
     std::vector<std::string> argv{foolc, "--project"};
@@ -390,13 +445,14 @@ int main(int argc, char** argv) {
     if (cmd == "init") return cmd_new_or_init(true, args);
 
     const std::string foolc = find_foolc(argv[0]);
+    if (cmd == "install" || cmd == "i") return cmd_install(foolc, split(args));
     if (cmd == "build") return cmd_build(foolc, split(args));
     if (cmd == "run") return cmd_run(foolc, split(args));
     if (cmd == "check") return cmd_check(foolc, split(args));
     if (cmd == "update") return cmd_update(foolc, split(args));
     if (cmd == "packages") return cmd_packages(foolc, split(args));
 
-    if (cmd == "install" || cmd == "i" || cmd == "add" || cmd == "remove" || cmd == "vendor" ||
+    if (cmd == "add" || cmd == "remove" || cmd == "vendor" ||
         cmd == "tree" || cmd == "test" || cmd == "fmt" || cmd == "doc" || cmd == "publish") {
         std::cerr << "fool: '" << cmd << "' is not implemented yet\n";
         return 2;

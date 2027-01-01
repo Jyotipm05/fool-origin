@@ -64,6 +64,7 @@ struct ResolvedPackage {
     std::filesystem::path m_path;            ///< for source "path": the folder a dependant named
     std::string m_git;                       ///< for source "git": the URL
     std::string m_commit;                    ///< the installed checkout's commit, when it is a git checkout
+    std::string m_ref;                       ///< for source "git": what fool.toml asks for (`git_ref`)
     bool m_override{false};                  ///< chosen by a `path` in a root's `overwrite.toml`
     bool m_locked{false};                    ///< the version recorded in `fool.lock`
     bool m_retracted{false};                 ///< kept from `fool.lock` (or `--precise`) despite `[package] retract` (PK9)

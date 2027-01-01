@@ -64,6 +64,17 @@ bool is_hex_commit(std::string_view text) {
     return std::ranges::all_of(text, [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
 }
 
+/// `.git/fool-source` of a checkout `fool` made: the URL, then the refs it was fetched for, one a line.
+std::vector<std::string> fetched_source(const std::filesystem::path& folder) {
+    std::ifstream in(folder / ".git" / "fool-source");
+    std::vector<std::string> lines;
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (!line.empty()) lines.push_back(line);
+    }
+    return lines;
+}
+
 /// One `[package.<name>]` of `fool.lock`.
 struct LockEntry {
     // 1. Member variables FIRST
@@ -72,6 +83,7 @@ struct LockEntry {
     std::string m_path;
     std::string m_git;
     std::string m_commit;
+    std::string m_ref;   ///< for source "git": what the commit was fetched for (`git_ref`)
     std::vector<std::string> m_dependencies;
     std::set<std::string> m_kinds;   ///< how the project reaches it, when not only through `[dependencies]`: `dev`, `build`
     std::string m_checksum;          ///< `sha256:...` of the installed copy's files (not for a `path` package)
@@ -112,6 +124,7 @@ std::string render_lock(const std::map<std::string, LockEntry>& entries) {
         if (!entry.m_path.empty()) out += "path = " + toml_string(entry.m_path) + "\n";
         if (!entry.m_git.empty()) out += "git = " + toml_string(entry.m_git) + "\n";
         if (!entry.m_commit.empty()) out += "commit = " + toml_string(entry.m_commit) + "\n";
+        if (!entry.m_ref.empty()) out += "ref = " + toml_string(entry.m_ref) + "\n";
         if (!entry.m_checksum.empty()) out += "checksum = " + toml_string(entry.m_checksum) + "\n";
         out += "dependencies = [";
         for (size_t i = 0; i < entry.m_dependencies.size(); ++i) out += (i == 0 ? "" : ", ") + toml_string(entry.m_dependencies[i]);
@@ -163,6 +176,7 @@ LockFile read_lock(const Manifest& root, DiagnosticEngine& diag) {
         text("path", entry.m_path);
         text("git", entry.m_git);
         text("commit", entry.m_commit);
+        text("ref", entry.m_ref);
         text("checksum", entry.m_checksum);
         if (const toml::Value* deps = item.find("dependencies"); deps != nullptr && deps->is_array()) {
             for (const toml::Value& dep : deps->m_items) {
@@ -271,6 +285,7 @@ struct Candidate {
     std::string m_retracted_by;              ///< newest version whose `retract` matched this candidate
     std::string m_retract_spec;              ///< the matching requirement string
     const Dependency* m_path_dep{nullptr};   ///< the `path` dependency that names this folder, if any
+    std::vector<std::string> m_fetched;      ///< of a checkout `fool` made: the URL, then the refs it was fetched for
 };
 
 /// Who states a requirement: a root project or a chosen package (an index into the choice stack).
@@ -333,6 +348,8 @@ private:
     [[nodiscard]] std::vector<Requirement> requirements(const std::string& name) const;
     [[nodiscard]] bool next_name(std::string& name) const;
     [[nodiscard]] bool satisfies(const Candidate& candidate, const Dependency& dep) const;
+    /// Was the checkout fetched for the URL and the tag, branch or rev that the git requirements name? `why` gets the reason.
+    [[nodiscard]] bool fetched_as_asked(const Candidate& candidate, const std::vector<Requirement>& reqs, std::string* why = nullptr) const;
     [[nodiscard]] bool compatible_with_chosen(const Candidate& candidate) const;
     const std::vector<std::string>& listing(const fs::path& folder);
     std::vector<fs::path> folders_for(const std::vector<Requirement>& requirements) const;
@@ -410,6 +427,26 @@ bool Resolver::satisfies(const Candidate& candidate, const Dependency& dep) cons
     if (!dep.m_path.empty()) return candidate.m_key == folder_key(dep.m_path);
     if (!candidate.m_version) return true;
     return dep.m_requirement.matches(*candidate.m_version);
+}
+
+bool Resolver::fetched_as_asked(const Candidate& candidate, const std::vector<Requirement>& reqs, std::string* why) const {
+    // A folder without the mark was installed by hand: its version is all there is to check.
+    if (candidate.m_fetched.empty() || candidate.m_override || candidate.m_path_dep != nullptr) return true;
+    const auto from_root = [](const Requirement& r) { return r.m_owner.m_root && !r.m_dep->m_git.empty(); };
+    const bool root_decides = std::ranges::any_of(reqs, from_root);   // the project's own choice wins over its dependencies'
+    for (const Requirement& requirement : reqs) {
+        const Dependency& dep = *requirement.m_dep;
+        if (dep.m_git.empty() || (root_decides && !from_root(requirement))) continue;
+        const std::string ref = git_ref(dep);
+        const bool same_url = candidate.m_fetched.front() == dep.m_git;
+        if (same_url && std::ranges::contains(candidate.m_fetched.begin() + 1, candidate.m_fetched.end(), ref)) continue;
+        if (why != nullptr) {
+            *why = "'" + candidate.m_root.generic_string() + "' was not fetched for " + ref + " of '" + dep.m_git +
+                   "'; run 'fool install' (foolc never downloads)";
+        }
+        return false;
+    }
+    return true;
 }
 
 bool Resolver::compatible_with_chosen(const Candidate& candidate) const {
@@ -506,6 +543,7 @@ std::vector<Candidate> Resolver::candidates(const std::string& name, const std::
             return;
         }
         candidate->m_path_dep = path_dep;
+        if (path_dep == nullptr) candidate->m_fetched = fetched_source(candidate->m_root);
         candidate->m_override = is_override;
         list.push_back(std::move(*candidate));
     };
@@ -615,7 +653,7 @@ bool Resolver::solve() {
     for (const Candidate& candidate : list) {
         if (!allowed_if_retracted(name, candidate)) continue;
         if (!std::ranges::all_of(reqs, [&](const Requirement& r) { return satisfies(candidate, *r.m_dep); })) continue;
-        if (!compatible_with_chosen(candidate)) continue;
+        if (!fetched_as_asked(candidate, reqs) || !compatible_with_chosen(candidate)) continue;
         push(name, candidate);
         if (solve()) return true;
         pop();
@@ -694,6 +732,17 @@ void Resolver::fail(const std::string& name, const std::vector<Requirement>& req
             break;
         }
     }
+    if (message.empty()) {
+        std::string why;
+        for (const Candidate& candidate : list) {
+            if (!std::ranges::all_of(reqs, [&](const Requirement& r) { return satisfies(candidate, *r.m_dep); })) continue;
+            if (fetched_as_asked(candidate, reqs, &why)) {
+                why.clear();
+                break;
+            }
+        }
+        if (!why.empty()) message = "package '" + name + "': " + why;
+    }
     // Check if every candidate that satisfies the requirements is retracted or yanked (PK9).
     if (message.empty()) {
         std::vector<const Candidate*> retracted_matches;
@@ -762,7 +811,7 @@ void Resolver::greedy() {
         std::vector<Candidate> list = candidates(name, reqs);
         order_by_preference(name, list);
         const auto found = std::ranges::find_if(list, [&](const Candidate& candidate) {
-            return allowed_if_retracted(name, candidate) &&
+            return allowed_if_retracted(name, candidate) && fetched_as_asked(candidate, reqs) &&
                    std::ranges::all_of(reqs, [&](const Requirement& r) { return satisfies(candidate, *r.m_dep); });
         });
         if (found == list.end()) {
@@ -853,6 +902,7 @@ Resolution Resolver::build_result() const {
                 if (requirement.m_dep->m_git.empty() || candidate.m_path_dep != nullptr) continue;
                 package.m_source = "git";
                 package.m_git = requirement.m_dep->m_git;
+                package.m_ref = git_ref(*requirement.m_dep);
                 break;
             }
         }
@@ -1078,6 +1128,7 @@ void Resolver::write_locks(const Resolution& result) {
         const std::string file = lock.m_file.string();
         // A locked commit that differs from the installed checkout is worth knowing even when nothing else changed.
         for (const auto& [name, entry] : lock.m_entries) {
+            if (unlocked(name)) continue;
             const ResolvedPackage* package = result.find(name);
             if (package == nullptr || entry.m_commit.empty() || package->m_commit.empty() || package->m_commit == entry.m_commit) continue;
             if (package->m_version != entry.m_version) continue;
@@ -1125,6 +1176,8 @@ void Resolver::write_locks(const Resolution& result) {
             }
             entry.m_git = package.m_git;
             entry.m_commit = package.m_commit;
+            // Taken from what `fool` fetched, not from fool.toml: after an edit without `fool install` the lock keeps the old ref.
+            if (package.m_source == "git" && std::ranges::contains(fetched_source(package.m_root), package.m_ref)) entry.m_ref = package.m_ref;
             entry.m_dependencies = package.m_dependencies;
             if (!kinds.contains("normal")) entry.m_kinds = kinds;
             if (package.m_source != "path") check_checksum(root, lock, package, entry);

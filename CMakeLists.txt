@@ -60,6 +60,14 @@ endif()
 # User-facing CLI (`fool`, TL1): shares `fool_pkg` with `foolc`; downloads will live only here.
 add_executable(fool
         tools/fool/main.cpp
+        tools/fool/GitFetch.cpp
+)
+target_sources(fool
+        PRIVATE
+        FILE_SET CXX_MODULES
+        BASE_DIRS tools/fool
+        FILES
+        tools/fool/GitFetch.ixx
 )
 target_link_libraries(fool PRIVATE fool_pkg)
 if (MSVC)
@@ -486,18 +494,28 @@ if (BUILD_TESTING)
     add_package_test(foolc_pkg_conflict_import pkg_conflict "api.fo:1:1: error[^:]*: unresolved import '@pack:shapes:area': no version of package 'shapes' satisfies every dependant" "project;packages;negative" --locked)
     # fool.lock pins shapes 1.2.0 although 1.5.0 is installed; a pin that is no longer installed is stale.
     add_package_test(foolc_pkg_lock_reuse pkg_lock "shapes 1.2.0 -> tests/project/pkg_lock/packages/shapes@1.2.0 .installed, locked.*, 0 error" "project;packages;positive" --locked)
+    # The package manager tests run in the project's `sandbox` folder, which git ignores (PK1): the scripts make their projects and
+    # git repositories there, and the fixtures of tests/project are copied there before the group runs, so no package folder,
+    # fool.lock or .fool_build appears among the sources. Each build folder has its own subfolder, which the tests delete from.
+    set(FOOL_SANDBOX "${CMAKE_SOURCE_DIR}/sandbox" CACHE PATH "Folder where the package tests run")
+    get_filename_component(FOOL_SANDBOX_ROOT "${FOOL_SANDBOX}" ABSOLUTE BASE_DIR "${CMAKE_SOURCE_DIR}")
+    get_filename_component(FOOL_BUILD_NAME "${CMAKE_BINARY_DIR}" NAME)
+    set(FOOL_SANDBOX_WORK "${FOOL_SANDBOX_ROOT}/${FOOL_BUILD_NAME}")
     # PK6 and PK7: checksums in fool.lock, --update-lock=<package> and --precise (a diamond built in a scratch folder)
-    fool_case(packages ok "lock checksums and updates" @CMAKE@ -DFOOLC=@FOOLC@ -DWORK=@BINARY@/tests_lock_update
+    fool_case(packages ok "lock checksums and updates" @CMAKE@ -DFOOLC=@FOOLC@ -DWORK=${FOOL_SANDBOX_WORK}/lock_update
               -P @SOURCE@/tests/project/lock_update/lock_update.cmake EXTRA "lock update: all checks passed")
     # PK9: `[package] retract` (newest version decides; new resolutions skip, locks warn and keep working)
-    fool_case(packages ok "package retraction" @CMAKE@ -DFOOLC=@FOOLC@ -DWORK=@BINARY@/tests_pkg_retract
+    fool_case(packages ok "package retraction" @CMAKE@ -DFOOLC=@FOOLC@ -DWORK=${FOOL_SANDBOX_WORK}/pkg_retract
               -P @SOURCE@/tests/project/pkg_retract/pkg_retract.cmake EXTRA "pkg_retract: all checks passed")
     # TL1: `fool` CLI shares fool_pkg with foolc (`new`, `init`, `check`, `packages`, `update`, `build`, `run`)
-    fool_case(packages ok "fool cli" @CMAKE@ -DFOOLC=@FOOLC@ -DWORK=@BINARY@/tests_fool_cli
+    fool_case(packages ok "fool cli" @CMAKE@ -DFOOLC=@FOOLC@ -DWORK=${FOOL_SANDBOX_WORK}/fool_cli
               -P @SOURCE@/tests/project/fool_cli/fool_cli.cmake EXTRA "fool_cli: all checks passed")
     # `macos` in fool.toml matches the compiler's `darwin` target OS (dependencies, build steps; links in manifest selftest)
-    fool_case(packages ok "macos target matching" @CMAKE@ -DFOOLC=@FOOLC@ -DWORK=@BINARY@/tests_pkg_macos
+    fool_case(packages ok "macos target matching" @CMAKE@ -DFOOLC=@FOOLC@ -DWORK=${FOOL_SANDBOX_WORK}/pkg_macos
               -P @SOURCE@/tests/project/pkg_macos/pkg_macos.cmake EXTRA "pkg_macos: all checks passed")
+    # PK3: git dependencies (`tag`, `branch`, `rev`), `fool install` / `fool i`, branch pinning until `fool update`, errors
+    fool_case(packages ok "git dependencies" @CMAKE@ -DFOOLC=@FOOLC@ -DWORK=${FOOL_SANDBOX_WORK}/pkg_git
+              -P @SOURCE@/tests/project/pkg_git/pkg_git.cmake EXTRA "pkg_git: all checks passed")
     add_package_test(foolc_pkg_lock_stale pkg_lock_stale "fool.lock:1:1: error[^:]*: fool.lock is out of date" "project;packages;negative" --locked)
     # An overwrite.toml path replaces shapes for the whole graph; left's requirement becomes a warning; fool.lock leaves it out.
     add_package_test(foolc_pkg_override_graph pkg_override_graph "overwrite.toml:3:10: warning: override of 'shapes' .2.0.0. does not satisfy '\\^1' required by override-app -> left 1.0.0; using it anyway" "project;packages;positive" --locked)
@@ -522,6 +540,7 @@ if (BUILD_TESTING)
     fool_case(packages ok "show-packages with --build" @FOOLC@ --build tests/project/pkg_path_nested --show-packages --locked
               -o @BINARY@/show_packages_build.exe EXTRA "resolved packages:.*libb 1.0.0 -> [^ ]*pkg_path_nested/libs/libb .path, locked.*built")
     fool_group_test(packages project packages positive negative)
+    set_property(TEST foolc_packages PROPERTY ENVIRONMENT "FOOL_CASES_SANDBOX=${FOOL_SANDBOX_WORK}")
 
     # 4. Per-file parse + local checks for every example and stdlib file.
     file(GLOB_RECURSE FOOL_SOURCE_FILES

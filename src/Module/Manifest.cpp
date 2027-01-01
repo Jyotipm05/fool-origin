@@ -55,6 +55,64 @@ std::filesystem::path program_path(const Manifest& manifest, const std::filesyst
     return program;
 }
 
+std::optional<std::filesystem::path> generated_entry_path(const Manifest& manifest, const std::filesystem::path& dir,
+                                                          std::string_view target_os,
+                                                          const std::vector<std::string>& profile_features) {
+    if (manifest.m_steps.empty()) return std::nullopt;
+    std::set<std::string> requested(manifest.m_default_features.begin(), manifest.m_default_features.end());
+    requested.insert(profile_features.begin(), profile_features.end());
+    const std::set<std::string> features = manifest.with_required(requested);
+    std::error_code ec;
+    fs::path abs_dir = fs::absolute(dir, ec).lexically_normal();
+    if (!abs_dir.empty() && abs_dir.filename().empty()) abs_dir = abs_dir.parent_path();
+
+    const std::string_view system = manifest_os(target_os);
+    const std::string dir_text = abs_dir.string();
+    const std::string out_text = manifest.m_build_out.empty() ? std::string() : (abs_dir / manifest.m_build_out).lexically_normal().string();
+    const auto expand_output = [&](std::string_view raw) -> std::optional<fs::path> {
+        std::string expanded;
+        expanded.reserve(raw.size());
+        for (size_t i = 0; i < raw.size(); ++i) {
+            const char c = raw[i];
+            if ((c == '{' || c == '}') && i + 1 < raw.size() && raw[i + 1] == c) {
+                expanded += c;
+                ++i;
+            } else if (c == '{') {
+                const size_t close = raw.find('}', i);
+                if (close == std::string_view::npos) return std::nullopt;
+                const std::string_view name = raw.substr(i + 1, close - i - 1);
+                if (name == "project") expanded += dir_text;
+                else if (name == "out" && !out_text.empty()) expanded += out_text;
+                else if (name == "os" && !system.empty()) expanded += system;
+                else return std::nullopt;
+                i = close;
+            } else {
+                expanded += c;
+            }
+        }
+        std::ranges::replace(expanded, '\\', '/');
+        const fs::path given(expanded);
+        return (given.is_absolute() ? given : abs_dir / given).lexically_normal();
+    };
+
+    const auto matches_entry = [&](const fs::path& candidate) {
+        const fs::path expected = candidate.lexically_normal();
+        for (const BuildStep& step : manifest.m_steps) {
+            if (!system.empty() && !step.m_os.empty() && !std::ranges::contains(step.m_os, system)) continue;
+            if (!step.m_feature.empty() && !features.contains(step.m_feature)) continue;
+            for (const std::string& output : step.m_outputs) {
+                if (const std::optional<fs::path> resolved = expand_output(output); resolved && *resolved == expected) return true;
+            }
+        }
+        return false;
+    };
+
+    const fs::path src_dir = dir / manifest.m_src;
+    if (matches_entry(abs_dir / manifest.m_src / manifest.m_main_file)) return src_dir / manifest.m_main_file;
+    if (!fs::is_directory(src_dir, ec) && matches_entry(abs_dir / manifest.m_main_file)) return dir / manifest.m_main_file;
+    return std::nullopt;
+}
+
 const Retraction* Manifest::retracted(const Version& version) const {
     for (const Retraction& entry : m_retractions) {
         if (entry.m_req.matches(version)) return &entry;
@@ -83,6 +141,13 @@ void LinkConfig::append(const LinkConfig& other) {
 
 std::string_view manifest_os(std::string_view target_os) {
     return target_os == "darwin" ? std::string_view("macos") : target_os;
+}
+
+std::string git_ref(const Dependency& dependency) {
+    if (!dependency.m_tag.empty()) return "tag:" + dependency.m_tag;
+    if (!dependency.m_branch.empty()) return "branch:" + dependency.m_branch;
+    if (!dependency.m_rev.empty()) return "rev:" + dependency.m_rev;
+    return "default";
 }
 
 LinkConfig Manifest::link_for(std::string_view os, const std::set<std::string>& features) const {
@@ -572,7 +637,18 @@ void read_packages(Reporter& reporter, const toml::Value& root, Manifest& manife
             for (const toml::Value& entry : many->m_items) add(entry);
         }
     }
-    warn_unknown_keys(reporter, *packages, {"dir", "collection", "collections"}, "[packages]");
+    if (const toml::Value* install = packages->find("install")) {
+        if (!install->is_string()) {
+            reporter.error(*install, "L0083", std::string("'packages.install' must be \"collection\" or \"local\", not ") + toml::Value::describe(install->m_kind));
+        } else if (install->m_string == "local") {
+            manifest.m_install_local = true;
+        } else if (install->m_string == "collection") {
+            manifest.m_install_local = false;
+        } else {
+            reporter.error(*install, "L0083", "'packages.install' must be \"collection\" or \"local\", not '" + install->m_string + "'");
+        }
+    }
+    warn_unknown_keys(reporter, *packages, {"dir", "collection", "collections", "install"}, "[packages]");
 }
 
 /// The systems an `os = [...]` list or a `[link.<os>]` table may name.
@@ -629,6 +705,30 @@ void read_dependencies(Reporter& reporter, const toml::Value& root, Manifest& ma
                     resolve_path(reporter, *path, manifest.m_dir, dependency.m_path);
                     dependency.m_path_from_overwrite = path->m_origin == 1;
                 }
+            }
+            // These reach the `git` command line and folder names, also from the fool.toml of a fetched package.
+            if (!dependency.m_git.empty()) {
+                const auto is_name_char = [](unsigned char c) { return std::isalnum(c) != 0 || c == '_' || c == '-'; };
+                if (dependency.m_name.empty() || dependency.m_name.front() == '-' || !std::ranges::all_of(dependency.m_name, is_name_char)) {
+                    reporter.error(entry, "L0084", where + ": the name of a git dependency may hold only letters, digits, '_' and '-'");
+                }
+                for (const std::string* text : {&dependency.m_git, &dependency.m_tag, &dependency.m_branch}) {
+                    if (text->starts_with("-")) reporter.error(entry, "L0084", where + ": '" + *text + "' may not start with '-'");
+                }
+            }
+            if (!dependency.m_rev.empty() &&
+                (dependency.m_rev.size() < 4 || dependency.m_rev.size() > 64 ||
+                 !std::ranges::all_of(dependency.m_rev, [](unsigned char c) { return std::isxdigit(c) != 0; }))) {
+                reporter.error(entry, "L0084", where + ": 'rev' must be a commit hash (4 to 64 hex digits)");
+            }
+            const int git_selectors = (!dependency.m_rev.empty() ? 1 : 0) + (!dependency.m_tag.empty() ? 1 : 0) + (!dependency.m_branch.empty() ? 1 : 0);
+            if (git_selectors > 0 && dependency.m_git.empty()) {
+                reporter.error(entry, "L0084", where + ": 'tag', 'branch' and 'rev' require 'git'");
+            } else if (git_selectors > 1) {
+                reporter.error(entry, "L0084", where + ": specify at most one of 'tag', 'branch' or 'rev'");
+            }
+            if (!dependency.m_git.empty() && !dependency.m_path.empty() && !dependency.m_path_from_overwrite) {
+                reporter.error(entry, "L0084", where + ": cannot specify both 'git' and 'path'");
             }
             warn_unknown_keys(reporter, entry, {"version", "path", "git", "branch", "tag", "rev", "prefix", "features", "options", "optional",
                                                 "default_features", "os", "arch"}, where);

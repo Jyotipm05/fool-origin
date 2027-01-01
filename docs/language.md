@@ -425,6 +425,13 @@ as the reason of that `unresolved import`). With one dependant and one candidate
 `package 'shapes' 1.2.0 in 'packages/shapes' does not satisfy the required version '2'`. A package found nowhere is
 `package 'x' is not installed (expected in ...)`, listing the folders searched.
 
+**Git dependencies.** `kit = { git = "<url>", tag = "v1.4.0" }` (or `branch = "main"`, or `rev = "<commit hash>"`; at most
+one of the three) is fetched by `fool install` (`fool i`) with the system `git`; `foolc` never downloads. The package goes
+into the first of the `[packages]` collections as `name@version`, or into `packages/` with `[packages] install = "local"` or
+when no collection is set. `fool.lock` records the commit and what it was fetched for (`ref`): later installs keep that
+commit until `fool update` or until fool.toml asks for another tag, branch or rev. `fool` replaces only an unchanged
+checkout that it made from the same URL. The name of a git dependency holds letters, digits, `_` and `-`.
+
 **`fool.lock`.** Next to a root project's `fool.toml`, `foolc` keeps `fool.lock`, a TOML file recording what was resolved
 for that project: every package it reaches, with its version, where it came from, the git URL and commit of a git
 dependency (read from the installed checkout's `.git`, without running git), and the names of its own dependencies.

@@ -506,12 +506,27 @@ int run_checks(Options& options) {
             const fs::path project = options.m_files.front();
             fool::DiagnosticEngine manifest_diag;
             const fool::Manifest manifest = fool::load_manifest(project, manifest_diag);
+            if (manifest_diag.has_errors()) return 1;
             const fs::path src = fs::is_directory(project / manifest.m_src, ec) ? project / manifest.m_src : project;
-            const fs::path entry = src / manifest.m_main_file;
+            fs::path entry = src / manifest.m_main_file;
             if (!fs::is_regular_file(entry, ec)) {
-                std::cerr << "foolc: the project '" << project.generic_string() << "' has no entry file '" << entry.generic_string()
-                          << "' (set [package] main_file in fool.toml, or name the file: foolc --build file.fo)\n";
-                return 2;
+                // the profile decides the target and the features before apply_profile (which needs the entry) has run
+                const std::optional<fool::Profile> profile = manifest.profile(
+                    !options.m_profile.empty() ? options.m_profile : options.m_release ? "release" : "debug");
+                std::string target_os = options.m_target.m_os;
+                if (!options.m_target_given && profile && !profile->m_target.empty()) {
+                    target_os = profile->m_target.substr(0, profile->m_target.find('-'));
+                }
+                if (const auto generated = !options.m_no_steps
+                                               ? fool::generated_entry_path(manifest, project, target_os,
+                                                                            profile ? profile->m_features : std::vector<std::string>{})
+                                               : std::nullopt) {
+                    entry = *generated;
+                } else {
+                    std::cerr << "foolc: the project '" << project.generic_string() << "' has no entry file '" << entry.generic_string()
+                              << "' (set [package] main_file in fool.toml, or name the file: foolc --build file.fo)\n";
+                    return 2;
+                }
             }
             options.m_files.front() = entry.string();
         }

@@ -123,3 +123,6 @@ overwrite.toml
 
 # fool build folders (step outputs, stamps, package checksums)
 .fool_build/
+
+# package manager tests and trial projects (FOOL_SANDBOX)
+/sandbox/

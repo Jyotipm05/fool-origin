@@ -35,6 +35,20 @@ function(decode OUT TEXT)
     set(${OUT} "${TEXT}" PARENT_SCOPE)
 endfunction()
 
+# With FOOL_CASES_SANDBOX set (the packages group), the cases run on a fresh copy of the fixtures in that folder, which takes
+# the place of the source folder: relative paths stay the same and nothing is written into the project.
+if(DEFINED ENV{FOOL_CASES_SANDBOX})
+    set(SANDBOX "$ENV{FOOL_CASES_SANDBOX}")
+    # the fixtures also reach into tests/programs (shared packages) and stdlib
+    foreach(PART tests/project tests/programs stdlib)
+        get_filename_component(PARENT "${SANDBOX}/${PART}" DIRECTORY)
+        file(REMOVE_RECURSE "${SANDBOX}/${PART}")
+        file(COPY "${SOURCE_DIR}/${PART}" DESTINATION "${PARENT}" PATTERN ".fool_build" EXCLUDE)
+    endforeach()
+    set(SOURCE_DIR "${SANDBOX}")
+    unset(ENV{FOOL_CASES_SANDBOX})
+endif()
+
 file(READ "${CASES}" TEXT)
 string(REPLACE "\n" ";" LINES "${TEXT}")
 

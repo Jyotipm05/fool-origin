@@ -81,6 +81,27 @@ run_fool("${WORK}" build mylib -o libexe)
 expect("build library rejects -o" FAIL LOG "nothing to link with -o")
 run_fool("${WORK}" run mylib)
 expect("run library says why not" FAIL LOG "is a library package" LOG "there is no program to run")
+# A library with an unrelated build step is still a library.
+file(WRITE "${WORK}/libstep/fool.toml"
+     "[package]\nname = \"libstep\"\n\n[build]\nallow_steps = true\n\n[build.steps.gen]\nrun = [\"${CMAKE_COMMAND}\", \"-E\", \"touch\", \"gen.txt\"]\noutputs = [\"gen.txt\"]\n")
+file(WRITE "${WORK}/libstep/lib/lib.fo" "pub fn v() -> i32 { return 1; }\n")
+run_fool("${WORK}" build libstep)
+expect("build library with unrelated step" OK LOG "is a library package" LOG "checking library" LOG "0 error")
+run_fool("${WORK}" run libstep)
+expect("run library with unrelated step" FAIL LOG "is a library package" LOG "there is no program to run")
+# A generator behind a feature that is off does not make a library a program.
+file(WRITE "${WORK}/libfeat/fool.toml"
+     "[package]\nname = \"libfeat\"\n\n[build]\nallow_steps = true\n\n[features.gen]\n\n[build.steps.gen]\nfeature = \"gen\"\nrun = [\"${CMAKE_COMMAND}\", \"-E\", \"true\"]\noutputs = [\"src/main.fo\"]\n")
+file(WRITE "${WORK}/libfeat/lib/lib.fo" "pub fn v() -> i32 { return 1; }\n")
+run_fool("${WORK}" build libfeat)
+expect("build library with a generator behind an off feature" OK LOG "is a library package" LOG "0 error")
+# A broken fool.toml with lib/lib.fo reports the manifest error instead of calling it a library.
+file(WRITE "${WORK}/brokenlib/fool.toml" "[package\nname = \"broken\"\n")
+file(WRITE "${WORK}/brokenlib/lib/lib.fo" "pub fn v() -> i32 { return 1; }\n")
+run_fool("${WORK}" build brokenlib)
+expect("build broken manifest with lib" FAIL LOG "fool\\.toml" NOLOG "is a library package" NOLOG "has no entry file")
+run_fool("${WORK}" run brokenlib)
+expect("run broken manifest with lib" FAIL LOG "fool\\.toml" NOLOG "is a library package" NOLOG "has no entry file")
 
 # 4. `fool init` keeps existing files
 file(MAKE_DIRECTORY "${WORK}/inited/src")
@@ -120,9 +141,9 @@ file(WRITE "${WORK}/myapp/packages/kit@1.2.0/lib/lib.fo" "pub fn v() -> i32 { re
 run_fool("${WORK}/myapp" update kit)
 expect("update kit" OK LOG "updated kit 1.0.0 -> 1.2.0")
 
-# 7. Planned package commands fail clearly with exit code 2
+# 7. `fool install` succeeds on a project with no git dependencies; planned commands fail clearly
 run_fool("${WORK}/myapp" install)
-expect("install stub" FAIL LOG "not implemented yet")
+expect("install myapp" OK LOG "0 error")
 
 run_fool("${WORK}/myapp" add foo)
 expect("add stub" FAIL LOG "not implemented yet")
@@ -172,6 +193,25 @@ if(NOT DEFINED SKIP_LINK_CHECK OR NOT SKIP_LINK_CHECK)
     expect_status("run a nameless project" 2)
     run_fool("${WORK}/args" build -j 2 --no-debug-info)
     expect("build with -j and no target" OK)
+    # A project with lib/lib.fo whose build step generates src/main.fo is a program, not a library.
+    file(WRITE "${WORK}/genmain/gen_main.cmake"
+         "file(WRITE \"${WORK}/genmain/src/main.fo\" \"fn main() -> i32 { return 5; }\\n\")\n")
+    file(WRITE "${WORK}/genmain/lib/lib.fo" "pub fn v() -> i32 { return 5; }\n")
+    file(WRITE "${WORK}/genmain/fool.toml"
+         "[package]\nname = \"genmain\"\n\n[build]\nallow_steps = true\n\n[build.steps.gen]\nrun = [\"${CMAKE_COMMAND}\", \"-P\", \"gen_main.cmake\"]\noutputs = [\"src/main.fo\"]\n")
+    run_fool("${WORK}/genmain" build --no-debug-info)
+    expect("build project with generated main.fo" OK NOLOG "is a library package")
+    file(REMOVE_RECURSE "${WORK}/genmain/src" "${WORK}/genmain/.fool_build")
+    run_fool("${WORK}/genmain" run --no-debug-info)
+    expect_status("run project with generated main.fo" 5)
+    # the profile's target and features decide which generator counts
+    file(APPEND "${WORK}/genmain/fool.toml"
+         "os = [\"macos\"]\nfeature = \"gen\"\n\n[features.gen]\n\n[profiles.cross]\ntarget = \"darwin-aarch64\"\nfeatures = [\"gen\"]\n")
+    file(REMOVE_RECURSE "${WORK}/genmain/src" "${WORK}/genmain/.fool_build")
+    run_fool("${WORK}/genmain" build --profile cross --no-debug-info)
+    if(NOT EXISTS "${WORK}/genmain/src/main.fo")
+        message(FATAL_ERROR "the profile's generator did not run:\n${LOG}")
+    endif()
 endif()
 
 message(STATUS "fool_cli: all checks passed")
