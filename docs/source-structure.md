@@ -270,7 +270,7 @@ These are enforced in review; `.agent/rules/foolc-compiler-rules.md` is the auth
 - **No C formatting or C strings.** No `printf` / `snprintf` / `sprintf`: use `std::format`, and `std::format_to(
   std::back_inserter(out), ...)` when appending to a string, so no temporary is built. A function that only reads text takes
   `std::string_view`, not `const std::string&`.
-- **Do not build inside the repository tree.** Use a scratch copy.
+- **Automated tests stay inside the project; scratch experiments stay outside.** Put automated tests and their fixtures in the project tree (`tests/` and configured build dirs). Hands-on testing that can leave messy files belongs outside the project folder, in `../sandbox`.
 
 ---
 
@@ -334,9 +334,9 @@ the statement, plus the common arm type, recorded in `m_expr_types`), `kill_assi
 
 ## 7. Tests
 
-The suite is 17 ctest tests, one per group (`foolc_workspace`, `foolc_project`, `foolc_packages`, `foolc_sources`,
-`foolc_negative`, `foolc_positive`, `foolc_borrow`, `foolc_warn`, `foolc_bmi`, `foolc_calls`, `foolc_types`, `foolc_reflection`,
-`foolc_hir`, `foolc_mir`, `foolc_llvm`, `foolc_run`, `foolc_programs`), and each group runs its cases (about 300 in all) through
+The suite is 18 ctest tests, one per group (`foolc_workspace`, `foolc_project`, `foolc_packages`, `foolc_sources`,
+`foolc_negative`, `foolc_positive`, `foolc_limits`, `foolc_borrow`, `foolc_warn`, `foolc_bmi`, `foolc_calls`, `foolc_types`,
+`foolc_reflection`, `foolc_hir`, `foolc_mir`, `foolc_llvm`, `foolc_run`, `foolc_programs`), and each group runs its cases (about 300 in all) through
 `tests/run_cases.cmake`. A group reports every failing case with its command and output, not only the first. CMake writes the
 cases of a group to `<build>/test_cases/<group>.txt` when it configures; a case is one of three kinds:
 
@@ -391,12 +391,13 @@ Platform notes (the CI in `.github/workflows/ci.yml` runs all of them):
   freed memory without failing.
 - **The repository uses SHA-256 object IDs.** `actions/checkout` cannot fetch them; the workflow fetches the commit into a
   `git init --object-format=sha256` repository itself. Keep that step when editing the workflow.
-- **Standard-library platform files:** see "Foreign functions and platform code" in `language.md` (per-OS constants, no
-  variadic C calls).
+- **Standard-library platform files:** see "Foreign functions and platform code" in `language.md` (per-OS constants;
+  variadic C calls only in `@extern` `.fex` declarations).
 
-Requirements: CMake 3.28+, Ninja, clang 18 or newer (C++23 modules need `clang-scan-deps`; pass
-`-DCMAKE_CXX_COMPILER_CLANG_SCAN_DEPS=` if CMake picks the wrong one). The only target is the `foolc` executable;
-the front-end fingerprint used in the cache key is computed by CMake from the lexer, parser and AST sources.
+Requirements: CMake 3.28+, Ninja, and a C++23 compiler with named-module support: Clang 17+ with `clang-scan-deps`,
+GCC 14+, or MSVC 19.38+ (pass `-DCMAKE_CXX_COMPILER_CLANG_SCAN_DEPS=` if CMake picks the wrong one). Targets: `foolc`
+(compiler), `fool` (user CLI), and the shared static library `fool_pkg`; the front-end fingerprint used in the cache key
+is computed by CMake from the lexer, parser and AST sources.
 
 ```text
 cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=clang++

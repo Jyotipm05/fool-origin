@@ -15,7 +15,7 @@ foreach(case ${cases})
     file(COPY ${inputs} DESTINATION "${work}")
 
     execute_process(COMMAND "${FOOLC}" -q --fix --dry-run --build "${work}/main.fo" -o "${work}/program"
-                    WORKING_DIRECTORY "${SOURCE}" OUTPUT_VARIABLE out ERROR_VARIABLE err)
+                    WORKING_DIRECTORY "${SOURCE}" OUTPUT_VARIABLE out ERROR_VARIABLE err ENCODING UTF-8)
     if(NOT out MATCHES "would apply [1-9]")
         message(SEND_ERROR "${name}: --dry-run shows no fixes:\n${out}${err}")
         math(EXPR failed "${failed} + 1")
@@ -31,7 +31,7 @@ foreach(case ${cases})
     endforeach()
 
     execute_process(COMMAND "${FOOLC}" -q --fix --build "${work}/main.fo" -o "${work}/program"
-                    WORKING_DIRECTORY "${SOURCE}" RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err)
+                    WORKING_DIRECTORY "${SOURCE}" RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err ENCODING UTF-8)
     if(NOT status EQUAL 0)
         message(SEND_ERROR "${name}: the fixed program does not build (exit ${status}):\n${out}${err}")
         math(EXPR failed "${failed} + 1")

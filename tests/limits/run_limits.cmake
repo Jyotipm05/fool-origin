@@ -75,7 +75,7 @@ endif()
 file(WRITE "${FILE}" "${SOURCE}")
 
 # --emit-llvm runs every pass the compiler has (check, HIR, drops, MIR, LLVM IR) without needing clang.
-execute_process(COMMAND "${FOOLC}" --emit-llvm "${FILE}" OUTPUT_VARIABLE OUT ERROR_VARIABLE ERR RESULT_VARIABLE RC)
+execute_process(COMMAND "${FOOLC}" --emit-llvm "${FILE}" OUTPUT_VARIABLE OUT ERROR_VARIABLE ERR RESULT_VARIABLE RC ENCODING UTF-8)
 set(LOG "${ERR}")
 if(NOT RC MATCHES "^[0-9]+$" OR RC GREATER 127)
     message(FATAL_ERROR "${CASE}: foolc crashed (${RC}):\n${LOG}")

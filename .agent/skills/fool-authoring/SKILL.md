@@ -63,5 +63,5 @@ For a unit `<name>` (e.g. `stdlib/core/<name>`):
 For any `@posix` / `@linux` / `@darwin` / `@windows` file (rules: `.agent/rules/fool-language-rules.md` §12):
 1. Every C constant is a named `const`, one declaration per OS group (Linux/Android vs macOS/BSDs vs Windows), values taken
    from that OS's headers.
-2. No variadic C function in an `@extern`: pick a fixed-argument alternative or a C wrapper.
+2. Variadic C functions are declared with `...` only on `@extern` functions in `.fex` files; never redeclare them with fixed parameters (extra arguments use C promotions and may be integers, floats, `bool` or pointers).
 3. Check each target with `foolc --target <t> --project -I stdlib`; the macOS run is only proven by CI.

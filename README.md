@@ -483,21 +483,26 @@ fool-origin/
 │   ├── Lexer/                 # Zero-copy tokenizer
 │   ├── AST/                   # Arena-allocated AST nodes & statements
 │   ├── Parser/                # Pratt & recursive descent parser with error recovery
-│   ├── Sema/                  # Pass 0 pruning + const-eval, Pass 1 module graph, Pass 2 checker, borrow checker
+│   ├── Sema/                  # Pass 0 pruning + const-eval, Pass 2 checker, borrow checker
 │   ├── HIR/                   # HIR v1: typed, resolved, desugared function bodies lowered from the checked AST
 │   ├── MIR/                   # MIR v1: control-flow graph of basic blocks built from the HIR, with a verifier
 │   ├── Codegen/               # LLVM backend: MIR -> textual LLVM IR (`--emit-llvm`), linked by clang (`--build`)
-│   ├── Module/                # `.flbmi` cache: 128-bit hash, binary parse-tree codec, on-disk cache manager
+│   ├── Module/                # Pass 1 module graph, `.flbmi` cache: 128-bit hash, binary parse-tree codec, on-disk cache manager
 │   └── main.cpp               # Driver CLI (file / project / expect-error test modes)
 ├── docs/                      # language.md (the language) and source-structure.md (the compiler's source tree)
-├── stdlib/                    # Standard Library (64 files across 7 subsystems)
-│   ├── core/                  # memory, span, vec, string, panic, atomic, interfaces
-│   ├── io/                    # file I/O, platform syscall bindings
-│   ├── sync/                  # mutex, channel, platform futex/wait
-│   ├── async/                 # event loops (epoll, kqueue, iocp, wasm), futures
-│   ├── net/                   # tcp sockets
-│   ├── math/                  # scalar and SIMD vector math
-│   └── sys/                   # process and environment
+├── stdlib/                    # Standard Library (194 files across 12 subsystems)
+│   ├── algo/                  # generic algorithms: query, produce, modify, numeric
+│   ├── async/                 # event loops (epoll, kqueue, iocp, wasm), futures, tasks, async I/O and net
+│   ├── core/                  # memory, span, vec, string, format, panic, atomic, interfaces, collections
+│   ├── crypto/                # SHA-256
+│   ├── io/                    # file I/O, paths, input/output
+│   ├── math/                  # scalar and SIMD vector math, limits
+│   ├── net/                   # sockets
+│   ├── range/                 # range sources and zip
+│   ├── sync/                  # mutex, channel, threads, platform futex/wait
+│   ├── sys/                   # process, environment, dotenv, target
+│   ├── time/                  # durations and clocks
+│   └── toml/                  # TOML parsing
 ├── tests/                     # positive/negative/borrow/warn regression tests, project and cache fixtures
 ├── CMakeLists.txt             # Modern CMake build configuration (Ninja + C++23 modules)
 └── CMakePresets.json          # `cmake --preset default`
@@ -775,7 +780,7 @@ is a `clang` (`--clang <path>`, else `$FOOL_CLANG`, else `clang` on the PATH; `-
 | `$serialize`, built-in `serialize(x)`, reflection intrinsics, `--dump-reflection` | Implemented (checks and metadata; no code generation yet) |
 | HIR v1 (`--dump-hir`): typed, resolved, desugared bodies, generics monomorphized | Implemented (see above; unsupported functions are reported, not skipped) |
 | MIR v1 (`--dump-mir`): control-flow graph of basic blocks built from the HIR, verified | Implemented (see above) |
-| LLVM backend (`--emit-llvm`, `--build`): integers, floats, bools, pointers, classes, structs, enums and `match`, optionals, string literals, globals with literal values or folded `constx` values, methods, control flow, calls, `@extern("C")`, `main`, programs of several modules | Implemented (see above; generics across modules not yet) |
+| LLVM backend (`--emit-llvm`, `--build`): integers, floats, bools, pointers, classes, structs, enums and `match`, optionals, string literals, globals with literal values or folded `constx` values, methods, control flow, calls, `@extern("C")`, `main`, programs of several modules | Implemented (see above) |
 | Package version resolution: `^`/`~`/range requirements, one version per package across the graph (backtracking), conflicts with the chain of dependants, `fool.lock` (`--locked`, `--update-lock`), `overwrite.toml` overrides | Implemented (no downloads: packages are found where they are installed) |
 | Build steps and `[link]` in `fool.toml` (external build scripts such as `perl Configure` + `make`, directives, up-to-date stamps, opt-in per project and package, `after` ordering, parallel `jobs`) | Implemented; dynamic linking and hot reloading planned |
 | Native emitter (`FastEmitter`) | **Planned** |
@@ -966,8 +971,8 @@ structural type information the checker has. Shadowed variables are tracked as s
 
 ```bash
 ctest --test-dir build --output-on-failure
-ctest --test-dir build -L negative   # labels: smoke, project, targets, examples, stdlib, positive, negative, borrow, warn, bmi, calls, types, reflection, hir, mir, llvm, run
-ctest --test-dir build -N            # the 17 groups (foolc_negative, foolc_types, ...); each runs its cases and lists every failing one
+ctest --test-dir build -L negative   # labels: smoke, project, targets, examples, stdlib, positive, negative, packages, limits, borrow, warn, bmi, calls, types, reflection, hir, mir, llvm, run, program
+ctest --test-dir build -N            # the 18 groups (foolc_negative, foolc_types, ...); each runs its cases and lists every failing one
 ```
 
 ---

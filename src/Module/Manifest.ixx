@@ -154,7 +154,7 @@ struct Profile {
     // 1. Member variables FIRST
     std::string m_name;
     std::string m_inherits;                  ///< the profile whose settings this one starts from (`inherits = "release"`)
-    std::optional<bool> m_release;           ///< optimized (-O1 per module); unset: from `inherits`, else off
+    std::optional<bool> m_release;           ///< optimized (-O3); unset: from `inherits`, else off
     std::optional<bool> m_debug_info;        ///< unset: from `inherits`, else on exactly when not `release`
     std::optional<bool> m_lto;               ///< ThinLTO (implies `release`)
     std::string m_target;                    ///< `linux-x86_64`; empty: from `inherits`, else the host

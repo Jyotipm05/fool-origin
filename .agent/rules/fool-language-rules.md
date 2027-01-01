@@ -90,7 +90,7 @@ disagree, they win: fix this file.
 - Functions and lambdas share `(params) -> R { body }`. A lambda sees only its parameters, locals, `capture=[a, b]` (by reference)
   and program-wide functions, types and immutable constants. A trailing block after a call is a parameterless lambda argument.
   A lambda must not outlive the frame it captures from.
-- No overloading by argument type yet (operators included); the only same-name methods are const pairs. Different ways to build a value have different constructor names. Decided 2026-12-25, built after async: overloading of free functions and methods by exact parameter match (no conversions while picking; never `@extern` or constructors); the stdlib's public API itself stays overload-free.
+- Overloading by parameter count and type is built for free functions, methods, constructors and operators: the chosen overload is at least as good for every argument and better for one; conversions are ranked, ties favour a non-generic; the nearest scope decides, and two imports with the name conflict. Never differ by result or parameter names alone. A C function (`@extern`) has one parameter list. `@sole` forbids overloading for a name, class, struct or namespace. The stdlib's public API itself stays overload-free.
 - Tuples (core built 2026-12-25): `(A, B)`, `t.0`, `(x,)`; structural type identity; reordered layout by a fixed rule (stable sort by alignment, largest first); `@c(A, B)` is the C-order tuple. Structs and classes keep written order (`@layout(optimal)` opts in to reordering). Structured binding: tuples by position, structs by field name.
 - Literal functions say their position: `post literal fn name(n: i64 | f64) -> T` is a number suffix (`250ms`, `1.5s`; the i64 and f64 forms may coexist, picked by how the literal is written), `pre literal fn name(text: StringView) -> T` a string prefix (`re"..."`). `post` / `pre` / `literal` are contextual (only in that order before `fn`); plain `literal fn` is an error. Number type names are never suffixes or prefixes.
 
@@ -154,4 +154,4 @@ Details and examples: `docs/language.md`, "Foreign functions and platform code".
   never as fixed parameters, because on Apple arm64 the variadic arguments go on the stack. Extra arguments are integers, floats,
   `bool` and pointers, with C's promotions. Never use C formatting: write text through `write(2)` / the Windows console API.
 - After touching a platform file, check every target: `foolc --target <t> --project -I stdlib` for `linux-x86_64`,
-  `darwin-aarch64`, `windows-x86_64` and `wasm32-wasi`; `--emit-llvm` shows the constant each target got. Only CI runs macOS.
+  `darwin-aarch64`, `windows-x86_64` and `wasi-wasm32`; `--emit-llvm` shows the constant each target got. Only CI runs macOS.

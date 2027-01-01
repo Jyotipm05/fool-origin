@@ -7,7 +7,7 @@ project(foolc
 )
 
 # C++23 named modules need a generator that understands module dependency scanning (Ninja or
-# Visual Studio) and a recent compiler (clang >= 17 with clang-scan-deps, GCC >= 14, MSVC 19.34+).
+# Visual Studio) and a recent compiler (clang >= 17 with clang-scan-deps, GCC >= 14, MSVC 19.38+).
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)

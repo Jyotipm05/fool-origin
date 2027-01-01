@@ -15,7 +15,7 @@ file(MAKE_DIRECTORY "${WORK_DIR}")
 
 foreach(PROGRAM output input)
     execute_process(COMMAND "${FOOLC}" --build "${SOURCE_DIR}/tests/console/${PROGRAM}.fo" -o "${WORK_DIR}/${PROGRAM}.exe"
-                    WORKING_DIRECTORY "${SOURCE_DIR}" OUTPUT_VARIABLE OUT ERROR_VARIABLE ERR RESULT_VARIABLE RC)
+                    WORKING_DIRECTORY "${SOURCE_DIR}" OUTPUT_VARIABLE OUT ERROR_VARIABLE ERR RESULT_VARIABLE RC ENCODING UTF-8)
     if(NOT RC EQUAL 0)
         message(FATAL_ERROR "building ${PROGRAM}.fo failed:\n${OUT}${ERR}")
     endif()

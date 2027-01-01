@@ -2826,7 +2826,7 @@ another. These rules come from bugs the CI found on macOS that Linux never showe
   extra arguments get C's promotions (integers narrower than `i32` and `bool` become `i32`, `f32` becomes `f64`) and are limited
   to integers, floats, `bool` and pointers. `...` is not allowed on Fool functions, which use a type pack instead.
 - **Check every target you change.** `foolc --target darwin-aarch64 --project -I stdlib` (and `linux-x86_64`,
-  `windows-x86_64`, `wasm32-wasi`) checks the platform files of that target; `--emit-llvm` on a platform file shows which
+  `windows-x86_64`, `wasi-wasm32`) checks the platform files of that target; `--emit-llvm` on a platform file shows which
   constant each target got. Code that runs is only proven by the CI jobs (Linux, macOS, Windows; ASan and UBSan on Linux).
 - **The C `main` keeps argc and argv.** For a program's `fn main` foolc writes a C `main(argc, argv)` that stores both and
   defines `__fool_argc()`, `__fool_argv()` and `__fool_environ()` (the C `environ`, a weak reference: null where the C library

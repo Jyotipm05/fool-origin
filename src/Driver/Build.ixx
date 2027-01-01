@@ -4,8 +4,9 @@
 
 /**
  * @file Build.ixx
- * @brief `--build`: the `[build.steps]` of the program's projects, then clang turns each module's IR into an executable (debug:
- *        one parallel `clang -O0 -c` per module, objects cached with `--cache`; `--release`: one `clang -O1` over all modules).
+ * @brief `--build`: the `[build.steps]` of the program's projects, then clang turns the modules' IR into an executable
+ *        (`-O0` debug, `-O3` release; modules are compiled in parallel chunks, cached with `--cache`, then linked; `--lto`
+ *        adds ThinLTO).
  */
 
 module;

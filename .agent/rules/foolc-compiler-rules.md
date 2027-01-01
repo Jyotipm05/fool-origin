@@ -58,8 +58,9 @@ public:
   runs on a 512 MiB stack (`COMPILER_STACK_BYTES`).
 
 ## 5. Automated Build Tool Constraint
-- **NEVER** run `cmake`, `ctest`, or any build commands without the user's explicit permission.
-- Never build inside the repository tree; use a separate build directory or scratch copy.
+- Follow the existing configs in `.idea/` or `CMakePresets.json` when running `cmake`, `ctest`, or builds.
+- Ask the user before creating new CMake presets.
+- Automated tests belong inside the project folder (`tests/` and configured build dirs). Hands-on or exploratory testing that can leave messy artifacts belongs outside the project, in `../sandbox`.
 
 ## 5b. BMI Codec Invariant
 - Any new or changed AST field must be written and read in `src/Module/BMICodec.cpp`, and `BMI_FORMAT_VERSION` (`BMICache.ixx`)

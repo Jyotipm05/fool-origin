@@ -22,7 +22,7 @@ file(COPY "${SOURCE_DIR}/stdlib" "${SOURCE_DIR}/examples" DESTINATION "${WORKSPA
 function(run_foolc OUT_OUTPUT OUT_RC)
     execute_process(COMMAND "${FOOLC}" ${ARGN}
                     WORKING_DIRECTORY "${WORK_DIR}"
-                    OUTPUT_VARIABLE OUTPUT ERROR_VARIABLE ERRORS RESULT_VARIABLE RC)
+                    OUTPUT_VARIABLE OUTPUT ERROR_VARIABLE ERRORS RESULT_VARIABLE RC ENCODING UTF-8)
     set(${OUT_OUTPUT} "${OUTPUT}${ERRORS}" PARENT_SCOPE)
     set(${OUT_RC} "${RC}" PARENT_SCOPE)
 endfunction()
@@ -156,7 +156,7 @@ foreach(MODE debug release release)
         set(MODE_ARGS --release)
     endif()
     execute_process(COMMAND "${FOOLC}" -q ${MODE_ARGS} --cache-dir "${CACHE_DIR}" --build "${MODES}/main.fo" -o "${MODES}/${MODE}${EXE}"
-                    WORKING_DIRECTORY "${SOURCE_DIR}" OUTPUT_VARIABLE BUILD_OUT ERROR_VARIABLE BUILD_ERR RESULT_VARIABLE RC)
+                    WORKING_DIRECTORY "${SOURCE_DIR}" OUTPUT_VARIABLE BUILD_OUT ERROR_VARIABLE BUILD_ERR RESULT_VARIABLE RC ENCODING UTF-8)
     if(NOT RC EQUAL 0)
         message(FATAL_ERROR "${MODE} build with the cache failed:\n${BUILD_OUT}${BUILD_ERR}")
     endif()

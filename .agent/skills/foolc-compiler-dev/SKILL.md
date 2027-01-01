@@ -63,8 +63,9 @@ public:
   (vtables and virtual dispatch, P2), C (conversions, P2). A1 and A6 are done. Mark a phase done in the roadmap's table when it lands.
 
 ## 5. Command Execution Policy
-- Never run `cmake` or `ctest` without explicit user permission. Never build inside the repository tree.
-- When the user asks to build, test or profile, prefer the CLion run configurations (through the CLion MCP): **"All CTest"** builds
+- Follow the existing configs in `.idea/` or `CMakePresets.json` when running `cmake`, `ctest`, or builds; ask before creating new presets.
+- Keep automated tests inside the project folder; use `../sandbox` outside it for hands-on testing that may leave messy artifacts.
+- When asked to build, test or profile, prefer the CLion run configurations (through the CLion MCP): **"All CTest"** builds
   `foolc` and runs every group; **"foolc"** runs the compiler from `examples/`. The build directory is `build/release-LLVM`.
   After a run, check that `bin/foolc.exe` is newer than the edited sources and that new cases appear in `test_cases/<group>.txt`.
 

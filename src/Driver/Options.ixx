@@ -66,7 +66,7 @@ struct Options {
     bool m_dump_mir{false};
     bool m_emit_llvm{false};               ///< --emit-llvm: print the LLVM IR
     bool m_build{false};                   ///< --build: write the IR, let clang produce the executable
-    bool m_release{false};                 ///< --release: -O1; else debug: -O0 (either way one clang run per module, in parallel)
+    bool m_release{false};                 ///< --release: -O3; else debug: -O0 (compiled by clang in parallel chunks)
     int m_debug_info{-1};                  ///< -g / --debug-info: 1; --no-debug-info: 0; -1: a debug build has it, a release build not
 
     /// Whether the IR carries debug info: a build's follows its mode unless a flag says otherwise; printed IR only with -g.
