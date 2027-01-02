@@ -214,6 +214,9 @@ private:
     [[nodiscard]] TypeNode* parse_tuple_type(bool c_layout, bool allow_generic_args, SourceLocation start);   ///< `(A, B)` / `@c(A, B)`, at the '('
     void mark_literal_function(FunctionDeclNode* fn, bool is_pre);   ///< `post literal fn ms(n: i64)`: checked, renamed `literal ms` (`literal ms f64` for the f64 form); `pre literal fn re(text: StringView)`: `literal pre re`
     [[nodiscard]] ExprNode* literal_suffix_call(ExprNode* literal, const Token& number);   ///< `250ms`: the call of the suffix's literal fn
+    /// `@noalias` or `@noalias(n)` before a parameter, if it is there; `count` is the text between the parentheses.
+    bool parse_noalias(SymbolID& count);
+    void check_noalias_parameters(const FunctionDeclNode* fn);
     void parse_parameters(FunctionDeclNode* fn);
     /// A pack parameter `args: Ts...` is the last one, has no default and names the function's type pack, which nothing else names.
     void check_pack_parameters(FunctionDeclNode* fn);

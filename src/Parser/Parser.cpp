@@ -1376,6 +1376,29 @@ TypeNode* Parser::parse_type_without_optional(bool allow_generic_args) {
         return nullptr;
     }
 
+    if (peek().m_kind == TokenKind::Less && (current().m_raw_lexeme == "Simd" || current().m_raw_lexeme == "Mask")) {
+        // `Simd<T, N>` and `Mask<N>` (a `Simd<bool, N>`): built in, an array type whose operators work lane by lane
+        const bool mask = advance().m_raw_lexeme == "Mask";
+        advance();   // '<'
+        auto* array = m_arena.create<TypeNode>(TypeNodeKind::Array);
+        array->m_is_simd = true;
+        if (mask) {
+            auto* lane = new_path_type();
+            lane->m_path.push_back(StringInterner::get().intern("bool"));
+            lane->m_span = span_from(start);
+            array->m_inner = lane;
+        } else {
+            array->m_inner = parse_type(allow_generic_args);
+            if (array->m_inner == nullptr) return nullptr;
+            consume(TokenKind::Comma, "Expected ',' and the number of lanes, e.g. Simd<u32, 4>");
+        }
+        array->m_expr = parse_angle_expression();
+        if (array->m_expr == nullptr) return nullptr;
+        consume(TokenKind::Greater, mask ? "Expected '>' to close 'Mask<N>'" : "Expected '>' to close 'Simd<T, N>'");
+        array->m_span = span_from(start);
+        if (m_current_module != nullptr) m_current_module->m_type_paths.push_back(array);
+        return array;
+    }
     auto* path = new_path_type();
     path->m_home = current().m_home;   // a type a macro template wrote
     {

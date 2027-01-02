@@ -584,6 +584,7 @@ private:
     /// The name a function has in the program, however a call spells it (`alias::f`): `f`, `ns::f` or `Class::method`.
     [[nodiscard]] static std::string canonical_name(const FunctionDeclNode* decl, const ClassDeclNode* owner);
 
+    void record_noalias(const FunctionDeclNode* decl);
     void lower_function(const FunctionDeclNode* decl, const ClassDeclNode* owner, const Instantiation* instantiation);
 
     /// `__init_globals`: assigns this module's globals whose initial value is not a literal, in declaration order. The backend
@@ -707,6 +708,9 @@ private:
 
     /// Statements an operand needs before it (a `match` on values, `try`), kept apart so that they can be put in written order.
     using Steps = std::vector<Stmt>;
+    [[nodiscard]] ExprPtr splat(ExprPtr scalar, TypeId vector, SourceSpan span);
+    [[nodiscard]] ExprPtr lower_lanes(const BinaryExpr* binary, ExprPtr lhs, std::vector<Steps>& steps);
+    [[nodiscard]] ExprPtr lower_simd_method(const CallExpr* call, const MemberExpr* member, const std::string& method);
 
     /// Lowers one operand of several; what it needs first goes to `steps` (nowhere when such statements are not allowed here).
     [[nodiscard]] ExprPtr lower_operand(const ExprNode* e, TypeId expected, Steps& steps);

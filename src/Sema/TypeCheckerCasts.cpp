@@ -87,6 +87,7 @@ bool same_type(const StaticType& a, const StaticType& b) {
             return a.m_pointee && b.m_pointee && same_type(*a.m_pointee, *b.m_pointee);
         case StaticType::Kind::Future: return a.m_name == b.m_name;   // the frame of one async fn
         case StaticType::Kind::Array:
+            if (a.m_simd != b.m_simd) return false;
             if (a.m_length != 0 && b.m_length != 0 && a.m_length != b.m_length) return false;
             return !a.m_pointee || !b.m_pointee || !a.m_pointee->known() || !b.m_pointee->known() || same_type(*a.m_pointee, *b.m_pointee);
         case StaticType::Kind::Tuple: {
@@ -155,6 +156,7 @@ StaticType TypeCheckerPass2::static_type_of(const TypeNode* node) const {
         StaticType array;
         array.m_kind = StaticType::Kind::Array;
         array.m_length = node->m_array_length;
+        array.m_simd = node->m_is_simd;
         array.m_pointee = std::make_shared<StaticType>(static_type_of(node->m_inner));
         return array;
     }
@@ -331,7 +333,7 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
             case TokenKind::Star:
                 if (const CallExpr* overloaded = find_operator_call(expr)) operand = infer_type(overloaded);   // `*it`: `*it.operator*()`
                 return (operand.is_view() && operand.m_pointee) ? *operand.m_pointee : StaticType{};
-            case TokenKind::Tilde: return operand.m_kind == Kind::Int ? operand : StaticType{};
+            case TokenKind::Tilde: return operand.m_kind == Kind::Int || operand.m_simd ? operand : StaticType{};
             case TokenKind::Bang: {
                 if (operand.m_kind != Kind::Bool) return {};
                 StaticType type;
@@ -365,7 +367,7 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
             case TokenKind::LessLess:
             case TokenKind::GreaterGreater: {
                 const StaticType value = infer_type(binary->m_lhs);   // the amount does not decide the type
-                return value.m_kind == Kind::Int ? value : StaticType{};
+                return value.m_kind == Kind::Int || value.m_simd ? value : StaticType{};
             }
             case TokenKind::Plus:
             case TokenKind::Minus:
@@ -389,6 +391,7 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
                     }
                     return {};
                 }
+                if (lhs.m_simd) return lhs;
                 if (!lhs.is_numeric() || !rhs.is_numeric()) return {};
                 if (lhs.m_literal && rhs.m_literal) return lhs.m_kind == Kind::Float ? lhs : rhs.m_kind == Kind::Float ? rhs : lhs;
                 if (lhs.m_literal) return rhs;
@@ -418,6 +421,7 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
         StaticType base = infer_type(index->m_base);
         while (base.m_kind == Kind::Reference && base.m_pointee) base = StaticType(*base.m_pointee);
         if (base.m_kind == Kind::Array && base.m_pointee) return *base.m_pointee;
+        if (base.m_kind == Kind::Pointer && base.m_pointee && base.m_pointee->m_simd) return *base.m_pointee;   // its lanes' methods need the type
         return {};
     }
     if (const auto* member = fast_cast<const MemberExpr*>(expr)) {
@@ -518,6 +522,26 @@ StaticType TypeCheckerPass2::compute_type(const ExprNode* expr) {
             const StaticType callee = infer_type(call->m_callee);
             if (callee.m_kind == Kind::Function && callee.m_pointee) {
                 return callee.m_pointee->m_kind == Kind::Void ? StaticType{} : *callee.m_pointee;
+            }
+        }
+        if (const auto* member = fast_cast<const MemberExpr*>(call->m_callee); member != nullptr && find_resolved_call(call) == nullptr) {
+            // the methods of `Simd<T, N>` and `Mask<N>` (`len`, `data` and the rest of the array methods are below)
+            StaticType base = infer_type(member->m_object);
+            while (base.m_kind == Kind::Reference && base.m_pointee) base = StaticType(*base.m_pointee);
+            if (base.m_kind == Kind::Array && base.m_simd && base.m_pointee) {
+                const std::string_view method = text_of(member->m_member);
+                if (method == "reduceAdd" || method == "reduceAnd" || method == "reduceOr" || method == "reduceXor" || method == "reduceMin" || method == "reduceMax") return *base.m_pointee;
+                if (method == "rotateLeft" || method == "rotateLanes") return base;
+                if (method == "eq" || method == "ne" || method == "lt" || method == "le" || method == "gt" || method == "ge") {
+                    StaticType mask = base;
+                    StaticType lane;
+                    lane.m_kind = Kind::Bool;
+                    lane.m_bits = 8;
+                    mask.m_pointee = std::make_shared<StaticType>(lane);
+                    return mask;
+                }
+                if (method == "any" || method == "all") return *base.m_pointee;
+                if (method == "select" && call->m_args.size() == 2) return infer_type(call->m_args.front().m_expr);
             }
         }
         if (const auto* member = fast_cast<const MemberExpr*>(call->m_callee); member != nullptr && call->m_args.empty() && find_resolved_call(call) == nullptr) {
@@ -717,6 +741,11 @@ std::string TypeCheckerPass2::describe(const StaticType& type) const {
         case StaticType::Kind::Future:
             return "future of '" + std::string(text_of(type.m_name)) + "'" + (type.m_pointee && type.m_pointee->known() ? " (gives " + describe(*type.m_pointee) + ")" : "");
         case StaticType::Kind::Array:
+            if (type.m_simd) {
+                const std::string lanes = type.m_length != 0 ? std::to_string(type.m_length) : std::string("?");
+                if (type.m_pointee && type.m_pointee->m_kind == StaticType::Kind::Bool) return "Mask<" + lanes + ">";
+                return "Simd<" + (type.m_pointee ? describe(*type.m_pointee) : std::string("?")) + ", " + lanes + ">";
+            }
             return "[" + (type.m_pointee ? describe(*type.m_pointee) : std::string("?")) + "; " + (type.m_length != 0 ? std::to_string(type.m_length) : std::string("?")) + "]";
         case StaticType::Kind::Tuple: {
             std::string text = type.m_const ? "@c(" : "(";
@@ -1027,6 +1056,15 @@ void TypeCheckerPass2::check_operands(const BinaryExpr* binary) {
     const StaticType lhs = infer_type(binary->m_lhs);
     const StaticType rhs = infer_type(binary->m_rhs);
     if (!lhs.known() || !rhs.known()) return;
+
+    if (lhs.m_simd || rhs.m_simd) {
+        if (equality || ordering) {
+            m_diag.error(binary->m_span, "T0047", "lanes are compared with '.eq', '.ne', '.lt', '.le', '.gt' or '.ge', which give a 'Mask<N>'");
+        } else if (logical) {
+            m_diag.error(binary->m_span, "T0047", "a 'Mask<N>' is not a condition: use '.any()' or '.all()', and '&', '|' to combine masks");
+        }
+        return;   // the lowering checks the operand types
+    }
 
     // Optionals: only `x == null` / `x != null` (and truthiness in `&&` / `||`) are meaningful.
     if (lhs.m_kind == Kind::Null || rhs.m_kind == Kind::Null || lhs.is_optional() || rhs.is_optional()) {

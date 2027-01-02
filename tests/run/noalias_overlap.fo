@@ -1,0 +1,13 @@
+// expect-abort: '@noalias' broken: parameters 1 and 2 overlap
+// Run test: a debug build stops where the memory of a `@noalias(n)` parameter overlaps another one's.
+
+fn copy(@noalias(n) to: *u8, from: *const u8, n: usize) {
+    var i: usize = 0;
+    while (i < n) { to[i] = from[i]; i = i + 1; }
+}
+
+fn main() -> i32 {
+    var bytes: [u8; 8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+    copy(&bytes[0], &bytes[3], 4);   // `to` covers bytes 0..4, and `from` (no count: one element) starts inside them
+    return 0;
+}

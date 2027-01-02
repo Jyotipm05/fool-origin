@@ -1072,6 +1072,12 @@ size_t MacroExpander::expand_brace_init(const std::vector<Token>& tokens, size_t
     const SourceSpan span{tokens[open].m_span.m_start, tokens[close].m_span.m_end};
     size_t type_end = equal;
     if (type_end > type_begin && tokens[type_end - 1].m_kind == TokenKind::Question) --type_end;   // `Type?` starts out with a `Type`
+    // (`Simd<T, N>` and `Mask<N>` are arrays: their braces stay the elements, as in `[T; N]`)
+    const bool lanes = head != INVALID_SYMBOL_ID && (text_of_symbol(head) == "Simd" || text_of_symbol(head) == "Mask");
+    if (lanes) {
+        out.insert(out.end(), tokens.begin() + static_cast<std::ptrdiff_t>(open), tokens.begin() + static_cast<std::ptrdiff_t>(close) + 1);
+        return close + 1;
+    }
     if (hook == nullptr && report && head != INVALID_SYMBOL_ID) {
         // no macro: `var name: Type = { ... }` is `var name: Type = Type { ... }`, a list or named fields
         out.insert(out.end(), tokens.begin() + static_cast<std::ptrdiff_t>(type_begin), tokens.begin() + static_cast<std::ptrdiff_t>(type_end));

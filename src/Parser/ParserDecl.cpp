@@ -9,6 +9,7 @@
 
 module;
 
+#include <charconv>
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -915,7 +916,29 @@ SymbolID Parser::parse_function_name_token() {
     return name.m_symbol_id;
 }
 
+bool Parser::parse_noalias(SymbolID& count) {
+    count = INVALID_SYMBOL_ID;
+    if (!check(TokenKind::At)) return false;
+    advance();
+    const Token name = advance();
+    if (name.m_raw_lexeme != "noalias") {
+        error(name.m_span, "P0046", "the only attribute a parameter takes is '@noalias'");
+        return false;
+    }
+    if (match(TokenKind::OpenParen)) {
+        const Token value = advance();
+        count = StringInterner::get().intern(value.m_raw_lexeme);
+        consume(TokenKind::CloseParen, "Expected ')' after the element count of '@noalias'");
+    }
+    return true;
+}
+
 void Parser::parse_parameters(FunctionDeclNode* fn) {
+    SymbolID receiver_count = INVALID_SYMBOL_ID;
+    const bool counted = check(TokenKind::At) && peek(2).m_kind == TokenKind::OpenParen && peek(4).m_kind == TokenKind::CloseParen &&
+                         peek(5).m_kind == TokenKind::KwThis;
+    const bool receiver_noalias = (counted || (check(TokenKind::At) && peek(2).m_kind == TokenKind::KwThis)) && parse_noalias(receiver_count);
+    if (counted) error_here("P0046", "'this' is one object: write '@noalias this', without a count");
     if (check(TokenKind::KwThis)) {
         advance();
         ReceiverKind kind = ReceiverKind::ByValue;
@@ -935,6 +958,7 @@ void Parser::parse_parameters(FunctionDeclNode* fn) {
         }
         Token self_name = consume(TokenKind::Identifier, "Expected receiver name after 'this'");
         fn->m_receiver = ReceiverDecl{kind, self_name.m_symbol_id};
+        fn->m_receiver.m_noalias = receiver_noalias;
         if (!match(TokenKind::Comma)) return;
     }
 
@@ -949,6 +973,7 @@ void Parser::parse_parameters(FunctionDeclNode* fn) {
         }
         ParameterDecl param;
         param.m_span.m_start = current().m_span.m_start;
+        param.m_noalias = parse_noalias(param.m_noalias_count);
         param.m_is_const = match(TokenKind::KwConst);   // `const p: *T`: the parameter itself (its address) cannot be reassigned
         Token name = consume(TokenKind::Identifier, "Expected parameter name");
         if (name.m_kind == TokenKind::Invalid) break;
@@ -966,6 +991,7 @@ void Parser::parse_parameters(FunctionDeclNode* fn) {
         if (!match(TokenKind::Comma)) break;
     }
     check_pack_parameters(fn);
+    check_noalias_parameters(fn);
 }
 
 namespace {
@@ -984,6 +1010,33 @@ bool type_names(const TypeNode* type, SymbolID name) {
 }
 
 }  // namespace
+
+/// `@noalias` is written on `*T` / `&T` parameters; its count is a number or an integer parameter of the same function.
+void Parser::check_noalias_parameters(const FunctionDeclNode* fn) {
+    for (const ParameterDecl& param : fn->m_params) {
+        if (!param.m_noalias || param.m_type == nullptr) continue;
+        // a name on its own may be a `type` alias: whether it is a view (or an integer, below) is then checked when it is compiled
+        const auto may_be_alias = [](const TypeNode* type) {
+            if (type == nullptr || type->m_kind != TypeNodeKind::Path) return false;
+            constexpr std::string_view BUILT_IN[] = {"bool", "void", "f32", "f64", "f128", "char8", "char", "i128", "u128"};
+            return type->m_path.size() > 1 || !std::ranges::contains(BUILT_IN, StringInterner::get().resolve(type->m_path[0]));
+        };
+        if (param.m_type->m_kind != TypeNodeKind::Pointer && param.m_type->m_kind != TypeNodeKind::Reference && !may_be_alias(param.m_type)) {
+            error(param.m_span, "P0046", "'@noalias' goes on a parameter written '*T' or '&T'");
+        }
+        if (param.m_noalias_count == INVALID_SYMBOL_ID) continue;
+        const std::string_view text = StringInterner::get().resolve(param.m_noalias_count);
+        const bool number = !text.empty() && std::ranges::all_of(text, [](char c) { return c >= '0' && c <= '9'; });
+        const auto named = std::ranges::find(fn->m_params, param.m_noalias_count, &ParameterDecl::m_name);
+        uint64_t value = 0;
+        if (number && std::from_chars(text.data(), text.data() + text.size(), value).ec != std::errc{}) {
+            error(param.m_span, "P0046", "the count in '@noalias(" + std::string(text) + ")' does not fit in 64 bits");
+        }
+        if (!number && (named == fn->m_params.end() || !may_be_alias(named->m_type))) {
+            error(param.m_span, "P0046", "the count in '@noalias(" + std::string(text) + ")' is a number or an integer parameter of this function");
+        }
+    }
+}
 
 void Parser::check_pack_parameters(FunctionDeclNode* fn) {
     SymbolID pack = INVALID_SYMBOL_ID;

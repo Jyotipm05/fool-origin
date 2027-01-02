@@ -886,6 +886,7 @@ foolc --show-packages                   # print each project's fool.toml setting
 foolc --locked                          # use fool.lock as it is; a resolution that differs from it is an error (CI)
 foolc --update-lock                     # ignore fool.lock, pick the highest compatible versions and rewrite it
 foolc --check-borrow                    # additionally run the opt-in borrow checker
+foolc --null-check                      # abort where a null pointer would become a reference (off by default)
 foolc --warn-shadow -Werror             # warn about shadowing declarations; fail on any warning
 foolc --dump-types file.fl              # inferred type of every expression
 foolc --dump-hir file.fl                # lowered HIR of every function (or why it is not lowerable yet)

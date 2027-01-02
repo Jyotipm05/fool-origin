@@ -117,6 +117,7 @@ enum class RvalueKind : uint8_t {
     FuncRef,    ///< a named function as a value (m_text, m_callee as in Call): a function value with no captures
     Closure,    ///< a function value made from the lambda function m_text; m_captures are the variables it refers to (by address)
     CallValue,  ///< a call through a function value: operands[0] is the function value, then the arguments
+    SimdOp,     ///< a method of `Simd<T, N>` / `Mask<N>`: m_text names it, m_index the lanes of `rotateLanes`
     SizeOf      ///< `@size_of<T>()` (m_index 0) or `@align_of<T>()` (m_index 1) of m_subject: a `usize`
 };
 
@@ -202,6 +203,7 @@ struct Function {
     bool m_is_lambda{false};              ///< the body of a lambda: called with a closure environment before its parameters
     std::vector<Local> m_locals;          ///< the HIR locals with the same indices (parameters first), then temporaries
     size_t m_param_count{0};
+    std::vector<hir::NoAliasParam> m_noalias;   ///< the `@noalias` parameters
     LocalId m_ctor_self{NO_LOCAL};   ///< a constructor: the local of the object it builds (a @pinned type's is the caller's place)
     TypeId m_return{NO_TYPE};
     // An async fn: every local but m_cx lives in its frame (the frame type `future<m_name>`), and the function is its `poll`: block 0

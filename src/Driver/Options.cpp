@@ -70,6 +70,7 @@ void print_usage() {
         "  --update-lock=a,b      update only these packages (and what must move with them); keep every other locked version\n"
         "  --precise <version>    with --update-lock=<one package>: the version it gets\n"
         "  --check-borrow         also run the opt-in borrow checker (aliasing XOR mutability)\n"
+        "  --null-check           stop the program where a null pointer becomes a reference (debug and release)\n"
         "  --prelude              every file imports the everyday names of @std:prelude (a project: [package] prelude = true)\n"
         "  --warn-shadow          warn when a declaration shadows one from an enclosing scope or a global\n"
         "  -Werror                treat warnings as errors\n"
@@ -285,6 +286,8 @@ std::optional<int> parse_options(const int argc, char** argv, Options& options) 
             options.m_toml_selftest = true;
         } else if (arg == "--bmi-selftest") {
             options.m_bmi_selftest = true;
+        } else if (arg == "--null-check") {
+            options.m_null_check = true;
         } else if (arg == "--check-borrow") {
             options.m_check_borrow = true;
         } else if (arg == "--prelude") {

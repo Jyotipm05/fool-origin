@@ -10,6 +10,7 @@
 module;
 
 #include <functional>
+#include <charconv>
 #include <cstdint>
 #include <algorithm>
 #include <deque>
@@ -275,6 +276,30 @@ uint8_t inline_kind(const FunctionDeclNode* fn) {
 }
 } // namespace
 
+/// The `@noalias` parameters of `decl` and their extents (the parser checked where it is written; a declaration's reach the definition).
+void Lowerer::record_noalias(const FunctionDeclNode* decl) {
+    if (m_fn->m_param_count < decl->m_params.size()) return;
+    const size_t first = m_fn->m_param_count - decl->m_params.size();   // 1 when a receiver comes first
+    if (first > 0 && decl->m_receiver.m_noalias) m_fn->m_noalias.push_back({0, SIZE_MAX, 1});
+    for (size_t i = 0; i < decl->m_params.size(); ++i) {
+        const ParameterDecl& param = decl->m_params[i];
+        if (!param.m_noalias) continue;
+        const TypeKind view = ty(m_fn->m_locals[first + i].m_type).m_kind;
+        if (view != TypeKind::Pointer && view != TypeKind::Reference) fail("L0109", "'@noalias' goes on a pointer or reference parameter", param.m_span);
+        NoAliasParam entry{first + i, SIZE_MAX, 1};
+        if (param.m_noalias_count != INVALID_SYMBOL_ID) {
+            const std::string_view text = StringInterner::get().resolve(param.m_noalias_count);
+            const auto named = std::ranges::find(decl->m_params, param.m_noalias_count, &ParameterDecl::m_name);
+            if (named != decl->m_params.end()) {
+                entry.m_count_param = first + static_cast<size_t>(named - decl->m_params.begin());
+                const Type& counted = ty(m_fn->m_locals[entry.m_count_param].m_type);
+                if (counted.m_kind != TypeKind::Int || counted.m_bits > 64) fail("L0109", "the count of '@noalias' is an integer of at most 64 bits", param.m_span);
+            } else std::from_chars(text.data(), text.data() + text.size(), entry.m_count);
+        }
+        m_fn->m_noalias.push_back(entry);
+    }
+}
+
 void Lowerer::lower_function(const FunctionDeclNode* decl, const ClassDeclNode* owner, const Instantiation* instantiation) {
     Function fn;
     const SymbolID owner_name = decl->m_owner != INVALID_SYMBOL_ID ? decl->m_owner : (owner != nullptr ? owner->m_name : INVALID_SYMBOL_ID);
@@ -298,7 +323,11 @@ void Lowerer::lower_function(const FunctionDeclNode* decl, const ClassDeclNode* 
         const ContextScope context(*this, instantiation != nullptr ? decl : nullptr);   // an instance of another module's generic
         m_retypes.clear();
         lower_attempts(instantiation != nullptr ? instantiation->m_bindings : Bindings{},
-                       [&] { lower_body(decl, owner, owner_name, instantiation); });
+                       [&] {
+                           lower_body(decl, owner, owner_name, instantiation);
+                           m_fn->m_noalias.clear();   // an attempt may run again
+                           record_noalias(decl);
+                       });
         if (m_fn->m_lowered) run_drops();
     }
     m_fn = nullptr;

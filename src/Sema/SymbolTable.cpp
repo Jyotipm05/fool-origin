@@ -254,7 +254,7 @@ std::string type_to_string(const TypeNode* type) {
         case TypeNodeKind::Optional:
             return type_to_string(type->m_inner) + "?";
         case TypeNodeKind::Array:
-            return "[" + type_to_string(type->m_inner) + "; " +
+            return std::string(type->m_is_simd ? "simd[" : "[") + type_to_string(type->m_inner) + "; " +
                    (type->m_array_length != 0 ? std::to_string(type->m_array_length) : expression_to_string(type->m_expr)) + "]";
         case TypeNodeKind::Tuple:
             return std::string(type->m_is_const ? "@c(" : "(") + join(type->m_param_types, ", ", [](const TypeNode* element) { return type_to_string(element); }) +
@@ -767,6 +767,27 @@ std::vector<FunctionDeclNode*> SymbolTablePass0::inherit_contracts() {
     std::vector<FunctionDeclNode*> out;
     const auto take = [&](FunctionDeclNode* definition, const std::vector<FunctionDeclNode*>& group, const ClassDeclNode* cls) {
         if (!definition->m_has_body) return;
+        // `@noalias` written on a declaration holds for its definition (the parameter names tell overloads apart)
+        const auto take_noalias = [&](const FunctionDeclNode* declared) {
+            if (declared == definition || declared->m_has_body || declared->m_name != definition->m_name || declared->m_namespace != definition->m_namespace ||
+                !std::ranges::equal(declared->m_params, definition->m_params, [](const ParameterDecl& a, const ParameterDecl& b) {
+                    return a.m_name == b.m_name && type_to_string(a.m_type) == type_to_string(b.m_type);   // the same overload
+                })) {
+                return;
+            }
+            definition->m_receiver.m_noalias = definition->m_receiver.m_noalias || declared->m_receiver.m_noalias;
+            for (size_t i = 0; i < definition->m_params.size(); ++i) {
+                if (!declared->m_params[i].m_noalias) continue;
+                ParameterDecl& param = definition->m_params[i];
+                if (param.m_noalias && param.m_noalias_count != declared->m_params[i].m_noalias_count) {
+                    m_diag.error(param.m_span, "P0046", "'@noalias' gives another count here than on the declaration: write it once, or the same on both");
+                }
+                param.m_noalias = true;
+                param.m_noalias_count = declared->m_params[i].m_noalias_count;
+            }
+        };
+        std::ranges::for_each(group, take_noalias);
+        if (cls != nullptr) std::ranges::for_each(cls->m_methods, take_noalias);
         if (definition->m_contracts.empty()) {
             const auto matches = [&](const FunctionDeclNode* declared) {
                 return declared != definition && !declared->m_has_body && !declared->m_contracts.empty() && declared->m_name == definition->m_name &&
@@ -1617,6 +1638,9 @@ void SymbolTablePass0::resolve_array_length(TypeNode* type) const {
         return;
     }
     type->m_array_length = static_cast<uint64_t>(value->m_int);
+    if (type->m_is_simd && (type->m_array_length < 2 || type->m_array_length > 64 || (type->m_array_length & (type->m_array_length - 1)) != 0)) {
+        m_diag.error(type->m_expr->m_span, "T0017", "a 'Simd' or 'Mask' has 2, 4, 8, 16, 32 or 64 lanes");
+    }
 }
 
 void SymbolTablePass0::bind_macro_names() {

@@ -171,6 +171,13 @@ TypeId Lowerer::lower_type(const TypeNode* node) {
             type.m_kind = TypeKind::Array;
             type.m_inner = lower_type(node->m_inner);
             type.m_length = node->m_array_length;
+            type.m_simd = node->m_is_simd;
+            if (type.m_simd) {
+                const Type& lane = ty(type.m_inner);
+                if (lane.m_kind != TypeKind::Bool && lane.m_kind != TypeKind::Float && (lane.m_kind != TypeKind::Int || lane.m_bits > 64 || lane.m_name == INVALID_SYMBOL_ID || name_of(lane.m_name).starts_with("char")))
+                    fail("L0067", "the lanes of a 'Simd' are integers up to 64 bits or 'f32' / 'f64', not '" + m_module.m_types.text(type.m_inner) + "'", node->m_span);
+                if (lane.m_kind == TypeKind::Float && lane.m_bits > 64) fail("L0067", "the lanes of a 'Simd' are at most 'f64'", node->m_span);
+            }
             if (ty(type.m_inner).m_kind == TypeKind::Void || ty(type.m_inner).m_kind == TypeKind::Never) fail("L0067", "an array of '" + m_module.m_types.text(type.m_inner) + "' holds nothing", node->m_span);
             return intern(std::move(type));
         }

@@ -71,6 +71,7 @@ public:
         m_fn.m_is_private_copy = m_source.m_is_private_copy;
         m_fn.m_is_lambda = m_source.m_is_lambda;
         m_fn.m_param_count = m_source.m_param_count;
+        m_fn.m_noalias = m_source.m_noalias;
         m_fn.m_ctor_self = m_source.m_ctor_self;
         m_fn.m_return = m_source.m_return;
         m_fn.m_lowered = true;
@@ -389,6 +390,12 @@ private:
                 return value;
             case hir::ExprKind::CallValue:
                 value.m_kind = RvalueKind::CallValue;
+                value.m_operands = lower_operands(e.m_operands);
+                return value;
+            case hir::ExprKind::SimdOp:
+                value.m_kind = RvalueKind::SimdOp;
+                value.m_text = e.m_text;
+                value.m_index = static_cast<size_t>(e.m_int);
                 value.m_operands = lower_operands(e.m_operands);
                 return value;
             case hir::ExprKind::SizeOf:

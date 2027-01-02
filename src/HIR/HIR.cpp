@@ -170,6 +170,11 @@ private:
             }
             case ExprKind::FuncRef: return "(fn " + e.m_text + ")";
             case ExprKind::SizeOf: return std::string(e.m_index == 0 ? "(size_of " : "(align_of ") + m_module.m_types.text(e.m_subject) + ")";
+            case ExprKind::SimdOp: {
+                std::string text = "(simd." + e.m_text;
+                for (size_t i = 0; i < e.m_operands.size(); ++i) text += " " + operand(i);
+                return text + ")";
+            }
             case ExprKind::Await: return "(await " + operand(0) + ")";
             case ExprKind::Lambda: {
                 std::string text = "(lambda " + e.m_text;
@@ -355,7 +360,12 @@ std::string TypeTable::text(TypeId id) const {
         case TypeKind::Tuple:
             return std::string(type.m_const ? "@c(" : "(") + join(type.m_params, ", ", [this](TypeId element) { return text(element); }) +
                    (type.m_params.size() == 1 ? ",)" : ")");
-        case TypeKind::Array: return "[" + text(type.m_inner) + "; " + std::to_string(type.m_length) + "]";
+        case TypeKind::Array:
+            if (type.m_simd) {
+                if (get(type.m_inner).m_kind == TypeKind::Bool) return "Mask<" + std::to_string(type.m_length) + ">";
+                return "Simd<" + text(type.m_inner) + ", " + std::to_string(type.m_length) + ">";
+            }
+            return "[" + text(type.m_inner) + "; " + std::to_string(type.m_length) + "]";
         case TypeKind::Frame: {
             // with its module: generic instances are named by this text, and two modules may each have an async fn `run`
             const std::string module = type.m_module != INVALID_SYMBOL_ID ? name_of(type.m_module) + "::" : std::string();

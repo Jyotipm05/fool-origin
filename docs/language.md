@@ -927,6 +927,34 @@ never rebinds it, and `var r: &const Point` does the opposite.
 - **Nullable.** `*const T?` is a nullable read-only pointer: the `?` covers the whole type.
 - **Error messages** print types in this spelling (`cannot convert '*const i32' to '*i32' (discards const)`).
 
+### `@noalias`: a promise that views do not overlap
+
+Aliasing is allowed by default (in-place work, `memmove`, intrusive lists, allocators, MMIO). A function that needs the
+optimizer to assume two views are separate says so on the parameter:
+
+```fool
+fn copy(@noalias(n) dst: *u8, @noalias(n) src: *const u8, n: usize);
+fn add(@noalias this &self, @noalias other: &const Counter);
+```
+
+- **The promise.** While the function runs, memory reached through a `@noalias` parameter and written by anyone is reached
+  only through that parameter. Two views that are both read-only may overlap. A broken promise is undefined behavior.
+- **Extent.** `@noalias` covers one element (one `T` for `*T` / `&T`); `@noalias(n)` covers `n` elements, where `n` is a
+  number or an integer parameter.
+- **Checks.** A debug build aborts when a `@noalias` parameter's extent overlaps another pointer or reference parameter's.
+  Only those extents are compared: memory reached through fields, globals or further pointers is not checked. A release
+  build checks nothing. `--check-borrow` rejects the overlaps it can see in safe code, but it accepts some (two copies of one
+  pointer, a global passed by reference), so it does not prove the promise.
+- **Where.** On `*T` and `&T` parameters and on `this`, written on the declaration or the definition. It is ignored on
+  `async` functions and on `@extern` declarations. Do not use it on a function that also works in place.
+
+### `--null-check`: no null behind a reference
+
+A pointer may be null; a reference is assumed not to be. `--null-check` (off by default, debug and release builds,
+dependencies and `std` included) aborts where a null pointer would become a reference: `*T` converted to `&T`, `&*p`,
+`&(*p).field` and `&p[i]`. It does not check an uninitialized `var r: &T;`, a reference returned by an `@extern` function,
+or memory reinterpreted as a type that holds references.
+
 ### Optionals: `T?`
 
 A value that may be absent. `null` is the empty value, and only an optional can hold it. `T` converts to `T?`, never
@@ -1009,6 +1037,40 @@ array keeps C's layout, so a C struct such as `struct { char name[14]; int id; }
 A module-level `const` array or tuple whose elements are literals (nested arrays and tuples too) is program data, like a string
 literal: `const ROUND: [u32; 64] = { 0x428a2f98, ... };` costs nothing at start-up. With other values it is computed before
 `main`.
+
+### Vectors: `Simd<T, N>` and `Mask<N>`
+
+`Simd<T, N>` is `N` lanes of `T` (an integer up to 64 bits, `f32` or `f64`; `N` is 2, 4, 8, 16, 32 or 64) whose operators
+work on all lanes at once and become vector instructions. In memory it is `[T; N]`: braces fill it, `v[i]` reads and writes a
+lane (bounds-checked), `v.len()` is `N`. It is a different type from the array. `Simd` and `Mask` before a `<` are reserved.
+
+```fool
+var a: Simd<u32, 4> = { 1, 2, 3, 4 };
+const b = 10 as u32 as Simd<u32, 4>;       // every lane 10
+const c = (a + b).rotateLeft(7) ^ a;
+const m: Mask<4> = c.gt(100);
+const d = m.select(a, b);                   // lane i: a[i] where m[i], else b[i]
+const total: u32 = d.reduceAdd();
+const p = @reinterpret_cast<*Simd<u32, 4>>(words);   // load `*p`, store `*p = d`
+```
+
+| Operation | Lanes |
+| :--- | :--- |
+| `+ - *` | integers (they **wrap in every build**, with no overflow check) and floats |
+| `/` | floats |
+| `& \| ^ ~` | integers and masks |
+| `<< >>` | integers; the amount is taken modulo the width |
+| `.rotateLeft(k)` | integers |
+| `.eq .ne .lt .le .gt .ge` | numbers; the result is a `Mask<N>` (`==` and `<` are errors) |
+| `.reduceAdd() .reduceMin() .reduceMax()` | numbers |
+| `.reduceAnd() .reduceOr() .reduceXor()` | integers |
+| `.rotateLanes(k)` | numbers; `k` is a literal, lane `i` of the result is lane `(i + k) % N` |
+| `.any() .all() .select(x, y)` | masks |
+
+A single number of the lane type on the right of an operator or a comparison is used for every lane (`a + 1`); on the left it
+is not (`1 + a` is an error). A `Simd` is passed and returned like an array and cannot cross `@extern("C")`.
+
+Loading through a pointer assumes the lane type's alignment, so a `*u8` cast to `*Simd<u32, 4>` needs an address aligned to 4.
 
 ### Classes, structs and enums
 

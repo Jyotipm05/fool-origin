@@ -171,6 +171,8 @@ private:
             constraint(p.m_where);
             boolean(p.m_pack);
             boolean(p.m_is_mut);
+            boolean(p.m_noalias);
+            sym(p.m_noalias_count);
         }
     }
 
@@ -207,6 +209,7 @@ private:
         expr(t->m_expr);
         boolean(t->m_keep_ref);
         sym(t->m_home);
+        boolean(t->m_is_simd);
     }
 
     void exprs(const std::vector<ExprNode*>& v) {
@@ -434,7 +437,7 @@ private:
                                     (n->m_is_shadow ? 8u : 0u) | (n->m_is_final ? 16u : 0u) | (n->m_c_variadic ? 32u : 0u)));
             boolean(n->m_has_body); boolean(n->m_is_constx); boolean(n->m_is_forward);
             boolean(n->m_is_ctor); boolean(n->m_is_dtor); sym(n->m_ctor_self);
-            u8(static_cast<uint8_t>(n->m_receiver.m_kind)); sym(n->m_receiver.m_self_name);
+            u8(static_cast<uint8_t>(n->m_receiver.m_kind)); sym(n->m_receiver.m_self_name); boolean(n->m_receiver.m_noalias);
             parameters(n->m_params);
             type(n->m_return_type);
             constraint(n->m_where);
@@ -717,6 +720,8 @@ private:
             p.m_where = constraint();
             p.m_pack = boolean();
             p.m_is_mut = boolean();
+            p.m_noalias = boolean();
+            p.m_noalias_count = sym();
             out.push_back(p);
         }
         return out;
@@ -741,6 +746,7 @@ private:
         t->m_expr = expr();
         t->m_keep_ref = boolean();
         t->m_home = sym();
+        t->m_is_simd = boolean();
         if (t->m_kind == TypeNodeKind::Path || t->m_kind == TypeNodeKind::Array) m_type_paths.push_back(t);   // resolved again: names, an array's length
         return m_ok ? t : nullptr;
     }
@@ -1218,6 +1224,7 @@ private:
             n->m_ctor_self = sym();
             n->m_receiver.m_kind = enum8<ReceiverKind>(static_cast<uint8_t>(ReceiverKind::Deduced));
             n->m_receiver.m_self_name = sym();
+            n->m_receiver.m_noalias = boolean();
             n->m_params = parameters();
             n->m_return_type = type();
             n->m_where = constraint();

@@ -37,6 +37,7 @@ struct EmitOptions {
     std::string m_target_triple;          ///< written as `target triple` when not empty; otherwise clang uses the host's
     std::string m_target_os;              ///< the target's system (`windows`, `linux`, ...; the driver's --target); empty: the host's
     bool m_release{false};                ///< `@unreachable()` is a promise to the optimizer; otherwise reaching it stops the program
+    bool m_null_check{false};             ///< --null-check: test every pointer that becomes a reference
     bool m_debug_info{false};             ///< debug metadata: CodeView on Windows, DWARF elsewhere (lines, functions, locals and their types)
     std::string m_compile_dir;            ///< with debug info: the folder relative source paths start from
     std::string m_std_root;               ///< with debug info: the standard library's folder (absolute); its functions are marked artificial,

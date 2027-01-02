@@ -1,0 +1,22 @@
+// expect-exit: 0
+// build-flags: --release
+#import @std:core;
+fn mix(a: *Simd<u32, 4>, b: *const Simd<u32, 4>, n: usize) {
+    for (var i: usize = 0; i < n; i += 1) {
+        a[i] += b[i];
+        a[i] ^= b[i].rotateLeft(7);
+    }
+}
+struct Block { tag: u8; words: Simd<u32, 4>; }
+fn first<T>(v: Simd<T, 4>) -> T { return v[0]; }
+fn main() -> i32 {
+    var a: [Simd<u32, 4>; 8];
+    var b: [Simd<u32, 4>; 8];
+    for (var i: usize = 0; i < 8; i += 1) { a[i] = (i as u32) as Simd<u32, 4>; b[i] = 3 as Simd<u32, 4>; }
+    mix(a.data(), b.data(), 8);
+    var block: Block = { 1, { 9, 8, 7, 6 } };
+    if (first(block.words) != 9) { return 1; }
+    if (@size_of<Block>() != 20 || @size_of<Mask<8>>() != 8) { return 2; }
+    if (a[2][1] != ((5 ^ (3 << 7)) as u32)) { return 3; }
+    return 0;
+}

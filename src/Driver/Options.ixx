@@ -53,6 +53,7 @@ struct Options {
     bool m_quiet{false};
     bool m_verbose{false};                 ///< `-v`: also list the platform files left out for the target
     bool m_check_borrow{false};
+    bool m_null_check{false};              ///< --null-check: a pointer that becomes a reference is tested for null
     bool m_prelude{false};                 ///< `--prelude`: every file outside std imports `* from @std:prelude`
     bool m_warn_shadow{false};
     fool::CheckLevels m_checks;   ///< `--check-level`, `--unchecked`, `--show-unchecked` (over the project's `[checks]`)

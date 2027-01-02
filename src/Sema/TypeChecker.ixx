@@ -63,6 +63,7 @@ struct StaticType {
     bool m_const{false};                    ///< Pointer/Reference: the pointee is read-only; Function: a C function pointer (`@extern("C") fn`)
     std::shared_ptr<StaticType> m_pointee;  ///< Pointer/Reference target, the wrapped type of an Optional, the result of a Function (Void when none), the output of a Future (m_name: its async fn)
     std::vector<StaticType> m_params;       ///< Parameter types of a Function, the elements of a Tuple (m_const: `@c(...)`; m_literal: written `(a, b)` here), the type arguments of a Named instance (`Vec<i32>`)
+    bool m_simd{false};                     ///< Array: a `Simd<T, N>` / `Mask<N>`
     uint64_t m_length{0};                   ///< Array: N of `[T; N]` (the element is m_pointee); 0 when not known
 
     // 2. Member functions

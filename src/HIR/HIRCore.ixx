@@ -61,6 +61,7 @@ struct Type {
     TypeId m_inner{NO_TYPE};             ///< pointee, referent, wrapped type, the result of a Function, the output of a Frame (Void: none)
     // Frame: the state machine of the async fn m_name (its HIR function name, an instance's spelling included): a future of m_inner
     std::vector<TypeId> m_params;        ///< Function parameters, Tuple elements (in written order)
+    bool m_simd{false};                  ///< Array: `Simd<T, N>`, or `Mask<N>` when the element is bool
     uint64_t m_length{0};                ///< Array: N of `[T; N]` (the element type is m_inner)
 
     // 2. Member functions
@@ -68,7 +69,7 @@ struct Type {
     [[nodiscard]] size_t hash() const {
         size_t h = static_cast<size_t>(m_kind) * 0x9E3779B97F4A7C15ull;
         const auto mix = [&h](size_t v) { h = (h ^ v) * 0x100000001B3ull; };
-        mix(m_bits); mix(m_signed); mix(m_const); mix(m_name); mix(m_module); mix(m_inner); mix(static_cast<size_t>(m_length));
+        mix(m_bits); mix(m_signed); mix(m_const); mix(m_name); mix(m_module); mix(m_inner); mix(static_cast<size_t>(m_length)); mix(m_simd);
         for (const TypeId param : m_params) mix(param);
         return h;
     }
@@ -118,6 +119,7 @@ enum class ExprKind : uint8_t {
     FuncRef,    ///< a named function used as a value: m_callee / m_text as in Call; m_type is its function type
     Lambda,     ///< a closure: m_text names the hidden function the body became; operands are Local reads of the captured variables (taken by address)
     CallValue,  ///< a call through a function value: operands[0] is the function value, then the arguments in parameter order
+    SimdOp,     ///< a method of `Simd<T, N>` / `Mask<N>`: m_text names it, operands are the receiver and the arguments
     Select,     ///< `c ? a : b`: operands[0] is the bool condition; only one of operands[1] and operands[2] runs, each already of m_type
     SizeOf,     ///< `@size_of<T>()` (m_index 0) or `@align_of<T>()` (m_index 1) of m_subject; a `usize` the backend computes from the layout
     Await       ///< in an async fn: operands[0] is the future, moved into the hidden local m_local; operands[1] polls it (a `Poll<T>`);
@@ -279,6 +281,13 @@ struct EnumInfo {
     }
 };
 
+/// `@noalias` on one parameter: which one, and how many elements it covers (`m_count`, or the integer parameter `m_count_param`).
+struct NoAliasParam {
+    size_t m_param{0};
+    size_t m_count_param{SIZE_MAX};
+    uint64_t m_count{1};
+};
+
 struct Function {
     // 1. Member variables
     std::string m_name;                          ///< `f`, `Type::method`, or an instance such as `identity<i32>` / `Box<i32>::get`
@@ -290,6 +299,7 @@ struct Function {
     uint8_t m_inline{0};                         ///< `@inline` on the declaration or the definition: 1 a hint, 2 `always`, 3 `never`
     std::vector<Local> m_locals;                 ///< parameters first (receiver, then parameters), then every `let`
     size_t m_param_count{0};
+    std::vector<NoAliasParam> m_noalias;         ///< the `@noalias` parameters
     TypeId m_return{NO_TYPE};
     LocalId m_ctor_self{NO_LOCAL};               ///< a constructor: the object it builds (never dropped by the function itself; it is what the function returns)
     // An async fn (design-async.md 4.1): its locals live in its frame, and it is entered through `poll`, which returns m_poll.

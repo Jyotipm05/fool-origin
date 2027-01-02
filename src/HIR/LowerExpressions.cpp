@@ -159,6 +159,12 @@ ExprPtr Lowerer::lower_expr(const ExprNode* e, TypeId expected) {
             if (ty(target).m_kind != TypeKind::Int) fail("L0014", "a cast of an enum to a non-integer type", e->m_span);
         }
         const auto is_number = [&](TypeId t) { return ty(t).m_kind == TypeKind::Int || ty(t).m_kind == TypeKind::Float; };
+        if (ty(target).m_kind == TypeKind::Array && ty(target).m_simd && operand->m_type != target) {
+            // `x as Simd<u32, 4>`: every lane is `x`
+            if (cast->m_cast_kind != CastKind::Unchecked || (!is_number(operand->m_type) && ty(operand->m_type).m_kind != TypeKind::Bool))
+                fail("L0014", "only a number (or a bool, for a mask) can be cast to '" + m_module.m_types.text(target) + "' with 'as'", e->m_span);
+            return splat(std::move(operand), target, e->m_span);
+        }
         if ((cast->m_cast_kind == CastKind::Try || cast->m_cast_kind == CastKind::Must) &&
             (!is_number(operand->m_type) || !is_number(target))) {
             fail("L0014", "'as?' and 'as!' convert between number types", e->m_span);
@@ -830,7 +836,8 @@ ExprPtr Lowerer::lower_unary(const UnaryExpr* unary, TypeId expected) {
             // `x & ~7`: the literal takes the type of the place, so the mask is as wide as `x`.
             ExprPtr operand = lower_expr(unary->m_operand, is_untyped(unary->m_operand) ? expected : NO_TYPE);
             const TypeId type = operand->m_type;
-            if (ty(type).m_kind != TypeKind::Int) fail("L0022", "'~' on '" + m_module.m_types.text(type) + "' (it flips the bits of an integer)", unary->m_span);
+            const bool lanes = ty(type).m_kind == TypeKind::Array && ty(type).m_simd && ty(ty(type).m_inner).m_kind != TypeKind::Float;
+            if (ty(type).m_kind != TypeKind::Int && !lanes) fail("L0022", "'~' on '" + m_module.m_types.text(type) + "' (it flips the bits of an integer)", unary->m_span);
             ExprPtr out = wrap_one(ExprKind::Unary, type, std::move(operand));
             out->m_op = TokenKind::Tilde;
             out->m_span = unary->m_span;
@@ -1018,6 +1025,47 @@ ExprPtr Lowerer::lower_step(const UnaryExpr* unary) {
     return unary->m_postfix ? local_read(before, unary->m_span) : lower_expr(unary->m_operand, NO_TYPE);
 }
 
+ExprPtr Lowerer::splat(ExprPtr scalar, TypeId vector, SourceSpan span) {
+    const TypeId lane = ty(vector).m_inner;
+    if (scalar->m_type != lane) {
+        ExprPtr cast = node(ExprKind::Cast, lane, span);
+        cast->m_cast = CastKind::Unchecked;
+        cast->m_operands.push_back(std::move(scalar));
+        scalar = std::move(cast);
+    }
+    ExprPtr out = node(ExprKind::Cast, vector, span);
+    out->m_cast = CastKind::Unchecked;
+    out->m_operands.push_back(std::move(scalar));
+    return out;
+}
+
+ExprPtr Lowerer::lower_lanes(const BinaryExpr* binary, ExprPtr lhs, std::vector<Steps>& steps) {
+    const SourceSpan span = binary->m_span;
+    const TypeId type = lhs->m_type;
+    const TypeId lane = ty(type).m_inner;
+    const TypeKind kind = ty(lane).m_kind;
+    const TokenKind op = binary->m_op;
+    const std::string spelled(token_kind_to_str(op));
+    const bool shift = is_shift(op);
+    const bool bitwise = op == TokenKind::Ampersand || op == TokenKind::Pipe || op == TokenKind::Caret;
+    const bool additive = op == TokenKind::Plus || op == TokenKind::Minus || op == TokenKind::Star;
+    const bool allowed = kind == TypeKind::Bool ? bitwise : kind == TypeKind::Float ? additive || op == TokenKind::Slash : additive || bitwise || shift;
+    if (!allowed) fail("L0024", "'" + spelled + "' on '" + m_module.m_types.text(type) + "' (not an operator of its lanes)", span);
+    ExprPtr rhs = lower_operand(binary->m_rhs, is_untyped(binary->m_rhs) ? lane : NO_TYPE, steps[1]);
+    if (rhs->m_type != type) {
+        // a single number on the right is used for every lane; a shift amount may be of any integer type
+        const bool fits = shift ? ty(rhs->m_type).m_kind == TypeKind::Int : rhs->m_type == lane;
+        if (!fits) fail("L0024", "'" + spelled + "' of '" + m_module.m_types.text(type) + "' and '" + m_module.m_types.text(rhs->m_type) + "'", span);
+        rhs = splat(std::move(rhs), type, binary->m_rhs->m_span);
+    }
+    run_in_order({&lhs, &rhs}, steps);
+    ExprPtr out = node(ExprKind::Binary, type, span);
+    out->m_op = op;
+    out->m_operands.push_back(std::move(lhs));
+    out->m_operands.push_back(std::move(rhs));
+    return out;
+}
+
 ExprPtr Lowerer::lower_binary(const BinaryExpr* binary, TypeId expected) {
     const SourceSpan span = binary->m_span;
     if (const CallExpr* overloaded = m_checker->find_operator_call(binary)) return lower_call(overloaded, expected);   // `a op b` of a class: its `operator`
@@ -1072,6 +1120,7 @@ ExprPtr Lowerer::lower_binary(const BinaryExpr* binary, TypeId expected) {
     if (is_shift(binary->m_op)) {
         // The amount may be of another integer type than the value that is shifted; the result has the value's type.
         ExprPtr value = lower_operand(binary->m_lhs, expected, steps[0]);
+        if (ty(value->m_type).m_kind == TypeKind::Array && ty(value->m_type).m_simd) return lower_lanes(binary, std::move(value), steps);
         if (ty(value->m_type).m_kind != TypeKind::Int) fail("L0024", "a shift of '" + m_module.m_types.text(value->m_type) + "' (only integers can be shifted)", span);
         ExprPtr amount = lower_operand(binary->m_rhs, value->m_type, steps[1]);
         if (ty(amount->m_type).m_kind != TypeKind::Int) fail("L0024", "a shift by '" + m_module.m_types.text(amount->m_type) + "' (the amount must be an integer)", binary->m_rhs->m_span);
@@ -1113,6 +1162,7 @@ ExprPtr Lowerer::lower_binary(const BinaryExpr* binary, TypeId expected) {
         lhs = lower_operand(binary->m_lhs, rhs->m_type, steps[0]);
     } else {
         lhs = narrowed(lower_operand(binary->m_lhs, lhs_untyped ? hint : NO_TYPE, steps[0]), binary->m_lhs);
+        if (ty(lhs->m_type).m_kind == TypeKind::Array && ty(lhs->m_type).m_simd) return lower_lanes(binary, std::move(lhs), steps);
         if (!comparison && ty(lhs->m_type).m_kind == TypeKind::Pointer && (binary->m_op == TokenKind::Plus || binary->m_op == TokenKind::Minus)) {
             return lower_pointer_arithmetic(binary->m_op, std::move(lhs), binary->m_rhs, steps, span);
         }

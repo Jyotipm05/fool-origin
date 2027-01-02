@@ -3721,3 +3721,15 @@ Messages:
 - an entry of 'package.retract' must be a version requirement string, not ...
 - an entry of 'package.retract' cannot be empty (write a version or range such as "1.4.0" or ">=1.5.0, <1.5.3")
 - invalid requirement '...' in 'package.retract': ...
+
+## L0109: `@noalias` on a type it cannot describe
+
+`@noalias` goes on a pointer or reference parameter, and the count in `@noalias(n)` is an integer of at most 64 bits. The
+parser reports the plain cases (P0046); this one is found after a `type` alias is resolved.
+
+```fool
+type Number = u64;
+fn f(@noalias n: Number) {}   // not a pointer or reference
+```
+
+**Fix:** remove `@noalias`, or take the parameter as `*T` / `&T`.

@@ -240,7 +240,7 @@ void TypeCheckerPass2::check_expression(const ExprNode* expr) {
             if (unary->m_op == TokenKind::Bang && operand.is_numeric()) {
                 m_diag.error(expr->m_span, "T0051", "'!' needs a 'bool', found '" + describe(operand) + "': compare with '== 0'" +
                                                (operand.m_kind == StaticType::Kind::Int ? ", or write '~' to flip the bits" : ""));
-            } else if (unary->m_op == TokenKind::Tilde && operand.known() && operand.m_kind != StaticType::Kind::Int) {
+            } else if (unary->m_op == TokenKind::Tilde && operand.known() && operand.m_kind != StaticType::Kind::Int && !operand.m_simd) {
                 m_diag.error(expr->m_span, "T0051", "'~' flips the bits of an integer, found '" + describe(operand) + "'" +
                                                (operand.m_kind == StaticType::Kind::Bool ? ": write '!' for logical not" : ""));
             }

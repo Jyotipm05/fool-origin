@@ -134,7 +134,7 @@ namespace fool {
                     return out + ") -> " + render_type(type->m_inner, substitution);
                 }
                 case TypeNodeKind::Array:
-                    return "[" + render_type(type->m_inner, substitution) + "; " + std::to_string(type->m_array_length) + "]";
+                    return std::string(type->m_is_simd ? "simd[" : "[") + render_type(type->m_inner, substitution) + "; " + std::to_string(type->m_array_length) + "]";
                 case TypeNodeKind::Tuple: {
                     out = type->m_is_const ? "@c(" : "(";
                     for (size_t k = 0; k < type->m_param_types.size(); ++k) out += (k == 0 ? "" : ", ") + render_type(type->m_param_types[k], substitution);

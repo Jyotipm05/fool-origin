@@ -796,6 +796,12 @@ ExprPtr Lowerer::lower_array_method(const CallExpr* call) {
     const auto* member = fast_cast<const MemberExpr*>(call->m_callee);
     if (member == nullptr || m_checker->find_resolved_call(call) != nullptr) return nullptr;
     const std::string method = name_of(member->m_member);
+    if (const StaticType* receiver = m_checker->type_of(member->m_object)) {
+        while (receiver->m_kind == StaticType::Kind::Reference && receiver->m_pointee) receiver = receiver->m_pointee.get();
+        if (receiver->m_kind == StaticType::Kind::Array && receiver->m_simd && method != "len" && method != "data" && method != "asSpan" &&
+            method != "iter" && method != "constIter" && method != "walk" && method != "walkConst")
+            return lower_simd_method(call, member, method);
+    }
     if (method != "len" && method != "data" && method != "asSpan" && method != "iter" && method != "constIter" && method != "walk" && method != "walkConst") return nullptr;
     // only an array: the type the checker found for the object when it checked the call
     const StaticType* held = m_checker->type_of(member->m_object);
@@ -806,6 +812,58 @@ ExprPtr Lowerer::lower_array_method(const CallExpr* call) {
     const StaticType* typed = m_checker->type_of(call);
     const bool constant = typed != nullptr && typed->m_kind == StaticType::Kind::Pointer && typed->m_const;
     return array_builtin(lower_expr(member->m_object, NO_TYPE), method, constant, call);
+}
+
+ExprPtr Lowerer::lower_simd_method(const CallExpr* call, const MemberExpr* member, const std::string& method) {
+    ExprPtr object = lower_expr(member->m_object, NO_TYPE);
+    if (ty(object->m_type).m_kind == TypeKind::Reference) {
+        const TypeId referred = ty(object->m_type).m_inner;
+        object = wrap_one(ExprKind::Deref, referred, std::move(object));
+    }
+    const TypeId type = object->m_type;
+    const TypeId lane = ty(type).m_inner;
+    const TypeKind kind = ty(lane).m_kind;
+    const std::string spelled = "'" + method + "' of '" + m_module.m_types.text(type) + "'";
+    const bool compare = method == "eq" || method == "ne" || method == "lt" || method == "le" || method == "gt" || method == "ge";
+    const bool reduce = method == "reduceAdd" || method == "reduceMin" || method == "reduceMax";
+    const bool reduce_bits = method == "reduceAnd" || method == "reduceOr" || method == "reduceXor";
+    const bool mask = kind == TypeKind::Bool;
+    const bool known = (!mask && (compare || reduce)) || (kind == TypeKind::Int && (reduce_bits || method == "rotateLeft")) ||
+                       (!mask && method == "rotateLanes") || (mask && (method == "any" || method == "all" || method == "select"));
+    if (!known) fail("L0040", spelled + " (there is no such method for these lanes)", call->m_span);
+    const size_t wanted = compare || method == "rotateLeft" || method == "rotateLanes" ? 1 : method == "select" ? 2 : 0;
+    if (call->m_args.size() != wanted) fail("L0039", spelled + " takes " + std::to_string(wanted) + " argument(s)", call->m_span);
+    ExprPtr out = node(ExprKind::SimdOp, reduce || reduce_bits || method == "any" || method == "all" ? lane : type, call->m_span);
+    out->m_text = method;
+    out->m_operands.push_back(std::move(object));
+    if (compare) {
+        Type lanes = ty(type);
+        lanes.m_inner = bool_type();
+        out->m_type = intern(std::move(lanes));
+        ExprPtr other = lower_expr(call->m_args[0].m_expr, is_untyped(call->m_args[0].m_expr) ? lane : NO_TYPE);
+        if (other->m_type == lane) other = splat(std::move(other), type, call->m_span);
+        if (other->m_type != type) fail("L0040", spelled + " compares with '" + m_module.m_types.text(type) + "' or one of its lanes", call->m_span);
+        out->m_operands.push_back(std::move(other));
+    } else if (method == "rotateLanes") {
+        const auto* count = fast_cast<const IntegerLiteralExpr*>(call->m_args[0].m_expr);
+        if (count == nullptr) fail("L0040", spelled + " takes a literal number of lanes", call->m_span);
+        out->m_int = static_cast<int64_t>(static_cast<uint64_t>(count->m_value) % ty(type).m_length);
+    } else if (method == "rotateLeft") {
+        ExprPtr amount = lower_expr(call->m_args[0].m_expr, is_untyped(call->m_args[0].m_expr) ? lane : NO_TYPE);
+        if (ty(amount->m_type).m_kind != TypeKind::Int) fail("L0040", spelled + " takes an integer", call->m_span);
+        out->m_operands.push_back(splat(std::move(amount), type, call->m_span));
+    } else if (method == "select") {
+        ExprPtr first = lower_expr(call->m_args[0].m_expr, NO_TYPE);
+        const TypeId picked = first->m_type;
+        if (ty(picked).m_kind != TypeKind::Array || !ty(picked).m_simd || ty(picked).m_length != ty(type).m_length)
+            fail("L0040", spelled + " picks between two 'Simd' values of " + std::to_string(ty(type).m_length) + " lanes", call->m_span);
+        ExprPtr second = lower_expr(call->m_args[1].m_expr, picked);
+        if (second->m_type != picked) fail("L0040", spelled + " picks between two values of one type", call->m_span);
+        out->m_type = picked;
+        out->m_operands.push_back(std::move(first));
+        out->m_operands.push_back(std::move(second));
+    }
+    return out;
 }
 
 ExprPtr Lowerer::array_builtin(ExprPtr object, const std::string& method, bool constant, const CallExpr* call) {

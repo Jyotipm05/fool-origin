@@ -1,0 +1,44 @@
+// expect-exit: 0
+#import @std:core;
+
+fn quarter(a: *Simd<u32, 4>, b: *const Simd<u32, 4>, d: *Simd<u32, 4>) {
+    *a = *a + *b;
+    *d ^= *a;
+    *d = (*d).rotateLeft(16);
+}
+
+fn same(a: Simd<u32, 4>, b: Simd<u32, 4>) -> bool { return a.eq(b).all(); }
+
+fn main() -> i32 {
+    var a: Simd<u32, 4> = {1, 2, 3, 4};
+    var b = 10 as u32 as Simd<u32, 4>;
+    var d: Simd<u32, 4> = {0, 0, 0, 0};
+    quarter(&a, &b, &d);
+    if (a[0] != 11 || a[3] != 14) { return 1; }
+    if (d[0] != (11 << 16) as u32) { return 2; }
+    const sum = a + 1 - b;
+    if (sum.reduceAdd() != 14) { return 3; }   // 2+3+4+5
+    const turned = a.rotateLanes(1);
+    if (turned[0] != 12 || turned[3] != 11) { return 4; }
+    const big = a.gt(12);
+    if (!big.any() || big.all() || !(~big).any()) { return 5; }
+    const picked = big.select(a, b);
+    if (picked[0] != 10 || picked[3] != 14) { return 6; }
+    if (!same(a, a) || same(a, b)) { return 7; }
+    var s: Simd<i32, 8> = (-1) as Simd<i32, 8>;
+    s = s >> 4;
+    if (s.reduceMin() != -1 || (-s).reduceMax() != 1) { return 8; }
+    var f: Simd<f32, 4> = {1.0, 2.0, 3.0, 4.0};
+    f = f * 2.0 / 2.0;
+    if (f.reduceAdd() != 10.0) { return 9; }
+    const wrapped = (2147483647 as Simd<i32, 8>) + 1;
+    if (wrapped[0] >= 0) { return 10; }
+    var words: [u32; 8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    const p = @reinterpret_cast<*Simd<u32, 4>>(&words[4]);
+    const loaded = *p;
+    if (loaded.reduceAdd() != 26 || loaded.reduceXor() != (5 ^ 6 ^ 7 ^ 8) as u32) { return 11; }
+    *p = loaded ^ loaded;
+    if (words[4] != 0 || words[7] != 0 || words[3] != 4) { return 12; }
+    if (a.len() != 4) { return 13; }
+    return 0;
+}

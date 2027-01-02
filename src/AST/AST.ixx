@@ -156,6 +156,7 @@ public:
     std::vector<TypeNode*> m_param_types; ///< Parameter types (Function only)
     ExprNode* m_expr{nullptr};           ///< TypeOf: the expression whose type this is; Array: the length; Path: `Ts[i]`'s index, one type of a type pack
     bool m_keep_ref{false};              ///< TypeOf: `@ref_type_of`, the exact type (a place is `&T` / `&const T`); else references are removed
+    bool m_is_simd{false};               ///< Array: written `Simd<T, N>` or `Mask<N>`: the same layout as `[T; N]`, computed on lane by lane
     uint64_t m_array_length{0};          ///< Array: N, once the module the type is written in has evaluated m_expr (resolve_type_paths); 0 before
     SymbolID m_decl_module{INVALID_SYMBOL_ID}; ///< Path naming a class, struct or enum: the module that declares it, resolved in the
                                                ///< module the type is written in (resolve_type_paths), so an importer never re-resolves it
@@ -808,6 +809,8 @@ struct ParameterDecl {
     ConstraintNode* m_where{nullptr};   ///< class / struct fields: `cache: u64 where Hashable<T>;` exists only in the instances that meet it
     bool m_pack{false};                 ///< function parameters: `args: Ts...`, the values of the type pack `Ts` (always the last parameter)
     bool m_is_mut{false};               ///< class / struct fields: written `mut`, changeable through a const object (a lock, a cache)
+    bool m_noalias{false};              ///< function parameters: written `@noalias name: *T` (nothing else reaches its data during the call)
+    SymbolID m_noalias_count{INVALID_SYMBOL_ID};   ///< `@noalias(n)`: the element count, a parameter's name or a number
 
     // 2. Constructors
     ParameterDecl() = default;
@@ -819,6 +822,7 @@ struct ReceiverDecl {
     // 1. Member variables
     ReceiverKind m_kind{ReceiverKind::None};
     SymbolID m_self_name{INVALID_SYMBOL_ID};
+    bool m_noalias{false};   ///< `@noalias this &self`
 
     // 2. Constructors
     ReceiverDecl() = default;

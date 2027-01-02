@@ -1,0 +1,10 @@
+// build-flags: --null-check
+// expect-abort: a null pointer became a reference
+// Run test: `--null-check` stops where a null pointer is converted to a reference.
+
+fn none() -> *i32 { const zero: usize = 0; return @reinterpret_cast<*i32>(zero); }
+fn read(value: &i32) -> i32 { return *value; }
+
+fn main() -> i32 {
+    return read(none());
+}

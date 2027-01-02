@@ -1,0 +1,11 @@
+// build-flags: --null-check
+// expect-abort: a null pointer became a reference
+// Run test: `--null-check` for `&p[i]`, where the address itself is not null.
+
+fn none() -> *i32 { const zero: usize = 0; return @reinterpret_cast<*i32>(zero); }
+
+fn main() -> i32 {
+    var p = none();
+    var third: &i32 = &p[2];
+    return *third;
+}

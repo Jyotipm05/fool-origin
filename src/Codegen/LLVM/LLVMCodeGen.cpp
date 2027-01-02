@@ -127,6 +127,8 @@ class Emitter {
     std::set<std::string> m_calls;                      ///< the Fool functions the function being emitted calls
     std::map<std::string, std::string> m_thunks;        ///< symbol of a function used as a value -> the definition of its `.fv` thunk
     bool m_index_check_used{false};                     ///< an array index is checked: the module defines `fool.index_failed`
+    bool m_overlap_check_used{false};
+    bool m_checking_reference{false};   ///< the address being computed becomes a reference (`--null-check`)
     unsigned m_next_check{0};                           ///< numbers the labels of the index checks
     SourceSpan m_stmt_span;                             ///< the statement being emitted: where an overflow or a division by zero is reported
 
@@ -221,6 +223,7 @@ public:
         if (!m_externs.empty()) out += "\n";
         out += functions;
         out += m_frame_builders;
+        if (m_overlap_check_used) out += overlap_check_definition();
         if (m_index_check_used) out += index_failed_definition();
         for (const auto& [symbol, definition] : m_thunks) out += definition;
         // The module's run-time global initializers run before `main`: a lower priority runs first, and the build gives each
@@ -601,16 +604,36 @@ private:
         start_label("in." + number);
     }
 
+    /// Makes `fool.index_failed` part of the module, and declares what it calls (declarations are written before the functions).
+    void declare_stop() {
+        if (m_index_check_used) return;
+        const std::string size_t_type = pointer_bytes() == 4 ? "i32" : "i64";
+        m_externs.emplace("abort", "declare void @abort()");
+        if (target_is_windows()) m_externs.emplace("_write", "declare i32 @_write(i32, ptr, i32)");
+        else m_externs.emplace("write", "declare " + size_t_type + " @write(i32, ptr, " + size_t_type + ")");
+        m_index_check_used = true;
+    }
+
+    /// The function `check_noalias` calls: stops the program when [a, a + na) and [b, b + nb) overlap.
+    std::string overlap_check_definition() {
+        std::string out;
+        if (target_has_comdat()) out += "$fool.overlap_check = comdat any\n";
+        out += std::string("define linkonce_odr void @fool.overlap_check(ptr %a, i64 %na, ptr %b, i64 %nb, ptr %text, i64 %length)") +
+               (target_has_comdat() ? " comdat" : "") + " {\nentry:\n"
+               "  %x = ptrtoint ptr %a to i64\n  %y = ptrtoint ptr %b to i64\n"
+               // the distance from the lower address against its size: no `address + size`, which could wrap
+               "  %first = icmp ult i64 %x, %y\n  %up = sub i64 %y, %x\n  %down = sub i64 %x, %y\n"
+               "  %in_a = icmp ult i64 %up, %na\n  %in_b = icmp ult i64 %down, %nb\n"
+               "  %both = select i1 %first, i1 %in_a, i1 %in_b\n"
+               "  %some = icmp ne i64 %na, 0\n  %other = icmp ne i64 %nb, 0\n  %sized = and i1 %some, %other\n"
+               "  %bad = and i1 %both, %sized\n  br i1 %bad, label %stop, label %done\n"
+               "stop:\n  call void @fool.index_failed(ptr %text, i64 %length)\n  unreachable\ndone:\n  ret void\n}\n\n";
+        return out;
+    }
+
     /// Writes `file:line:column: what` to stderr and aborts (`fool.index_failed`); the caller ends the block.
     void stop_with(const std::string& what, const SourceSpan& span) {
-        if (!m_index_check_used) {
-            // what `fool.index_failed` calls; declared now, since the declarations are written before the functions
-            const std::string size_t_type = pointer_bytes() == 4 ? "i32" : "i64";
-            m_externs.emplace("abort", "declare void @abort()");
-            if (target_is_windows()) m_externs.emplace("_write", "declare i32 @_write(i32, ptr, i32)");
-            else m_externs.emplace("write", "declare " + size_t_type + " @write(i32, ptr, " + size_t_type + ")");
-        }
-        m_index_check_used = true;
+        declare_stop();
         const std::string where = std::string(m_fn->m_decl != nullptr && !m_fn->m_decl->m_file.empty() ? m_fn->m_decl->m_file : std::string_view(m_options.m_module_name)) +
                                   ":" + std::to_string(span.m_start.m_line) + ":" + std::to_string(span.m_start.m_column) + ": " + what + "\n";
         const size_t text = string_global(where);
@@ -1323,6 +1346,13 @@ private:
         }
     }
 
+    /// `--null-check`: the pointer `v`, about to be used as a reference, is not null.
+    void check_not_null(const std::string& v) {
+        const std::string ok = temp();
+        line(ok + " = icmp ne ptr " + v + ", null");
+        stop_unless(ok, "a null pointer became a reference", m_stmt_span);
+    }
+
     /// The address of a place: its local's slot, followed through the place's projections.
     std::string address(const mir::Place& place) {
         if (!place.is_global() && promoted(place.m_local)) throw Unsupported("internal: the address of a local kept as an SSA value");
@@ -1333,12 +1363,14 @@ private:
                 case mir::ProjectionKind::Deref: {
                     const std::string loaded = temp();
                     line(loaded + " = load ptr, ptr " + current);
+                    if (m_checking_reference && info(current_type).m_kind == hir::TypeKind::Pointer) check_not_null(loaded);
                     current = loaded;
                     break;
                 }
                 case mir::ProjectionKind::Index: {
                     const std::string base = temp();
                     line(base + " = load ptr, ptr " + current);
+                    if (m_checking_reference) check_not_null(base);   // `&p[i]`
                     const TypeId index_type = m_fn->m_locals[projection.m_local].m_type;
                     std::string index;
                     if (promoted(projection.m_local)) {
@@ -1446,13 +1478,20 @@ private:
             case mir::RvalueKind::Binary: return binary(rv);
             case mir::RvalueKind::Convert:
             case mir::RvalueKind::Cast: return convert(rv);
-            case mir::RvalueKind::AddrOf: return {address(rv.m_place)};
+            case mir::RvalueKind::AddrOf: {   // `&*p`, `&(*p).field`, `&p[i]`: a reference made from a pointer
+                // reset however `address` leaves (it may throw `Unsupported`)
+                struct Reset { bool& m_flag; ~Reset() { m_flag = false; } } reset{m_checking_reference};
+                m_checking_reference = m_options.m_null_check && info(rv.m_type).m_kind == hir::TypeKind::Reference;
+                const std::string at = address(rv.m_place);
+                return {at};
+            }
             case mir::RvalueKind::Call: return call(rv);
             case mir::RvalueKind::Unwrap: return unwrap(rv);
             case mir::RvalueKind::Wrap: return wrap(rv);
             case mir::RvalueKind::Aggregate: return aggregate(rv);
             case mir::RvalueKind::ListItems: return list_items(rv);
             case mir::RvalueKind::Variant: return variant(rv);
+            case mir::RvalueKind::SimdOp: return simd_op(rv);
             case mir::RvalueKind::SizeOf: return size_of(rv);
             case mir::RvalueKind::FuncRef: return function_ref(rv);
             case mir::RvalueKind::Closure: return closure(rv);
@@ -1567,8 +1606,160 @@ private:
         return {current};
     }
 
+    // ---- Simd<T, N> and Mask<N> ----------------------------------------------------------------------
+    // In memory they are `[N x T]`, like any array (indexing, copying and passing need nothing new); an operation
+    // turns its operands into `<N x T>` and its result back. The optimizer removes the round trip.
+
+    bool is_lanes(TypeId id) { return info(id).m_kind == hir::TypeKind::Array && info(id).m_simd; }
+
+    std::string vector_type(TypeId id) { return "<" + std::to_string(info(id).m_length) + " x " + type(info(id).m_inner) + ">"; }
+
+    /// A constant vector with `element` in every lane.
+    std::string repeated(TypeId id, const std::string& element) {
+        std::string out = "<";
+        for (uint64_t i = 0; i < info(id).m_length; ++i) out += (i == 0 ? "" : ", ") + type(info(id).m_inner) + " " + element;
+        return out + ">";
+    }
+
+    std::string vector_of(const mir::Operand& operand) {
+        const TypeId id = operand.m_type;
+        const std::string array = value(operand);
+        const std::string at = type(id);
+        const std::string lane = type(info(id).m_inner);
+        const std::string vt = vector_type(id);
+        std::string current = "poison";
+        for (uint64_t i = 0; i < info(id).m_length; ++i) {
+            const std::string one = temp();
+            const std::string next = temp();
+            line(one + " = extractvalue " + at + " " + array + ", " + std::to_string(i));
+            line(next + " = insertelement " + vt + " " + current + ", " + lane + " " + one + ", i64 " + std::to_string(i));
+            current = next;
+        }
+        return current;
+    }
+
+    std::string array_of(const std::string& vector, TypeId id) {
+        const std::string at = type(id);
+        const std::string lane = type(info(id).m_inner);
+        const std::string vt = vector_type(id);
+        std::string current = "poison";
+        for (uint64_t i = 0; i < info(id).m_length; ++i) {
+            const std::string one = temp();
+            const std::string next = temp();
+            line(one + " = extractelement " + vt + " " + vector + ", i64 " + std::to_string(i));
+            line(next + " = insertvalue " + at + " " + current + ", " + lane + " " + one + ", " + std::to_string(i));
+            current = next;
+        }
+        return current;
+    }
+
+    /// `llvm.<name>.vNiB` (or `vNfB`), declared on first use.
+    std::string lane_intrinsic(const std::string& name, TypeId id, const std::string& result, const std::string& params) {
+        const TypeId lane = info(id).m_inner;
+        const std::string suffix = ".v" + std::to_string(info(id).m_length) + (is_float(lane) ? "f" + std::to_string(info(lane).m_bits) : type(lane));
+        const std::string full = "llvm." + name + suffix;
+        m_externs.emplace(full, "declare " + result + " @" + full + "(" + params + ")");
+        return full;
+    }
+
+    /// Lanes never check for overflow (integers wrap in every build), and a shift amount is taken modulo the width.
+    Value lane_binary(const mir::Rvalue& rv) {
+        const TypeId id = rv.m_operands[0].m_type;
+        const TypeId lane = info(id).m_inner;
+        const std::string a = vector_of(rv.m_operands[0]);
+        std::string b = vector_of(rv.m_operands[1]);
+        const std::string vt = vector_type(id);
+        const bool floating = is_float(lane);
+        std::string op;
+        switch (rv.m_op) {
+            case TokenKind::Plus: op = floating ? "fadd" : "add"; break;
+            case TokenKind::Minus: op = floating ? "fsub" : "sub"; break;
+            case TokenKind::Star: op = floating ? "fmul" : "mul"; break;
+            case TokenKind::Slash: op = "fdiv"; break;
+            case TokenKind::Ampersand: op = "and"; break;
+            case TokenKind::Pipe: op = "or"; break;
+            case TokenKind::Caret: op = "xor"; break;
+            case TokenKind::LessLess: op = "shl"; break;
+            case TokenKind::GreaterGreater: op = is_signed(lane) ? "ashr" : "lshr"; break;
+            default: throw Unsupported("an operator on '" + m_module.m_types.text(id) + "'");
+        }
+        if (rv.m_op == TokenKind::LessLess || rv.m_op == TokenKind::GreaterGreater) {
+            const std::string masked = temp();
+            line(masked + " = and " + vt + " " + b + ", " + repeated(id, std::to_string(info(lane).m_bits - 1)));
+            b = masked;
+        }
+        const std::string out = temp();
+        line(out + " = " + op + " " + vt + " " + a + ", " + b);
+        return {array_of(out, id)};
+    }
+
+    Value simd_op(const mir::Rvalue& rv) {
+        const std::string& method = rv.m_text;
+        const TypeId id = rv.m_operands[0].m_type;
+        const TypeId lane = info(id).m_inner;
+        const std::string a = vector_of(rv.m_operands[0]);
+        const std::string vt = vector_type(id);
+        const std::string lt = type(lane);
+        const bool floating = is_float(lane);
+        const bool sign = !floating && is_int(lane) && is_signed(lane);
+        const std::string out = temp();
+        if (method == "eq" || method == "ne" || method == "lt" || method == "le" || method == "gt" || method == "ge") {
+            const std::string b = vector_of(rv.m_operands[1]);
+            std::string predicate = method;
+            if (floating) predicate = method == "ne" ? "une" : "o" + method;
+            else if (method != "eq" && method != "ne") predicate = (sign ? "s" : "u") + method;
+            line(out + " = " + (floating ? "fcmp " : "icmp ") + predicate + " " + vt + " " + a + ", " + b);
+            return {array_of(out, rv.m_type)};
+        }
+        if (method == "select") {
+            const std::string first = vector_of(rv.m_operands[1]);
+            const std::string second = vector_of(rv.m_operands[2]);
+            const std::string picked = vector_type(rv.m_type);
+            line(out + " = select " + vt + " " + a + ", " + picked + " " + first + ", " + picked + " " + second);
+            return {array_of(out, rv.m_type)};
+        }
+        if (method == "rotateLeft") {
+            const std::string b = vector_of(rv.m_operands[1]);
+            const std::string name = lane_intrinsic("fshl", id, vt, vt + ", " + vt + ", " + vt);
+            line(out + " = call " + vt + " @" + name + "(" + vt + " " + a + ", " + vt + " " + a + ", " + vt + " " + b + ")");
+            return {array_of(out, id)};
+        }
+        if (method == "rotateLanes") {   // lane i of the result is lane (i + k) % N
+            const uint64_t n = info(id).m_length;
+            std::string mask = "<";
+            for (uint64_t i = 0; i < n; ++i) mask += (i == 0 ? "i32 " : ", i32 ") + std::to_string((i + rv.m_index) % n);
+            line(out + " = shufflevector " + vt + " " + a + ", " + vt + " poison, <" + std::to_string(n) + " x i32> " + mask + ">");
+            return {array_of(out, id)};
+        }
+        std::string reduce;
+        if (method == "any" || method == "reduceOr") reduce = "or";
+        else if (method == "all" || method == "reduceAnd") reduce = "and";
+        else if (method == "reduceXor") reduce = "xor";
+        else if (method == "reduceAdd") reduce = floating ? "fadd" : "add";
+        else if (method == "reduceMin") reduce = floating ? "fmin" : sign ? "smin" : "umin";
+        else if (method == "reduceMax") reduce = floating ? "fmax" : sign ? "smax" : "umax";
+        else throw Unsupported("the method '" + method + "' of '" + m_module.m_types.text(id) + "'");
+        if (reduce == "fadd") {
+            const std::string name = lane_intrinsic("vector.reduce.fadd", id, lt, lt + ", " + vt);
+            line(out + " = call " + lt + " @" + name + "(" + lt + " -0.000000e+00, " + vt + " " + a + ")");
+        } else {
+            const std::string name = lane_intrinsic("vector.reduce." + reduce, id, lt, vt);
+            line(out + " = call " + lt + " @" + name + "(" + vt + " " + a + ")");
+        }
+        return {out};
+    }
+
     Value unary(const mir::Rvalue& rv) {
         const mir::Operand& operand = rv.m_operands[0];
+        if (is_lanes(operand.m_type)) {
+            const std::string lanes = vector_of(operand);
+            const std::string vt = vector_type(operand.m_type);
+            const std::string out = temp();
+            if (is_float(info(operand.m_type).m_inner)) line(out + " = fneg " + vt + " " + lanes);
+            else if (rv.m_op == TokenKind::Tilde) line(out + " = xor " + vt + " " + lanes + ", " + repeated(operand.m_type, "-1"));
+            else line(out + " = sub " + vt + " zeroinitializer, " + lanes);
+            return {array_of(out, operand.m_type)};
+        }
         const std::string v = value(operand);
         const std::string result = temp();
         if (rv.m_op == TokenKind::Tilde) {
@@ -1627,6 +1818,7 @@ private:
         const mir::Operand& lhs = rv.m_operands[0];
         const TypeId operand_type = lhs.m_type;
         if (m_module.m_types.get(operand_type).m_kind == hir::TypeKind::Optional) return optional_compare(rv);
+        if (is_lanes(operand_type)) return lane_binary(rv);
         const std::string a = value(lhs);
         const std::string b = value(rv.m_operands[1]);
         const std::string t = type(operand_type);
@@ -1778,6 +1970,17 @@ private:
             throw Unsupported("a dynamic or bit cast");
         }
         if (from == to) return {value(operand)};
+        if (is_lanes(to) && from == info(to).m_inner) {   // one value in every lane
+            const std::string scalar = value(operand);
+            const std::string one = temp();
+            const std::string all = temp();
+            const std::string lane = type(from);
+            const std::string vt = vector_type(to);
+            const std::string count = std::to_string(info(to).m_length);
+            line(one + " = insertelement " + vt + " poison, " + lane + " " + scalar + ", i64 0");
+            line(all + " = shufflevector " + vt + " " + one + ", " + vt + " poison, <" + count + " x i32> zeroinitializer");
+            return {array_of(all, to)};
+        }
         const std::string v = value(operand);
         const std::string src = type(from);
         const std::string dst = type(to);
@@ -1785,7 +1988,10 @@ private:
         const hir::Type& f = info(from);
         const hir::Type& t = info(to);
         const auto source_is_int = f.m_kind == hir::TypeKind::Int || f.m_kind == hir::TypeKind::Bool;
-        if (is_view(from) && is_view(to)) return {v};   // opaque pointers: nothing to convert
+        if (is_view(from) && is_view(to)) {   // opaque pointers: nothing to convert
+            if (m_options.m_null_check && f.m_kind == hir::TypeKind::Pointer && t.m_kind == hir::TypeKind::Reference) check_not_null(v);
+            return {v};
+        }
         if (source_is_int && t.m_kind == hir::TypeKind::Int) {
             const unsigned from_bits = f.m_kind == hir::TypeKind::Bool ? 1 : f.m_bits;
             if (from_bits == t.m_bits) return {v};
@@ -2300,6 +2506,69 @@ private:
         }
     }
 
+    /// A debug build's test of `@noalias`, on entry: the memory of a `@noalias` parameter does not overlap the memory of another
+    /// pointer or reference parameter (unless both are read-only). It sees the pointees only, not what they point to in turn.
+    void check_noalias(const mir::Function& fn) {
+        if (fn.m_noalias.empty() || fn.m_decl == nullptr) return;
+        const auto count_of = [&](size_t param) -> const hir::NoAliasParam* {
+            for (const hir::NoAliasParam& entry : fn.m_noalias) {
+                if (entry.m_param == param) return &entry;
+            }
+            return nullptr;
+        };
+        // the bytes a parameter covers: one pointee, or as many as its `@noalias(n)` says
+        const auto extent = [&](size_t param) {
+            const hir::Type& view = info(fn.m_locals[param].m_type);
+            const uint64_t size = is_void(view.m_inner) ? 1 : std::max<uint64_t>(abi_size(view.m_inner), 1);
+            const hir::NoAliasParam* entry = count_of(param);
+            // (a size that does not fit in 64 bits is the largest one: it never wraps to a small one)
+            const uint64_t most = UINT64_MAX / size;
+            if (entry == nullptr || entry->m_count_param == SIZE_MAX) return std::to_string(size * std::min(entry == nullptr ? 1 : entry->m_count, most));
+            const TypeId count_type = fn.m_locals[entry->m_count_param].m_type;
+            std::string count = "%p" + std::to_string(entry->m_count_param);
+            if (info(count_type).m_bits < 64) {
+                const std::string wide = temp();
+                line(wide + " = " + (is_signed(count_type) ? "sext " : "zext ") + type(count_type) + " " + count + " to i64");
+                count = wide;
+            } else if (info(count_type).m_bits > 64) {
+                const std::string narrow = temp();
+                line(narrow + " = trunc " + type(count_type) + " " + count + " to i64");
+                count = narrow;
+            }
+            const auto clamp = [&](const char* name, const std::string& bound) {
+                const std::string full = std::string("llvm.") + name + ".i64";
+                m_externs.emplace(full, "declare i64 @" + full + "(i64, i64)");
+                const std::string clamped = temp();
+                line(clamped + " = call i64 @" + full + "(i64 " + count + ", i64 " + bound + ")");
+                count = clamped;
+            };
+            if (is_signed(count_type)) clamp("smax", "0");   // a negative count covers no elements
+            if (size > 1) clamp("umin", std::to_string(most));
+            const std::string bytes = temp();
+            line(bytes + " = mul i64 " + count + ", " + std::to_string(size));
+            return bytes;
+        };
+        for (const hir::NoAliasParam& entry : fn.m_noalias) {
+            const size_t a = entry.m_param;
+            for (size_t b = 0; b < fn.m_param_count; ++b) {
+                const hir::Type& other = info(fn.m_locals[b].m_type);
+                if (b == a || (other.m_kind != hir::TypeKind::Pointer && other.m_kind != hir::TypeKind::Reference)) continue;
+                if (count_of(b) != nullptr && b < a) continue;   // that pair is checked from `b`'s side
+                if (info(fn.m_locals[a].m_type).m_const && other.m_const) continue;   // two readers may share
+                if (!m_overlap_check_used) declare_stop();
+                m_overlap_check_used = true;
+                const std::string where = std::string(!fn.m_decl->m_file.empty() ? fn.m_decl->m_file : std::string_view(m_options.m_module_name)) +
+                                          ":" + std::to_string(fn.m_decl->m_span.m_start.m_line) + ":" + std::to_string(fn.m_decl->m_span.m_start.m_column) +
+                                          ": '@noalias' broken: parameters " + std::to_string(a + 1) + " and " + std::to_string(b + 1) + " overlap\n";
+                const size_t text = string_global(where);
+                const std::string a_bytes = extent(a);
+                const std::string b_bytes = extent(b);
+                line("call void @fool.overlap_check(ptr %p" + std::to_string(a) + ", i64 " + a_bytes + ", ptr %p" + std::to_string(b) + ", i64 " + b_bytes +
+                     ", ptr @.str." + std::to_string(text) + ", i64 " + std::to_string(where.size()) + ")");
+            }
+        }
+    }
+
     std::string emit_function(const mir::Function& fn) {
         m_fn = &fn;
         m_body.clear();
@@ -2313,7 +2582,8 @@ private:
             params = "ptr %frame, ptr %cx";   // the poll: the parameters are in the frame already
         } else {
             for (size_t i = 0; i < fn.m_param_count; ++i) {
-                params += (params.empty() ? "" : ", ") + type(fn.m_locals[i].m_type) + " %p" + std::to_string(i);
+                const bool noalias = std::ranges::any_of(fn.m_noalias, [&](const hir::NoAliasParam& entry) { return entry.m_param == i; });
+                params += (params.empty() ? "" : ", ") + type(fn.m_locals[i].m_type) + (noalias ? " noalias" : "") + " %p" + std::to_string(i);
             }
         }
         const std::string ret = is_void(fn.m_return) || m_builds_in_place ? "void" : type(fn.m_return);
@@ -2374,6 +2644,7 @@ private:
             }
         }
         m_body += declare_locals(fn);
+        if (!fn.m_async && !m_options.m_release) check_noalias(fn);
         line("br label %" + block_label(0));
         m_body += blocks;
         const std::string subprogram = m_dbg_scope;

@@ -1,0 +1,73 @@
+// expect-exit: 0
+// Run test: `@noalias` on parameters and on a receiver, with and without an element count.
+#import @std:core;
+
+struct Acc { sum: u64; odd: u64; }
+
+fn tally(@noalias acc: &Acc, data: *const u64, n: usize) {
+    var i: usize = 0;
+    while (i < n) {
+        acc.sum = acc.sum + data[i];
+        acc.odd = acc.odd + (data[i] & 1);
+        i = i + 1;
+    }
+}
+
+fn copy(@noalias(n) to: *u8, @noalias(n) from: *const u8, n: usize) {
+    var i: usize = 0;
+    while (i < n) { to[i] = from[i]; i = i + 1; }
+}
+
+/* in place is allowed where nothing says otherwise */
+fn invert(to: *u8, from: *const u8, n: usize) {
+    var i: usize = 0;
+    while (i < n) { to[i] = ~from[i]; i = i + 1; }
+}
+
+/* two readers may share */
+fn same(@noalias a: *const i32, @noalias b: *const i32) -> bool { return *a == *b; }
+
+/* the count and the view may be `type` aliases; a negative count covers no elements */
+type Length = i32;
+type Bytes = *u8;
+fn fill(@noalias(n) to: Bytes, @noalias(n) also: Bytes, n: Length) {
+    var i: i32 = 0;
+    while (i < n) { to[i] = 1; also[i] = 2; i = i + 1; }
+}
+
+class Counter {
+    count: i32;
+
+    pub static fn make() -> Counter;
+    pub fn add(@noalias this &self, by: &const i32);
+    pub fn total(this &const self) -> i32;
+}
+
+impl Counter {
+    static fn make() -> Counter { return Counter { .count = 0 }; }
+    fn add(by: &const i32) { self.count = self.count + *by; self.count = self.count + *by; }
+    fn total() -> i32 { return self.count; }
+}
+
+fn main() -> i32 {
+    var data: [u64; 4] = { 1, 2, 3, 4 };
+    var acc = Acc { .sum = 0, .odd = 0 };
+    tally(&acc, &data[0], 4);
+    if (acc.sum != 10 || acc.odd != 2) { return 1; }
+    var bytes: [u8; 8] = { 1, 2, 3, 4, 0, 0, 0, 0 };
+    copy(&bytes[4], &bytes[0], 4);              // neighbours do not overlap
+    if (bytes[7] != 4) { return 2; }
+    copy(&bytes[0], &bytes[0], 0);              // nothing is covered
+    invert(&bytes[0], &bytes[0], 8);
+    if (bytes[0] != 254) { return 3; }
+    const x: i32 = 5;
+    if (!same(&x, &x)) { return 4; }
+    var counter = Counter::make();
+    const step: i32 = 3;
+    counter.add(&step);
+    if (counter.total() != 6) { return 5; }
+    fill(&bytes[0], &bytes[0], -1);             // no elements: no overlap
+    fill(&bytes[4], &bytes[0], 4);
+    if (bytes[4] != 1 || bytes[0] != 2) { return 6; }
+    return 0;
+}

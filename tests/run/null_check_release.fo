@@ -1,0 +1,11 @@
+// build-flags: --release --null-check
+// expect-abort: a null pointer became a reference
+// Run test: `--null-check` in a release build, for `&*p`.
+
+struct Pair { a: i32; b: i32; }
+fn none() -> *Pair { const zero: usize = 0; return @reinterpret_cast<*Pair>(zero); }
+
+fn main() -> i32 {
+    var second: &i32 = &(*none()).b;   // a field of a null pointer: the address is not null, the pointer is
+    return *second;
+}
